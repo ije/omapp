@@ -608,15 +608,26 @@ class Node {
     for (const stack = [this._m, other._m]; stack.length;) {
       const b = stack.pop(),
         a = stack.pop();
-      if (
-        a.tag !== b.tag ||
-        a.kids.length !== b.kids.length ||
-        (a.attrs
-          ? a.attrs.size !== b.attrs.size ||
-            a.attrs.list.some((name, i) => !(i & 1) && b.attrs.get(name) !== a.attrs.list[i + 1])
-          : own(a) !== own(b))
-      )
-        return false;
+      if (a.tag !== b.tag || a.kids.length !== b.kids.length) return false;
+      if (!a.attrs) {
+        if (own(a) !== own(b)) return false;
+      } else {
+        // As in the standard, elements and their attributes also compare their namespaces and prefixes.
+        const x = of(a),
+          y = of(b);
+        if (
+          x.namespaceURI !== y.namespaceURI ||
+          x.prefix !== y.prefix ||
+          a.attrs.size !== b.attrs.size ||
+          a.attrs.list.some(
+            (name, i) =>
+              !(i & 1) &&
+              (b.attrs.get(name) !== a.attrs.list[i + 1] ||
+                (x._spaces?.get(name) ?? null) !== (y._spaces?.get(name) ?? null))
+          )
+        )
+          return false;
+      }
       for (let i = 0; i < a.kids.length; i++) stack.push(a.kids[i], b.kids[i]);
     }
     return true;
