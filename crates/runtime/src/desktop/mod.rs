@@ -700,15 +700,22 @@ impl Desktop {
             }
           }
           "menuAfterFrame" => {
-            if let (Some(handle), Some(cx)) = (self.views[&id].handle, cx.as_deref_mut()) {
-              let link = self.link.clone();
-              cx.update_window(handle, |window, _| {
-                window.next_frame(|window, _| {
-                  window
-                    .next_frame(move |_, _| link.call("__omappInitMenu", Vec::new(), "omapp:menu"))
-                })
-              });
-            }
+            let link = self.link.clone();
+            let handle = self.views.get(&id).and_then(|view| view.handle);
+            let (Some(handle), Some(cx)) = (handle, cx.as_deref_mut()) else {
+              link.call("__omappInitMenu", Vec::new(), "omapp:menu");
+              continue;
+            };
+            cx.update_window(handle, |window, _| {
+              let state = window.window_state();
+              // A hidden or covered window draws no frame.
+              if !state.visible || state.minimized || state.occluded {
+                return link.call("__omappInitMenu", Vec::new(), "omapp:menu");
+              }
+              window.next_frame(|window, _| {
+                window.next_frame(move |_, _| link.call("__omappInitMenu", Vec::new(), "omapp:menu"))
+              })
+            });
           }
           "capture" => {
             let request = args[2].as_u64().context("Missing capture request")?;
