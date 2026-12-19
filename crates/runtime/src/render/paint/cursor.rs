@@ -8,8 +8,8 @@ type Page = (Option<Rc<url::Url>>, u32);
 
 // The image cursor of each `cursor` value with images in each page, and those that no page loaded yet.
 type Cursors = (
-  rustc_hash::FxHashMap<(Rc<str>, Page), renderer::Cursor>,
-  Vec<(Rc<str>, Page)>,
+  rustc_hash::FxHashMap<Rc<str>, Vec<(Page, renderer::Cursor)>>,
+  Vec<(Rc<str>, Page, renderer::Cursor)>,
 );
 
 thread_local! {
@@ -29,16 +29,19 @@ pub(crate) fn page(base: Option<&url::Url>, scale: f32) {
 
 /// The cursor of a `cursor` list with images. It shows `keyword`, the last of the list, until an image loads.
 pub(crate) fn image_cursor(value: &str, keyword: renderer::Cursor) -> renderer::Cursor {
-  let page = PAGE.with_borrow(Clone::clone);
-  CURSORS.with_borrow_mut(|(cursors, waiting)| {
-    let key = (Rc::from(value), page);
-    if let Some(&cursor) = cursors.get(&key) {
-      return cursor;
-    }
-    let cursor = renderer::Cursor::image(keyword);
-    cursors.insert(key.clone(), cursor);
-    waiting.push(key);
-    cursor
+  PAGE.with_borrow(|page| {
+    CURSORS.with_borrow_mut(|(cursors, waiting)| {
+      if let Some(&(_, cursor)) =
+        (cursors.get(value)).and_then(|pages| pages.iter().find(|(known, _)| known == page))
+      {
+        return cursor;
+      }
+      let cursor = renderer::Cursor::image(keyword);
+      let value: Rc<str> = value.into();
+      (cursors.entry(value.clone()).or_default()).push((page.clone(), cursor));
+      waiting.push((value, page.clone(), cursor));
+      cursor
+    })
   })
 }
 
@@ -52,11 +55,9 @@ const MAX_SIZE: f32 = 128.;
 /// Loads the images of new image cursors with the URLs of a page, on an image thread. The first image that loads
 /// is the picture.
 pub(crate) fn load(assets: &HashMap<String, std::path::PathBuf>) {
-  for key in CURSORS.with_borrow_mut(|(_, waiting)| std::mem::take(waiting)) {
-    let Some(cursor) = CURSORS.with_borrow(|(cursors, _)| cursors.get(&key).copied()) else {
-      continue;
-    };
-    let (value, (base, scale)) = key;
+  for (value, (base, scale), cursor) in
+    CURSORS.with_borrow_mut(|(_, waiting)| std::mem::take(waiting))
+  {
     let (base, scale) = (base.as_deref(), f32::from_bits(scale));
     let mut images = components(&value, ',');
     images.pop();
