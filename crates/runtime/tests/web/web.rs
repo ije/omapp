@@ -116,6 +116,84 @@ fn fetch_reads_app_files_off_the_page_thread() {
 }
 
 #[test]
+fn page_uploads_files_with_their_size_and_xhr_and_sockets_follow_the_standard() {
+  omapp_runtime::host::context::expose_hooks();
+  let api = JavaScriptCore::load().unwrap();
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: omapp_runtime::dom::Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let dir = tempfile::tempdir().unwrap();
+  let notes = dir.path().join("notes.txt");
+  std::fs::write(&notes, "hello").unwrap();
+  host
+    .borrow_mut()
+    .dropped
+    .insert(1, vec![notes.to_string_lossy().into_owned()]);
+  let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
+  let port = main
+    .eval(
+      "String(__omapp.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => {
+        const path = new URL(request.url).pathname;
+        if (path === '/json') return new Response('{\"answer\":42}');
+        if (path === '/stream') return new Response(new ReadableStream({ async start(controller) { controller.enqueue(new TextEncoder().encode('one')); await new Promise(resolve => setTimeout(resolve, 100)); controller.enqueue(new TextEncoder().encode('two')); controller.close(); } }));
+        return new Response([request.headers.get('content-length'), request.headers.get('transfer-encoding'), await request.text()].join());
+      } }).port)",
+      "test",
+    )
+    .unwrap();
+  let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
+  page
+    .eval(
+      &format!(
+        "globalThis.result = 'pending';
+        const base = 'http://127.0.0.1:{port}', check = (ok, text) => {{ if (!ok) throw Error(text); }};
+        const done = xhr => new Promise((resolve, reject) => {{ xhr.onload = resolve; xhr.onerror = reject; xhr.send(); }});
+        const run = async file => {{
+          const send = body => fetch(base, {{ method: 'POST', body }}).then(response => response.text());
+          check((await send(file)) === '5,,hello', 'file upload');
+          check((await send(new Blob(['<', file, '>']))) === '7,,<hello>', 'blob upload');
+          const xhr = new XMLHttpRequest(); xhr.open('GET', base + '/json'); xhr.abort();
+          check(xhr.readyState === 1, 'abort keeps an open request open');
+          xhr.responseType = 'json'; await done(xhr);
+          check(xhr.response.answer === 42 && xhr.response === xhr.response, 'the JSON response is parsed once');
+          xhr.abort(); check(xhr.readyState === 0 && xhr.response === null, 'abort of a done request');
+          const text = new XMLHttpRequest(), seen = []; text.open('GET', base + '/stream'); text.onprogress = () => seen.push(text.responseText);
+          await done(text);
+          check(text.responseText === 'onetwo' && seen[0] === 'one' && seen.at(-1) === 'onetwo', 'XHR text in parts: ' + seen);
+          const socket = new WebSocket(base.replace('http', 'ws')), events = [];
+          socket.onerror = () => events.push('error'); socket.onclose = event => events.push(`close:${{event.code}}:${{event.wasClean}}`);
+          socket.close(); check(socket.readyState === 2 && !events.length, 'close while connecting');
+          await new Promise(resolve => setTimeout(resolve, 10));
+          check(socket.readyState === 3 && events.join() === 'error,close:1006:false', 'a failed connection: ' + events);
+        }};
+        document.addEventListener('dragover', event => event.preventDefault());
+        document.addEventListener('drop', event => run(event.dataTransfer.files[0]).then(() => {{ result = 'ok'; }}, error => {{ result = String(error); }}));
+        __omappDrag('enter', 0, 0, ['notes.txt']);
+        __omappDrop([{{ name: 'notes.txt', file: 0, size: 5, lastModified: 7 }}], 0, 0);"
+      ),
+      "test",
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(30);
+  let result = loop {
+    main.tick().unwrap();
+    page.tick().unwrap();
+    let result = page.eval("result", "test").unwrap();
+    if result != "pending" || Instant::now() > deadline {
+      break result;
+    }
+    std::thread::sleep(Duration::from_millis(1));
+  };
+  assert_eq!(result, "ok");
+}
+
+#[test]
 fn fetch_streams_redirects_and_abort() {
   use std::{
     io::{Read, Write},

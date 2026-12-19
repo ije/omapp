@@ -950,8 +950,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (new TextEncoder().encode(reason).length > 123) throw new DOMException('Close reason is too long', 'SyntaxError');
       if (this.readyState >= 2) return;
       if (this.readyState === 0) {
-        call('web.socket.abort', this._socket); sockets.delete(this._socket); this.readyState = 3;
-        queueMicrotask(() => this.dispatchEvent(new CloseEvent('close', { code: 1006 })));
+        // As the standard says, this fails the connection: CLOSING now, then `error` and `close` in a task.
+        call('web.socket.abort', this._socket); sockets.delete(this._socket); this.readyState = 2;
+        setTimeout(() => { this.readyState = 3; this.dispatchEvent(new Event('error')); this.dispatchEvent(new CloseEvent('close', { code: 1006 })); }, 0);
       } else { call('web.socket.close', this._socket, code, reason); this.readyState = 2; }
     }
   }
@@ -1127,7 +1128,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       const socket = sockets.get(event.id); if (!socket) return;
       if (event.kind === 'open') { socket.readyState = 1; socket.protocol = event.protocol; socket.dispatchEvent(new Event('open')); }
       else if (event.kind === 'written') socket.bufferedAmount = Math.max(0, socket.bufferedAmount - event.bytes);
-      else if (event.kind === 'message') socket.dispatchEvent(new MessageEvent('message', { data: event.text ?? (socket.binaryType === 'arraybuffer' ? decodeBytes(event.bytes).buffer : adopt(decodeBytes(event.bytes), '')) }));
+      else if (event.kind === 'message') { if (socket.readyState === 1) socket.dispatchEvent(new MessageEvent('message', { data: event.text ?? (socket.binaryType === 'arraybuffer' ? decodeBytes(event.bytes).buffer : adopt(decodeBytes(event.bytes), '')) })); }
       else {
         socket.readyState = 3; sockets.delete(event.id);
         if (event.kind === 'error') socket.dispatchEvent(new Event('error'));
