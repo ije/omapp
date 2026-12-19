@@ -1458,7 +1458,10 @@ impl Host {
         if args[0] == 2 {
           std::io::stderr().write_all(bytes)?;
         } else {
-          std::io::stdout().write_all(bytes)?;
+          // Rust buffers stdout by lines. Node.js writes a partial line at once.
+          let mut stdout = std::io::stdout().lock();
+          stdout.write_all(bytes)?;
+          stdout.flush()?;
         }
         Ok(Value::Null)
       }
