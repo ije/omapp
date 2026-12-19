@@ -938,8 +938,10 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     else if ([op isEqualToString:@"app.dockMenu"]) OmappDockMenu = args == [NSNull null] ? nil : OmappMenu(args);
     else if ([op isEqualToString:@"menu.popup"]) {
         NSMenu *menu = OmappMenu(args[@"template"]);
-        NSView *view = NSApp.keyWindow.contentView;
-        NSPoint point = args[@"x"] && args[@"y"] ? NSMakePoint([args[@"x"] doubleValue], [args[@"y"] doubleValue]) : [view convertPoint:NSApp.keyWindow.mouseLocationOutsideOfEventStream fromView:nil];
+        NSNumber *handle = args[@"window"];
+        NSView *view = handle ? ((__bridge NSView *)(void *)(uintptr_t)handle.unsignedLongLongValue).window.contentView : NSApp.keyWindow.contentView;
+        // Without a window, the menu opens at the mouse, in screen coordinates.
+        NSPoint point = !view ? NSEvent.mouseLocation : args[@"x"] && args[@"y"] ? NSMakePoint([args[@"x"] doubleValue], [args[@"y"] doubleValue]) : [view convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
         if (view && !view.isFlipped && args[@"y"]) point.y = view.bounds.size.height - point.y;
         NSNumber *request = args[@"request"];
         NSInteger index = args[@"positioningItem"] ? [args[@"positioningItem"] integerValue] : -1;

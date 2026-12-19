@@ -1450,7 +1450,10 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
     "menu.popup" => {
       // SAFETY: plain window queries of this thread.
       let (owner, point) = unsafe {
-        let active = GetActiveWindow();
+        let active = match args["window"].as_u64() {
+          Some(handle) => HWND(handle as _),
+          None => GetActiveWindow(),
+        };
         let owner = if active.is_invalid() {
           window()?
         } else {

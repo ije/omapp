@@ -791,7 +791,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         return;
       }
       this.emit('menu-will-show', eventOf());
-      native('menu.popup', { template, request, ...Object.fromEntries(['x', 'y', 'positioningItem', 'minWidth'].flatMap(key => options[key] === undefined ? [] : [[key, options[key]]])) });
+      // The native handle of `options.window` places the menu in that window, not in the focused one.
+      const win = options.window?.isDestroyed() === false ? Number(options.window.getNativeWindowHandle().readBigUInt64LE()) : undefined;
+      native('menu.popup', { template, request, window: win, ...Object.fromEntries(['x', 'y', 'positioningItem', 'minWidth'].flatMap(key => options[key] === undefined ? [] : [[key, options[key]]])) });
       popups.set(request, { menu: this, items, callback: options.callback });
     }
     closePopup() {}
