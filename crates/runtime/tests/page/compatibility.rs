@@ -1945,6 +1945,29 @@ fn node_aes_cbc_ctr_and_streamed_aeads_match_node() {
 }
 
 #[test]
+fn node_callbacks_watchers_keys_and_closed_sockets_match_node() {
+  run(
+    r#"
+        const {assert,fs,os,path,crypto,util}=__omapp,net=__omapp.module.createRequire()('net');
+        const file=path.join(os.tmpdir(),`omapp-watch-file-${process.pid}`);fs.writeFileSync(file,'a');
+        const watcher=fs.watchFile(file,{persistent:false},()=>{}),idle=__omappAlive();watcher.ref();const busy=__omappAlive();fs.unwatchFile(file);
+        assert.deepStrictEqual([idle,busy],[false,true]);
+        const closed=fs.watch(os.tmpdir(),{signal:AbortSignal.abort()});await new Promise(resolve=>closed.on('close',resolve));
+        const caught=new Promise(resolve=>process.once('uncaughtException',resolve));fs.readFile(file,()=>{throw new Error('thrown');});
+        assert.strictEqual((await caught).message,'thrown');fs.rmSync(file);
+        assert.strictEqual(crypto.hash('sha256','abc'),crypto.createHash('sha256').update('abc').digest('hex'));
+        assert.ok(crypto.hash('md5',Buffer.from('x'),'buffer').equals(crypto.createHash('md5').update('x').digest()));
+        const pair=await util.promisify(crypto.generateKeyPair)('rsa',{modulusLength:1024});assert.strictEqual(pair.privateKey.asymmetricKeyDetails.modulusLength,1024);
+        assert.throws(()=>crypto.generateKeyPair('rsa-pss',{modulusLength:2048,hashAlgorithm:'bad'},()=>{}),{code:'ERR_CRYPTO_INVALID_DIGEST'});
+        assert.throws(()=>crypto.generateKeyPair('ec',{namedCurve:'bad'},()=>{}),{code:'ERR_CRYPTO_INVALID_CURVE'});
+        const gcm=crypto.createCipheriv('aes-128-gcm',Buffer.alloc(16),Buffer.alloc(12));gcm.update('x');assert.throws(()=>gcm.setAAD(Buffer.from('a')),{code:'ERR_CRYPTO_INVALID_STATE'});
+        const socket=new net.Socket();socket.on('error',()=>{});socket.connect(1,'127.0.0.1');socket.destroy();socket.setNoDelay(true).setKeepAlive(true);
+        assert.strictEqual(socket._socket,undefined);
+    "#,
+  );
+}
+
+#[test]
 fn node_event_targets_timerify_loop_use_and_net_addresses_match_node() {
   run(
     r#"

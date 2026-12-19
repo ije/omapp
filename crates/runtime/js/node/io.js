@@ -767,7 +767,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         if (typeof encoding !== 'string') throw typeError('outputEncoding', 'of type string', encoding);
         if (!Buffer.isEncoding(encoding)) fail('ERR_INVALID_ARG_VALUE', `The argument 'outputEncoding' is invalid. Received ${inspect(encoding)}`, TypeError);
       }
-      return new Hash(algorithm).update(data).digest(encoding);
+      return encoded(output(codec.digest(digest(algorithm), input(data), null)), encoding);
     },
     getHashes: () => [...hashes],
     getCiphers: () => ['aes-128-cbc', 'aes-128-ctr', 'aes-128-gcm', 'aes-192-cbc', 'aes-192-ctr', 'aes-256-cbc', 'aes-256-ctr', 'aes-256-gcm', 'aes128', 'aes192', 'aes256', 'chacha20-poly1305'],
