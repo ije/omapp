@@ -23,8 +23,9 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows::Window;
 
+// The events for the runtime, and the ids of the evaluations that wait for their result.
 #[derive(Default)]
-pub(crate) struct Events(Mutex<VecDeque<Value>>);
+pub(crate) struct Events(Mutex<VecDeque<Value>>, Mutex<HashSet<u64>>);
 
 impl Events {
   pub(crate) fn take(&self) -> Vec<Value> {
@@ -44,6 +45,14 @@ impl Events {
         _ => return,
       };
     }
+    // A new page never sends the results of the old one, so they end with an error, as on macOS.
+    if event["type"] == "did-start-loading" {
+      for id in std::mem::take(&mut *self.1.lock().unwrap()) {
+        self.0.lock().unwrap().push_back(
+          json!({"type":"evaluation", "id":id, "error":"The page navigated before the script ended"}),
+        );
+      }
+    }
     let mut queue = self.0.lock().unwrap();
     // Never drop results or navigation events: callers wait for them.
     if queue.len() >= 4096 && matches!(event["type"].as_str(), Some("message" | "window-open")) {
@@ -54,12 +63,12 @@ impl Events {
     crate::wake();
   }
 
-  fn evaluation(&self, token: &str, waiting: &RefCell<HashSet<u64>>, mut data: Value) {
+  fn evaluation(&self, token: &str, mut data: Value) {
     if data["token"] == token
       && data["type"] == "evaluation"
       && data["id"]
         .as_u64()
-        .is_some_and(|id| waiting.borrow_mut().remove(&id))
+        .is_some_and(|id| self.1.lock().unwrap().remove(&id))
     {
       if let Some(object) = data.as_object_mut() {
         object.remove("token");
@@ -109,7 +118,6 @@ pub(super) struct Browser {
   _session: Rc<Session>,
   pub(crate) events: Arc<Events>,
   token: String,
-  waiting: Rc<RefCell<HashSet<u64>>>,
 }
 
 impl Browser {
@@ -173,8 +181,6 @@ impl Browser {
     getrandom::fill(&mut random)
       .map_err(|error| anyhow::anyhow!("Browser randomness failed: {error}"))?;
     let token = base64::engine::general_purpose::STANDARD.encode(random);
-    let waiting = Rc::new(RefCell::new(HashSet::new()));
-    let ipc_waiting = waiting.clone();
     let ipc_events = events.clone();
     let ipc_token = token.clone();
     let popup_events = events.clone();
@@ -189,7 +195,7 @@ impl Browser {
         return;
       };
       if data["type"] == "evaluation" {
-        ipc_events.evaluation(&ipc_token, &ipc_waiting, data);
+        ipc_events.evaluation(&ipc_token, data);
       } else if data["message"]["kind"] == "dom-ready" {
         // On Linux only the frame that the platform names counts.
         if frame.unwrap_or(cfg!(windows) && data["mainFrame"] == true) {
@@ -248,7 +254,6 @@ impl Browser {
       _session: session,
       events,
       token,
-      waiting,
     })
   }
 
@@ -273,12 +278,12 @@ impl Browser {
       "evaluate" => {
         let id = arguments["id"].as_u64().context("Expected evaluation ID")?;
         ensure!(
-          self.waiting.borrow_mut().insert(id),
+          self.events.1.lock().unwrap().insert(id),
           "Evaluation ID is already pending"
         );
         let result = self.view.evaluate_script(&format!(r#"(()=>{{const send=result=>{{let text;try{{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},...result}});if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('Browser result exceeds 4 MiB')}}catch(error){{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},error:String(error.message||error)}})}}(window.ipc??window.webkit.messageHandlers.omapp).postMessage(text)}};Promise.resolve().then(()=>(0,eval)({script})).then(value=>send(value===undefined?{{}}:{{value}}),error=>send({{error:String(error)}}))}})()"#, id=arguments["id"], token=json!(self.token), script=arguments["script"]));
         if result.is_err() {
-          self.waiting.borrow_mut().remove(&id);
+          self.events.1.lock().unwrap().remove(&id);
         }
         result?;
       }
@@ -427,32 +432,44 @@ mod tests {
   #[test]
   fn evaluation_results_require_a_pending_id_and_are_delivered_once() {
     let events = Events::default();
-    let waiting = RefCell::new(HashSet::from([42]));
+    events.1.lock().unwrap().insert(42);
     events.evaluation(
       "secret",
-      &waiting,
       json!({"type":"evaluation","token":"secret","id":999,"value":"forged"}),
     );
     events.evaluation(
       "secret",
-      &waiting,
       json!({"type":"evaluation","token":"wrong","id":42,"value":"forged"}),
     );
     assert!(events.0.lock().unwrap().is_empty());
     events.evaluation(
       "secret",
-      &waiting,
       json!({"type":"evaluation","token":"secret","id":42,"value":"ok"}),
     );
     events.evaluation(
       "secret",
-      &waiting,
       json!({"type":"evaluation","token":"secret","id":42,"value":"duplicate"}),
     );
+    assert!(events.1.lock().unwrap().is_empty());
     let events = events.0.lock().unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["value"], "ok");
-    assert!(waiting.borrow().is_empty());
+  }
+
+  #[test]
+  fn a_navigation_ends_the_evaluations_that_wait() {
+    let events = Events::default();
+    events.1.lock().unwrap().insert(7);
+    events.push(json!({"type":"did-start-loading", "url":"about:blank"}));
+    events.evaluation(
+      "secret",
+      json!({"type":"evaluation","token":"secret","id":7,"value":"late"}),
+    );
+    let events = events.0.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["id"], 7);
+    assert!(events[0]["error"].is_string());
+    assert_eq!(events[1]["type"], "did-start-loading");
   }
 
   #[test]

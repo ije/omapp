@@ -291,7 +291,14 @@ impl Window {
     events: &Arc<Events>,
   ) -> Result<()> {
     let webkit = view.webview();
-    if matches!(operation, "loadHTML" | "back" | "forward" | "reload") {
+    // Only a command that starts a navigation sets the flag, or the next navigation of the page would take it.
+    if match operation {
+      "loadHTML" => true,
+      "back" => webkit.can_go_back(),
+      "forward" => webkit.can_go_forward(),
+      "reload" => webkit.uri().is_some(),
+      _ => false,
+    } {
       self.own_load.set(true);
     }
     match operation {
