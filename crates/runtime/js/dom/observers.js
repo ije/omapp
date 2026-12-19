@@ -230,6 +230,8 @@ internal.__omappDomSweep = (force = false) => {
   if (collected) canary = new WeakRef({});
   if (timed) {
     sweepAt = performance.now() + 250;
+    // A collected observer that the page never disconnected must not keep DOM changes on the observed path.
+    for (const ref of observers) if (!ref.deref()) observers.delete(ref);
     for (const [rec, set] of anchors) {
       for (const ref of set) if (!ref.deref()) set.delete(ref);
       if (!set.size) anchors.delete(rec);

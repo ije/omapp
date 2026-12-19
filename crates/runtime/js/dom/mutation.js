@@ -310,61 +310,75 @@ const rangesRemove = (parent, child, index) => {
   );
 };
 // `parent` held the removed tree, so the blur of a removed focused element still reaches the document, as in browsers.
-const forgetRemoved = (parent, next) => {
-  if (topLayer.length || dialogs.length) {
-    if (fullscreens.some(node => !node.isConnected)) exitFullscreen(true);
-    for (const node of [...topLayer, ...dialogs])
-      if (!node.isConnected) {
-        if (node._popover) hidePopover(node, false, false);
-        if (dialogs.includes(node)) closeDialog(node);
-      }
-  }
-  if (pointerCapture && !pointerCapture.isConnected) pointerCapture = null;
-  if (scrollStart && !scrollStart.isConnected) scrollStart = null;
-  if (gotCapture && !gotCapture.isConnected) {
-    gotCapture = null;
-    dispatch(
-      document,
-      trusted(
-        new PointerEvent('lostpointercapture', {
-          pointerId: 1,
-          pointerType: 'mouse',
-          isPrimary: true,
-          bubbles: true,
-          composed: true
-        })
-      )
-    );
-  }
-  if (parent && navStart && (!navStart[0].isConnected || (navStart[1] && !navStart[1].isConnected)))
-    navStart = [parent, next && of(next)];
-  if (!active || active.isConnected) return;
-  finishComposition();
-  // As in Chrome, Tab goes on from the place of the removed element.
-  const previous = active,
-    ancestors = () => (parent?.isConnected ? [...path(previous), ...path(parent)] : undefined);
-  active = null;
-  syncTyping();
-  navStart = parent ? [parent, next && of(next)] : null;
-  call('dom.focus', []);
-  if (windowFocused) {
-    dispatch(previous, new FocusEvent('blur', { view: window, composed: true }), ancestors());
-    dispatch(
-      previous,
-      new FocusEvent('focusout', { view: window, bubbles: true, composed: true }),
-      ancestors()
-    );
+// With `moved`, a move took the focused element out and back, which loses the focus as in Chrome. Listeners run outside
+// `quiet`, so observers see the changes that they make.
+const forgetRemoved = (parent, next, moved = false) => {
+  const outer = quiet;
+  quiet = 0;
+  try {
+    if (topLayer.length || dialogs.length) {
+      if (fullscreens.some(node => !node.isConnected)) exitFullscreen(true);
+      for (const node of [...topLayer, ...dialogs])
+        if (!node.isConnected) {
+          if (node._popover) hidePopover(node, false, false);
+          if (dialogs.includes(node)) closeDialog(node);
+        }
+    }
+    if (pointerCapture && !pointerCapture.isConnected) pointerCapture = null;
+    if (scrollStart && !scrollStart.isConnected) scrollStart = null;
+    if (gotCapture && !gotCapture.isConnected) {
+      gotCapture = null;
+      dispatch(
+        document,
+        trusted(
+          new PointerEvent('lostpointercapture', {
+            pointerId: 1,
+            pointerType: 'mouse',
+            isPrimary: true,
+            bubbles: true,
+            composed: true
+          })
+        )
+      );
+    }
+    if (parent && navStart && (!navStart[0].isConnected || (navStart[1] && !navStart[1].isConnected)))
+      navStart = [parent, next && of(next)];
+    if (!active || (active.isConnected && !moved)) return;
+    finishComposition();
+    // As in Chrome, Tab goes on from the place of the removed element.
+    const previous = active,
+      ancestors = () => (parent?.isConnected ? [...path(previous), ...path(parent)] : undefined);
+    active = null;
+    syncTyping();
+    navStart = parent ? [parent, next && of(next)] : null;
+    call('dom.focus', []);
+    if (windowFocused) {
+      dispatch(previous, new FocusEvent('blur', { view: window, composed: true }), ancestors());
+      dispatch(
+        previous,
+        new FocusEvent('focusout', { view: window, bubbles: true, composed: true }),
+        ancestors()
+      );
+    }
+  } finally {
+    quiet = outer;
   }
 };
-const watched = node => {
+// Whether an observer takes a childList record of `node`. With `removing`, also whether a subtree observer must
+// follow the nodes that leave it, as transient observers.
+const watched = (node, removing = false) => {
   if (observers.size && !quiet)
     for (let own = node._m, rec = own; rec; rec = rec.up) {
-      const set = rec.watched && rec.ref.deref()?._observers;
+      const set = rec.watched && rec.ref.deref()?._observers,
+        list = rec.transient;
       if (set)
         for (const observer of set) {
           const options = observer.targets.get(rec.ref);
-          if (options?.childList && (rec === own || options.subtree)) return true;
+          if (options?.subtree ? removing || options.childList : rec === own && options?.childList) return true;
         }
+      if (list)
+        for (let i = 1; i < list.length; i += 2)
+          if (list[i].subtree ? removing || list[i].childList : rec === own && list[i].childList) return true;
     }
   return false;
 };
@@ -373,7 +387,7 @@ const ignore = () => {};
 // callbacks.
 const replaceAll = scoped((node, replace) => {
   const rec = node._m;
-  const observed = watched(node);
+  const observed = watched(node, true);
   if (!rec.kids.length && !observed && !shadows) {
     replace(ignore);
     if (requiredSelects) optionsChanged(rec);
@@ -422,7 +436,7 @@ const insertNodes = scoped((parent, nodes, before, replaced = null) => {
     parent.removeChild(replaced);
     replaced = null;
   }
-  if (!observers.size || quiet || (nodes.length < 2 && !replaced)) {
+  if ((nodes.length < 2 && !replaced) || !watched(parent, true)) {
     for (const node of nodes) parent.insertBefore(node, before);
     if (replaced && !nodes.includes(replaced) && replaced.parentNode === parent) parent.removeChild(replaced);
     return;

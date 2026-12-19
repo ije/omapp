@@ -113,7 +113,7 @@ class Node {
         frag = child._m,
         ref = before?._m ?? null;
       const kids = frag.kids,
-        observed = observers.size > 0 && !quiet;
+        observed = watched(this, true) || watched(child, true);
       if (!kids.length) return child;
       // Take all children out at once, as the standard does, so each move doesn't shift the rest. Ranges and
       // iterators in the fragment need each removal.
@@ -220,13 +220,16 @@ class Node {
     const rec = this._m,
       kid = child._m,
       ref = before?._m ?? null;
-    const observed = observers.size > 0 && !quiet,
+    const observed = watched(this, true),
       connected = definitions.size > 0 && child.isConnected,
       parented = !!kid.up;
-    let removal = null;
-    if (kid.up && (observed || shadows || anchors.size || iterators.size)) {
+    let removal = null,
+      focused = false;
+    if (parented && active && !moving)
+      for (let up = active._m; up && !focused; up = up.up ?? up.host) focused = up === kid;
+    if (kid.up && ((observers.size && !quiet) || shadows || anchors.size || iterators.size)) {
       const from = of(kid.up);
-      if (observed)
+      if (watched(from, true))
         removal = {
           type: 'childList',
           target: from,
@@ -294,7 +297,7 @@ class Node {
       if (this._shadow) signal(this, child);
       slotsIn(real(this).getRootNode(), kid, true);
     }
-    if (parented) forgetRemoved();
+    if (parented) forgetRemoved(undefined, undefined, focused);
     if (removal) change(removal);
     if (observed)
       change({
@@ -316,7 +319,7 @@ class Node {
   removeChild(child) {
     if (!(child instanceof Node)) throw new TypeError('Expected a Node');
     if (child._m.up !== this._m) throw new DOMException('Node is not a child', 'NotFoundError');
-    const observed = observers.size > 0 && !quiet,
+    const observed = watched(this, true),
       connected = definitions.size > 0 && child.isConnected,
       kid = child._m,
       i = index(kid);
@@ -362,9 +365,9 @@ class Node {
       previousSibling = old.previousSibling;
     if (next === child) next = child.nextSibling;
     if (previousSibling === child) previousSibling = child.previousSibling;
-    const observed = observers.size > 0 && !quiet;
+    const observed = watched(this, true);
     // As in the standard, observers see the node leave its old parent.
-    if (observed && child.nodeType !== 11 && child.parentNode) child.remove();
+    if (observers.size && !quiet && child.nodeType !== 11 && child.parentNode) child.remove();
     const addedNodes = observed
       ? listOf(NodeList, child.nodeType === 11 ? child._m.kids.map(of) : [child])
       : null;
