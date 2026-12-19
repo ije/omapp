@@ -1238,7 +1238,8 @@ impl RenderFrame {
   fn draw(&mut self) {
     let pending = mem::take(&mut self.pending);
     let (mut batches, mut slots) = (mem::take(&mut self.batches), mem::take(&mut self.slots));
-    (batches.clear(), slots.clear());
+    batches.clear();
+    slots.clear();
     for (bounds, instance) in &pending {
       let plain = PLAIN && instance.plain();
       let page = instance.page();
