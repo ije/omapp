@@ -286,12 +286,8 @@ impl Fonts {
 
   fn sources(&self, font: &Font) -> Option<Rc<Sources>> {
     let mut all = self.sources.borrow_mut();
-    let same = |known: &Font| {
-      Rc::ptr_eq(&known.family, &font.family)
-        && known.weight == font.weight
-        && known.style == font.style
-        && known == font
-    };
+    // A family of another `Rc` with the same text is the same.
+    let same = |known: &Font| known.weight == font.weight && known.style == font.style && known == font;
     if let Some((_, sources)) = all.iter().find(|(known, _)| same(known)) {
       return sources.clone();
     }
