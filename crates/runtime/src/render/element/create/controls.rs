@@ -305,7 +305,9 @@ pub(super) fn controls(
           ink: if dark { 0xffffff } else { 0 },
           ..Default::default()
         };
-        if !node.attrs.contains_key("disabled") && !node.attrs.contains_key("readonly") {
+        if !node.attrs.contains_key("readonly")
+          && !crate::dom::disabled(doc, id, &mut Default::default())
+        {
           picker = Some(
             renderer::node()
               .absolute()

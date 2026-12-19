@@ -4326,6 +4326,63 @@ fn keyword_sizes_baselines_shapes_and_turned_boxes_lay_out_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn indeterminate_and_fieldset_disabled_checkboxes_draw_like_chrome() {
+  // Like Chrome, an indeterminate box fills with the accent color and a dash, and a box in a disabled fieldset is grey.
+  let text = run_hidden(
+    r#"await load('page.html');
+        await run("document.getElementById('m').indeterminate = true");
+        await draw();
+        const pixel = async (id, fx, fy) => {
+          const [x, y, w, h] = JSON.parse(await run(`(r => JSON.stringify([r.x, r.y, r.width, r.height]))(document.getElementById('${id}').getBoundingClientRect())`));
+          return [...(await win.webContents.capturePage({ x: Math.floor(x + w * fx), y: Math.floor(y + h * fy), width: 1, height: 1 })).toBitmap()].slice(0, 3).join();
+        };
+        console.log('PIXELS ' + [await pixel('m', 0.5, 0.25), await pixel('m', 0.5, 0.5), await pixel('c', 0.5, 0.2), await pixel('d', 0.5, 0.2)].join(' '));
+        await run("document.getElementById('f').disabled = false");
+        await draw();
+        console.log('ENABLED ' + await pixel('d', 0.5, 0.2));"#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><style>input{width:24px;height:24px;margin:4px}</style>\
+       <input type=checkbox id=m><input type=checkbox id=c checked>\
+       <fieldset disabled id=f><input type=checkbox id=d checked></fieldset>",
+    )],
+  );
+  let pixels: Vec<[i32; 3]> = text
+    .lines()
+    .find_map(|line| line.strip_prefix("PIXELS "))
+    .unwrap_or_else(|| panic!("{text}"))
+    .split(' ')
+    .map(|pixel| {
+      let parts: Vec<i32> = pixel.split(',').map(|part| part.parse().unwrap()).collect();
+      [parts[0], parts[1], parts[2]]
+    })
+    .collect();
+  let accent = |[r, g, b]: [i32; 3]| (r - b).abs() > 100 && g < 200;
+  assert!(accent(pixels[0]), "the indeterminate box fills: {text}");
+  assert!(
+    pixels[1].iter().all(|&side| side > 200),
+    "the dash is light: {text}"
+  );
+  assert!(accent(pixels[2]), "a checked box takes the accent: {text}");
+  let [r, g, b] = pixels[3];
+  assert!(
+    (r - b).abs() < 30 && (r - g).abs() < 30,
+    "a checked box in a disabled fieldset is grey: {text}"
+  );
+  let enabled: Vec<i32> = (text.lines())
+    .find_map(|line| line.strip_prefix("ENABLED "))
+    .unwrap_or_else(|| panic!("{text}"))
+    .split(',')
+    .map(|part| part.parse().unwrap())
+    .collect();
+  assert!(
+    accent([enabled[0], enabled[1], enabled[2]]),
+    "the box takes the accent when its fieldset is enabled: {text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn checkboxes_drop_padding_and_borders_and_have_no_size_without_appearance_like_chrome() {
   let text = run_hidden(
     r#"await load('page.html');

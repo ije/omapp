@@ -98,6 +98,8 @@ pub(crate) struct Look {
   pub boxed: bool,
   pub plain: bool,
   pub checked: bool,
+  // An indeterminate checkbox, which draws a dash.
+  pub mixed: bool,
   pub disabled: bool,
   pub hover: bool,
   pub active: bool,
@@ -207,6 +209,20 @@ fn svg(look: &Look, w: f32, h: f32) -> Option<String> {
   let field = hex(if look.dark { 0x3b3b3b } else { 0xffffff });
   let mut body = String::new();
   match look.control {
+    Control::Check if look.mixed => {
+      let s = w.min(h);
+      let [x, y] = [(w - s) / 2., (h - s) / 2.];
+      write!(
+        body,
+        r#"<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="2" fill="{}"/><path d="M{} {}H{}" fill="none" stroke="{field}" stroke-width="{}"/>"#,
+        hex(accent),
+        x + s * 0.25,
+        y + s * 0.5,
+        x + s * 0.75,
+        s * 0.16,
+      )
+      .ok()?;
+    }
     Control::Check | Control::Radio if look.checked => {
       let s = w.min(h);
       let [x, y] = [(w - s) / 2., (h - s) / 2.];

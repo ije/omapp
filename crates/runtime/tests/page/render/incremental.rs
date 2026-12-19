@@ -897,6 +897,9 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         .scroll {{ overflow: auto; height: 30px; background: var(--panel); }}
         .mixed {{ border-top: 2px solid var(--line); border-bottom: 2px solid rgb(255, 0, 0); }}
         .outline {{ outline: 1px solid var(--line); }}
+        .ring {{ outline: auto 2px; }}
+        .bullet {{ padding: 4px; }}
+        .bullet::before {{ content: "*"; background: var(--panel); border: 1px solid var(--line); }}
         </style><div id="app" class="{theme}">
         <div class="box" id="box"></div>
         <div class="box" id="sticky" style="position: sticky; top: 0"></div>
@@ -916,6 +919,9 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         <div class="scroll" id="f-scroll"><div style="height: 60px">scroll</div></div>
         <div class="mixed" id="f-mixed">mixed</div>
         <div class="outline" id="f-outline">outline</div>
+        <table><tr style="background: rgb(200, 120, 40)"><td id="row-fill" style="background: none">cell</td></tr></table>
+        <div class="ring" id="f-ring">ring</div>
+        <div class="bullet" id="bullet"><div>block</div></div>
         </div></body>"#
     )
   };
@@ -961,6 +967,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       "button",
       "fade",
       "sticky",
+      "row-fill",
     ] {
       assert!(
         recolored.contains(&id) && !built.contains(&id),
@@ -976,6 +983,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       "f-scroll",
       "f-mixed",
       "f-outline",
+      "f-ring",
     ] {
       assert!(
         !recolored.contains(&id) && built.contains(&id),

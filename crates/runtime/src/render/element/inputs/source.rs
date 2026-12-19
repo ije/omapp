@@ -21,7 +21,11 @@ pub(super) fn parent_style<'b>(
   })
 }
 
-pub(super) fn row_fill(doc: &Document, styles: &ComputedStyles, id: usize) -> Option<Color> {
+pub(in crate::render::element) fn row_fill(
+  doc: &Document,
+  styles: &ComputedStyles,
+  id: usize,
+) -> Option<Color> {
   let fill = |node: usize| {
     styles.values[node]
       .get(Prop::BACKGROUND_COLOR)
@@ -214,5 +218,7 @@ pub(super) fn svg(
   scope.map(|_| key.finish())
 }
 
-pub(super) const LOOK: u32 =
-  crate::css::selector::HOVER | crate::css::selector::ACTIVE | crate::css::selector::FOCUS;
+pub(super) const LOOK: u32 = crate::css::selector::HOVER
+  | crate::css::selector::ACTIVE
+  | crate::css::selector::FOCUS
+  | crate::dom::INDETERMINATE;

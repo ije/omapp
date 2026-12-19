@@ -189,6 +189,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
     .chain(effects::TRANSFORM_PROPS)
     .all(unset)
     && effects::opacity(style) > 0.
+    // A focus ring draws in the outline color, which can be the text color.
+    && style.get(Prop::OUTLINE_STYLE) != Some("auto")
     && (style.get(Prop::BACKGROUND_CLIP)).is_none_or(|value| value == "border-box")
     && (style.get(Prop::VISIBILITY)).is_none_or(|value| value == "visible")
     && (style.get(Prop::CONTENT_VISIBILITY)).is_none_or(|value| value == "visible")
@@ -246,6 +248,16 @@ pub(crate) fn recolor(
   let borders = parsed
     .borders
     .unwrap_or_else(|| units.borders(style, containing[0]));
+  // An inline `::before` or `::after` in a line paints its fill and border on a canvas of each line.
+  if node.tag.starts_with("::")
+    && style.display().is_none_or(|value| value == Display::Inline)
+    && !(record.call.place.flex_parent || record.call.place.grid_parent)
+    && (parsed.background.is_some()
+      || before.background.is_some()
+      || borders.iter().any(|width| *width > 0.))
+  {
+    return None;
+  }
   let kinds = crate::css::properties::BORDERS.map(|[_, kind, _]| style.get(kind).unwrap_or("none"));
   let mut visible = (0..4).filter(|&side| borders[side] > 0.);
   let border_color = match visible.next() {
@@ -383,7 +395,12 @@ pub(crate) fn recolor(
   }
   Some(renderer::Recolor {
     key: record.key,
-    background: parsed.background,
+    // A cell without a background of its own paints the fill of its row or column, as `create` does.
+    background: parsed.background.or_else(|| {
+      (crate::style::role(styles, id) == crate::style::CELL)
+        .then(|| super::super::inputs::source::row_fill(doc, styles, id))
+        .flatten()
+    }),
     border_color,
     color: style
       .get(Prop::WEBKIT_TEXT_FILL_COLOR)

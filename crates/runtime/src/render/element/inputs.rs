@@ -1,4 +1,4 @@
-mod source;
+pub(super) mod source;
 
 use self::source::{LOOK, backdrop, boxless, padding_start, parent_style, row_fill, starts_line};
 use super::kept::{Query, Read, hashed};

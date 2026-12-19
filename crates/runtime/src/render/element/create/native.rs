@@ -88,6 +88,12 @@ pub(super) fn native_control(
         ),
       };
       let mut dark = cx.dark();
+      let disabled = crate::dom::disabled(doc, id, &mut Default::default());
+      let state = reader.inputs().look(id);
+      // A custom element has `DEFINED` on the same bit.
+      let mixed = control == crate::render::paint::control::Control::Check
+        && node.tag == "input"
+        && state & crate::dom::INDETERMINATE != 0;
       let accent = match control {
         crate::render::paint::control::Control::Meter => {
           let low = number("low").unwrap_or(min).clamp(min, max);
@@ -116,27 +122,32 @@ pub(super) fn native_control(
           .current_value()
           .and_then(css::value::color::color)
           .map_or(0, |(color, _)| color),
-        _ if node.attrs.contains_key("disabled") => 0x767676,
+        _ if disabled => 0x767676,
         _ => match style
           .get(Prop::ACCENT_COLOR)
           .and_then(css::value::color::color)
         {
           Some((color, _)) => {
-            dark = crate::render::paint::control::accent_dark(control, node.checked(), color, dark);
+            dark = crate::render::paint::control::accent_dark(
+              control,
+              node.checked() || mixed,
+              color,
+              dark,
+            );
             color
           }
           None if dark => 0x99c8ff,
           None => 0x0075ff,
         },
       };
-      let state = reader.inputs().look(id);
       crate::render::paint::control::Look {
         zoom: units.font.zoom,
         control,
         boxed,
         plain,
         checked: node.checked(),
-        disabled: node.attrs.contains_key("disabled"),
+        mixed,
+        disabled,
         hover: state & crate::css::selector::HOVER != 0,
         active: state & crate::css::selector::ACTIVE != 0,
         dark,
@@ -166,6 +177,7 @@ pub(super) fn native_control(
         look.hover,
         look.active,
         look.checked,
+        look.mixed,
         look.disabled,
         look.dark,
       ],
