@@ -422,7 +422,11 @@ impl PageState {
     self.media.files.remove(&id);
     let size = image.as_ref().map(|image| image.size());
     let old = match image {
-      Some(image) => self.media.images.insert(id, image),
+      Some(image) => {
+        // An animated poster paints before `images`, so it goes with the first frame.
+        self.media.animations.remove(&id);
+        self.media.images.insert(id, image)
+      }
       None => self.media.images.remove(&id),
     };
     if old.as_ref().map(|old| old.size()) != size {
