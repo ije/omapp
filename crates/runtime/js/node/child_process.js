@@ -219,7 +219,8 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
         else {
           // As in Node.js, output that nobody reads flows after the exit, so it ends and closes.
           process.nextTick(() => { for (const output of [child.stdout, child.stderr]) if (output?.readable && !output._readableState.readableListening) output.resume(); });
-          if (child.connected) child.once('disconnect', () => child.emit('exit', event.code, event.signal));
+          // As in Node.js, a channel that ends with the process disconnects first, but a channel that a grandchild keeps open does not hold 'exit'.
+          if (child.connected) { let done = false; const exit = () => { if (done) return; done = true; child.off('disconnect', exit); child.emit('exit', event.code, event.signal); }; child.once('disconnect', exit); setImmediate(exit); }
           else child.emit('exit', event.code, event.signal);
         }
       } else child.emit(event.event);

@@ -497,6 +497,10 @@ fn child_process_options_stdio_and_sync_errors() {
         const ipc = spawn('/bin/sh', ['-c', 'printf \'{"a":[1]}\\n{"cmd":"NODE_X"}\\n\' >&$NODE_CHANNEL_FD; read line <&$NODE_CHANNEL_FD; printf "[%s,\\"%s\\"]\\n" "$line" "$NODE_CHANNEL_SERIALIZATION_MODE" >&$NODE_CHANNEL_FD'], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }), got = [];
         ipc.on('message', message => got.push(message)).send({ b: 'π' });
         await once(ipc, 'close');
+        const started = Date.now(), held = spawn('/bin/sh', ['-c', 'sleep 2 & exit 0'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+        await once(held, 'exit');
+        assert(Date.now() - started < 1500 && held.connected, 'Exit does not wait for a held channel');
+        held.disconnect();
         assert(JSON.stringify(got) === '[{"a":[1]},[{"b":"π"},"json"]]', 'IPC in spawn ' + JSON.stringify(got));
         const cat = spawn('/bin/cat'), order = [];
         let echoed = '';
