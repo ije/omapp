@@ -8,6 +8,9 @@ use crate::style;
 thread_local! {
   // The breadth-first order of the bounds of the subtrees, kept for its memory.
   static ORDER: std::cell::Cell<Vec<(usize, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+  // The parsed shapes of `url()` clip paths, so a pointer that moves over the box only rasters a pixel.
+  static CUTS: std::cell::RefCell<rustc_hash::FxHashMap<String, Option<std::rc::Rc<usvg::Tree>>>> =
+    std::cell::RefCell::default();
 }
 
 const NONE: [f32; 4] = [
@@ -458,14 +461,25 @@ pub(crate) fn hit_test(
         let Some(crate::render::effects::clip::Clip::Shape(shape, _)) = clip else {
           return false;
         };
-        let [x, y] = [x - 0.5, y - 0.5];
-        let source = format!(
-          "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\" viewBox=\"{x} {y} 1 1\">{shape}</svg>"
-        );
-        let svg = crate::render::raster::svg::svg_tree(&source, &Default::default());
-        svg
-          .and_then(|tree| crate::render::raster::svg::svg_pixels(&tree, 1, 1, None))
-          .is_ok_and(|pixels| pixels.pixel(0, 0).is_none_or(|pixel| pixel.alpha() < 128))
+        let tree = CUTS.with_borrow_mut(|cuts| {
+          if let Some(tree) = cuts.get(&shape) {
+            return tree.clone();
+          }
+          if cuts.len() >= 16 {
+            cuts.clear();
+          }
+          let source = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\" viewBox=\"0 0 1 1\">{shape}</svg>"
+          );
+          let tree = crate::render::raster::svg::svg_tree(&source, &Default::default()).ok();
+          cuts.entry(shape).insert_entry(tree.map(std::rc::Rc::new)).get().clone()
+        });
+        // The pixel at the origin covers the point.
+        let at = ([1.; 2], [1., 0., 0., 1., 0.5 - x, 0.5 - y]);
+        tree.is_some_and(|tree| {
+          crate::render::raster::svg::svg_pixels(&tree, 1, 1, Some(at))
+            .is_ok_and(|pixels| pixels.pixel(0, 0).is_none_or(|pixel| pixel.alpha() < 128))
+        })
       };
       let cut = clip_url.is_some() && cut_url()
         || clip_path.is_some_and(|clip_path| {
@@ -928,6 +942,24 @@ mod tests {
     assert_eq!(hit([320., 420.]).as_deref(), Some("f"));
     assert_eq!(hit([50., 320.]).as_deref(), Some("c"));
     assert_eq!(hit([700., 100.]).as_deref(), Some("body"));
+  }
+
+  // The shape of a `url()` clip path parses once, and each point still hits by it.
+  #[test]
+  fn url_clip_paths_hit_by_their_shape() {
+    let (mut doc, mut state) = page(
+      "<body><svg width=0 height=0><clipPath id=c><circle cx=50 cy=50 r=40 /></clipPath></svg>\
+       <div id=u style='clip-path:url(#c)'><div id=k></div></div></body>",
+      &[("u", [0., 0., 100., 100.]), ("k", [0., 0., 100., 100.])],
+    );
+    let mut hit = |at| first(&mut doc, &mut state, at);
+    for _ in 0..2 {
+      assert_eq!(hit([5., 5.]).as_deref(), Some("body"));
+      assert_eq!(hit([50., 50.]).as_deref(), Some("k"));
+      assert_eq!(hit([15., 50.]).as_deref(), Some("k"));
+      assert_eq!(hit([95., 50.]).as_deref(), Some("body"));
+    }
+    assert_eq!(super::CUTS.with_borrow(|cuts| cuts.len()), 1);
   }
 
   #[test]
