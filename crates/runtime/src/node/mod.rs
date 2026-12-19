@@ -892,13 +892,9 @@ impl State {
           return Ok(crate::jsc::payload::write(tag.to_vec()));
         }
         let expected = bytes(&args[1])?;
+        use subtle::ConstantTimeEq;
         anyhow::ensure!(
-          expected.len() == 16
-            && expected
-              .iter()
-              .zip(tag)
-              .fold(0, |diff, (a, b)| diff | (a ^ b))
-              == 0,
+          bool::from(tag.as_slice().ct_eq(expected)),
           "Authentication failed"
         );
         Ok(Value::Null)
