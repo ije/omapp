@@ -187,6 +187,8 @@ impl TextSystem {
       // SAFETY: one glyph at one position, drawn into a live context.
       unsafe { font.draw_glyphs(NonNull::from(&mut id), NonNull::from(&mut at), 1, &context) };
     }
+    // The context goes before its buffer can change.
+    drop(context);
     if opaque {
       // Like Skia: smoothed CoreGraphics values are squared back to linear coverage, and all masks go
       // through the mask gamma of their text luminance.
