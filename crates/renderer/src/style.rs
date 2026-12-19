@@ -1003,7 +1003,18 @@ impl Style {
         y: overflow(self.overflow.y),
       },
       scrollbar_width: 0.,
-      inset: edges(&self.inset, &auto),
+      inset: {
+        let mut inset = edges(&self.inset, &auto);
+        // Like CSS 2 9.4.3, a relative box in a right-to-left parent with both `left` and `right` takes `right`.
+        if self.flow & Flow::RTL != 0
+          && self.position == Position::Relative
+          && !inset.left.is_auto()
+          && !inset.right.is_auto()
+        {
+          inset.left = t::LengthPercentageAuto::auto();
+        }
+        inset
+      },
       margin: edges(&self.margin, &auto),
       padding: taffy::Rect {
         top: length(padding.top),
