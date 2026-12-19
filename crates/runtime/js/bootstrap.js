@@ -235,7 +235,7 @@
     promise.then(() => { modulesPending--; }, error => { modulesPending--; moduleErrors.push(error); });
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
-  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
+  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
   delete globalThis.__omappWorkers;
   const indexedDBPoll = globalThis.__omappIndexedDB(call, task, pollWeb.eventState, pollWeb.parents);
   delete globalThis.__omappIndexedDB;

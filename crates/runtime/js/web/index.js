@@ -310,8 +310,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     get encoding() { return 'utf-8'; }
   }
   class TextDecoderStream {
+    #decoder;
     constructor(label, options) {
-      const decoder = this._decoder = new TextDecoder(label, options);
+      const decoder = this.#decoder = new TextDecoder(label, options);
       const stream = new TransformStream({
         transform(value, controller) {
           if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer) && !(typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
@@ -321,9 +322,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       });
       this.readable = stream.readable; this.writable = stream.writable;
     }
-    get encoding() { return this._decoder.encoding; }
-    get fatal() { return this._decoder.fatal; }
-    get ignoreBOM() { return this._decoder.ignoreBOM; }
+    get encoding() { return this.#decoder.encoding; }
+    get fatal() { return this.#decoder.fatal; }
+    get ignoreBOM() { return this.#decoder.ignoreBOM; }
   }
   const params = new WeakMap(), urls = new WeakMap(), iterators = new WeakMap(), custom = Symbol.for('nodejs.util.inspect.custom');
   const usv = value => { if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return `${value}`.toWellFormed(); };
@@ -1195,9 +1196,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   poll.pending = () => sockets.size > 0 || reads.size > 0 || jobs.size > 0 || waiting();
   poll.eventState = event => eventStates.get(event);
   poll.parents = parents;
-  poll.blob = bytesOf;
   poll.blobs = { lazyFile: (data, name, options) => { adopted = data; return new File([], name, options); }, objectURL: url => objectURLs.get(url), bytes: bytesOf };
-  internal.__omappObjectURL = url => objectURLs.get(url);
   poll.listeners = (target, type) => (eventTargets.get(target)?.get(String(type)) ?? []).map(item => item.callback);
   class ProgressEvent extends Event {
     constructor(type, init = {}) { super(type, init); this.lengthComputable = !!init.lengthComputable; this.loaded = Number(init.loaded) || 0; this.total = Number(init.total) || 0; }

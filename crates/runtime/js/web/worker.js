@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, take, jsExecute) => {
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute) => {
   const internal = globalThis.__omappInternal;
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
@@ -141,7 +141,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       // As in Chrome, a clone keeps the own message and cause, and its prototype only for the standard names.
       else if (value instanceof Error) { const message = Object.getOwnPropertyDescriptor(value, 'message'), cause = Object.getOwnPropertyDescriptor(value, 'cause'), { name, stack } = value; node = ['error', typeof name === 'string' && errors[name] ? name : 'Error', message && 'value' in message ? String(message.value) : null, typeof stack === 'string' ? stack : null, ...cause && 'value' in cause ? [visit(cause.value)] : []]; }
       else if ((box = boxes.find(Type => value instanceof Type))) node = ['boxed', visit(box.prototype.valueOf.call(value))];
-      else if (value instanceof Blob) node = ['blob', value.type, visit(blobBytes(value)), value.name ?? null, value.lastModified ?? null, files.get(value) ?? null];
+      else if (value instanceof Blob) node = ['blob', value.type, visit(blobs.bytes(value)), value.name ?? null, value.lastModified ?? null, files.get(value) ?? null];
       else if (globalThis.ImageData && value instanceof ImageData) node = ['pixels', visit(value.data), value.width, value.height];
       else if (globalThis.FileList && value instanceof FileList) node = ['array', Array.from(value, visit)];
       else if (value instanceof ReadableStream || value instanceof WritableStream || value instanceof TransformStream) {
@@ -311,9 +311,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       let text;
       if (url.startsWith('data:')) { const comma = url.indexOf(','); text = url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)); }
       else {
-        const blob = internal.__omappObjectURL(url.replace(/#.*/, ''));
+        const blob = blobs.objectURL(url.replace(/#.*/, ''));
         if (!blob) throw new DOMException(`Cannot load ${url}`, 'NetworkError');
-        text = new TextDecoder().decode(blobBytes(blob));
+        text = new TextDecoder().decode(blobs.bytes(blob));
       }
       return () => (0, eval)(text);
     });
