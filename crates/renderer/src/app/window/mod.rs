@@ -779,6 +779,8 @@ pub struct Window {
   marks: Vec<(u64, Point<Pixels>, Option<bool>)>,
   restart: bool,
   restarts: u8,
+  // The paint of this pass stopped, so the pass can't show and takes another one also past the limit of restarts.
+  aborted: bool,
   // The passes of this frame that `View::laid_out` asked for.
   observed: u16,
   rebuild: bool,
@@ -887,6 +889,7 @@ impl Window {
       marks: Vec::new(),
       restart: false,
       restarts: 0,
+      aborted: false,
       observed: 0,
       rebuild: false,
       patches: Vec::new(),
@@ -1615,7 +1618,8 @@ impl Window {
         continue;
       }
       let restart = mem::take(&mut self.restart);
-      if restart && self.restarts < 4 {
+      let aborted = mem::take(&mut self.aborted);
+      if restart && (self.restarts < 4 || aborted && self.restarts < 16) {
         self.restarts += 1;
         (self.again, self.rebar) = (false, false);
         continue;
@@ -1643,7 +1647,9 @@ impl Window {
     if self.live.pass.is_none() {
       self.scene.forget();
     }
+    // State that no pass of the frame used goes, so a layout for a script before the next frame can't take it.
     mem::swap(&mut self.states, &mut self.next_states);
+    self.next_states.clear();
     #[cfg(target_os = "macos")]
     {
       let caret = self.caret.take();
@@ -1795,6 +1801,8 @@ impl Window {
     }
     (self.drawing, self.reading) = (true, true);
     crate::perf::begin(false);
+    // A resize observer of a frame can read layout. The passes of that frame go on after it.
+    let frame = (self.settling, self.rebars, self.most_rebars, self.restarts);
     let mut again;
     let mut unpainted = false;
     loop {
@@ -1832,7 +1840,14 @@ impl Window {
       self.tree = Some(tree);
       let states = mem::take(&mut self.next_states);
       self.states.extend(states);
-      again = mem::take(&mut self.again);
+      // The page changed while the pass was built, so a script must not read it.
+      let restart = mem::take(&mut self.restart);
+      if restart && self.restarts < 4 {
+        self.restarts += 1;
+        (self.again, self.rebar) = (false, false);
+        continue;
+      }
+      again = mem::take(&mut self.again) || restart;
       let rebar = mem::take(&mut self.rebar) && self.rebars < self.most_rebars;
       if !again || self.settling && !rebar {
         break;
@@ -1841,9 +1856,7 @@ impl Window {
       self.settling = true;
     }
     (self.drawing, self.reading) = (false, false);
-    self.settling = false;
-    self.rebars = 0;
-    self.most_rebars = REBARS;
+    (self.settling, self.rebars, self.most_rebars, self.restarts) = frame;
     if again {
       self.refresh();
     }
@@ -2194,7 +2207,7 @@ impl Window {
 
   // The frame starts again after this paint, which the next paint doesn't copy.
   pub(crate) fn restart_frame(&mut self) {
-    self.restart = true;
+    (self.restart, self.aborted) = (true, true);
     self.scene.abort();
   }
 
