@@ -58,7 +58,7 @@ pub fn run(
     .or_else(|| entry.parent())
     .context("Missing project directory")?;
   let binary = rust
-    .map(|root| crate::rust::build(root, entry, true, target))
+    .map(|root| crate::rust::build(root, entry, true))
     .transpose()?;
   if let Some(path) = &binary {
     target.validate_binary(path)?;

@@ -59,7 +59,6 @@ pub fn run(
   let mut files = Rc::new(RefCell::new(BTreeSet::new()));
   let cache = Some(Rc::new(bundler::Cache::persistent()));
   let started = Instant::now();
-  let target = crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
   let compile = |files: Rc<RefCell<BTreeSet<PathBuf>>>| {
     if rust.is_some() {
       files.borrow_mut().extend([
@@ -82,7 +81,7 @@ pub fn run(
     )
   };
   let build = || match rust {
-    Some(root) => crate::rust::build(root, entry, production, target),
+    Some(root) => crate::rust::build(root, entry, production),
     None => Ok(runtime.clone()),
   };
   let mut binary = None;

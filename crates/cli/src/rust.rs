@@ -1,4 +1,3 @@
-use crate::build_target::BuildTarget;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -38,7 +37,8 @@ pub fn sdk() -> Option<PathBuf> {
     .ok()
 }
 
-pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> Result<PathBuf> {
+// A Rust app builds only for this machine.
+pub fn build(root: &Path, entry: &Path, release: bool) -> Result<PathBuf> {
   let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
   let mut manifest = root.join("Cargo.toml");
   let name;
@@ -110,7 +110,6 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
       fs::write(directory.join("Cargo.lock"), lock)?;
     }
   }
-  let host = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
   let mut cmd = Command::new(cargo);
   cmd
     .current_dir(root)
@@ -124,25 +123,12 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
   if release {
     cmd.arg("--release");
   }
-  if target != host {
-    let arch = if target.arch == "arm64" {
-      "aarch64"
-    } else {
-      "x86_64"
-    };
-    let os = match target.platform {
-      "macos" => "apple-darwin",
-      "windows" => "pc-windows-msvc",
-      _ => "unknown-linux-gnu",
-    };
-    cmd.args(["--target", &format!("{arch}-{os}")]);
-  }
   let mut flags = crate::napi_exports::link_args(
     include_str!(concat!(env!("OUT_DIR"), "/napi.txt")),
-    target.platform,
+    std::env::consts::OS,
     release,
   );
-  match target.platform {
+  match std::env::consts::OS {
     "macos" => flags.push("-Wl,-stack_size,0x4000000".into()),
     // Only MSVC is supported on Windows. A built app is a GUI program, and `omapp dev` keeps the console.
     "windows" => {

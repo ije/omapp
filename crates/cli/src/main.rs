@@ -295,7 +295,7 @@ The npm package also installs this command as oma.",
     .context("Missing project directory")?;
   let runtime = if let Some(path) = std::env::var_os("OMAPP_RUNTIME") {
     PathBuf::from(path)
-  } else if rust.is_some() && target == host {
+  } else if rust.is_some() {
     std::env::current_exe()?
   } else if target != host {
     target.fetch_runtime()?
