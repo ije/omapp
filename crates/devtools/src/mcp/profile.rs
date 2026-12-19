@@ -390,9 +390,9 @@ pub(super) fn sample(args: &Value) -> Result<String> {
         0o600,
       )
       .open(&list)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, lines.as_bytes()))
-        .ok()
-        .and_then(|()| {
+      .and_then(|mut file| std::io::Write::write_all(&mut file, lines.as_bytes()))
+      .ok()
+      .and_then(|()| {
         // The LLVM tool is about ten times as fast on a debug build.
         ["llvm-addr2line", "addr2line"].iter().find_map(|tool| {
           let mut tool = std::process::Command::new(tool);

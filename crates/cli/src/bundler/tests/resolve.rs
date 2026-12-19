@@ -2028,8 +2028,14 @@ fn a_package_imports_itself_by_its_name_with_its_own_tsconfig() {
       "const mark = (target: any) => { target.marked = true; }; @mark class A {} export const util = A.marked && 'self';",
     ),
     // Like Node, the package itself goes before node_modules.
-    ("node_modules/myapp/package.json", r#"{"name":"myapp","exports":{"./util":"./util.js"}}"#),
-    ("node_modules/myapp/util.js", "export const util = 'node_modules';"),
+    (
+      "node_modules/myapp/package.json",
+      r#"{"name":"myapp","exports":{"./util":"./util.js"}}"#,
+    ),
+    (
+      "node_modules/myapp/util.js",
+      "export const util = 'node_modules';",
+    ),
     (
       "app.ts",
       "import { util } from 'myapp/util'; const mark = (target: any) => { target.marked = true; }; @mark class B {} globalThis.result = util + ':' + (B as any).marked;",
@@ -2038,7 +2044,15 @@ fn a_package_imports_itself_by_its_name_with_its_own_tsconfig() {
     fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
     fs::write(dir.path().join(path), source).unwrap();
   }
-  let files = compile(&dir.path().join("app.ts"), Realm::Main, None, Rc::default(), false, None).unwrap();
+  let files = compile(
+    &dir.path().join("app.ts"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap();
   let engine = omapp_runtime::host::context::JsContext::new(
     omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),

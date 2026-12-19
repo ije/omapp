@@ -365,9 +365,7 @@ pub fn run(
       }
       // Wait for the next change, or for the end of the wait of a change before its build.
       let next = match changed {
-        Some(time) => {
-          rx.recv_timeout(Duration::from_millis(150).saturating_sub(time.elapsed()))
-        }
+        Some(time) => rx.recv_timeout(Duration::from_millis(150).saturating_sub(time.elapsed())),
         None => rx
           .recv()
           .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),

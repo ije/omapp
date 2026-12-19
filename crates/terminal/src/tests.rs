@@ -600,7 +600,11 @@ fn signals_end_a_program() {
   {
     unsafe { omapp_terminal_control(test.0, RESET, 0.) };
     test.spawn(
-      &["/bin/sh", "-c", "trap : INT; set -m; echo go; sleep 120; echo after"],
+      &[
+        "/bin/sh",
+        "-c",
+        "trap : INT; set -m; echo go; sleep 120; echo after",
+      ],
       "",
     );
     test.wait(&mut || test.text(false).is_some_and(|text| text.contains("go")));

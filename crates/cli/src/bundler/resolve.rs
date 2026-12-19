@@ -812,8 +812,9 @@ pub(super) fn entry_fields(renderer: bool, require: bool) -> &'static [&'static 
 
 // With `shared`, the build reads the package.json of a folder once and watches it.
 // The extensions that a path without one can have, in the order that they are tried.
-pub(super) const MODULE_EXTENSIONS: [&str; 9] =
-  ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs", "json", "node"];
+pub(super) const MODULE_EXTENSIONS: [&str; 9] = [
+  "ts", "tsx", "mts", "js", "jsx", "mjs", "cjs", "json", "node",
+];
 
 pub(super) fn resolve_file(
   path: &Path,
@@ -828,18 +829,19 @@ pub(super) fn resolve_file(
     .is_some_and(|extension| matches!(extension.to_str(), Some("js" | "jsx" | "mjs" | "cjs")));
   for candidate in MODULE_EXTENSIONS
     .iter()
-  .map(|extension| {
-    let mut candidate = path.as_os_str().to_owned();
-    candidate.push(".");
-    candidate.push(extension);
-    PathBuf::from(candidate)
-  })
-  .chain(
-    ["ts", "tsx", "mts", "cts"]
-      .iter()
-      .filter(|_| typescript)
-      .map(|extension| path.with_extension(extension)),
-  ) {
+    .map(|extension| {
+      let mut candidate = path.as_os_str().to_owned();
+      candidate.push(".");
+      candidate.push(extension);
+      PathBuf::from(candidate)
+    })
+    .chain(
+      ["ts", "tsx", "mts", "cts"]
+        .iter()
+        .filter(|_| typescript)
+        .map(|extension| path.with_extension(extension)),
+    )
+  {
     if candidate.is_file() {
       return exact_case(&candidate, candidate.canonicalize()?);
     }

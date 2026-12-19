@@ -1365,5 +1365,10 @@ fn sheets_with_made_up_names_get_their_own_files() {
     .filter(|(name, _)| name.starts_with("sheet-"))
     .map(|(_, text)| text.contains("red"))
     .collect();
-  assert_eq!(sheets, [true, false], "{:?}", files.keys().collect::<Vec<_>>());
+  assert_eq!(
+    sheets,
+    [true, false],
+    "{:?}",
+    files.keys().collect::<Vec<_>>()
+  );
 }

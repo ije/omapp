@@ -243,9 +243,8 @@ fn gpu_time(clients: &mut Clients, search: bool) -> Option<Duration> {
       continue;
     };
     for queue in usage.iter() {
-      let queue = unsafe {
-        CFDictionary::<CFString, CFType>::wrap_under_get_rule(*queue as CFDictionaryRef)
-      };
+      let queue =
+        unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule(*queue as CFDictionaryRef) };
       if let Some(time) = queue
         .find(&time_key)
         .and_then(|value| value.downcast::<CFNumber>())

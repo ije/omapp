@@ -71,7 +71,9 @@ impl Builder {
     }
     let dependency = in_packages(&path)
       || path == Path::new(EMPTY)
-      || path.ancestors().any(|root| self.package_roots.contains(root));
+      || path
+        .ancestors()
+        .any(|root| self.package_roots.contains(root));
     if inline.is_none()
       && path
         .extension()
@@ -1557,9 +1559,14 @@ impl<'a> Linker<'a, '_> {
         else {
           continue;
         };
-        for (alias, rank) in [(Some(stem), rank), (stem.strip_suffix("/index"), 100 + rank)] {
+        for (alias, rank) in [
+          (Some(stem), rank),
+          (stem.strip_suffix("/index"), 100 + rank),
+        ] {
           if let Some(alias) = alias
-            && entries.binary_search_by(|entry| entry.1.as_str().cmp(alias)).is_err()
+            && entries
+              .binary_search_by(|entry| entry.1.as_str().cmp(alias))
+              .is_err()
             && aliases.get(alias).is_none_or(|known| known.0 > rank)
           {
             aliases.insert(alias.to_owned(), (rank, index));
