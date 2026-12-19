@@ -1940,7 +1940,13 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
         .name("omapp-mcp-heap".into())
         .spawn(move || {
             let summary = (|| -> Result<Value> {
-                std::fs::write(&path, &data)?;
+                // The temp folder can be shared, so the file is new and private: a link in its place stops the write.
+                let _ = std::fs::remove_file(&path);
+                let mut file = std::fs::OpenOptions::new();
+                file.write(true).create_new(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+                std::io::Write::write_all(&mut file.open(&path)?, data.as_bytes())?;
                 let invalid = || anyhow!("Invalid heap snapshot");
                 let at = data.find("\"nodes\":").ok_or_else(invalid)? + 8;
                 let stride = if data[..at].contains("\"GCDebugging\"") {

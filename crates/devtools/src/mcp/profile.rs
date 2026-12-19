@@ -383,7 +383,16 @@ pub(super) fn sample(args: &Value) -> Result<String> {
         .iter()
         .map(|offset| format!("{offset:#x}\n"))
         .collect();
-      let named = std::fs::write(&list, lines).ok().and_then(|()| {
+      // /tmp is shared, so the file is new and private: a link in its place stops the write.
+      let _ = std::fs::remove_file(&list);
+      let named = std::os::unix::fs::OpenOptionsExt::mode(
+        std::fs::OpenOptions::new().write(true).create_new(true),
+        0o600,
+      )
+      .open(&list)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, lines.as_bytes()))
+        .ok()
+        .and_then(|()| {
         // The LLVM tool is about ten times as fast on a debug build.
         ["llvm-addr2line", "addr2line"].iter().find_map(|tool| {
           let mut tool = std::process::Command::new(tool);
