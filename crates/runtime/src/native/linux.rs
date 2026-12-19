@@ -1065,12 +1065,15 @@ fn message(args: &Json) -> Result<Json> {
 
 // The key of `safeStorage`: 32 random bytes that the Secret Service (GNOME Keyring, KWallet) keeps for the app, as
 // Chromium does. The app is the name of the executable.
+// A failure is kept too, as in Chromium, so a dismissed password prompt does not come again on each call.
 fn secret_key() -> Result<[u8; 32]> {
-  static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+  static KEY: Mutex<Option<std::result::Result<[u8; 32], String>>> = Mutex::new(None);
   let mut key = KEY.lock().unwrap_or_else(PoisonError::into_inner);
-  if let Some(key) = *key {
-    return Ok(key);
-  }
+  let key = key.get_or_insert_with(|| read_key().map_err(|error| format!("{error:#}")));
+  key.clone().map_err(|error| anyhow::anyhow!(error))
+}
+
+fn read_key() -> Result<[u8; 32]> {
   const NAME: &str = "org.freedesktop.secrets";
   const ROOT: &str = "/org/freedesktop/secrets";
   const DEFAULT: &str = "/org/freedesktop/secrets/aliases/default";
@@ -1214,7 +1217,6 @@ fn secret_key() -> Result<[u8; 32]> {
       made
     }
   };
-  *key = Some(made);
   Ok(made)
 }
 
