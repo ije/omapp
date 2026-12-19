@@ -23,6 +23,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const env = { ...process.env, OMAPP_TRACE_FCP: '1' }
 // A direct exec skips LSEnvironment in Info.plist and the runtime would have to restart.
 if (process.platform === 'darwin') env.MallocSpaceEfficient = '1'
+const ticks = process.platform === 'linux' ? Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })) : 0
 // The CPU time in ms and the memory in MB.
 const usage = (pid, readMemory) => {
   if (process.platform === 'win32') {
@@ -33,7 +34,13 @@ const usage = (pid, readMemory) => {
   }
   const [rss, time] = execFileSync('ps', ['-o', 'rss=,time=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/)
   const parts = time.split(/[:-]/).map(Number)
-  const seconds = parts.reduce((total, part) => total * 60 + part, 0)
+  let seconds = parts.reduce((total, part) => total * 60 + part, 0)
+  // The `ps` time of Linux has whole seconds, so read the clock ticks of the process.
+  if (process.platform === 'linux') {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    seconds = (Number(fields[11]) + Number(fields[12])) / ticks
+  }
   let memory = Number(rss) / 1024
   // The same number as the HUD: private pages and shared memory, without the file pages of the libraries.
   if (readMemory && process.platform === 'linux') {
