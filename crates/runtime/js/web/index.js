@@ -1035,6 +1035,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   // `initiator` names the API of a request for the devtools `network` tool.
   const uploadProgress = Symbol(), initiator = Symbol();
+  const appTypes = { __proto__: null, wasm: 'application/wasm', json: 'application/json', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', html: 'text/html', htm: 'text/html', txt: 'text/plain', xml: 'text/xml', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', glb: 'model/gltf-binary', pdf: 'application/pdf' };
   const timed = ({ url, start, ...fields }) => internal.__omappTiming('resource', url, start, { ...fields, responseEnd: performance.now() });
   const fetch = (input, init) => new Promise((resolve, reject) => {
     let request;
@@ -1044,7 +1045,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       const href = request.url, protocol = href.slice(0, href.indexOf(':') + 1), hash = href.indexOf('#'), url = hash < 0 ? href : href.slice(0, hash);
       if (protocol === 'app:') {
         if (!['GET', 'HEAD'].includes(request.method)) throw new TypeError('Bundled assets require GET');
-        const type = { wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', glb: 'model/gltf-binary' }[url.split('.').pop()] ?? 'application/octet-stream';
+        const query = url.indexOf('?'), path = query < 0 ? url : url.slice(0, query), dot = path.lastIndexOf('.');
+        const type = (dot > path.lastIndexOf('/') && appTypes[path.slice(dot + 1).toLowerCase()]) || 'application/octet-stream';
         const data = call('web.asset', url), finish = bytes => {
           if (!bytes) { reject(new TypeError('Failed to fetch')); return; }
           const response = new Response(request.method === 'HEAD' ? null : decodeBytes(bytes), { headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
