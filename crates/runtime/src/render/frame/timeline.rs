@@ -20,9 +20,16 @@ pub(crate) struct Timelines<'a> {
 }
 
 // The names that each `timeline-scope` box takes from the boxes in it, with the one box that declares each, or
-// None when several do. They hold while the style pass and the nodes are the same.
+// None when several do, and the timeline that each animated node resolved. They hold while the style pass and the
+// nodes are the same.
 #[derive(Default)]
-pub(crate) struct Scopes(RefCell<((u64, u64), FxHashMap<usize, Names>)>);
+pub(crate) struct Scopes(RefCell<Resolved>);
+
+type Resolved = (
+  (u64, u64),
+  FxHashMap<usize, Names>,
+  FxHashMap<usize, Vec<(Timeline, Option<Found>)>>,
+);
 
 type Names = FxHashMap<String, Option<usize>>;
 
@@ -37,7 +44,7 @@ impl<'a> Timelines<'a> {
     let key = (styles.pass, doc.nodes.latest());
     let mut cache = scopes.0.borrow_mut();
     if cache.0 != key {
-      *cache = (key, FxHashMap::default());
+      *cache = (key, FxHashMap::default(), FxHashMap::default());
     }
     drop(cache);
     Self {
@@ -123,53 +130,63 @@ impl<'a> Timelines<'a> {
   }
 
   fn resolve(&self, id: usize, timeline: &Timeline) -> Option<Found> {
-    let name = match timeline {
-      &Timeline::Scroll(scroller, axis) => {
-        let scroller = match scroller {
-          0 => self.scroller(id),
-          1 => 0,
-          _ => id,
-        };
-        return Some((scroller, axis, None));
-      }
-      Timeline::View(axis, inset) => {
-        return Some((self.scroller(id), *axis, Some((id, inset.clone()))));
-      }
-      Timeline::Named(name) => name,
-      _ => return None,
-    };
-    // The nearest node on the path that declares the name, or that takes it into its scope from the one node
-    // in it that declares it.
-    let mut node = Some(id);
-    while let Some(at) = node {
-      if let Some(found) = self.declared(at, name) {
-        return Some(found);
-      }
-      let scope = (self.styles.values.get(at)).and_then(|style| style.get(Prop::TIMELINE_SCOPE));
-      if scope.is_some_and(|scope| {
-        components(scope, ',')
-          .iter()
-          .any(|item| item.trim() == name)
-      }) {
-        let mut scopes = self.scopes.0.borrow_mut();
-        let one = scopes
-          .1
-          .entry(at)
-          .or_insert_with(|| self.scope(at))
-          .get(name)
-          .copied()
-          .flatten();
-        drop(scopes);
-        // A scope without one box that declares the name gives an inactive timeline.
-        return Some(
-          one
-            .and_then(|one| self.declared(one, name))
-            .unwrap_or((usize::MAX, 0, None)),
-        );
-      }
-      node = self.parent(at);
+    let cached = (self.scopes.0.borrow().2.get(&id))
+      .and_then(|list| list.iter().find(|(seen, _)| seen == timeline).cloned());
+    if let Some((_, found)) = cached {
+      return found;
     }
-    None
+    let found = (|| -> Option<Found> {
+      let name = match timeline {
+        &Timeline::Scroll(scroller, axis) => {
+          let scroller = match scroller {
+            0 => self.scroller(id),
+            1 => 0,
+            _ => id,
+          };
+          return Some((scroller, axis, None));
+        }
+        Timeline::View(axis, inset) => {
+          return Some((self.scroller(id), *axis, Some((id, inset.clone()))));
+        }
+        Timeline::Named(name) => name,
+        _ => return None,
+      };
+      // The nearest node on the path that declares the name, or that takes it into its scope from the one node
+      // in it that declares it.
+      let mut node = Some(id);
+      while let Some(at) = node {
+        if let Some(found) = self.declared(at, name) {
+          return Some(found);
+        }
+        let scope = (self.styles.values.get(at)).and_then(|style| style.get(Prop::TIMELINE_SCOPE));
+        if scope.is_some_and(|scope| {
+          components(scope, ',')
+            .iter()
+            .any(|item| item.trim() == name)
+        }) {
+          let mut scopes = self.scopes.0.borrow_mut();
+          let one = scopes
+            .1
+            .entry(at)
+            .or_insert_with(|| self.scope(at))
+            .get(name)
+            .copied()
+            .flatten();
+          drop(scopes);
+          // A scope without one box that declares the name gives an inactive timeline.
+          return Some(one.and_then(|one| self.declared(one, name)).unwrap_or((
+            usize::MAX,
+            0,
+            None,
+          )));
+        }
+        node = self.parent(at);
+      }
+      None
+    })();
+    let mut cache = self.scopes.0.borrow_mut();
+    (cache.2.entry(id).or_default()).push((timeline.clone(), found.clone()));
+    found
   }
 
   /// The progress of a scroll-driven effect whose timeline is read from node `id`: 1/0 when it has no timeline, 1
