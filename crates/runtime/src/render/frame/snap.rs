@@ -16,7 +16,7 @@ pub(crate) struct Key {
   children: Rc<rustc_hash::FxHashMap<usize, Vec<usize>>>,
   values: Chunked<Rc<Style>>,
   nodes: Vec<usize>,
-  places: (u64, u64, [u32; 4], [u32; 4], [u32; 4], u64),
+  places: (u64, u32, [u32; 4], [u32; 4], [u32; 4], u64),
 }
 
 // The props that decide which boxes are snap areas of a container.
@@ -76,9 +76,11 @@ pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
       _ => scrollbar::room(style, styles.extras(node), units, handle, false),
     };
     let range = handle.range();
+    // A scroll shifts the areas with their container, which leaves their places in the content as they were. Only a
+    // layout counts as a change of the mirror.
     let places = (
       styles.pass,
-      geometry.mirror.generation(),
+      geometry.mirror.changed().to_bits(),
       rect.map(f32::to_bits),
       [range[0].x, range[0].y, range[1].x, range[1].y].map(|value| value.0.to_bits()),
       bars.map(f32::to_bits),
