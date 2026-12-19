@@ -1,5 +1,5 @@
 use super::{
-  Embedding, FontId, Hyphen, Hyphenation, Line, SOFT_HYPHEN, TextRun, Wrapping,
+  Embedding, Extra, FontId, Hyphen, Hyphenation, Line, SOFT_HYPHEN, TextRun, Wrapping,
   breaks::breaks_beside,
 };
 use crate::{Pixels, px};
@@ -67,13 +67,17 @@ fn plain(run: &TextRun) -> bool {
 #[derive(Clone)]
 pub(super) struct Found {
   pub text: Rc<str>,
-  /// The shaped line, which the breaks are for.
+  /// The shaped line, before tab stops.
   pub line: Rc<Line>,
-  /// The line with its tabs at their stops, which paints.
+  /// The line with its tabs at their stops, which breaks and paints.
   pub shown: Rc<Line>,
   pub breaks: Rc<[u32]>,
   pub hyphens: Option<Rc<[Hyphen]>>,
+  pub arranged: Arranged,
 }
+
+/// The visual line of text of several directions, for its breaks, which later lookups take again.
+pub(super) type Arranged = Rc<RefCell<Option<(Rc<[u32]>, Rc<Line>, Rc<Extra>)>>>;
 
 impl Cache {
   pub(super) fn clear(&self) {
@@ -183,7 +187,9 @@ impl Cache {
           kept.len == len
             && kept.rtl == run.rtl
             && kept.plaintext == run.plaintext
-            && kept.embedding == run.embedding
+            // Only the edges of boxes, which shaping doesn't read, can differ.
+            && kept.embedding.as_ref().map(|own| &own.marks)
+              == run.embedding.as_ref().map(|own| &own.marks)
             && kept.hyphenation == run.hyphenation
             && kept.tab_size == run.tab_size
         })
@@ -210,6 +216,7 @@ impl Cache {
         let breaks = breaks_beside(&found.shown, &found.text, wrap, &nowrap, hyphens, None);
         Found {
           breaks: breaks.into(),
+          arranged: Arranged::default(),
           ..found
         }
       }
@@ -291,6 +298,7 @@ impl Cache {
           line,
           breaks: Rc::default(),
           hyphens,
+          arranged: Arranged::default(),
         }
       }
     };
@@ -608,7 +616,7 @@ mod tests {
     assert!(Rc::strong_count(&line) > 1);
   }
 
-  // Hyphens, levels and tab stops stay with the line, so the rows of such text break once.
+  // Hyphens, levels and tab stops stay with the line, so the rows of such text break and arrange once.
   #[test]
   fn hyphenated_tabbed_and_mixed_lines_shape_and_break_once() {
     let text = crate::TextSystem::new();
@@ -624,6 +632,7 @@ mod tests {
       let lines = || text.shape_text(source, px(16.), &[styled_run(source.len(), rtl)], &wrap);
       let (first, again) = (lines().remove(0), lines().remove(0));
       assert!(Rc::ptr_eq(first.logical(), again.logical()), "{source}");
+      assert!(Rc::ptr_eq(&first.line, &again.line), "{source}");
       assert!(Rc::ptr_eq(&first.breaks, &again.breaks), "{source}");
       assert!(first.rows() > 1, "{source}");
     }

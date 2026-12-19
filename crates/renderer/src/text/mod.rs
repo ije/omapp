@@ -906,6 +906,8 @@ impl TextSystem {
         wrap.as_ref().filter(|_| alone),
       );
       let (line, mut breaks) = (&found.shown, found.breaks);
+      // Breaks beside floats are new each time, so their visual line is too.
+      let arranged = (alone || wrap.is_none()).then(|| found.arranged.clone());
       let mut shifts = Rc::default();
       if let Some(wrap) = wrap.filter(|_| !alone) {
         let mut end = 0;
@@ -972,7 +974,7 @@ impl TextSystem {
           })
         }),
       };
-      line.arrange(bidi::base(source, pieces), pieces);
+      line.arrange(bidi::base(source, pieces), pieces, arranged.as_ref());
       lines.push(line);
     }
     lines

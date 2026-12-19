@@ -326,7 +326,7 @@ impl TextState {
                 ..line.clone()
               };
               if let Some(extra) = &line.extra {
-                line.arrange(extra.rtl, &pieces);
+                line.arrange(extra.rtl, &pieces, None);
               }
               line
             })

@@ -399,7 +399,13 @@ impl Insets {
 
 impl TextLine {
   /// Places the glyphs of a line of several directions, whose rows break at `breaks`, in visual order.
-  pub(super) fn arrange(&mut self, rtl: bool, pieces: &[(usize, &TextRun)]) {
+  /// `kept` holds the visual line of the last call with the same logical line, which edges of boxes don't change.
+  pub(super) fn arrange(
+    &mut self,
+    rtl: bool,
+    pieces: &[(usize, &TextRun)],
+    kept: Option<&super::cache::Arranged>,
+  ) {
     let logical = self.logical().clone();
     if logical.levels.is_empty() || logical.glyphs.is_empty() {
       return;
@@ -412,6 +418,15 @@ impl TextLine {
     };
     let insets =
       (pieces.iter().any(|(_, run)| boxed(run))).then(|| Insets::new(&self.text, &logical, pieces));
+    let preserve = pieces.first().is_some_and(|(_, run)| run.preserve);
+    let kept = kept.filter(|_| insets.is_none());
+    if let Some((breaks, line, extra)) = kept.and_then(|kept| kept.borrow().clone())
+      && Rc::ptr_eq(&breaks, &self.breaks)
+      && (extra.rtl, extra.preserve) == (rtl, preserve)
+    {
+      (self.line, self.extra) = (line, Some(extra));
+      return;
+    }
     let base = u8::from(rtl);
     let mut line = Line {
       glyphs: Vec::with_capacity(logical.glyphs.len()),
@@ -508,16 +523,20 @@ impl TextLine {
       line.width = pen;
     }
     line.sort_check();
-    self.extra = Some(Rc::new(Extra {
+    let extra = Rc::new(Extra {
       hyphens: self.extra.as_ref().and_then(|extra| extra.hyphens.clone()),
       logical: Some(logical),
       starts,
       rtl,
-      preserve: pieces.first().is_some_and(|(_, run)| run.preserve),
+      preserve,
       parts: parts.into_iter().flatten().collect(),
       leads,
-    }));
+    });
     self.line = Rc::new(line);
+    if let Some(kept) = kept {
+      *kept.borrow_mut() = Some((self.breaks.clone(), self.line.clone(), extra.clone()));
+    }
+    self.extra = Some(extra);
   }
 }
 
