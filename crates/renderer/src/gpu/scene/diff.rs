@@ -747,13 +747,16 @@ impl Scene {
     damage.whole |= self.prior_shows == Prior::Stale;
     // Scrolls whose content moved since the drawn frame: (scroll, its prior one, how far).
     let mut moved: Vec<(usize, usize, Point<f32>)> = Vec::new();
+    // The first part of each prior scroll by id.
+    let mut prior_at = FxHashMap::<u64, usize>::default();
+    if !self.scrolls.is_empty() {
+      for (at, prior) in self.prior_scrolls.iter().enumerate().rev() {
+        prior_at.insert(prior.id, at);
+      }
+    }
     if !damage.whole {
       for (at, scroll) in self.scrolls.iter().enumerate() {
-        let Some(prior) = self
-          .prior_scrolls
-          .iter()
-          .position(|prior| prior.id == scroll.id)
-        else {
+        let Some(&prior) = prior_at.get(&scroll.id) else {
           continue;
         };
         let by = scroll.shift - self.prior_scrolls[prior].shift;
@@ -802,7 +805,7 @@ impl Scene {
     let kept = copy.map(|(at, prior, _)| (at, prior)).or_else(|| {
       let id = self.under_scroll?;
       let at = self.scrolls.iter().position(|scroll| scroll.id == id)?;
-      let prior = (self.prior_scrolls.iter()).position(|scroll| scroll.id == id)?;
+      let prior = *prior_at.get(&id)?;
       Some((at, prior))
     });
     // Where the items over the viewport start: the first item of the window layer after the start of the scroll
