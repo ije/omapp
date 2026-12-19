@@ -831,6 +831,10 @@ fn portal_shortcuts(
   // The shortcuts that wait for their session, by request path, and the sessions that are bound.
   let mut asked: Vec<(String, u32, String, String)> = Vec::new();
   let mut sessions: Vec<(u32, String)> = Vec::new();
+  // The requests of shortcuts that went away before their session came. Their sessions close when they come.
+  let mut dropped: Vec<String> = Vec::new();
+  // A new token for each request, so a shortcut that comes again does not reuse the session of the last one.
+  let mut tokens = 0u64;
   loop {
     let mut ready = [bus.fd(), std::os::fd::AsRawFd::as_raw_fd(&wake)].map(|fd| libc::pollfd {
       fd,
@@ -849,7 +853,12 @@ fn portal_shortcuts(
       std::io::Read::read(&mut wake, &mut [0; 64])?;
       for (id, bind) in commands.try_iter() {
         let Some((trigger, description, done)) = bind else {
-          asked.retain(|(_, known, ..)| *known != id);
+          asked.retain(|(request, known, ..)| {
+            if *known == id {
+              dropped.push(request.clone());
+            }
+            *known != id
+          });
           if let Some(at) = sessions.iter().position(|(known, _)| *known == id) {
             let (_, session) = sessions.remove(at);
             let _ = bus.call(
@@ -862,7 +871,8 @@ fn portal_shortcuts(
           }
           continue;
         };
-        let token = format!("omapp{id}");
+        tokens += 1;
+        let token = format!("omapp{id}_{tokens}");
         let options = Value::dict(vec![
           ("handle_token", Value::str(token.as_str())),
           ("session_handle_token", Value::str(token.as_str())),
@@ -890,17 +900,29 @@ fn portal_shortcuts(
         }
         continue;
       }
-      let Some(at) = asked
-        .iter()
-        .position(|(request, ..)| *request == signal.path)
-      else {
-        continue;
-      };
-      let (_, id, trigger, description) = asked.remove(at);
       let session = signal
         .body
         .get(1)
         .and_then(|results| results.get("session_handle"));
+      let Some(at) = asked
+        .iter()
+        .position(|(request, ..)| *request == signal.path)
+      else {
+        if let Some(at) = dropped.iter().position(|request| *request == signal.path) {
+          dropped.remove(at);
+          if let Some(session) = session.and_then(Value::as_str) {
+            let _ = bus.call(
+              PORTAL,
+              session,
+              "org.freedesktop.portal.Session",
+              "Close",
+              &[],
+            );
+          }
+        }
+        continue;
+      };
+      let (_, id, trigger, description) = asked.remove(at);
       let (Some(0), Some(session)) = (
         signal.body.first().and_then(Value::as_u32),
         session.and_then(Value::as_str),
@@ -918,7 +940,7 @@ fn portal_shortcuts(
         Value::Path(session.to_owned()),
         Value::Array("(sa{sv})".into(), vec![shortcut]),
         Value::str(""),
-        Value::dict(vec![("handle_token", Value::str(format!("omapp{id}b")))]),
+        Value::dict(vec![("handle_token", Value::str(format!("omapp{id}b{tokens}")))]),
       ];
       match bus.call(PORTAL, DESKTOP, SHORTCUTS, "BindShortcuts", &bind) {
         Ok(_) => sessions.push((id, session.to_owned())),

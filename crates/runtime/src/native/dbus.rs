@@ -4,6 +4,8 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+const TIMEOUT: Duration = Duration::from_secs(25);
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Value {
   Byte(u8),
@@ -363,7 +365,7 @@ impl Bus {
         })
       })
       .context("Cannot connect to the D-Bus bus")?;
-    stream.set_read_timeout(Some(Duration::from_secs(25)))?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
     // SAFETY: getuid has no failure.
     let uid = unsafe { libc::getuid() }.to_string();
     let hex: String = uid.bytes().map(|byte| format!("{byte:02x}")).collect();
@@ -415,6 +417,8 @@ impl Bus {
       (6, Value::str(to)),
     ];
     let serial = self.send(1, fields, args)?;
+    // `signal` waits without a timeout, but a call must not wait forever on a peer that hangs.
+    self.stream.set_read_timeout(Some(TIMEOUT))?;
     loop {
       let message = self.receive()?;
       if message.signal || message.call {
