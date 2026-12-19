@@ -223,6 +223,7 @@ static NSData *OmappSecretLookup(OSStatus *status) {
 
 // Queue events under a lock: AppKit does not serve main dispatch blocks inside nested menus or modal panels.
 static os_unfair_lock OmappEventsLock = OS_UNFAIR_LOCK_INIT;
+static BOOL OmappPowerObserved;
 static NSMutableArray *OmappEvents;
 static void OmappNativeEmit(NSDictionary *event) {
     os_unfair_lock_lock(&OmappEventsLock);
@@ -311,7 +312,8 @@ static void OmappLater(dispatch_block_t block) {
 - (void)powerChanged:(NSNotification *)notification {
     NSDictionary *events = @{ NSWorkspaceWillSleepNotification: @"suspend", NSWorkspaceDidWakeNotification: @"resume", NSWorkspaceWillPowerOffNotification: @"shutdown", NSProcessInfoThermalStateDidChangeNotification: @"thermal-state-change" };
     NSString *event = events[notification.name];
-    if (event) OmappNativeEmit(@{ @"type": @"power", @"event": event });
+    // The owner observes from the start, but an event before `power.init` would reach a later listener as an old one.
+    if (event && OmappPowerObserved) OmappNativeEmit(@{ @"type": @"power", @"event": event });
 }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))completionHandler {
     OmappNativeEmit(@{ @"type": @"notification", @"id": response.notification.request.identifier, @"event": @"click" });
@@ -862,7 +864,10 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         OmappNative *owner = OmappNativeOwner();
         if (owner.lockFD >= 0) { flock(owner.lockFD, LOCK_UN); close(owner.lockFD); owner.lockFD = -1; }
     }
-    else if ([op isEqualToString:@"power.init"]) OmappNativeOwner();
+    else if ([op isEqualToString:@"power.init"]) {
+        OmappNativeOwner();
+        OmappPowerObserved = YES;
+    }
     else if ([op isEqualToString:@"power.idle"]) result = @(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType));
     else if ([op isEqualToString:@"power.thermal"]) result = @[@"nominal", @"fair", @"serious", @"critical"][MIN(3, MAX(0, NSProcessInfo.processInfo.thermalState))];
     else if ([op isEqualToString:@"power.battery"]) {

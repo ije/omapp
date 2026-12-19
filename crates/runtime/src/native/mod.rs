@@ -111,6 +111,10 @@ fn emit(event: Value) {
     *last = event;
     return;
   }
+  // Main polls only while something observes the events, so the queue has a limit, as on macOS.
+  if events.len() >= 4096 {
+    events.remove(0);
+  }
   events.push(event);
   drop(events);
   if let Some(waker) = WAKER.get() {

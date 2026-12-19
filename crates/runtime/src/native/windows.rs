@@ -215,7 +215,9 @@ unsafe extern "system" fn procedure(
         }
         _ => None,
       };
-      if let Some(event) = event {
+      // An event before `power.init` would reach a later listener as an old one.
+      let observed = STATE.with(|state| state.try_borrow().is_ok_and(|state| state.power));
+      if let Some(event) = event.filter(|_| observed) {
         emit(json!({"type": "power", "event": event}));
       }
       return LRESULT(1);
