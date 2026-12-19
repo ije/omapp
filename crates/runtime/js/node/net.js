@@ -84,6 +84,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     }
     connect(...args) {
       if (this._socket !== undefined) throw fail('ERR_SOCKET_CONNECTION', 'Socket is already connected', Error);
+      if (this.destroyed) this._undestroy();
       const [options, listener] = normalize(args);
       if (options.path === undefined && options.port === undefined) throw fail('ERR_MISSING_ARGS', 'The "options" or "port" or "path" argument must be specified');
       if (options.path === undefined) {
@@ -127,8 +128,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const written = this._batch ?? this._written, waiting = this.connecting || this._held;
       this._batch = this._written = this._pending = this._held = null;
       if (written) queueMicrotask(() => written(waiting ? fail('ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established', Error) : null));
-      if (this._socket !== undefined) { call('web.tcp.destroy', this._socket); sockets.delete(this._socket); }
-      clearTimeout(this._timer); this.connecting = false; this.pending = false;
+      if (this._socket !== undefined) { call('web.tcp.destroy', this._socket); sockets.delete(this._socket); this._socket = undefined; }
+      clearTimeout(this._timer); this._timer = null; this.connecting = false; this.pending = false;
       this._server?._connections.delete(this);
       this._server?._finishClose();
       callback(error);
@@ -140,15 +141,19 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       else { call('web.tcp.reset', this._socket); sockets.delete(this._socket); this._socket = undefined; this.destroy(); }
       return this;
     }
-    setNoDelay(value = true) { if (this._socket !== undefined) call('web.tcp.noDelay', this._socket, !!value); else this.once('connect', () => this.setNoDelay(value)); return this; }
-    setKeepAlive(value = false, delay = 0) { if (this._socket !== undefined) call('web.tcp.keepAlive', this._socket, !!value, delay); else this.once('connect', () => this.setKeepAlive(value, delay)); return this; }
+    setNoDelay(value = true) { if (this._socket !== undefined) call('web.tcp.noDelay', this._socket, !!value); else if (!this.destroyed) this.once('connect', () => this.setNoDelay(value)); return this; }
+    setKeepAlive(value = false, delay = 0) { if (this._socket !== undefined) call('web.tcp.keepAlive', this._socket, !!value, delay); else if (!this.destroyed) this.once('connect', () => this.setKeepAlive(value, delay)); return this; }
     setTimeout(delay, listener) {
       if (typeof delay !== 'number') throw fail('ERR_INVALID_ARG_TYPE', 'The "msecs" argument must be of type number.');
       if (!(delay >= 0 && delay < Infinity)) throw fail('ERR_OUT_OF_RANGE', `The value of "msecs" is out of range. It must be a non-negative finite number. Received ${delay}`, RangeError);
       if (listener !== undefined && typeof listener !== 'function') throw fail('ERR_INVALID_ARG_TYPE', 'The "callback" argument must be of type function.');
       this.timeout = delay; if (listener) this.once('timeout', listener); this._touch(); return this;
     }
-    _touch() { clearTimeout(this._timer); if (this.timeout > 0) { this._timer = setTimeout(() => this.emit('timeout'), this.timeout).unref(); } }
+    // Each read and write restarts the timer, so it is reused while the delay stays the same.
+    _touch() {
+      if (this._timer && this._timer._idleTimeout === this.timeout) this._timer.refresh();
+      else { clearTimeout(this._timer); this._timer = this.timeout > 0 ? setTimeout(() => this.emit('timeout'), this.timeout).unref() : null; }
+    }
     address() { return this.localAddress ? { address: this.localAddress, family: this.localAddress.includes(':') ? 'IPv6' : 'IPv4', port: this.localPort } : {}; }
     ref() { this._referenced = true; return this; }
     unref() { this._referenced = false; return this; }
