@@ -552,7 +552,7 @@ impl Paragraph {
           canvas.cull();
         }
       } else {
-        line.paint_background(origin, line_height, align, width, canvas);
+        line.paint_background_rows(origin, line_height, align, width, first..last, canvas);
         line.paint_rows(origin, line_height, align, width, first..last, canvas);
       }
       origin.y += height;

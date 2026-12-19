@@ -195,11 +195,8 @@ impl TextLine {
       let mut ink = Ink::default();
       let mut kept: [Option<(Point<Pixels>, Decoration)>; 2] = [None; 2];
       let mut color = Color::BLACK;
-      // The glyph pass starts at the break before the first visible row, which places the pen.
-      let (from, to, first) = match glyphs {
-        true => (shown.start, shown.end, visible.start.saturating_sub(1)),
-        false => (0, line.glyphs.len(), 0),
-      };
+      // Both passes start at the break before the first visible row, which places the pen.
+      let (from, to, first) = (shown.start, shown.end, visible.start.saturating_sub(1));
       let (mut row, mut last_x) = (first, px(0.));
       let mut pen = point(rows.left(px(0.), 0), origin.y + line_height * first);
       for (at, glyph) in line.glyphs[from..to].iter().enumerate() {
@@ -274,8 +271,9 @@ impl TextLine {
         }
       }
       let half = ink.size.width.half();
-      // The right edge of the last row.
-      let end = pen.x + line.width - last_x;
+      // The right edge of the last visible row.
+      let edge = line.glyphs.get(to).map_or(line.width, |glyph| glyph.x);
+      let end = pen.x + edge - last_x;
       for (mut start, style) in kept.into_iter().flatten() {
         if end == start.x {
           start.x -= half;
@@ -294,20 +292,40 @@ impl TextLine {
     width: Option<Pixels>,
     canvas: &mut C,
   ) {
+    self.paint_background_rows(origin, line_height, align, width, 0..self.rows(), canvas);
+  }
+
+  /// Backgrounds draw only in `visible` rows.
+  pub(crate) fn paint_background_rows<C: TextCanvas>(
+    &self,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    align: TextAlign,
+    width: Option<Pixels>,
+    visible: std::ops::Range<usize>,
+    canvas: &mut C,
+  ) {
     if self.looks.iter().all(|look| look.background.is_none()) {
       return;
     }
     let rows = self.placed(origin, align, width);
     let line = &*self.line;
+    let row_glyph = |row: usize| match row {
+      0 => 0,
+      _ => (rows.breaks.get(row - 1)).map_or(line.glyphs.len(), |&at| at as usize),
+    };
+    let (from, to) = (row_glyph(visible.start), row_glyph(visible.end));
     let quad = |canvas: &mut C, origin: Point<Pixels>, width: Pixels, color: Color| {
       canvas.draw_rect(Rect::new(origin, Size::new(width, line_height)), color)
     };
     let mut cursor = Cursor::new(&self.looks, line.len);
     let mut ink = Ink::default();
     let mut background: Option<(Point<Pixels>, Color)> = None;
-    let (mut row, mut last_x) = (0, px(0.));
-    let mut pen = point(rows.left(px(0.), 0), origin.y);
-    for (at, glyph) in line.glyphs.iter().enumerate() {
+    let first = visible.start.saturating_sub(1);
+    let (mut row, mut last_x) = (first, px(0.));
+    let mut pen = point(rows.left(px(0.), 0), origin.y + line_height * first);
+    for (at, glyph) in line.glyphs[from..to].iter().enumerate() {
+      let at = at + from;
       ink.update(glyph, canvas.text_system());
       let half = ink.size.width.half();
       pen.x += glyph.x - last_x;
@@ -350,7 +368,8 @@ impl TextLine {
         quad(canvas, start, width, color);
       }
     }
-    let end = pen.x + line.width - last_x;
+    let edge = line.glyphs.get(to).map_or(line.width, |glyph| glyph.x);
+    let end = pen.x + edge - last_x;
     if let Some((mut start, color)) = background {
       if end == start.x {
         start.x -= ink.size.width.half();
@@ -465,6 +484,17 @@ mod tests {
         (rect.origin.x - left).abs() < px(0.01)
           && (rect.size.width - (end - start)).abs() < px(0.01)
       );
+    }
+    // Each row paints its decorations and backgrounds alone, as when all rows paint.
+    for row in 0..2 {
+      let (lines, rects) = (canvas.lines.clone(), canvas.rects.clone());
+      (canvas.lines, canvas.rects) = (Vec::new(), Vec::new());
+      let (at, align) = (Point::default(), TextAlign::Center);
+      line.paint_background_rows(at, px(20.), align, Some(width), row..row + 1, &mut canvas);
+      line.paint_rows(at, px(20.), align, Some(width), row..row + 1, &mut canvas);
+      assert_eq!(canvas.lines, [lines[row]], "{row}");
+      assert_eq!(canvas.rects, [rects[row]], "{row}");
+      (canvas.lines, canvas.rects) = (lines, rects);
     }
   }
 
