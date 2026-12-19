@@ -1056,10 +1056,7 @@ impl TextSystem {
   /// Adds a face to `family`, as CSS groups faces by the family of their `@font-face`. Returns the family.
   pub fn add_font(&self, bytes: Vec<u8>, family: &str) -> Result<String> {
     let shelf = &mut *self.0.borrow_mut();
-    // The family gets a face, which can give its words other glyphs.
-    shelf.words.clear();
-    shelf.digits.clear();
-    shelf.fallback_faces.clear();
+    // The family name is new, so no font id or shaped word changes.
     let db = shelf.library.get().db_mut();
     let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
     let (&first, rest) = ids

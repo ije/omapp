@@ -620,8 +620,6 @@ impl Book {
         serial: self.serial,
       },
     );
-    // Other families keep their faces, so their font ids and shaped lines stay.
-    self.families.retain(|(name, _), _| **name != *family);
     Ok(family.to_owned())
   }
 
