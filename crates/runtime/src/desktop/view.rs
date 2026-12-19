@@ -966,16 +966,6 @@ impl renderer::View for PageView {
         if *ime {
           return;
         }
-        if cfg!(target_os = "macos")
-          && modifiers.command()
-          && !modifiers.ctrl()
-          && !modifiers.alt()
-          && key == "q"
-        {
-          cx.stop_event();
-          cx.quit();
-          return;
-        }
         let primary = if cfg!(target_os = "macos") {
           modifiers.command() && !modifiers.ctrl()
         } else {
