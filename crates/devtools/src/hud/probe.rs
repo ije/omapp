@@ -16,10 +16,14 @@ pub struct Usage {
 
 pub fn run(usage: &Mutex<Option<Usage>>, stop: &mpsc::Receiver<()>) {
   let mut history = VecDeque::<(Instant, Duration, Option<Duration>)>::new();
+  // The search for the GPU clients of the process is slow, so it runs every 10th time, and the others read the
+  // clients that it found.
+  let (mut clients, mut count) = (Clients::default(), 0u32);
   loop {
     let now = Instant::now();
     if let (Some(cpu), Some(memory)) = (cpu_time(), memory()) {
-      let gpu = gpu_time();
+      let gpu = gpu_time(&mut clients, count.is_multiple_of(10));
+      count = count.wrapping_add(1);
       history.push_back((now, cpu, gpu));
       while history.len() > 2 && now.duration_since(history[0].0) > WINDOW {
         history.pop_front();
@@ -119,7 +123,50 @@ fn memory() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-fn gpu_time() -> Option<Duration> {
+mod iokit {
+  use core_foundation::dictionary::CFDictionaryRef;
+  use std::ffi::{c_char, c_void};
+
+  #[link(name = "IOKit", kind = "framework")]
+  unsafe extern "C" {
+    pub fn IOServiceMatching(name: *const c_char) -> CFDictionaryRef;
+    pub fn IOServiceGetMatchingServices(
+      port: u32,
+      matching: CFDictionaryRef,
+      iterator: *mut u32,
+    ) -> i32;
+    pub fn IORegistryEntryGetChildIterator(
+      entry: u32,
+      plane: *const c_char,
+      iterator: *mut u32,
+    ) -> i32;
+    pub fn IOIteratorNext(iterator: u32) -> u32;
+    pub fn IORegistryEntryCreateCFProperties(
+      entry: u32,
+      properties: *mut CFDictionaryRef,
+      allocator: *const c_void,
+      options: u32,
+    ) -> i32;
+    pub fn IOObjectRelease(object: u32) -> i32;
+  }
+}
+
+// The accelerator clients that the process created, which it keeps until the next search.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Clients(Vec<u32>);
+
+#[cfg(target_os = "macos")]
+impl Drop for Clients {
+  fn drop(&mut self) {
+    for &client in &self.0 {
+      unsafe { iokit::IOObjectRelease(client) };
+    }
+  }
+}
+
+#[cfg(target_os = "macos")]
+fn gpu_time(clients: &mut Clients, search: bool) -> Option<Duration> {
   use core_foundation::{
     array::CFArray,
     base::{CFType, TCFType},
@@ -127,103 +174,110 @@ fn gpu_time() -> Option<Duration> {
     number::CFNumber,
     string::CFString,
   };
-  use std::ffi::{c_char, c_void};
-
-  #[link(name = "IOKit", kind = "framework")]
-  unsafe extern "C" {
-    fn IOServiceMatching(name: *const c_char) -> CFDictionaryRef;
-    fn IOServiceGetMatchingServices(
-      port: u32,
-      matching: CFDictionaryRef,
-      iterator: *mut u32,
-    ) -> i32;
-    fn IORegistryEntryGetChildIterator(entry: u32, plane: *const c_char, iterator: *mut u32)
-    -> i32;
-    fn IOIteratorNext(iterator: u32) -> u32;
-    fn IORegistryEntryCreateCFProperties(
-      entry: u32,
-      properties: *mut CFDictionaryRef,
-      allocator: *const c_void,
-      options: u32,
-    ) -> i32;
-    fn IOObjectRelease(object: u32) -> i32;
-  }
+  use iokit::*;
+  use std::ffi::c_char;
 
   let creator = format!("pid {},", std::process::id());
   let [creator_key, usage_key, time_key] =
     ["IOUserClientCreator", "AppUsage", "accumulatedGPUTime"].map(CFString::from_static_string);
-  // `io_name_t` is a 128-byte array that the call copies whole.
-  let mut plane = [0 as c_char; 128];
-  for (slot, byte) in plane.iter_mut().zip(b"IOService") {
-    *slot = *byte as c_char;
-  }
-  let mut total = None;
-  unsafe {
-    let mut accelerators = 0;
-    if IOServiceGetMatchingServices(
-      0,
-      IOServiceMatching(c"IOAccelerator".as_ptr()),
-      &mut accelerators,
-    ) != 0
-    {
-      return None;
+  let properties = |client: u32| unsafe {
+    let mut properties = std::ptr::null();
+    (IORegistryEntryCreateCFProperties(client, &mut properties, std::ptr::null(), 0) == 0
+      && !properties.is_null())
+    .then(|| CFDictionary::<CFString, CFType>::wrap_under_create_rule(properties))
+  };
+  if search {
+    *clients = Clients::default();
+    // `io_name_t` is a 128-byte array that the call copies whole.
+    let mut plane = [0 as c_char; 128];
+    for (slot, byte) in plane.iter_mut().zip(b"IOService") {
+      *slot = *byte as c_char;
     }
-    loop {
-      let accelerator = IOIteratorNext(accelerators);
-      if accelerator == 0 {
-        break;
+    unsafe {
+      let mut accelerators = 0;
+      if IOServiceGetMatchingServices(
+        0,
+        IOServiceMatching(c"IOAccelerator".as_ptr()),
+        &mut accelerators,
+      ) != 0
+      {
+        return None;
       }
-      let mut clients = 0;
-      if IORegistryEntryGetChildIterator(accelerator, plane.as_ptr(), &mut clients) == 0 {
-        loop {
-          let client = IOIteratorNext(clients);
-          if client == 0 {
-            break;
-          }
-          let mut properties = std::ptr::null();
-          if IORegistryEntryCreateCFProperties(client, &mut properties, std::ptr::null(), 0) == 0
-            && !properties.is_null()
-          {
-            let properties = CFDictionary::<CFString, CFType>::wrap_under_create_rule(properties);
-            if properties
-              .find(&creator_key)
-              .and_then(|value| value.downcast::<CFString>())
-              .is_some_and(|value| value.to_string().starts_with(&creator))
-              && let Some(usage) = properties
-                .find(&usage_key)
-                .and_then(|value| value.downcast::<CFArray>())
-            {
-              for queue in usage.iter() {
-                let queue =
-                  CFDictionary::<CFString, CFType>::wrap_under_get_rule(*queue as CFDictionaryRef);
-                if let Some(time) = queue
-                  .find(&time_key)
-                  .and_then(|value| value.downcast::<CFNumber>())
-                  .and_then(|value| value.to_i64())
-                {
-                  *total.get_or_insert(0) += time as u64;
-                }
-              }
+      loop {
+        let accelerator = IOIteratorNext(accelerators);
+        if accelerator == 0 {
+          break;
+        }
+        let mut children = 0;
+        if IORegistryEntryGetChildIterator(accelerator, plane.as_ptr(), &mut children) == 0 {
+          loop {
+            let client = IOIteratorNext(children);
+            if client == 0 {
+              break;
+            }
+            if properties(client).is_some_and(|properties| {
+              properties
+                .find(&creator_key)
+                .and_then(|value| value.downcast::<CFString>())
+                .is_some_and(|value| value.to_string().starts_with(&creator))
+            }) {
+              clients.0.push(client);
+            } else {
+              IOObjectRelease(client);
             }
           }
-          IOObjectRelease(client);
+          IOObjectRelease(children);
         }
-        IOObjectRelease(clients);
+        IOObjectRelease(accelerator);
       }
-      IOObjectRelease(accelerator);
+      IOObjectRelease(accelerators);
     }
-    IOObjectRelease(accelerators);
+  }
+  let mut total = None;
+  for &client in &clients.0 {
+    let Some(usage) = properties(client).and_then(|properties| {
+      properties
+        .find(&usage_key)
+        .and_then(|value| value.downcast::<CFArray>())
+    }) else {
+      continue;
+    };
+    for queue in usage.iter() {
+      let queue = unsafe {
+        CFDictionary::<CFString, CFType>::wrap_under_get_rule(*queue as CFDictionaryRef)
+      };
+      if let Some(time) = queue
+        .find(&time_key)
+        .and_then(|value| value.downcast::<CFNumber>())
+        .and_then(|value| value.to_i64())
+      {
+        *total.get_or_insert(0) += time as u64;
+      }
+    }
   }
   total.map(Duration::from_nanos)
 }
 
 // A DRM driver counts the engine time of each of its clients in the `fdinfo` of the files of the client.
+// The files of DRM clients, which the process keeps until the next search.
 #[cfg(target_os = "linux")]
-fn gpu_time() -> Option<Duration> {
+#[derive(Default)]
+struct Clients(Vec<std::path::PathBuf>);
+
+#[cfg(target_os = "linux")]
+fn gpu_time(files: &mut Clients, search: bool) -> Option<Duration> {
+  if search {
+    files.0 = std::fs::read_dir("/proc/self/fdinfo")
+      .ok()?
+      .flatten()
+      .map(|file| file.path())
+      .filter(|path| drm_time(&std::fs::read_to_string(path).unwrap_or_default()).is_some())
+      .collect();
+  }
   let mut clients = Vec::new();
   let mut total = None;
-  for file in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
-    let info = std::fs::read_to_string(file.path()).unwrap_or_default();
+  for path in &files.0 {
+    let info = std::fs::read_to_string(path).unwrap_or_default();
     if let Some((client, time)) = drm_time(&info)
       && !clients.contains(&client)
     {
@@ -253,7 +307,11 @@ fn drm_time(info: &str) -> Option<(u64, u64)> {
 }
 
 #[cfg(windows)]
-fn gpu_time() -> Option<Duration> {
+#[derive(Default)]
+struct Clients;
+
+#[cfg(windows)]
+fn gpu_time(_: &mut Clients, _: bool) -> Option<Duration> {
   None
 }
 
