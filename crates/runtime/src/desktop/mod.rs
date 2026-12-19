@@ -341,7 +341,7 @@ impl Desktop {
         });
     }
     // Make the GPU device and pipelines while the main script starts.
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     if windows {
       let _ = std::thread::Builder::new()
         .name("omapp-warm".into())

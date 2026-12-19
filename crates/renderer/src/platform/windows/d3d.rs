@@ -59,24 +59,33 @@ struct Gpu {
 }
 
 static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
+// The device that `prewarm` made, until the first window takes it.
+static WARM: Mutex<Option<Arc<Gpu>>> = Mutex::new(None);
 
-// Loads the driver and compiles the shaders.
+// Loads the driver, compiles the shaders and makes the device before the first window needs them.
 pub(crate) fn prewarm() {
-  let _ = gpu();
+  if let Ok(gpu) = gpu() {
+    *crate::platform::lock(&WARM) = Some(gpu);
+  }
 }
 
 // Made again after the device was lost. The windows move to the new one as they draw.
 fn gpu() -> Result<Arc<Gpu>> {
   let mut slot = crate::platform::lock(&GPU);
-  if let Some(gpu) = slot.upgrade()
+  let old = slot.upgrade();
+  if let Some(gpu) = &old
     // SAFETY: a plain device query.
     && unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok()
   {
-    return Ok(gpu);
+    return Ok(gpu.clone());
   }
   let gpu = Arc::new(Gpu::new()?);
   crate::trace("gpu device");
   *slot = Arc::downgrade(&gpu);
+  if old.is_some() {
+    // Every window draws again on the new device, also the idle ones of other threads.
+    crate::platform::threads::post_each(|| crate::platform::events().device_lost());
+  }
   Ok(gpu)
 }
 
@@ -515,6 +524,7 @@ impl Drop for Renderer {
 impl Renderer {
   pub fn new(hwnd: HWND, size: [u32; 2], transparent: bool) -> Result<Self> {
     let gpu = gpu()?;
+    crate::platform::lock(&WARM).take();
     let size = size.map(|side| side.max(1));
     let surface = {
       let _held = Held::new(&gpu);
@@ -616,7 +626,7 @@ impl Renderer {
   fn render(&mut self, scene: &Scene, capture: bool) -> Result<Option<Vec<u8>>> {
     let gpu = gpu()?;
     // Other windows use the context between the frames of this one, so each frame sets all the state it reads.
-    let _held = Held::new(&gpu);
+    let held = Held::new(&gpu);
     if !Arc::ptr_eq(&gpu, &self.gpu) || self.surface.is_none() {
       // The old composition target must go before the window takes a new one.
       self.surface = None;
@@ -628,7 +638,6 @@ impl Renderer {
         self.staging.clear();
         self.instances = None;
         self.atlas.clear(Pages::new(&gpu));
-        super::run_after(Duration::ZERO, || crate::platform::events().device_lost());
       }
       self.gpu = gpu;
       self.surface = Some(Surface::new(&self.gpu, self.hwnd, self.size, self.opaque)?);
@@ -688,6 +697,9 @@ impl Renderer {
     let whole = capture
       .then(|| copy_out(&self.gpu, &back.pixels, self.size, &mut Vec::new()))
       .transpose()?;
+    // The present and the reads below can wait for the GPU. They set no context state, and the runtime locks each
+    // call, so other windows draw meanwhile.
+    drop(held);
     // The pacing thread times frames, so presents don't wait for a vertical blank.
     // SAFETY: presents the back buffer that was just drawn.
     let mut dirty: Vec<_> = self.frame.damage().iter().copied().map(rectangle).collect();

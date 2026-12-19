@@ -306,6 +306,14 @@ pub(crate) fn cancel(key: TimerKey) {
   });
 }
 
+// Runs `task` on each render thread.
+#[cfg(windows)]
+pub(crate) fn post_each(task: fn()) {
+  for thread in lock(&LIVE).clone() {
+    post(thread, Box::new(task));
+  }
+}
+
 fn leave(thread: AppThread) {
   lock(&LIVE).retain(|live| !live.same(thread));
   LEFT.notify_all();
