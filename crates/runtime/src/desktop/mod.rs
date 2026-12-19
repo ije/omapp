@@ -132,10 +132,6 @@ impl Template {
 }
 
 impl Desktop {
-  pub fn from_bundle(bundle: crate::bundle::Bundle) -> Result<Self> {
-    Self::load_bundle(bundle, false)
-  }
-
   pub fn load_bundle(bundle: crate::bundle::Bundle, launch: bool) -> Result<Self> {
     ensure!(
       bundle.main.is_some() || bundle.files.contains_key("app.js"),
@@ -273,17 +269,14 @@ impl Desktop {
 
   pub fn new(files: &BBTreeMap<String, String>) -> Result<Self> {
     let files = files.clone();
-    Self::create(
+    Self::prepare(
       crate::bundle::Bundle {
         files,
         ..Default::default()
       },
       false,
+      false,
     )
-  }
-
-  pub(crate) fn create(bundle: crate::bundle::Bundle, rust: bool) -> Result<Self> {
-    Self::prepare(bundle, rust, false)
   }
 
   fn prepare(mut bundle: crate::bundle::Bundle, rust: bool, launch: bool) -> Result<Self> {

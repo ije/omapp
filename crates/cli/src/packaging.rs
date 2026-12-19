@@ -1227,7 +1227,7 @@ mod tests {
         );
         let bundle = omapp_runtime::bundle::read(&out).unwrap();
         assert_eq!(
-          omapp_runtime::desktop::Desktop::from_bundle(bundle)
+          omapp_runtime::desktop::Desktop::load_bundle(bundle, false)
             .unwrap()
             .check()
             .unwrap(),

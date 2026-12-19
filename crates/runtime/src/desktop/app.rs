@@ -1237,7 +1237,7 @@ impl Desktop {
       .chain(bundle.files.keys().filter(|name| name.ends_with(".html")))
       .cloned()
       .collect();
-    let desktop = Self::create(bundle, true)?;
+    let desktop = Self::prepare(bundle, true, false)?;
     let main = desktop.main.as_ref().context("Missing the main side")?;
     let name = desktop.host.borrow().app.name.clone();
     let app = App(Rc::new(State {

@@ -38,12 +38,13 @@ fn app(code: &str, extra: &[(&str, &str)], root: std::path::PathBuf) -> Desktop 
   for (name, source) in extra {
     files.insert((*name).into(), (*source).into());
   }
-  let mut desktop = Desktop::create(
+  let mut desktop = Desktop::prepare(
     crate::bundle::Bundle {
       files,
       root,
       ..Default::default()
     },
+    false,
     false,
   )
   .unwrap();
