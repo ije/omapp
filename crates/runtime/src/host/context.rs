@@ -239,12 +239,13 @@ struct Interrupt {
 // Bundles run one entry script per call of this source, so callers loop until it returns `false`.
 pub(crate) const NEXT: &str = "this.__omappNext?.()";
 
+// Fields drop in order, and the engine releases the JSC context, so it goes last.
 pub struct JsContext {
-  engine: Engine,
   binding: Rc<Binding>,
   napi: Option<Rc<crate::node::napi::Root>>,
   // Kept for the limit callback, which reads it.
   _interrupt: Option<Box<Interrupt>>,
+  engine: Engine,
 }
 
 // The main process and Node.js workers get the global names of Node.js v26, and enumerable only where Node.js
@@ -622,11 +623,14 @@ impl JsContext {
   }
 
   fn slice(&self) -> Result<Option<i64>> {
+    let api = self.engine.api();
     if let Some(napi) = &self.napi {
-      napi.sweep();
-      napi.drain();
+      api.timed(|| {
+        napi.sweep();
+        napi.drain();
+      });
     }
-    self.engine.api().run_deferred();
+    api.run_deferred();
     // Storage events and channel messages from other contexts are read only after a wake that brought some.
     let events = self
       .binding
