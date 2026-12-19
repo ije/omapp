@@ -79,15 +79,15 @@ pub(super) fn children(
   let container = own.unwrap_or(container);
   let role = style::role(styles, id);
   let table = style::table_box(role);
-  let mut children = flat.to_vec();
+  let mut children = std::borrow::Cow::Borrowed(flat);
   // Each level of boxes takes the frames of create and its stages, so levels past the stack budget are not drawn.
   let marker = 0u8;
   if (&raw const marker as usize) < STACK_LIMIT.with(|limit| *limit) && !children.is_empty() {
-    children.clear();
+    children = std::borrow::Cow::Borrowed(&[]);
     super::super::LOST.set(super::super::LOST.get() | super::super::LOST_STACK);
   }
   if build.place.grid_parent && table {
-    el = super::grid::table_children(cx, fr, el, &mut children);
+    el = super::grid::table_children(cx, fr, el, children.to_mut());
   } else if flexbox || build.place.grid_parent {
     let order = |child: &usize| {
       styles.values[*child]
@@ -96,7 +96,7 @@ pub(super) fn children(
         .unwrap_or(0)
     };
     if children.iter().any(|child| order(child) != 0) {
-      renderer::sort_by_key(&mut children, |child| order(child).into());
+      renderer::sort_by_key(children.to_mut(), |child| order(child).into());
     }
   }
   let inline_element = |child: Option<&usize>| {
@@ -491,6 +491,7 @@ pub(super) fn children(
     }
     // A grid that builds again in each frame, like one around an animation, keeps the spacers of its far items.
     if !checking && let Some(zone) = stable_zone {
+      let path = hashed(build.ancestors.iter().collect::<Vec<_>>());
       for (child, far) in &mut far {
         let Some((run, item, _, _, same)) = far else {
           continue;
@@ -501,7 +502,7 @@ pub(super) fn children(
           run.contents.map(f32::to_bits),
           Rc::as_ptr(item),
           &zone.clips,
-          build.ancestors.iter().collect::<Vec<_>>(),
+          path,
         ));
         *same = std::mem::replace(&mut kept.entry(*child).or_default().built, built) == built
           && build

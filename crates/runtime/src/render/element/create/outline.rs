@@ -10,27 +10,12 @@ use renderer::{Rect, point, px};
 pub(super) fn outline(
   cx: &Cx<'_>,
   fr: &Frame,
-  el: renderer::Node,
+  mut el: renderer::Node,
   radius: Radii<renderer::Length>,
 ) -> renderer::Node {
   let ink = cx.parsed.ink.unwrap_or(Color::BLACK);
-  let look = (&**cx.style, cx.units, cx.containing[0], ink);
-  outline_of(look, fr.borders, radius, || cx.dark(), el)
-}
-
-/// The outline of a box or a pseudo-element of `style`, with its text color, inside its `borders`.
-pub(super) fn outline_of(
-  (style, units, containing, ink): (
-    &css::properties::Style,
-    css::value::units::Lengths,
-    f32,
-    Color,
-  ),
-  borders: [f32; 4],
-  radius: Radii<renderer::Length>,
-  dark: impl Fn() -> bool,
-  mut el: renderer::Node,
-) -> renderer::Node {
+  let (style, units, containing, borders) = (&**cx.style, cx.units, cx.containing[0], fr.borders);
+  let dark = || cx.dark();
   if style.get(Prop::OUTLINE_STYLE) == Some("auto") {
     // Like Chrome, a focus ring ignores the outline width: a 2px ring of the outline color, centered on the border
     // edge moved out by `outline-offset`, or 1px inside it with a border, above a 1px ring outside it of white, or

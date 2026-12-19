@@ -645,8 +645,12 @@ pub(super) fn finish(
         break 'store;
       };
       let mut shared = view.shared.borrow_mut();
-      if shared.len() >= 4096 {
-        shared.clear();
+      // Before the map grows, the styles that no box holds go. The map stays within twice the styles in use.
+      if shared.len() >= 4096 && shared.len() == shared.capacity() {
+        shared.retain(|_, list| {
+          list.retain(|kept| Rc::strong_count(&kept.style) > 1);
+          !list.is_empty()
+        });
       }
       let list = shared.entry(key).or_default();
       if list.len() == 4 {
