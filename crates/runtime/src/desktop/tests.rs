@@ -865,6 +865,12 @@ fn window_titles_follow_the_document() {
       ("held.remove()", Some("")),
       ("document.head.remove()", None),
       ("document.documentElement.prepend(held)", Some("Held")),
+      (
+        "held.remove(); document.body.innerHTML = '<svg><title>Icon</title></svg>'",
+        None,
+      ),
+      ("document.body.append(document.createElement('p'))", None),
+      ("document.body.append(held)", Some("Held")),
     ] {
       renderer.eval(script, "test").unwrap();
       desktop.pump(None, None).unwrap();

@@ -996,7 +996,8 @@ impl Desktop {
           }
         }
         view.titles.retain(|&id| title(id));
-        // The only title stays the page title while it is in the document and out of SVG.
+        // The only title stays the page title while it is in the document and out of SVG. Titles that are all
+        // out of it, like those of SVG icons, leave the page without a title.
         let kept = |id: usize| {
           let mut node = id;
           while let Some(parent) = nodes[node].parent {
@@ -1012,7 +1013,8 @@ impl Desktop {
             || nodes.tree() <= since
             || view.titles.len() == 1
               && view.title_node == Some(view.titles[0])
-              && kept(view.titles[0]))
+              && kept(view.titles[0])
+            || view.title_node.is_none() && !view.titles.iter().any(|&id| kept(id)))
         {
           continue;
         }
