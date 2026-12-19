@@ -285,8 +285,11 @@ impl State {
         );
       }
       Some((input, queued)) => {
-        queued.fetch_add(bytes.len(), Ordering::AcqRel);
-        let _ = input.send(bytes);
+        let length = bytes.len();
+        queued.fetch_add(length, Ordering::AcqRel);
+        if input.send(bytes).is_err() {
+          queued.fetch_sub(length, Ordering::AcqRel);
+        }
       }
       // Without a program, the page gets the input.
       None => {
@@ -618,6 +621,7 @@ impl Terminal {
         // Never signal a reaped child; its PID may belong to another process.
         if current {
           state.pid = None;
+          state.input = None;
         }
         let exit = child.reap();
         if !current {

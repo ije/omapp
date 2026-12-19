@@ -196,9 +196,14 @@ impl Pty {
     unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ as _, &size) };
   }
 
-  /// Sends a signal to the process group of the program, which leads it.
+  /// Sends `SIGHUP` to the process group of the program, which leads it, and other signals to the job in the
+  /// foreground, as the keys of a terminal do.
   pub fn signal(&self, pid: u32, signal: i32) {
-    unsafe { libc::kill(-(pid as i32), signal) };
+    let group = match signal {
+      libc::SIGHUP => 0,
+      _ => unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) },
+    };
+    unsafe { libc::kill(-if group > 0 { group } else { pid as i32 }, signal) };
   }
 
   /// The process in the foreground. The PTY gives it at once, so the returned function only returns it.

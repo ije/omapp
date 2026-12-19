@@ -595,6 +595,36 @@ fn signals_end_a_program() {
   });
   unsafe { omapp_terminal_control(test.0, KILL, 2.) };
   test.wait(&mut || test.poll().contains("exit"));
+  // With job control, the shell runs a command in its own process group, and the interrupt goes to that group.
+  #[cfg(unix)]
+  {
+    unsafe { omapp_terminal_control(test.0, RESET, 0.) };
+    test.spawn(
+      &["/bin/sh", "-c", "trap : INT; set -m; echo go; sleep 120; echo after"],
+      "",
+    );
+    test.wait(&mut || test.text(false).is_some_and(|text| text.contains("go")));
+    test.wait(&mut || {
+      unsafe { omapp_terminal_control(test.0, KILL, 2.) };
+      std::thread::sleep(Duration::from_millis(50));
+      test.text(false).is_some_and(|text| text.contains("after"))
+    });
+    test.wait(&mut || test.poll().contains("exit"));
+  }
+}
+
+#[test]
+fn input_after_the_exit_goes_to_the_page() {
+  let test = Test::new(80, 24);
+  let argv: &[&str] = if cfg!(windows) {
+    &["cmd.exe", "/d", "/c", "exit 0"]
+  } else {
+    &["/bin/sh", "-c", "exit 0"]
+  };
+  test.spawn(argv, "");
+  test.wait(&mut || test.poll().contains("exit"));
+  unsafe { omapp_terminal_write(test.0, INPUT, "a".as_ptr(), 1) };
+  assert!(test.poll().contains(r#"["data","a"]"#));
 }
 
 #[test]
