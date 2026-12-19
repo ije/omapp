@@ -279,7 +279,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (!hashes.includes(name)) throw new Error('Digest method not supported');
     return name;
   };
-  const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} });
+  const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} }), aeads = new FinalizationRegistry(id => { try { sync('aead.free', id); } catch {} });
   class Hash extends stream.Transform {
     #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false; #flushed = null;
     constructor(algorithm, _options, secret = null, state) {
@@ -317,7 +317,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const invalidTag = length => Object.assign(new TypeError(`Invalid authentication tag length: ${length}`), { code: 'ERR_CRYPTO_INVALID_AUTH_TAG' });
   const invalidState = name => Object.assign(new Error(`Invalid state for operation ${name}`), { code: 'ERR_CRYPTO_INVALID_STATE' });
   class Cipher extends stream.Transform {
-    #decrypt; #key; #iv; #mode; #chunks = []; #aad = new Uint8Array(0); #tag = null; #tagLength = 16; #done = false; #size = 0; #decoder = null; #encoding; #rest = Buffer.alloc(0); #padding = true; #counter; #pad = new Uint8Array(0);
+    #decrypt; #key; #iv; #mode; #aad = new Uint8Array(0); #tag = null; #tagLength = 16; #done = false; #size = 0; #decoder = null; #encoding; #rest = Buffer.alloc(0); #padding = true; #counter; #id = null;
     constructor(decrypt, algorithm, key, iv, options) {
       super();
       const match = /^(?:aes(128|192|256)|aes-(128|192|256)-(cbc|ctr)|aes-(128|256)-(gcm)|(chacha20-poly1305))$/i.exec(algorithm);
@@ -346,6 +346,15 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       return this.#decoder.write(data);
     }
     get #aead() { return this.#mode === 'gcm' || this.#mode === 'chacha20-poly1305'; }
+    // The native tag state starts with the first data, as the AAD can't change after it.
+    get #state() {
+      if (this.#id === null) {
+        const zero = new Uint8Array(16), gcm = this.#mode === 'gcm';
+        this.#id = sync('aead.new', this.#mode, ...gcm ? [call('web.crypto.aes', 'ctr', this.#key, zero, zero, false, 0, 128), call('web.crypto.aes', 'ctr', this.#key, Buffer.concat([this.#iv, Buffer.of(0, 0, 0, 1)]), zero, false, 0, 32)] : [this.#key, this.#iv], this.#aad);
+        aeads.register(this, this.#id, this);
+      }
+      return this.#id;
+    }
     update(data, inputEncoding, outputEncoding) {
       if (this.#done) throw Object.assign(new Error('Unsupported state'), { code: 'ERR_CRYPTO_INVALID_STATE' });
       let bytes = input(data, inputEncoding), out;
@@ -358,17 +367,10 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
           this.#iv = Buffer.from((this.#decrypt ? (head >= 16 ? bytes.subarray(head - 16, head) : Buffer.concat([this.#rest, bytes]).subarray(end - 16, end)) : out.subarray(end - 16, end)));
           this.#rest = Buffer.from(bytes.subarray(head));
         } else { out = Buffer.alloc(0); this.#rest = Buffer.concat([this.#rest, bytes]); }
-      } else if (this.#mode === 'chacha20-poly1305') {
-        // ring has no ChaCha20 keystream, so it seals zeros. The pad doubles, so the work stays linear.
-        const end = this.#size + bytes.length;
-        if (end > this.#pad.length) { const size = Math.max(end, this.#pad.length * 2, 4096); this.#pad = output(call('web.crypto.encrypt', this.#key, this.#iv, new Uint8Array(0), new Uint8Array(size), null, this.#mode)).subarray(0, size); }
-        out = Buffer.allocUnsafe(bytes.length);
-        for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ this.#pad[this.#size + i];
-        this.#chunks.push(Buffer.from(bytes));
-        this.#size = end;
-      } else {
+      } else if (this.#mode === 'chacha20-poly1305') out = output(sync('aead.update', this.#state, bytes, this.#decrypt));
+      else {
         out = output(call('web.crypto.aes', 'ctr', this.#key, this.#counter, bytes, false, this.#size, this.#mode === 'gcm' ? 32 : 128));
-        if (this.#aead) this.#chunks.push(Buffer.from(bytes));
+        if (this.#aead) sync('aead.update', this.#state, this.#decrypt ? bytes : out, false);
         this.#size += bytes.length;
       }
       return this.#text(out, outputEncoding);
@@ -382,21 +384,15 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         catch (error) { throw error.message === 'bad decrypt' ? Object.assign(new Error('error:1C800064:Provider routines::bad decrypt'), { code: 'ERR_OSSL_BAD_DECRYPT' }) : Object.assign(new Error('error:1C80006B:Provider routines::wrong final block length'), { code: 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH' }); }
         this.#rest = Buffer.alloc(0);
       } else if (this.#aead) {
-        const data = Buffer.concat(this.#chunks);
-        this.#chunks = [];
-        if (this.#decrypt) {
-          if (!this.#tag) throw new Error('Unsupported state or unable to authenticate data');
-          try { call('web.crypto.decrypt', this.#key, this.#iv, this.#aad, data, this.#tag, this.#mode === 'gcm' ? null : this.#mode); }
-          catch { throw new Error('Unsupported state or unable to authenticate data'); }
-        } else {
-          const sealed = output(call('web.crypto.encrypt', this.#key, this.#iv, this.#aad, data, null, this.#mode === 'gcm' ? null : this.#mode));
-          this.#tag = sealed.subarray(sealed.length - 16);
-          this.#pad = new Uint8Array(0);
-        }
+        if (this.#decrypt && !this.#tag) throw new Error('Unsupported state or unable to authenticate data');
+        const id = this.#state;
+        this.#id = null; aeads.unregister(this);
+        if (!this.#decrypt) this.#tag = output(sync('aead.final', id, null));
+        else try { sync('aead.final', id, this.#tag); } catch { throw new Error('Unsupported state or unable to authenticate data'); }
       }
       return outputEncoding && outputEncoding !== 'buffer' ? this.#text(out, outputEncoding) + (this.#decoder?.end() ?? '') : out;
     }
-    setAAD(data) { if (!this.#aead) throw invalidState('setAAD'); this.#aad = input(data, undefined, true); return this; }
+    setAAD(data) { if (!this.#aead || this.#id !== null || this.#done) throw invalidState('setAAD'); this.#aad = input(data, undefined, true); return this; }
     getAuthTag() { if (this.#decrypt || !this.#tag) throw invalidState('getAuthTag'); return Buffer.from(this.#tag.subarray(0, this.#tagLength)); }
     setAuthTag(tag) {
       if (!this.#decrypt || !this.#aead || this.#tag || this.#done) throw invalidState('setAuthTag');

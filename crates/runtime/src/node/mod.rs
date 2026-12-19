@@ -1,3 +1,4 @@
+mod aead;
 pub(crate) mod child_process;
 pub(crate) mod ffi;
 mod fs;
@@ -523,6 +524,7 @@ pub(crate) struct State {
   // The paths that the OS watches, and whether recursively, sorted by their bytes.
   applied: Vec<(std::path::PathBuf, bool)>,
   hashers: HashMap<u64, Hasher>,
+  aeads: HashMap<u64, aead::Aead>,
   codecs: HashMap<u64, (Codec, bool)>,
   pub(crate) children: child_process::State,
   pub(crate) pty: pty::State,
@@ -541,6 +543,7 @@ impl Default for State {
       watches: Arc::default(),
       applied: Vec::new(),
       hashers: HashMap::new(),
+      aeads: HashMap::new(),
       codecs: HashMap::new(),
       children: child_process::State::default(),
       pty: pty::State::default(),
@@ -853,6 +856,57 @@ impl State {
         self
           .hashers
           .remove(&args[0].as_u64().context("Expected hash ID")?);
+        Ok(Value::Null)
+      }
+      // GCM takes E(K, 0) and E(K, J0) in place of the key and IV.
+      "aead.new" => {
+        let [key, iv, aad] = [&args[1], &args[2], &args[3]].map(bytes);
+        let aead = if args[0] == "gcm" {
+          aead::Aead::gcm(key?, iv?, aad?)?
+        } else {
+          aead::Aead::chacha(key?, iv?, aad?)?
+        };
+        self.next += 1;
+        self.aeads.insert(self.next, aead);
+        Ok(json!(self.next))
+      }
+      "aead.update" => Ok(
+        match self
+          .aeads
+          .get_mut(&args[0].as_u64().context("Expected cipher ID")?)
+          .context("Cipher is finalized")?
+          .update(bytes(&args[1])?, args[2] == true)
+        {
+          Some(data) => crate::jsc::payload::write(data),
+          None => Value::Null,
+        },
+      ),
+      // Gives the tag, or checks the tag in `args[1]`.
+      "aead.final" => {
+        let tag = self
+          .aeads
+          .remove(&args[0].as_u64().context("Expected cipher ID")?)
+          .context("Cipher is finalized")?
+          .tag();
+        if args[1].is_null() {
+          return Ok(crate::jsc::payload::write(tag.to_vec()));
+        }
+        let expected = bytes(&args[1])?;
+        anyhow::ensure!(
+          expected.len() == 16
+            && expected
+              .iter()
+              .zip(tag)
+              .fold(0, |diff, (a, b)| diff | (a ^ b))
+              == 0,
+          "Authentication failed"
+        );
+        Ok(Value::Null)
+      }
+      "aead.free" => {
+        self
+          .aeads
+          .remove(&args[0].as_u64().context("Expected cipher ID")?);
         Ok(Value::Null)
       }
       "zlib.new" => {
