@@ -2058,3 +2058,89 @@ fn keyframes_in_timeline_ranges_take_their_offsets_from_the_view_timeline() {
   let timed = Animation::parse(&style("auto"), &frames, &Default::default(), 0).remove(0);
   assert_eq!(timed.tracks[0].1.len(), 1);
 }
+
+#[test]
+fn eased_script_animations_wake_when_their_value_moves() {
+  let doc = Document::parse("<div></div>");
+  let styles = computed_styles(&doc);
+  let id = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
+  let base = styles.values[id].clone();
+  let frames = [
+    ((0, 0.), "opacity:0", "linear"),
+    ((0, 0.5), "opacity:0.2", "linear"),
+    ((0, 1.), "opacity:1", "linear"),
+  ];
+  for direction in ["normal", "reverse"] {
+    let mut animation = Scripted::new(
+      1,
+      &frames,
+      [0., 0., 10., 1., 0.],
+      [direction, "none", "ease-in-out", "replace"],
+      0,
+    );
+    animation.effect.tracks = tracks(&base, &animation.rules, &Default::default(), 0, false);
+    let sample = |local: f64| {
+      let mut out = Style::new();
+      let (wake, _) =
+        animation
+          .effect
+          .sample(local, false, &base, &Default::default(), &mut out, 1.);
+      (
+        out.get(Prop::OPACITY).unwrap().parse::<f64>().unwrap(),
+        wake.unwrap(),
+      )
+    };
+    for at in [0.3, 2., 4.9, 5.1, 7.5, 9.7] {
+      let (value, wake) = sample(at);
+      assert!(wake > 0.001, "{direction} {at} {wake}");
+      assert!(wake < 10. - at + 1e-9, "{direction} {at} {wake}");
+      // Nothing visible happens before the wake.
+      for part in [0.25, 0.5, 0.9] {
+        let (early, _) = sample(at + wake * part);
+        assert!((early - value).abs() < 0.0101, "{direction} {at} {part}");
+      }
+    }
+  }
+}
+
+#[test]
+fn scroll_driven_effects_keep_their_signature_and_own_ranges() {
+  let doc = Document::parse(
+    "<style>@keyframes k{entry 0%{opacity:0}entry 100%{opacity:1}}\
+     div{width:10px;height:10px;animation:k linear both;animation-timeline:view()}</style><div></div><div></div>",
+  );
+  let styles = computed_styles(&doc);
+  let divs: Vec<usize> = (0..doc.nodes.len())
+    .filter(|&id| doc.nodes[id].tag == "div")
+    .collect();
+  let mut motion = Motion::default();
+  let edges = |id: usize| match id == divs[0] {
+    true => [20., 80., 40., 60.],
+    false => [50., 90., 60., 70.],
+  };
+  motion.measure(&styles, &|id, _| {
+    let [entered, left, enter, leave] = edges(id);
+    Some([0., 0., 30., 0., 100., entered, left, enter, leave])
+  });
+  let now = Instant::now();
+  let frame = frame(&mut motion, &doc, &styles, now, &mut Vec::new());
+  let signatures: Vec<u64> = divs
+    .iter()
+    .map(|&id| motion.signature(id, &styles))
+    .collect();
+  let later = now + Duration::from_millis(500);
+  let next = self::frame(&mut motion, &doc, &styles, later, &mut Vec::new());
+  for (&id, signature) in divs.iter().zip(signatures) {
+    assert_eq!(motion.signature(id, &styles), signature);
+    let animated = |frame: &Frame| {
+      let (_, style, _) = frame.animated.iter().find(|(at, ..)| *at == id).unwrap();
+      style.get(Prop::OPACITY).map(str::to_owned)
+    };
+    assert_eq!(animated(&frame), animated(&next));
+    let sampled = motion.timeline(id, 0, &styles, &[later], &[Prop::OPACITY]);
+    assert_eq!(
+      sampled[0].get(Prop::OPACITY).map(str::to_owned),
+      animated(&next)
+    );
+  }
+}

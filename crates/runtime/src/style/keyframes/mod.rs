@@ -437,13 +437,12 @@ impl Animation {
     if reverse {
       progress = 1. - progress;
     }
-    if self.easing != Easing::Linear {
+    // The progress before the easing of the effect, where time moves at a fixed rate.
+    let (raw, linear) = (progress, self.easing == Easing::Linear);
+    if !linear {
       progress = self
         .easing
         .at(progress, before && !reverse || ended && reverse);
-      if active {
-        wake = Some(0.);
-      }
     }
     let replace = self.composite == 0;
     let ranges = self.ranges.0.get();
@@ -652,11 +651,18 @@ impl Animation {
             };
             step = step.min(visible / range);
           }
+          // The search runs in the local progress of the keyframes, or with an eased effect in its raw progress,
+          // where leaving the keyframes counts as a move.
           let forward = !reverse;
-          let limit = if forward { 1. - local } else { local }.max(0.);
+          let start = if linear { local } else { raw };
+          let limit = if forward { 1. - start } else { start }.max(0.);
           let moved = |by: f64| {
-            let at = if forward { local + by } else { local - by };
-            (timing.at(at, false) - eased).abs() >= step
+            let at = if forward { start + by } else { start - by };
+            if linear {
+              return (timing.at(at, false) - eased).abs() >= step;
+            }
+            let at = (self.easing.at(at, false) - from.0) / (to.0 - from.0);
+            !(0. ..=1.).contains(&at) || (timing.at(at, false) - eased).abs() >= step
           };
           let (mut low, mut high) = (0., (step / 8.).max(1e-4).min(limit));
           while high < limit && !moved(high) {
@@ -675,12 +681,13 @@ impl Animation {
           }
           Some(low)
         });
+        let scale = if linear { to.0 - from.0 } else { 1. };
         wake = wake.map(|wake| match (edge, step) {
-          (Some(edge), _) => {
+          (Some(edge), _) if linear => {
             wake.min((edge.clamp(0., 1.) - local).abs() * (to.0 - from.0) * self.duration)
           }
-          (None, Some(Some(by))) => wake.min(by * (to.0 - from.0) * self.duration),
-          (None, _) => 0.,
+          (None, Some(Some(by))) => wake.min(by * scale * self.duration),
+          _ => 0.,
         });
       }
       let value = value.unwrap_or_else(|| if eased < 0.5 { from.1 } else { to.1 }.into());

@@ -19,7 +19,7 @@ pub(crate) mod timing;
 fn scrolled(
   progress: &FxHashMap<(usize, *const Scroll), [f64; 9]>,
   scrolls: &mut bool,
-  id: usize,
+  (id, now): (usize, Instant),
   effect: &Animation,
 ) -> Option<Playback> {
   let scroll = effect.scroll.as_ref()?;
@@ -29,7 +29,7 @@ fn scrolled(
     .map_or(f64::NAN, |&progress| effect.scrolled(progress));
   Some(Playback {
     time,
-    since: Instant::now(),
+    since: now,
     rate: 0.,
   })
 }
@@ -200,13 +200,10 @@ impl Motion {
   pub(crate) fn signature(&self, id: usize, styles: &ComputedStyles) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = rustc_hash::FxHasher::default();
+    // A held playback reads no start, which scroll-driven effects take again in each update.
     let play = |playback: &Playback, hasher: &mut rustc_hash::FxHasher| {
-      (
-        playback.time.to_bits(),
-        playback.since,
-        playback.rate.to_bits(),
-      )
-        .hash(hasher)
+      let since = (playback.rate != 0.).then_some(playback.since);
+      (playback.time.to_bits(), since, playback.rate.to_bits()).hash(hasher)
     };
     Rc::as_ptr(&styles.values[id]).hash(&mut hasher);
     (styles.extras(id).animations.as_ref())
@@ -243,6 +240,14 @@ impl Motion {
         None => return Vec::new(),
       },
     };
+    // Nodes with equal styles share the effects, so the timeline ranges of this node go in again.
+    for (effect, _) in self.pairs(id, styles) {
+      if let Some(scroll) = &effect.scroll
+        && let Some(&progress) = (self.progress).get(&(scroll.at.unwrap_or(id), Rc::as_ptr(scroll)))
+      {
+        effect.scrolled(progress);
+      }
+    }
     times
       .iter()
       .map(|&at| {
@@ -1054,7 +1059,7 @@ impl Motion {
       for (effect, clock) in effects.iter().zip(clocks.iter_mut()) {
         let paused = clock.held.unwrap_or(effect.paused);
         // Like Chrome, a paused scroll-driven animation keeps its time.
-        match scrolled(&self.progress, &mut self.scrolls, id, effect) {
+        match scrolled(&self.progress, &mut self.scrolls, (id, now), effect) {
           Some(playback) if !paused || clock.phase == Phase::Pending => {
             clock.playback = playback;
           }
@@ -1147,7 +1152,12 @@ impl Motion {
         continue;
       }
       for animation in list.iter_mut() {
-        if let Some(playback) = scrolled(&self.progress, &mut self.scrolls, id, &animation.effect) {
+        if let Some(playback) = scrolled(
+          &self.progress,
+          &mut self.scrolls,
+          (id, now),
+          &animation.effect,
+        ) {
           animation.playback = playback;
         }
         let slot = animation.effect.pseudo;
