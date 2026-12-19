@@ -283,7 +283,7 @@ pub(super) fn drop_hidden_images(
           .is_some_and(crate::css::value::image::holds_image)
       };
       visible(id)
-        && match layer / 64 {
+        && match layer / background::LAYERS {
           // The parts of a `box-decoration-break: clone` box, of the element or of a pseudo-element.
           slot @ background::CLONE_SLOT.. => match (slot - background::CLONE_SLOT) % 3 {
             0 => styles.values.get(id).map(|style| &**style),
@@ -1013,7 +1013,7 @@ mod tests {
     );
     dom.rasters.bitmaps.insert("a".into(), shared);
     dom.rasters.backgrounds.insert(
-      (second, 64),
+      (second, background::LAYERS),
       (crate::render::raster::Inputs::new("b".into(), []), image(2)),
     );
     // A tiled layer draws a raster of its own, and keeps its decoded source.
@@ -1031,7 +1031,12 @@ mod tests {
     assert!(released.contains(&dom.media.canvases[&canvas].image.id));
     assert!(dom.rasters.backgrounds.contains_key(&(second, 0)));
     assert!(!dom.rasters.backgrounds.contains_key(&(first, 0)));
-    assert!(!dom.rasters.backgrounds.contains_key(&(second, 64)));
+    assert!(
+      !dom
+        .rasters
+        .backgrounds
+        .contains_key(&(second, background::LAYERS))
+    );
     assert!(dom.rasters.bitmaps.contains_key("t"));
     released.clear();
     for _ in 0..2 {

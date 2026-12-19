@@ -647,6 +647,33 @@ impl Track {
   }
 }
 
+/// Draws a window again from any thread: see `Window::refresher`.
+#[derive(Clone, Copy)]
+pub struct Refresher {
+  id: WindowId,
+  thread: platform::AppThread,
+}
+
+impl Refresher {
+  /// Draws the window in its next frame. `repaint` also paints the boxes that keep their last paint.
+  pub fn refresh(self, repaint: bool) {
+    let id = self.id;
+    platform::post(
+      self.thread,
+      Box::new(move || {
+        crate::app::update(move |app| {
+          app.update_window(id, |window, _| {
+            if repaint {
+              window.repaint();
+            }
+            window.refresh();
+          });
+        })
+      }),
+    );
+  }
+}
+
 pub struct Window {
   id: WindowId,
   // The glyph and image tiles that paint takes, which the GPU backend of the window holds. Declared before
@@ -1197,6 +1224,14 @@ impl Window {
   pub fn request_frame(&mut self) {
     self.wanted = true;
     self.platform.request_frame();
+  }
+
+  /// A handle that other threads use to draw this window again, so work on them needs no polling.
+  pub fn refresher(&self) -> Refresher {
+    Refresher {
+      id: self.id,
+      thread: platform::app_thread(),
+    }
   }
 
   pub fn frames_drawn(&self) -> u64 {

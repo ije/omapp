@@ -13,7 +13,13 @@ use std::{
 type Backgrounds = HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>;
 type Bitmaps = super::super::Revised<HashMap<String, Arc<renderer::RenderImage>>>;
 
-pub(crate) type Decoding = Arc<Mutex<Option<crate::render::media::Bitmap>>>;
+// The image of a file that decodes on an image thread when it is done, and the window that it wakes then.
+#[derive(Default)]
+pub(crate) struct Slot {
+  image: Option<crate::render::media::Bitmap>,
+  wake: Option<renderer::Refresher>,
+}
+pub(crate) type Decoding = Arc<Mutex<Slot>>;
 // A file that an element waits for, and its decode that the window doesn't watch yet.
 pub(crate) type Wait = (String, std::path::PathBuf, usize, Option<Decoding>);
 // A decoded image, and for SVG its tree and whether its view box keeps its ratio.
@@ -29,22 +35,15 @@ pub(crate) enum Natural {
 // The slice and target of a border image part on one axis, and its first tile, step, tile count and tile size.
 type Part = [([f32; 4], (f32, f32, usize, f32)); 2];
 
-fn redraw_when_decoded(
-  decoding: Decoding,
-) -> impl FnOnce(&mut renderer::Window, &mut renderer::App) {
-  move |window, _| {
-    // Retain the slot in this closure: another box can take the image before this one paints.
-    if Arc::strong_count(&decoding) == 1
-      || decoding
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some()
-    {
+// Draws the window again when the decode is done.
+fn watch(decoding: &Decoding, window: &mut renderer::Window) {
+  let mut slot = decoding.lock().unwrap_or_else(PoisonError::into_inner);
+  match slot.image {
+    Some(_) => window.next_frame(|window, _| {
       window.repaint();
       window.refresh();
-    } else {
-      window.next_frame(redraw_when_decoded(decoding));
-    }
+    }),
+    None => slot.wake = Some(window.refresher()),
   }
 }
 
@@ -72,14 +71,22 @@ pub(crate) fn load(
       None => bitmap,
     },
     None => {
+      // The last box that waits owns the decode, so a decode stays while a box that shows waits for it.
       let done = view
         .decoding
-        .borrow()
-        .get(file)
-        .map(|(_, slot)| slot.lock().unwrap_or_else(PoisonError::into_inner).take());
+        .borrow_mut()
+        .get_mut(file)
+        .map(|(owner, slot)| {
+          *owner = id;
+          slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .image
+            .take()
+        });
       let Some(Some(image)) = done else {
         if done.is_none() {
-          window.next_frame(redraw_when_decoded(decode(view, id, file, path)));
+          watch(&decode(view, id, file, path), window);
         }
         // The decode can end before the next paint, so that paint must not copy this one.
         window.paint_volatile();
@@ -153,10 +160,20 @@ fn decode(
   super::super::raster::image::read_later(
     &path.clone(),
     Box::new(move || {
-      let image = super::super::raster::image::read(&path)
-        .and_then(|bytes| super::super::raster::image::decode_frames(bytes.into()))
-        .unwrap_or_else(|_| (renderer::RenderImage::new(0, 0, Vec::new()), None));
-      *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+      // No box waits for a decode that left `decoding`.
+      let image = (Arc::strong_count(&done) > 1).then(|| {
+        super::super::raster::image::read(&path)
+          .and_then(|bytes| super::super::raster::image::decode_frames(bytes.into()))
+          .unwrap_or_else(|_| (renderer::RenderImage::new(0, 0, Vec::new()), None))
+      });
+      let wake = {
+        let mut slot = done.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.image = image;
+        slot.wake.take()
+      };
+      if let Some(wake) = wake {
+        wake.refresh(true);
+      }
     }),
   );
   slot
@@ -178,6 +195,7 @@ fn measure(
       .1
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
+      .image
       .as_ref()?
       .0
       .size(),
@@ -245,6 +263,9 @@ pub(crate) fn natural_size(
 pub(crate) const CONTENT_SLOT: usize = 4;
 // The slots of the parts after the first of a `box-decoration-break: clone` box: 3 for each part.
 pub(crate) const CLONE_SLOT: usize = 1 << 16;
+/// The cache keys of the layers of a slot: `slot * LAYERS` plus the layer, and plus `LAYERS / 2` for the second image
+/// of a cross-fade.
+pub(crate) const LAYERS: usize = 1 << 12;
 
 /// A box that draws an image of `content` or `list-style-image` over its size.
 pub(crate) fn image_box(
@@ -294,7 +315,7 @@ pub(crate) fn wake_waits(
   let mut woke = false;
   waits.retain_mut(|(file, path, id, slot)| {
     if let Some(slot) = slot.take() {
-      window.next_frame(redraw_when_decoded(slot));
+      watch(&slot, window);
     }
     let known = view.naturals.borrow().get(file.as_str()).copied();
     let natural = known.or_else(|| measure(view, &dom.rasters.bitmaps, file, path));
@@ -573,9 +594,13 @@ pub(crate) fn background_painters(
   let images = image_layers(style, base, assets, scale);
   for (position, (index, image, share)) in images.iter().enumerate().rev() {
     let index = *index;
+    // The cache keys have room for `LAYERS / 2` layers.
+    if index >= LAYERS / 2 {
+      continue;
+    }
     // The second image of a cross-fade has a raster of its own.
     let raster = match share.is_some() && position > 0 && images[position - 1].0 == index {
-      true => index + 32,
+      true => index + LAYERS / 2,
       false => index,
     };
     let (size, position, repeat) = (
@@ -687,7 +712,7 @@ pub(crate) fn background_painters(
               &mut dom.rasters.layer_sources,
             );
             let scale = window.scale_factor();
-            let key = (id, slot * 64 + raster);
+            let key = (id, slot * LAYERS + raster);
             let modes = super::super::effects::gradient::repeat_modes(&repeat);
             let limit = super::super::raster::RASTER_MAX as f32;
             let tiles = |natural: [f32; 2]| {
@@ -822,15 +847,14 @@ pub(crate) fn background_painters(
               && stale(backgrounds, bitmaps, &source, cell)
             {
               // Boxes with the same tiles share one grouped bitmap.
+              // The frame of an animation is not in the key, so a new frame takes the place of the last one.
               let group = (nx * ny > 1.).then(|| {
                 use std::hash::{Hash, Hasher};
                 let [cx, cy] = cell.map(|side| side as f32);
-                let inputs = Inputs::new(
-                  name.clone(),
-                  [nx, ny, cx, cy, tile_width, tile_height, scale, frame],
-                );
+                let numbers = [nx, ny, cx, cy, tile_width, tile_height, scale];
                 let mut hasher = std::hash::DefaultHasher::new();
-                inputs.hash(&mut hasher);
+                Inputs::new(name.clone(), numbers).hash(&mut hasher);
+                let inputs = Inputs::new(name.clone(), numbers.into_iter().chain([frame]));
                 ((usize::MAX, hasher.finish() as usize), inputs)
               });
               let held = group
@@ -919,8 +943,11 @@ pub(crate) fn background_painters(
                     }
                     None => image,
                   };
-                  if let Some((at, name)) = group {
-                    backgrounds.insert(at, (name, image.clone()));
+                  if let Some((at, name)) = group
+                    && let Some((_, old)) = backgrounds.insert(at, (name, image.clone()))
+                    && Arc::strong_count(&old) == 1
+                  {
+                    window.release_image(old);
                   }
                   image
                 }
@@ -1039,7 +1066,7 @@ pub(crate) fn background_painters(
         let view = &*view;
         let mut store = view.store.borrow_mut();
         let dom = store.state(view.id);
-        let key = (id, slot * 64 + raster);
+        let key = (id, slot * LAYERS + raster);
         let mut made = made.borrow_mut();
         let entry = dom.rasters.backgrounds.get(&key);
         if entry.is_none_or(|(old, _)| old != &inputs)

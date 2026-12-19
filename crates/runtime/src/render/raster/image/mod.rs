@@ -240,7 +240,7 @@ pub struct Frames {
   size: [usize; 2],
   // Straight BGRA.
   canvas: Vec<u8>,
-  // The canvas before the last frame, which comes back after it.
+  // The area of the last frame before it, which comes back after it.
   saved: Vec<u8>,
   // The area of the last frame, and what goes there before the next frame: 0 stays, 1 clears, 2 comes back.
   dispose: ([usize; 4], u8),
@@ -281,7 +281,11 @@ impl Frames {
           self.canvas[(y * width + left) * 4..][..columns * 4].fill(0);
         }
       }
-      2 if !self.saved.is_empty() => self.canvas.copy_from_slice(&self.saved),
+      2 if !self.saved.is_empty() => {
+        for (y, row) in (top..).zip(self.saved.chunks_exact(columns * 4)) {
+          self.canvas[(y * width + left) * 4..][..columns * 4].copy_from_slice(row);
+        }
+      }
       _ => changed = [0; 4],
     }
     let first = self.stream[1] == 0;
@@ -343,10 +347,14 @@ impl Frames {
     let stride = area[2];
     let [left, top] = [area[0].min(width), area[1].min(height)];
     let [columns, rows] = [area[2].min(width - left), area[3].min(height - top)];
+    // Only the area of the frame comes back.
+    self.saved.clear();
     if dispose == 2 {
-      self.saved.clone_from(&self.canvas);
-    } else {
-      self.saved.clear();
+      for y in top..top + rows {
+        self
+          .saved
+          .extend_from_slice(&self.canvas[(y * width + left) * 4..][..columns * 4]);
+      }
     }
     for y in 0..rows {
       let source = &frame[y * stride * samples..][..columns * samples];
@@ -432,6 +440,8 @@ struct Next {
   ready: Option<(renderer::RenderImage, std::time::Duration)>,
   ended: bool,
   spare: Vec<u8>,
+  // The window that waits for a late frame.
+  wake: Option<renderer::Refresher>,
 }
 
 fn decode_next(next: &Arc<Mutex<Next>>) {
@@ -449,6 +459,9 @@ fn decode_next(next: &Arc<Mutex<Next>>) {
     let mut next = lock();
     next.ended = frame.is_none();
     (next.ready, next.frames) = (frame, (!next.ended).then_some(frames));
+    if let Some(wake) = next.wake.take() {
+      wake.refresh(false);
+    }
   }));
 }
 
@@ -519,8 +532,8 @@ impl Animation {
             decode_next(&self.next);
           }
         }
-        // The decode is late: look again in the next frame.
-        None => window.next_frame(|window, _| window.refresh()),
+        // The decode is late: it draws the window when it is done.
+        None => next.wake = Some(window.refresher()),
       }
     }
     self.due.set(Some(due));
@@ -1060,6 +1073,35 @@ mod tests {
     for _ in 0..8 {
       assert!(frames.next(Vec::new()).is_some());
     }
+  }
+
+  #[test]
+  fn gif_frames_that_dispose_to_previous_restore_their_area() {
+    let mut bytes = Vec::new();
+    let mut encoder = gif::Encoder::new(&mut bytes, 4, 1, &[]).unwrap();
+    encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+    let mut frame = |width, left, rgba: [u8; 4], dispose| {
+      let mut pixels = rgba.repeat(usize::from(width));
+      let mut frame = gif::Frame::from_rgba(width, 1, &mut pixels);
+      (frame.left, frame.dispose) = (left, dispose);
+      encoder.write_frame(&frame).unwrap();
+    };
+    frame(4, 0, [255, 0, 0, 255], gif::DisposalMethod::Keep);
+    frame(1, 1, [0, 0, 255, 255], gif::DisposalMethod::Previous);
+    frame(1, 3, [0, 255, 0, 255], gif::DisposalMethod::Keep);
+    drop(encoder);
+    let (_, frames) = super::decode_frames(bytes.into()).unwrap();
+    let (mut frames, _) = frames.unwrap();
+    let (second, _) = frames.next(Vec::new()).unwrap();
+    assert_eq!(&second.bytes()[4..8], &[255, 0, 0, 255]);
+    let (third, _) = frames.next(Vec::new()).unwrap();
+    // BGRA: red everywhere but the last pixel, which is green.
+    assert_eq!(
+      third.bytes(),
+      &[
+        0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 0, 255
+      ]
+    );
   }
 
   #[test]
