@@ -380,7 +380,9 @@ pub(crate) fn local_path(
 ) -> Option<std::path::PathBuf> {
   match url.scheme() {
     "app" => {
-      let path = percent_encoding::percent_decode_str(url.path()).decode_utf8().ok()?;
+      let path = percent_encoding::percent_decode_str(url.path())
+        .decode_utf8()
+        .ok()?;
       assets.get(path.trim_start_matches('/')).cloned()
     }
     "file" if base.scheme() == "file" && url.host_str().is_none_or(str::is_empty) => {
@@ -795,10 +797,7 @@ mod tests {
     let base = url::Url::parse("app:///index.html").unwrap();
     for (path, file) in [("img/my photo.png", "/a"), ("日本語.json", "/b")] {
       let url = base.join(path).unwrap();
-      assert_eq!(
-        local_path(&assets, &base, &url),
-        Some(PathBuf::from(file))
-      );
+      assert_eq!(local_path(&assets, &base, &url), Some(PathBuf::from(file)));
     }
   }
 

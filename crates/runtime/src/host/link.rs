@@ -396,10 +396,7 @@ mod tests {
         .collect::<Vec<_>>()
         .join(",")
     };
-    assert_eq!(
-      kinds(1),
-      r#"1:"create",1:"early",all:"early",all:"theme""#
-    );
+    assert_eq!(kinds(1), r#"1:"create",1:"early",all:"early",all:"theme""#);
     assert_eq!(kinds(2), r#"2:"create",all:"theme",2:"zoom""#);
     assert!(link.queue_of(9).is_none());
     host.call(Role::Main, "quit", json!([3])).unwrap();

@@ -230,7 +230,11 @@ fn main() {
     assert!(text.is_ascii(), "{} must stay ASCII", path.display());
     pack(out.join(dir).join(path.file_name().unwrap()), &text);
     // A sum of the hashes does not depend on the order of the files.
-    let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+    let name = path
+      .strip_prefix(&root)
+      .unwrap()
+      .to_string_lossy()
+      .into_owned();
     fnv((name + &text).as_bytes())
   };
   // The scripts build on a few threads, as Cargo runs this script alone.

@@ -706,7 +706,8 @@ impl Desktop {
                 return link.call("__omappInitMenu", Vec::new(), "omapp:menu");
               }
               window.next_frame(|window, _| {
-                window.next_frame(move |_, _| link.call("__omappInitMenu", Vec::new(), "omapp:menu"))
+                window
+                  .next_frame(move |_, _| link.call("__omappInitMenu", Vec::new(), "omapp:menu"))
               })
             });
           }

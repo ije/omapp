@@ -948,7 +948,10 @@ fn portal_shortcuts(
         Value::Path(session.to_owned()),
         Value::Array("(sa{sv})".into(), vec![shortcut]),
         Value::str(""),
-        Value::dict(vec![("handle_token", Value::str(format!("omapp{id}b{tokens}")))]),
+        Value::dict(vec![(
+          "handle_token",
+          Value::str(format!("omapp{id}b{tokens}")),
+        )]),
       ];
       match bus.call(PORTAL, DESKTOP, SHORTCUTS, "BindShortcuts", &bind) {
         Ok(_) => sessions.push((id, session.to_owned())),
@@ -1476,7 +1479,12 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       // Without a session bus there is no dock to show it, and Electron does not throw.
       if let Some(connection) = bus
         && connection
-          .emit(&path, "com.canonical.Unity.LauncherEntry", "Update", &update)
+          .emit(
+            &path,
+            "com.canonical.Unity.LauncherEntry",
+            "Update",
+            &update,
+          )
           .is_err()
       {
         *bus = None;

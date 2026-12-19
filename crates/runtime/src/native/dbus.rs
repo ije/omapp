@@ -617,7 +617,10 @@ mod tests {
     .unwrap();
     assert_eq!(read, values);
     assert_eq!(read[1].get("multiple"), Some(&Value::Bool(true)));
-    let bytes = [Value::Bytes(vec![47, 0]), values[1].get("folder").unwrap().clone()];
+    let bytes = [
+      Value::Bytes(vec![47, 0]),
+      values[1].get("folder").unwrap().clone(),
+    ];
     let [a, b] = bytes.map(|value| {
       let mut out = vec![1];
       put(&mut out, &value);

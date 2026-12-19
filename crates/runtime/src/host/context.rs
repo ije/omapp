@@ -1,9 +1,8 @@
 use crate::{
   host::Host,
   jsc::{
-    self, Callback, JavaScriptCore, Ptr, Role,
-    context::Context as Engine,
-    encoding, inspector_connect, inspector_disconnect, inspector_dispatch, payload, script_source,
+    self, Callback, JavaScriptCore, Ptr, Role, context::Context as Engine, encoding,
+    inspector_connect, inspector_disconnect, inspector_dispatch, payload, script_source,
   },
 };
 use anyhow::{Context, Result, bail};
