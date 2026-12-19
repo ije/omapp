@@ -1345,3 +1345,25 @@ fn inline_event_attributes_run_with_the_scope_of_the_spec() {
     assert_eq!(result.is_err(), production);
   }
 }
+
+#[test]
+fn sheets_with_made_up_names_get_their_own_files() {
+  let dir = tempfile::tempdir().unwrap();
+  // A space can't be in an app URL, so these sheets get made-up names.
+  fs::write(dir.path().join("a b.css"), "body { color: red }").unwrap();
+  fs::write(dir.path().join("c d.css"), "body { color: blue }").unwrap();
+  fs::write(
+    dir.path().join("index.html"),
+    "<link rel=stylesheet href='a b.css'><link rel='alternate stylesheet' href='a b.css'><link rel='alternate stylesheet' href='c d.css'>",
+  )
+  .unwrap();
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, "console.log(import.meta.resolve('./index.html'));").unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
+  let sheets: Vec<_> = files
+    .iter()
+    .filter(|(name, _)| name.starts_with("sheet-"))
+    .map(|(_, text)| text.contains("red"))
+    .collect();
+  assert_eq!(sheets, [true, false], "{:?}", files.keys().collect::<Vec<_>>());
+}

@@ -1,7 +1,7 @@
 use super::*;
 use super::{
   css::{css, urls},
-  resolve::{BUILTINS, PACKAGES},
+  resolve::PACKAGES,
 };
 
 fn linked_css(page: &str) -> String {

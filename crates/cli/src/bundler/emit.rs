@@ -1109,6 +1109,7 @@ impl<'a> Slots<'a, '_> {
   }
 
   fn callee(&mut self, expression: &mut Expression<'a>) {
+    let expression = expression.without_parentheses_mut();
     if let Some((dep, name)) = Self::import(expression) {
       let span = expression.span();
       let read = self.read(span, dep, &name);

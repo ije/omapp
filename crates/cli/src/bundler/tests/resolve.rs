@@ -1023,6 +1023,8 @@ fn browser_field_maps_files_and_modules_in_page_code() {
       "package.json",
       r#"{"main":"./lib/node.js","browser":{"./lib/node.js":"./lib/web.js","./lib/extra":false,"fs":false,"other":"./lib/shim.js","alias":"aliased"}}"#,
     ),
+    // A package.json with no name in a folder of the package keeps the map of the package.
+    ("lib/package.json", r#"{"type":"commonjs"}"#),
     ("lib/node.js", "module.exports = 'node';"),
     (
       "lib/web.js",
@@ -2007,4 +2009,42 @@ fn addons_with_libraries_in_their_folder_or_other_packages_load_in_packaged_apps
       0
     );
   }
+}
+
+#[test]
+fn a_package_imports_itself_by_its_name_with_its_own_tsconfig() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    (
+      "package.json",
+      r#"{"name":"myapp","exports":{"./util":"./util.ts"}}"#,
+    ),
+    (
+      "tsconfig.json",
+      r#"{"compilerOptions":{"experimentalDecorators":true}}"#,
+    ),
+    (
+      "util.ts",
+      "const mark = (target: any) => { target.marked = true; }; @mark class A {} export const util = A.marked && 'self';",
+    ),
+    // Like Node, the package itself goes before node_modules.
+    ("node_modules/myapp/package.json", r#"{"name":"myapp","exports":{"./util":"./util.js"}}"#),
+    ("node_modules/myapp/util.js", "export const util = 'node_modules';"),
+    (
+      "app.ts",
+      "import { util } from 'myapp/util'; const mark = (target: any) => { target.marked = true; }; @mark class B {} globalThis.result = util + ':' + (B as any).marked;",
+    ),
+  ] {
+    fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  let files = compile(&dir.path().join("app.ts"), Realm::Main, None, Rc::default(), false, None).unwrap();
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    Rc::default(),
+    omapp_runtime::jsc::Role::Main,
+  )
+  .unwrap();
+  engine.load_bundle(&files, "app.js").unwrap();
+  assert_eq!(engine.eval("result", "test").unwrap(), "self:true");
 }

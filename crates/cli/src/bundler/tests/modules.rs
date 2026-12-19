@@ -178,7 +178,7 @@ fn linked_imports_stay_live_without_a_with_scope() {
             const wait = async value => value;
             const awaited = await wait(count);
             const shorthand = { count };
-            globalThis.result = [before, count, alias, state.count, shorthand.count, awaited, self() === undefined, tag`n${count}`, String(1), typeof Math.sqrt].join(':');
+            globalThis.result = [before, count, alias, state.count, shorthand.count, awaited, self() === undefined, (self)() === undefined, tag`n${count}`, String(1), typeof Math.sqrt].join(':');
         "#).unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
@@ -192,7 +192,7 @@ fn linked_imports_stay_live_without_a_with_scope() {
     engine.tick().unwrap();
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "0:3:3:3:3:3:true:n3:imported:1:function",
+      "0:3:3:3:3:3:true:true:n3:imported:1:function",
       "production: {production}"
     );
   }
@@ -1605,11 +1605,17 @@ fn computed_requires_load_the_files_they_can_name() {
     ("locales/en.js", "module.exports = 'hello';"),
     ("locales/fr.cjs", "module.exports = 'salut';"),
     ("locales/de.json", r#""hallo""#),
+    // Files that a `require()` can't load stay out of the build.
+    ("locales/en.js.map", r#"{"version":3}"#),
+    ("locales/README.md", "# Locales"),
+    ("locales/types.d.ts", "export type A = 1;"),
+    ("locales/nested/index.js", "module.exports = 'nested';"),
     (
       "app.js",
       "const name = n => n; const missing = (load) => { try { load(); } catch (error) { return error.code + ' ' + error.message; } };\
        globalThis.result = [require('./locales/' + name('en') + '.js'), require(`./locales/${name('fr')}.cjs`), require('./locales/' + name('de.json')),\
-       typeof require(name('path')).join, missing(() => require(`./locales/${name('xx')}.js`)), missing(() => require(name('./locales/en.js')))].join();\
+       typeof require(name('path')).join, missing(() => require(`./locales/${name('xx')}.js`)), missing(() => require(name('./locales/en.js'))),\
+       require('./locales/' + name('en')), require('./locales/' + name('de')), require('./locales/' + name('nested'))].join();\
        import('./locales/' + name('de') + '.json').then(module => { globalThis.result += ',' + module.default; });",
     ),
   ] {
@@ -1638,7 +1644,7 @@ fn computed_requires_load_the_files_they_can_name() {
     }
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "hello,salut,hallo,function,MODULE_NOT_FOUND Cannot find module './locales/xx.js',MODULE_NOT_FOUND Cannot find module './locales/en.js',hallo",
+      "hello,salut,hallo,function,MODULE_NOT_FOUND Cannot find module './locales/xx.js',MODULE_NOT_FOUND Cannot find module './locales/en.js',hello,hallo,nested,hallo",
       "production={production}"
     );
   }
@@ -1764,5 +1770,46 @@ fn builds_on_many_threads_match_a_build_on_one_thread() {
     let one = build(1, production);
     assert!(one.len() > 2, "{:?}", one.keys().collect::<Vec<_>>());
     assert!(one == build(8, production), "production={production}");
+  }
+}
+
+#[test]
+fn anonymous_default_exports_have_the_name_default() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    ("function.js", "export default function () {}"),
+    ("class.js", "export default class {}"),
+    ("arrow.js", "export default () => {};"),
+    ("static.js", "export default class { static name = 'own'; }"),
+    (
+      "app.js",
+      "import a from './function.js'; import b from './class.js'; import c from './arrow.js'; import d from './static.js';\
+       globalThis.result = [a.name, b.name, c.name, d.name].join();",
+    ),
+  ] {
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "default,default,default,own",
+      "production={production}"
+    );
   }
 }

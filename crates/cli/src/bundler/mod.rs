@@ -48,6 +48,15 @@ struct Builder {
   shared: Rc<Shared>,
 }
 
+enum Output {
+  // A sheet that the HTML of a page links, with no file of its own.
+  Linked,
+  // A page, with its name and its HTML, which is empty while the page builds.
+  Page(String, String),
+  // A sheet that a script names, with its name and its text.
+  Sheet(String, String),
+}
+
 #[derive(Default)]
 struct Shared {
   root: PathBuf,
@@ -59,8 +68,10 @@ struct Shared {
   // Node scripts and loaders keep their original file paths and function names in both modes.
   optimize: bool,
   meta_env: Value,
-  // The pages and the style sheets for `<link>` elements that the build makes, by their file: a name and the text.
-  pages: RefCell<BBTreeMap<PathBuf, (String, String)>>,
+  // The pages and the style sheets for `<link>` elements that the build makes, by their file.
+  pages: RefCell<BBTreeMap<PathBuf, Output>>,
+  // Counts the made-up names of pages and sheets.
+  made_up: Cell<usize>,
   manifests: RefCell<BBTreeMap<PathBuf, Rc<Value>>>,
   workers: RefCell<BBTreeMap<(PathBuf, Realm), usize>>,
   classics: RefCell<BBTreeMap<PathBuf, usize>>,
@@ -343,19 +354,18 @@ impl Shared {
           && !path.split('/').any(|part| part.is_empty() || part == "..")
       })
       // `~` can't be in an app path above, so this name is unique.
-      .unwrap_or_else(|| format!("{fallback}{}.{extension}", self.pages.borrow().len()))
+      .unwrap_or_else(|| {
+        let count = self.made_up.get();
+        self.made_up.set(count + 1);
+        format!("{fallback}{count}.{extension}")
+      })
   }
 
   // The URL of a style sheet that a `<link>` can load at runtime. Its file in the bundle is `sheet-` and its
   // URL path. A sheet that fails to compile stays out of the bundle, with a warning.
   fn sheet(&self, path: &Path) -> Option<String> {
-    if let Some(url) = self
-      .pages
-      .borrow()
-      .get(path)
-      .and_then(|(name, _)| name.strip_prefix("sheet-"))
-    {
-      return Some(format!("app:///{url}"));
+    if let Some(Output::Sheet(name, _)) = self.pages.borrow().get(path) {
+      return Some(format!("app:///{}", &name["sheet-".len()..]));
     }
     let text = match css::css(path, None, &mut Vec::new(), self) {
       Ok(text) => text,
@@ -371,23 +381,26 @@ impl Shared {
     self
       .pages
       .borrow_mut()
-      .insert(path.to_owned(), (format!("sheet-{url}"), text));
+      .insert(path.to_owned(), Output::Sheet(format!("sheet-{url}"), text));
     Some(format!("app:///{url}"))
   }
 
   // A sheet that the HTML of a page links is in that page, and the runtime gives it to a link that a script sets
   // back to its URL. It gets a file of its own only when a script names it, for the pages that don't link it.
   fn linked(&self, path: &Path) {
-    self.pages.borrow_mut().entry(path.to_owned()).or_default();
+    self
+      .pages
+      .borrow_mut()
+      .entry(path.to_owned())
+      .or_insert(Output::Linked);
   }
 
   // The name of a bundled page.
   fn page(self: &Rc<Self>, target: PathBuf) -> Result<String> {
-    let known = self
-      .pages
-      .borrow()
-      .get(&target)
-      .map(|(name, _)| name.clone());
+    let known = match self.pages.borrow().get(&target) {
+      Some(Output::Page(name, _)) => Some(name.clone()),
+      _ => None,
+    };
     Ok(match known {
       Some(name) => name,
       None => {
@@ -398,9 +411,12 @@ impl Shared {
         self
           .pages
           .borrow_mut()
-          .insert(target.clone(), (name.clone(), String::new()));
+          .insert(target.clone(), Output::Page(name.clone(), String::new()));
         let source = self.html(&target)?;
-        self.pages.borrow_mut().get_mut(&target).unwrap().1 = source;
+        self
+          .pages
+          .borrow_mut()
+          .insert(target, Output::Page(name.clone(), source));
         name
       }
     })
@@ -534,8 +550,8 @@ impl Shared {
     if !processes.is_empty() {
       files.insert("processes.json".into(), json!(processes).to_string());
     }
-    for (_, (name, source)) in self.pages.take() {
-      if !name.is_empty() {
+    for (_, output) in self.pages.take() {
+      if let Output::Page(name, source) | Output::Sheet(name, source) = output {
         files.insert(name, source);
       }
     }
@@ -957,7 +973,7 @@ pub struct Cache {
   env: RefCell<Value>,
   pub resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
   // Cached resolutions skip the tsconfig lookup, so each build watches the configs found before.
-  tsconfigs: RefCell<BTreeSet<PathBuf>>,
+  pub tsconfigs: RefCell<BTreeSet<PathBuf>>,
   // With `persist`, graphs also live in files of this folder, with a hash of the build options in their names.
   persist: Cell<bool>,
   disk: RefCell<Option<(PathBuf, u64)>>,

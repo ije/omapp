@@ -1083,7 +1083,7 @@ fn node_file_roundtrip() {
 fn node_builtin_exports_match_runtime_objects() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.ts");
-  let modules: Vec<_> = BUILTINS
+  let modules: Vec<_> = include_str!("../builtins.txt")
     .lines()
     .filter_map(|line| line.split(' ').next())
     .map(|name| {
@@ -1297,7 +1297,7 @@ fn builtin_table_matches_the_runtime() {
     .unwrap();
   } else {
     assert!(
-      table == BUILTINS,
+      table == include_str!("../builtins.txt"),
       "The runtime's built-in modules changed. Run OMAPP_UPDATE_BUILTINS=1 cargo test -p omapp-cli builtin_table"
     );
   }

@@ -209,7 +209,14 @@ pub(super) const ELECTRON: &[&str] = &[
   "sharedTexture",
 ];
 
-pub(super) const BUILTINS: &str = include_str!("builtins.txt");
+// The lines of builtins.txt by the name of their module.
+pub(super) static BUILTINS: std::sync::LazyLock<HashMap<&str, &str>> =
+  std::sync::LazyLock::new(|| {
+    include_str!("builtins.txt")
+      .lines()
+      .map(|line| (line.split(' ').next().unwrap(), line))
+      .collect()
+  });
 pub(super) const PACKAGES: &[&str] = &["omapp", "electron", "node-pty", "ws", "undici"];
 
 pub(super) fn in_packages(path: &Path) -> bool {
@@ -235,12 +242,7 @@ impl Builder {
     {
       return self.browse(&root, base, value, require);
     }
-    let builtin = |name: &str| {
-      BUILTINS
-        .lines()
-        .find(|line| line.split(' ').next() == Some(name))
-        .filter(|_| !PACKAGES.contains(&name))
-    };
+    let builtin = |name: &str| BUILTINS.get(name).filter(|_| !PACKAGES.contains(&name));
     let normalized;
     let specifier = if !specifier.starts_with("node:")
       && builtin(specifier).is_some()
@@ -284,9 +286,7 @@ impl Builder {
       } else {
         let line = match specifier.strip_prefix("node:") {
           Some(name) => builtin(name).or_else(|| builtin(specifier)),
-          None => BUILTINS
-            .lines()
-            .find(|line| line.split(' ').next() == Some(specifier)),
+          None => BUILTINS.get(specifier),
         }
         .with_context(|| format!("Unsupported built-in module: {specifier}"))?;
         let mut parts = line.split(' ').skip(1);
@@ -474,7 +474,11 @@ impl Builder {
       let path = base.join(specifier);
       let package = in_packages(&path);
       let path = self.mapped(resolve_file(&path, fields, Some(&self.shared))?, require)?;
-      let root = path.parent().filter(|_| package).map(Path::to_owned);
+      // A file of a package that a link takes out of node_modules is in the package too.
+      let root = path
+        .parent()
+        .filter(|_| package && !in_packages(&path))
+        .map(Path::to_owned);
       self.package_roots.extend(root.clone());
       self.shared.remember(resolution, (path.clone(), root, None));
       return Ok((path, None));
@@ -508,6 +512,8 @@ impl Builder {
     }
     let alias = self.shared.aliased(specifier);
     let imports = alias || specifier.starts_with('#');
+    // A package that imports itself by its name is no dependency of the importer.
+    let mut own = false;
     let (directory, key) =
       if let Some((directory, _)) = self.shared.aliases.as_ref().filter(|_| alias) {
         (directory.canonicalize()?, specifier.to_owned())
@@ -526,17 +532,27 @@ impl Builder {
         ensure!(components.len() >= count, "Invalid package name");
         let package = components[..count].join("/");
         let subpath = components[count..].join("/");
+        // Like Node, a package with `exports` finds itself by its name before node_modules.
+        let scope = base
+          .ancestors()
+          .find(|p| p.join("package.json").is_file())
+          .filter(|scope| {
+            self
+              .shared
+              .manifest(&scope.join("package.json"))
+              .is_ok_and(|manifest| {
+                manifest["name"] == package.as_str() && manifest.get("exports").is_some()
+              })
+          });
+        own = scope.is_some();
         (
-          base
-            .ancestors()
-            .map(|p| p.join("node_modules").join(&package))
-            .find(|p| p.is_dir())
+          scope
+            .map(Path::to_owned)
             .or_else(|| {
-              let scope = base
+              base
                 .ancestors()
-                .find(|p| p.join("package.json").is_file())?;
-              let manifest = self.shared.manifest(&scope.join("package.json")).ok()?;
-              (manifest["name"] == package.as_str()).then(|| scope.to_owned())
+                .map(|p| p.join("node_modules").join(&package))
+                .find(|p| p.is_dir())
             })
             .with_context(|| {
               format!(
@@ -552,7 +568,7 @@ impl Builder {
           },
         )
       };
-    if !imports {
+    if !imports && !own {
       self.package_roots.insert(directory.clone());
     }
     let package_file = directory.join("package.json");
@@ -615,7 +631,7 @@ impl Builder {
       resolution,
       (
         target.clone(),
-        (!imports).then_some(directory),
+        (!imports && !own).then_some(directory),
         Some(package_file),
       ),
     );
@@ -636,6 +652,20 @@ impl Builder {
     {
       // The map of a package resolves its keys once, for all its folders.
       Some(root) if root != folder => self.browser(root)?,
+      // Like esbuild, a package.json with no map and no name, like `{"type":"module"}` in a folder of a package,
+      // keeps the map of the package.
+      Some(root)
+        if {
+          let manifest = self.shared.manifest(&root.join("package.json"))?;
+          !manifest["browser"].is_object() && manifest.get("name").is_none()
+        } && let Some(parent) = root.parent()
+          && !parent.ends_with("node_modules")
+          && !parent
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"@")) =>
+      {
+        self.browser(parent)?
+      }
       Some(root) => {
         let manifest = self.shared.manifest(&root.join("package.json"))?;
         manifest["browser"].as_object().map(|map| {
@@ -781,6 +811,10 @@ pub(super) fn entry_fields(renderer: bool, require: bool) -> &'static [&'static 
 }
 
 // With `shared`, the build reads the package.json of a folder once and watches it.
+// The extensions that a path without one can have, in the order that they are tried.
+pub(super) const MODULE_EXTENSIONS: [&str; 9] =
+  ["ts", "tsx", "mts", "js", "jsx", "mjs", "cjs", "json", "node"];
+
 pub(super) fn resolve_file(
   path: &Path,
   fields: &[&str],
@@ -792,10 +826,8 @@ pub(super) fn resolve_file(
   let typescript = path
     .extension()
     .is_some_and(|extension| matches!(extension.to_str(), Some("js" | "jsx" | "mjs" | "cjs")));
-  for candidate in [
-    "ts", "tsx", "mts", "js", "jsx", "mjs", "cjs", "json", "node",
-  ]
-  .iter()
+  for candidate in MODULE_EXTENSIONS
+    .iter()
   .map(|extension| {
     let mut candidate = path.as_os_str().to_owned();
     candidate.push(".");

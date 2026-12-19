@@ -166,7 +166,9 @@ impl<'a> Imports<'a, '_> {
       .get(&self.scoping.get_reference(reference).symbol_id()?)
   }
 
+  // A callee in parentheses gets no `this` either.
   fn callee(&self, expression: &mut Expression<'a>) {
+    let expression = expression.without_parentheses_mut();
     if let Expression::Identifier(ident) = expression
       && let Some((dep, name)) = self.binding(ident).filter(|(_, name)| name != "*").cloned()
     {

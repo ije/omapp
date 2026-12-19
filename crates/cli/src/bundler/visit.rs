@@ -71,7 +71,7 @@ impl Builder {
     }
     let dependency = in_packages(&path)
       || path == Path::new(EMPTY)
-      || self.package_roots.iter().any(|root| path.starts_with(root));
+      || path.ancestors().any(|root| self.package_roots.contains(root));
     if inline.is_none()
       && path
         .extension()
@@ -720,53 +720,71 @@ impl Builder {
         }
         (Statement::ExportDefaultDeclaration(export), _) => {
           let span = export.span;
-          let expression = match export.unbox().declaration {
+          // An anonymous function or class gets the name `default`, unless a class has a static `name`.
+          let named = |class: &Class| {
+            class.body.body.iter().any(|element| {
+              element.r#static()
+                && element
+                  .static_name()
+                  .is_some_and(|name| name.as_str() == Some("name"))
+            })
+          };
+          let (statement, anonymous) = match export.unbox().declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(mut function) => {
-              if function.id.is_none() {
-                function.id = Some(BindingIdentifier::new(span, "$omappDefault", &ast));
-              }
-              exports.push((
-                "default".into(),
-                Export::Local(function.id.as_ref().unwrap().name.to_string()),
-              ));
-              body.push(Statement::FunctionDeclaration(function));
-              continue;
+              let anonymous = function.id.is_none();
+              let id = function
+                .id
+                .get_or_insert_with(|| BindingIdentifier::new(span, "$omappDefault", &ast));
+              exports.push(("default".into(), Export::Local(id.name.to_string())));
+              (Statement::FunctionDeclaration(function), anonymous)
             }
             ExportDefaultDeclarationKind::ClassDeclaration(mut class) => {
-              if class.id.is_none() {
-                class.id = Some(BindingIdentifier::new(span, "$omappDefault", &ast));
-              }
-              exports.push((
-                "default".into(),
-                Export::Local(class.id.as_ref().unwrap().name.to_string()),
-              ));
-              body.push(Statement::ClassDeclaration(class));
-              continue;
+              let anonymous = class.id.is_none() && !named(&class);
+              let id = class
+                .id
+                .get_or_insert_with(|| BindingIdentifier::new(span, "$omappDefault", &ast));
+              exports.push(("default".into(), Export::Local(id.name.to_string())));
+              (Statement::ClassDeclaration(class), anonymous)
             }
-            declaration => declaration.into_expression(),
-          };
-          exports.push(("default".into(), Export::Local("$omappDefault".into())));
-          body.push(Statement::new_variable_declaration(
-            span,
-            VariableDeclarationKind::Const,
-            ArenaVec::from_array_in(
-              [VariableDeclarator::new(
+            declaration => {
+              let expression = declaration.into_expression();
+              let anonymous = expression.is_anonymous_function_definition()
+                && !matches!(expression.without_parentheses(), Expression::ClassExpression(class) if named(class));
+              exports.push(("default".into(), Export::Local("$omappDefault".into())));
+              let declaration = Statement::new_variable_declaration(
                 span,
-                BindingPattern::BindingIdentifier(BindingIdentifier::boxed(
-                  span,
-                  "$omappDefault",
+                VariableDeclarationKind::Const,
+                ArenaVec::from_array_in(
+                  [VariableDeclarator::new(
+                    span,
+                    BindingPattern::BindingIdentifier(BindingIdentifier::boxed(
+                      span,
+                      "$omappDefault",
+                      &ast,
+                    )),
+                    None,
+                    Some(expression),
+                    false,
+                    &ast,
+                  )],
                   &ast,
-                )),
-                None,
-                Some(expression),
+                ),
                 false,
                 &ast,
-              )],
-              &ast,
-            ),
-            false,
-            &ast,
-          ));
+              );
+              (declaration, anonymous)
+            }
+          };
+          body.push(statement);
+          if anonymous {
+            let code =
+              "Object.defineProperty($omappDefault,'name',{value:'default',configurable:true});";
+            let mut program = Parser::new(&allocator, code, SourceType::mjs())
+              .parse()
+              .program;
+            Spans(span).visit_program(&mut program);
+            body.extend(program.body);
+          }
         }
         (statement, _) => body.push(statement),
       }
@@ -1262,10 +1280,9 @@ impl Builder {
           .and_then(|id| self.graph.modules.get(id))
           .map(|cached| cached.hash);
         let dependency = in_packages(&path)
-          || scratch
-            .package_roots
-            .iter()
-            .any(|root| path.starts_with(root));
+          || path
+            .ancestors()
+            .any(|root| scratch.package_roots.contains(root));
         let transform = if dependency {
           Transform::default()
         } else {
@@ -1327,9 +1344,7 @@ impl Builder {
             || specifier.starts_with("//")
             || PACKAGES.contains(&specifier.as_str())
             || matches!(name, "node-gyp-build" | "bindings" | "@oxc-project")
-            || super::resolve::BUILTINS
-              .lines()
-              .any(|line| line.split(' ').next() == Some(name))
+            || super::resolve::BUILTINS.contains_key(name)
           {
             continue;
           }
@@ -1342,6 +1357,15 @@ impl Builder {
       }
       drop(jobs);
     });
+  }
+}
+
+// Gives new code the span of the code it replaces.
+struct Spans(oxc_span::Span);
+
+impl VisitMut<'_> for Spans {
+  fn visit_span(&mut self, span: &mut oxc_span::Span) {
+    *span = self.0;
   }
 }
 
@@ -1469,11 +1493,30 @@ impl<'a> Linker<'a, '_> {
             }
             let path = folder.join(&name);
             let name = format!("{prefix}{name}");
+            // A computed `require()` takes only the files that it can load, and a folder by its index file.
+            let module = |name: &str| {
+              name.rsplit_once('.').is_some_and(|(stem, extension)| {
+                super::resolve::MODULE_EXTENSIONS.contains(&extension)
+                  && !(matches!(extension, "ts" | "mts") && stem.ends_with(".d"))
+              })
+            };
             if path.is_dir() {
               if deep {
                 pending.push((path, format!("{name}/")));
+              } else if options.require
+                && !negative
+                && glob(rest.as_bytes(), name.as_bytes())
+                && let Some(index) = super::resolve::MODULE_EXTENSIONS
+                  .iter()
+                  .map(|extension| path.join(format!("index.{extension}")))
+                  .find(|index| index.is_file())
+                && let Ok(index) = index.canonicalize()
+              {
+                let key = relative(&base, &index);
+                found.insert(index, key);
               }
             } else if glob(rest.as_bytes(), name.as_bytes())
+              && (!options.require || module(&name))
               && let Ok(path) = path.canonicalize()
               && path != self.path
               && Some(&path) != self.path.canonicalize().ok().as_ref()
@@ -1500,8 +1543,37 @@ impl<'a> Linker<'a, '_> {
     }
     let mut entries: Vec<_> = found.into_iter().collect();
     entries.sort_by(|a, b| a.1.cmp(&b.1));
+    // Like Node, a computed `require()` also finds a file by its name without the extension, and a folder by its
+    // index file, in the order that Node tries them.
+    let mut aliases = HashMap::<String, (usize, usize)>::new();
+    if options.require {
+      for (index, (_, key)) in entries.iter().enumerate() {
+        let Some((stem, extension)) = key.rsplit_once('.') else {
+          continue;
+        };
+        let Some(rank) = super::resolve::MODULE_EXTENSIONS
+          .iter()
+          .position(|known| *known == extension)
+        else {
+          continue;
+        };
+        for (alias, rank) in [(Some(stem), rank), (stem.strip_suffix("/index"), 100 + rank)] {
+          if let Some(alias) = alias
+            && entries.binary_search_by(|entry| entry.1.as_str().cmp(alias)).is_err()
+            && aliases.get(alias).is_none_or(|known| known.0 > rank)
+          {
+            aliases.insert(alias.to_owned(), (rank, index));
+          }
+        }
+      }
+    }
+    let mut keys = vec![Vec::new(); entries.len()];
+    for (alias, (_, index)) in aliases {
+      keys[index].push(alias);
+    }
     let mut code = String::from("({");
-    for (path, key) in entries {
+    for ((path, key), mut keys) in entries.into_iter().zip(keys) {
+      keys.push(key);
       let specifier = format!("{}{}", relative(&here, &path), options.query);
       let dep = self
         .builder
@@ -1525,13 +1597,15 @@ impl<'a> Linker<'a, '_> {
         } else {
           format!(",{}", json!(specifier))
         };
-        let _ = write!(code, "{}:()=>$omappRequire({dep}{specifier}),", json!(key));
+        for key in keys {
+          let _ = write!(code, "{}:()=>$omappRequire({dep}{specifier}),", json!(key));
+        }
       } else if options.eager {
         let import = (dep, options.import.clone().filter(|name| name != "*"));
         if !self.eager.contains(&import) {
           self.eager.push(import);
         }
-        let _ = write!(code, "{}:$omappN{dep}{member},", json!(key));
+        let _ = write!(code, "{}:$omappN{dep}{member},", json!(keys[0]));
       } else {
         self.builder.dynamic.insert(dep);
         self.imported.push(dep);
@@ -1540,7 +1614,7 @@ impl<'a> Linker<'a, '_> {
         } else {
           format!(".then(m=>m{member})")
         };
-        let _ = write!(code, "{}:()=>$omappImport({dep}){then},", json!(key));
+        let _ = write!(code, "{}:()=>$omappImport({dep}){then},", json!(keys[0]));
       }
     }
     code.push_str("})");
@@ -1557,12 +1631,6 @@ impl<'a> Linker<'a, '_> {
 
   // The new code takes the span of the code it replaces: its own spans can point past the end of the source.
   fn parse(&self, span: oxc_span::Span, code: &str) -> Result<Expression<'a>> {
-    struct Spans(oxc_span::Span);
-    impl VisitMut<'_> for Spans {
-      fn visit_span(&mut self, span: &mut oxc_span::Span) {
-        *span = self.0;
-      }
-    }
     let mut expression = Parser::new(
       self.allocator,
       self.allocator.alloc_str(code),
@@ -2421,7 +2489,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       if let Some((require, source)) = computed
         && let Some(pattern) = pattern(source.get_inner_expression())
         && (pattern.starts_with("./") || pattern.starts_with("../"))
-        // Like esbuild, a `require()` takes all the files of the folder. Like Vite, an `import()` needs an extension.
+        // Like esbuild, a `require()` takes the modules of the folder. Like Vite, an `import()` needs an extension.
         && (require || pattern.rsplit('/').next().is_some_and(|name| {
           name
             .rsplit_once('*')
