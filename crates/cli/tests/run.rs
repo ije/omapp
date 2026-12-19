@@ -623,6 +623,35 @@ mod process {
   }
 
   #[test]
+  fn watch_resolves_again_after_an_edit_of_an_extended_tsconfig() {
+    let mut app = App::new();
+    for (path, source) in [
+      ("tsconfig.json", r#"{"extends":"./tsconfig.base.json"}"#),
+      (
+        "tsconfig.base.json",
+        r#"{"compilerOptions":{"paths":{"@/*":["./a/*"]}}}"#,
+      ),
+      ("a/x.ts", "export const x = 'A_MARKER';"),
+      ("b/x.ts", "export const x = 'B_MARKER';"),
+      ("index.ts", "import {x} from '@/x'; console.log(x);"),
+    ] {
+      fs::create_dir_all(app.root.join(path).parent().unwrap()).unwrap();
+      fs::write(app.root.join(path), source).unwrap();
+    }
+    let bundle = app.directory.path().join("bundle.json");
+    app.dev(&[]);
+    app.wait(1);
+    assert!(fs::read_to_string(&bundle).unwrap().contains("A_MARKER"));
+    fs::write(
+      app.root.join("tsconfig.base.json"),
+      r#"{"compilerOptions":{"paths":{"@/*":["./b/*"]}}}"#,
+    )
+    .unwrap();
+    app.wait(2);
+    assert!(fs::read_to_string(&bundle).unwrap().contains("B_MARKER"));
+  }
+
+  #[test]
   fn watch_updates_only_changed_pages_and_restarts_for_main_changes() {
     let mut app = App::new();
     let reloads = app.directory.path().join("reloads");

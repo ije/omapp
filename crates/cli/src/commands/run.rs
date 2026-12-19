@@ -20,6 +20,15 @@ use std::{
   time::{Duration, Instant},
 };
 
+// What wakes the loop of the CLI: a file change, the end of the app, Ctrl+C, or a sent bundle.
+enum Wake {
+  Watch(notify::Result<notify::Event>),
+  Exit,
+  Stop,
+  // The writer of this launch sent the bundle.
+  Sent(u64),
+}
+
 #[derive(Default)]
 pub struct Dev {
   pub perf_hub: bool,
@@ -97,11 +106,16 @@ pub fn run(
   let mut validator = None;
   let stop = Arc::new(AtomicBool::new(false));
   let signal = stop.clone();
-  ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
   let (tx, rx) = std::sync::mpsc::channel();
+  let wake = tx.clone();
+  ctrlc::set_handler(move || {
+    signal.store(true, Ordering::Relaxed);
+    let _ = wake.send(Wake::Stop);
+  })?;
   let mut watcher = if watch {
+    let tx = tx.clone();
     Some(notify::recommended_watcher(move |event| {
-      let _ = tx.send(event);
+      let _ = tx.send(Wake::Watch(event));
     })?)
   } else {
     None
@@ -137,7 +151,9 @@ pub fn run(
   let result = (|| -> Result<i32> {
     let mut fresh = true;
     let mut failed = bundle.is_none();
-    let mut changed = None;
+    // Counts the launches of the app, and whether the writer of the last one sent its bundle.
+    let (mut launches, mut delivered) = (0, false);
+    let mut changed: Option<Instant> = None;
     // Asset and addon bytes are not in the bundle text.
     let (mut asset, mut addon) = (false, false);
     loop {
@@ -257,31 +273,39 @@ pub fn run(
           let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
           cmd.env("OMAPP_DEVTOOLS_START_US", start.as_micros().to_string());
         }
-        child = Some(App::spawn(
-          cmd.args(args).env("OMAPP_JSC_LIBRARY", &library),
-        )?);
+        let app = App::spawn(cmd.args(args).env("OMAPP_JSC_LIBRARY", &library))?;
+        app.on_exit(tx.clone());
+        child = Some(app);
         drop(reader);
         let dev_bundle = dev_bundle.clone();
         running = watch.then(|| files.clone());
         updated = false;
+        let sent = tx.clone();
+        launches += 1;
+        delivered = false;
+        let launch = launches;
         writer = (!as_node)
           .then(|| {
             std::thread::Builder::new()
               .name("omapp-bundle".into())
               .spawn(move || -> Result<PipeWriter> {
-                // ELECTRON_RUN_AS_NODE reads script chunks from this file.
-                if let Some(path) = &dev_bundle {
-                  write_dev_bundle(path, &files, false, production)?;
-                }
-                let bundle = Bundle {
-                  production,
-                  files,
-                  ..Default::default()
-                };
-                let mut sender = BufWriter::new(sender);
-                serde_json::to_writer(&mut sender, &bundle)?;
-                sender.write_all(b"\n")?;
-                Ok(sender.into_inner()?)
+                let result = (|| {
+                  // ELECTRON_RUN_AS_NODE reads script chunks from this file.
+                  if let Some(path) = &dev_bundle {
+                    write_dev_bundle(path, &files, false, production)?;
+                  }
+                  let bundle = Bundle {
+                    production,
+                    files,
+                    ..Default::default()
+                  };
+                  let mut sender = BufWriter::new(sender);
+                  serde_json::to_writer(&mut sender, &bundle)?;
+                  sender.write_all(b"\n")?;
+                  Ok(sender.into_inner()?)
+                })();
+                let _ = sent.send(Wake::Sent(launch));
+                result
               })
           })
           .transpose()?;
@@ -291,8 +315,9 @@ pub fn run(
       }
       if writer
         .as_ref()
-        .is_some_and(std::thread::JoinHandle::is_finished)
+        .is_some_and(|writer| delivered || writer.is_finished())
       {
+        delivered = false;
         let sent = writer
           .take()
           .unwrap()
@@ -322,8 +347,8 @@ pub fn run(
         if !watch {
           return Ok(status.code().unwrap_or(1));
         }
-        // The runtime stops with 75 when an update does not fit its files.
-        if updated && status.code() == Some(75) && running.is_some() {
+        // The runtime stops with 75 when an update does not fit its files. A changed Rust main builds again first.
+        if updated && status.code() == Some(75) && running.is_some() && binary.is_some() {
           println!("omapp: the app could not apply an update; restarting it with the whole bundle");
           if let Some(writer) = writer.take() {
             let _ = writer.join();
@@ -334,15 +359,22 @@ pub fn run(
         println!("omapp: App exited with {status}; waiting for changes");
       }
       // The app has its bundle or update, so the module cache goes to the disk now.
-      if let Some(cache) = &cache {
+      if let Some(cache) = &cache
+        && writer.is_none()
+      {
         cache.flush();
       }
-      if !watch {
-        std::thread::sleep(Duration::from_millis(100));
-        continue;
-      }
-      match rx.recv_timeout(Duration::from_millis(100)) {
-        Ok(Ok(event)) if !matches!(event.kind, notify::EventKind::Access(_)) => {
+      // Wait for the next change, or for the end of the wait of a change before its build.
+      let next = match changed {
+        Some(time) => {
+          rx.recv_timeout(Duration::from_millis(150).saturating_sub(time.elapsed()))
+        }
+        None => rx
+          .recv()
+          .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
+      };
+      match next {
+        Ok(Wake::Watch(Ok(event))) if !matches!(event.kind, notify::EventKind::Access(_)) => {
           for path in &event.paths {
             if !path.exists() {
               watched.retain(|directory| !directory.starts_with(path));
@@ -355,6 +387,7 @@ pub fn run(
             && event.paths.iter().any(|path| {
               path.ends_with("package.json")
                 || path.ends_with("tsconfig.json")
+                || cache.tsconfigs.borrow().contains(path)
                 || !matches!(
                   event.kind,
                   notify::EventKind::Modify(
@@ -395,7 +428,8 @@ pub fn run(
             binary = None;
           }
         }
-        Ok(Err(error)) => eprintln!("omapp: watch error: {error}"),
+        Ok(Wake::Watch(Err(error))) => eprintln!("omapp: watch error: {error}"),
+        Ok(Wake::Sent(launch)) => delivered = launch == launches,
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
         _ => {}
       }
@@ -576,6 +610,34 @@ impl App {
       #[cfg(windows)]
       job,
     })
+  }
+
+  // Wakes the loop when the app ends. The wait does not reap the app, so `try_wait` still gets its status.
+  fn on_exit(&self, wake: std::sync::mpsc::Sender<Wake>) {
+    let pid = self.process.id();
+    let _ = std::thread::Builder::new()
+      .name("omapp-app-wait".into())
+      .spawn(move || {
+        #[cfg(unix)]
+        unsafe {
+          let mut info: libc::siginfo_t = std::mem::zeroed();
+          libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT,
+          );
+        }
+        #[cfg(windows)]
+        unsafe {
+          use windows::Win32::{Foundation::CloseHandle, System::Threading::*};
+          if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(process, INFINITE);
+            let _ = CloseHandle(process);
+          }
+        }
+        let _ = wake.send(Wake::Exit);
+      });
   }
 
   // Sends SIGTERM to the group, and SIGKILL to what is left of it after 1 second. On Windows it closes the windows
