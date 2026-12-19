@@ -602,8 +602,12 @@ impl Main {
     let Some(id) = args[1].as_u64() else {
       return;
     };
-    // A capture that waited here for the window changes before it.
+    // A capture that waited here for the window changes before it, also those that wait for the native window.
     if action == "capture" {
+      let mut waiting = self.waiting.borrow_mut();
+      if waiting.iter().any(|waiting| waiting["args"][1] == id) {
+        return waiting.push(command);
+      }
       return self.link.page(ToPage::Window(id, command));
     }
     if action == "sized" {
@@ -1132,6 +1136,22 @@ mod tests {
       .count();
     assert_eq!(closed, 1);
     assert!(!link.quitting());
+  }
+
+  #[test]
+  fn a_capture_waits_for_the_changes_before_it() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = Rc::new(RefCell::new(Host::default()));
+    let link = Link::new();
+    let main = Main::new(None, host, link.clone(), api);
+    main.windows.borrow_mut().insert(5, Window::default());
+    main.native(json!({"op":"window","args":["capture",5,1]}));
+    assert!(link.shared_queue().pending());
+    link.shared_queue().take();
+    main.native(json!({"op":"window","args":["title",5,"a"]}));
+    main.native(json!({"op":"window","args":["capture",5,2]}));
+    assert!(!link.shared_queue().pending());
+    assert_eq!(main.waiting.borrow().len(), 2);
   }
 
   #[test]
