@@ -1447,6 +1447,7 @@ impl Window {
 
   pub(crate) fn release_gpu(&mut self) {
     self.platform.release(&self.scene);
+    self.scene.trim();
   }
 
   // A display tick at `at`, or a forced frame with `None`. A tick while the GPU queue is full draws no frame,

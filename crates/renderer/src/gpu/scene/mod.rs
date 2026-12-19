@@ -380,12 +380,22 @@ impl SceneLayer {
 }
 
 impl Scene {
-  // The instances that the scene and the last scene hold room for, and their bytes.
+  // The instances that the scene, the last scene and the spare layers hold room for, and their bytes.
   pub(crate) fn bytes(&self) -> [u64; 2] {
-    let room: usize = (self.layers.iter().chain(&self.last))
+    let room: usize = (self.layers.iter().chain(&self.last).chain(&self.spare))
       .map(|layer| layer.instances.capacity())
       .sum();
     [room as u64, (room * size_of::<Instance>()) as u64]
+  }
+
+  // Frees the buffers that only the next paint and diff use, when frames stop.
+  pub(crate) fn trim(&mut self) {
+    self.spare = Vec::new();
+    if self.stage != Stage::Diffed {
+      self.entries = Vec::new();
+    }
+    self.found = Default::default();
+    self.owners = Default::default();
   }
 
   pub fn clear(&mut self) {
