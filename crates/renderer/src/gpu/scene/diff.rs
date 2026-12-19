@@ -532,10 +532,8 @@ impl Scene {
     // The reach in window pixels. Layers around it map it to the window as the last diff found them,
     // unless a patch moved them since.
     let reach = |scene: &Self| {
-      let (parent, nested) = scene.layers.iter().enumerate().find_map(|(at, layer)| {
-        let nested = layer.nested.iter().find(|nested| nested.layer == index)?;
-        Some((at, nested))
-      })?;
+      let parent = parent_of(&scene.layers, &scene.maps, index)?;
+      let nested = (scene.layers[parent].nested.iter()).find(|nested| nested.layer == index)?;
       let reach = nested.reach();
       let mut layer = parent;
       while layer != 0 {
@@ -570,10 +568,8 @@ impl Scene {
     // A new transform or blur changes the reach. Only the window layer can take a wider one.
     let patched = transform.is_none() && blurs[0].is_none()
       || match effect_bounds(&self.layers[index]) {
-        Some(bounds) => self.layers.iter_mut().enumerate().any(|(at, layer)| {
-          layer
-            .nested
-            .iter_mut()
+        Some(bounds) => parent_of(&self.layers, &self.maps, index).is_some_and(|at| {
+          (self.layers[at].nested.iter_mut())
             .find(|nested| nested.layer == index)
             .is_some_and(|nested| {
               let fits = transform.is_none() && nested.bounds.intersect(bounds) == bounds;
@@ -608,10 +604,7 @@ impl Scene {
     // The layers around it draw otherwise, so their cached pixels can't be used.
     self.salt += 1;
     let mut layer = index;
-    while let Some(parent) = (self.layers.iter())
-      .position(|parent| parent.nested.iter().any(|nested| nested.layer == layer))
-      .filter(|parent| *parent != 0)
-    {
+    while let Some(parent) = parent_of(&self.layers, &self.maps, layer).filter(|parent| *parent != 0) {
       if let Some(digest) = self.digests.get_mut(parent) {
         *digest = mix(*digest, self.salt);
       }
@@ -1267,6 +1260,14 @@ impl Scene {
     }
     self.stage = Stage::Drawn;
   }
+}
+
+// The layer whose nested layers hold `layer`. The maps of the last diff name it, unless the scene changed since.
+fn parent_of(layers: &[SceneLayer], maps: &[Map], layer: usize) -> Option<usize> {
+  let holds = |at: usize| layers[at].nested.iter().any(|nested| nested.layer == layer);
+  (maps.get(layer).map(|map| map.parent as usize))
+    .filter(|&at| at < layers.len() && holds(at))
+    .or_else(|| (0..layers.len()).find(|&at| holds(at)))
 }
 
 pub(super) fn effect_bounds(layer: &SceneLayer) -> Option<Rect<f32>> {
