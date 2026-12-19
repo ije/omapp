@@ -910,7 +910,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   let shortcutsSuspended = false;
   const register = (accelerator, callback) => {
     if (typeof accelerator !== 'string' || typeof callback !== 'function') throw new TypeError('Expected accelerator and callback');
-    if (shortcuts.has(accelerator) || !__platformAvailable('globalShortcut.register')) return false;
+    // As in Chromium, a suspended listener takes no new shortcuts.
+    if (shortcutsSuspended || shortcuts.has(accelerator) || !__platformAvailable('globalShortcut.register')) return false;
     const id = ++nextNativeID;
     if (!native('shortcut.register', { id, accelerator })) return false;
     shortcuts.set(accelerator, { id, callback }); return true;
@@ -918,7 +919,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const globalShortcut = Object.freeze({
     register: (accelerator, callback) => register(accelerator, callback),
     registerAll(accelerators, callback) { for (const accelerator of accelerators) register(accelerator, callback); },
-    unregister(accelerator) { const item = shortcuts.get(accelerator); if (item) { native('shortcut.unregister', item.id); shortcuts.delete(accelerator); } },
+    unregister(accelerator) { const item = shortcuts.get(accelerator); if (item) { if (!shortcutsSuspended) native('shortcut.unregister', item.id); shortcuts.delete(accelerator); } },
     unregisterAll() { for (const accelerator of [...shortcuts.keys()]) this.unregister(accelerator); },
     isRegistered: accelerator => shortcuts.has(accelerator),
     // While suspended, the keys go to other apps.
