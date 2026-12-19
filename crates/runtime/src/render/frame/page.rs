@@ -427,8 +427,10 @@ impl renderer::Hooks for Mirror {
       && let Some(page) = store.pages.get_mut(&data.id)
     {
       let dom = &mut page.state;
+      // Only a first pass is sure to have a settle pass in this frame or layout. A flag that outlives it would make
+      // the next frame skip its scroll and size work, so later changes restyle in the next frame.
       if std::mem::take(&mut dom.layout.containers_changed) && dom.update_containers(&page.doc) {
-        dom.layout.container_pass = true;
+        dom.layout.container_pass = !window.redrawing();
         window.redraw();
       }
       dom.geometry.prepainted(dom.pixel_ratio);
