@@ -85,6 +85,8 @@ struct ImeLink {
   open: bool,
   ready: bool,
   window: xproto::Window,
+  // The window of the context that the input method makes now. Only one is made at a time.
+  creating: Option<xproto::Window>,
   preedit: Vec<char>,
   out: Option<ImeOut>,
 }
@@ -123,14 +125,20 @@ impl xim::ClientHandler<Im> for ImeLink {
   ) -> Result<(), Failure> {
     // A context needs a window, so it waits for the first focus.
     self.open = true;
-    match self.window {
-      0 => Ok(()),
-      _ => client.create_ic(im, self.attributes(client, None)),
+    if self.window == 0 || self.creating.is_some() {
+      return Ok(());
     }
+    self.creating = Some(self.window);
+    client.create_ic(im, self.attributes(client, None))
   }
 
-  // A new context is for the focused window.
+  // A new context is for the focused window. When the focus moved while it was made, the next one follows.
   fn handle_create_ic(&mut self, client: &mut Im, im: u16, ic: u16) -> Result<(), Failure> {
+    if self.creating.take() != Some(self.window) {
+      client.destroy_ic(im, ic)?;
+      self.creating = Some(self.window);
+      return client.create_ic(im, self.attributes(client, None));
+    }
     (self.ic, self.ready) = (ic, true);
     client.set_focus(im, ic)
   }
@@ -783,8 +791,10 @@ impl Client {
       }
       (link.ready, link.window) = (false, window);
       link.preedit.clear();
-      // Before the input method opens, its answer about input styles makes the context.
-      if link.open {
+      // Before the input method opens, its answer about input styles makes the context. A context that it makes
+      // now is checked against the window when it comes.
+      if link.open && link.creating.is_none() {
+        link.creating = Some(window);
         let attributes = link.attributes(im, None);
         let _ = im.create_ic(link.im, attributes);
       }
@@ -803,6 +813,7 @@ impl Client {
       let _ = im.destroy_ic(link.im, link.ic);
       link.ready = false;
       link.preedit.clear();
+      link.creating = Some(link.window);
       let attributes = link.attributes(im, None);
       let _ = im.create_ic(link.im, attributes);
     }
@@ -879,6 +890,13 @@ impl Client {
         drop(live);
         super::send(window.calls, Event::FileEnter { at, paths, types });
       }
+      // As in Chromium, a keyboard grab of the window manager, like for a move, and focus inside the window or
+      // only under the pointer change no focus.
+      XEvent::FocusIn(focus) | XEvent::FocusOut(focus)
+        if focus.mode == xproto::NotifyMode::GRAB
+          || focus.mode == xproto::NotifyMode::UNGRAB
+          || focus.detail == xproto::NotifyDetail::INFERIOR
+          || focus.detail == xproto::NotifyDetail::POINTER => {}
       XEvent::FocusIn(focus) => {
         let window = self.window(focus.event)?;
         self.live.borrow_mut().focus = Some(focus.event);
@@ -1562,7 +1580,7 @@ impl Display for Client {
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {
-    let (window, atlas) = Toplevel::open(&self, options, calls)?;
-    Ok((window, atlas))
+    let (window, handles) = Toplevel::open(&self, options, calls)?;
+    Ok((window, handles))
   }
 }
