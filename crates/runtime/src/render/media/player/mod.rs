@@ -117,12 +117,14 @@ impl Shared {
       .parked
       .take_if(|decoder| busy || decoder.target.is_some())
     {
-      spawn(self, state, move |shared| run(shared, decoder));
+      let waker = decoder.waker.clone();
+      spawn(self, state, &waker, move |shared| run(shared, decoder));
     }
   }
 
-  // Stops the clock when the played media runs out while a read waits for bytes, as Chrome does.
-  fn waiting(&self, state: &mut State, waker: &Waker) {
+  // Stops the clock when the played media runs out while a read waits for bytes, as Chrome does. Returns false when
+  // it can't stop the clock again before the read ends, because only the decoder makes the player ready.
+  fn waiting(&self, state: &mut State, waker: &Waker) -> bool {
     let dry =
       state.has_video && state.frames.is_empty() || state.has_audio && self.sound.queued() == 0;
     if state.playing && state.ready && !state.closed && dry {
@@ -131,11 +133,14 @@ impl Shared {
       state.events.push(json!(["waiting"]));
       waker.wake();
     }
+    state.ready && !state.closed
   }
 
   fn update(&self, state: &State) {
     let running = state.playing && state.ready && !state.closed;
+    // A sound without a ring has no audio track, so it takes no slot and doesn't run the output.
     if self.sound.run(running)
+      && self.sound.ring.get().is_some()
       && let Some(mixer) = mixer()
     {
       mixer.set(&self.sound, running);
@@ -193,13 +198,19 @@ struct Decoder {
   offset: f64,
 }
 
-fn spawn(shared: &Arc<Shared>, state: &mut State, work: impl FnOnce(Arc<Shared>) + Send + 'static) {
+fn spawn(
+  shared: &Arc<Shared>,
+  state: &mut State,
+  waker: &Waker,
+  work: impl FnOnce(Arc<Shared>) + Send + 'static,
+) {
   let player = shared.clone();
   if let Err(error) = std::thread::Builder::new()
     .name("omapp-media".into())
     .spawn(move || work(player))
   {
     state.events.push(json!(["error", 4, error.to_string()]));
+    waker.wake();
   }
 }
 
@@ -692,15 +703,16 @@ impl Player {
     if let Some(download) = &shared.download {
       let (weak, waker) = (Arc::downgrade(&shared), waker.clone());
       download.on_wait(Box::new(move || {
-        if let Some(shared) = weak.upgrade() {
-          shared.waiting(&mut lock(&shared.state), &waker);
-        }
+        (weak.upgrade()).is_some_and(|shared| shared.waiting(&mut lock(&shared.state), &waker))
       }));
     }
     self.elements.remove(&id);
-    spawn(&shared, &mut lock(&shared.state), move |shared| {
-      open(shared, library, input, video, waker)
-    });
+    spawn(
+      &shared,
+      &mut lock(&shared.state),
+      &waker.clone(),
+      move |shared| open(shared, library, input, video, waker),
+    );
     self.elements.insert(
       id,
       Element {
@@ -757,13 +769,13 @@ impl Player {
         let gain = if element.muted { 0. } else { element.volume };
         shared.sound.gain.store(gain.to_bits(), Relaxed);
       }
-      // Keep speed within 1/16 to 16 so the integer resampler rate stays valid.
       LOOP => state.looping = value != 0.,
       START => {
         let at = Instant::now() + Duration::from_secs_f64(value.clamp(0., 60.));
         shared.sound.start.store(sound::ticks(at).max(1), Relaxed);
       }
       PITCH => state.pitch = Some(value != 0.),
+      // Keep speed within 1/16 to 16 so the integer resampler rate stays valid.
       SPEED if value > 0. && value.is_finite() => {
         let value = value.clamp(1. / 16., 16.);
         state.speed = Some(value);

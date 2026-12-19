@@ -149,11 +149,18 @@ impl Input {
     lock(&self.shared.taps).remove(&id);
   }
 
-  // The interleaved samples of a tap since the last read.
+  // The interleaved samples of a tap since the last read. The tap keeps its memory, so the audio callback does not
+  // allocate, but at most that of a second of samples.
   pub fn read(&self, id: u64) -> Vec<f32> {
+    let channels = self.shared.format.get().map_or(1, |format| format.1);
     lock(&self.shared.taps)
       .get_mut(&id)
-      .map(|tap| std::mem::take(&mut tap.samples))
+      .map(|tap| {
+        let samples = tap.samples.clone();
+        tap.samples.clear();
+        tap.samples.shrink_to(tap.rate as usize * channels);
+        samples
+      })
       .unwrap_or_default()
   }
 }

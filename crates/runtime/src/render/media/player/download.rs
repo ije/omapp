@@ -28,8 +28,8 @@ pub(super) struct Download {
   window: Mutex<Window>,
   arrived: Condvar,
   read: tokio::sync::Notify,
-  // Called while a read waits for bytes, every `TICK`.
-  waiting: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+  // Called while a read waits for bytes, every `TICK`, until it returns false.
+  waiting: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 const TICK: Duration = Duration::from_millis(50);
@@ -230,6 +230,7 @@ impl Download {
     let mut window = self.window();
     window.read = position;
     self.read.notify_one();
+    let mut tick = true;
     loop {
       if window.failed {
         return -1;
@@ -264,7 +265,7 @@ impl Download {
         };
         self.start(&mut window, from);
       }
-      let Some(waiting) = self.waiting.get() else {
+      let Some(waiting) = self.waiting.get().filter(|_| tick) else {
         window = self.wait(window);
         continue;
       };
@@ -275,14 +276,14 @@ impl Download {
         .unwrap_or_else(PoisonError::into_inner);
       if timeout.timed_out() {
         drop(window);
-        waiting();
+        tick = waiting();
         window = self.window();
       }
     }
   }
 
   // Calls `waiting` while a read waits for bytes.
-  pub fn on_wait(&self, waiting: Box<dyn Fn() + Send + Sync>) {
+  pub fn on_wait(&self, waiting: Box<dyn Fn() -> bool + Send + Sync>) {
     let _ = self.waiting.set(waiting);
   }
 
