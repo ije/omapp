@@ -863,7 +863,11 @@ impl Main {
       .with_context(|| format!("No Rust handler registered for {channel:?}"));
     let link = self.link.clone();
     self.spawn(Box::new(move || {
-      let result = handler.and_then(|handler| handler(window, args?));
+      // An app built with unwinding must still answer and keep the pool thread.
+      let result = handler.and_then(|handler| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(window, args?)))
+          .unwrap_or_else(|_| Err(anyhow::anyhow!("The handler panicked")))
+      });
       // The reply holds a clone in the form of `structuredClone`: a plain value, or the graph of an error.
       let (error, text) = match result {
         Ok(value) => (Value::Null, json!({"p": value})),
