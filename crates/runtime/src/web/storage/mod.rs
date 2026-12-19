@@ -72,6 +72,22 @@ mod tests {
   }
 
   #[test]
+  fn local_values_cache_stays_small_on_writes() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = State {
+      path: directory.path().join("browser.sqlite"),
+      ..State::default()
+    };
+    for index in 0..5000 {
+      let key = format!("k{index}");
+      state.call("local.set", &json!([key, "v"])).unwrap();
+      state.call("local.remove", &json!([key])).unwrap();
+    }
+    assert!(state.values.len() <= 4096);
+    assert_eq!(state.call("local.length", &json!([])).unwrap(), json!(0));
+  }
+
+  #[test]
   fn local_values_cache_sees_other_connections() {
     let directory = tempfile::tempdir().unwrap();
     let mut first = State {
@@ -434,13 +450,15 @@ impl State {
           .map_or(0, |time| time.as_millis())
           .to_string()
       };
+      // A read takes no write lock: expired cookies are skipped here and deleted at the next write.
       if op == "cookies" {
-        db.query("DELETE FROM cookie WHERE expires<=?", &[&now()])?;
-        return Ok(json!(
-          db.query("SELECT name,value FROM cookie ORDER BY rowid", &[])?
-        ));
+        return Ok(json!(db.query(
+          "SELECT name,value FROM cookie WHERE expires>? ORDER BY rowid",
+          &[&now()]
+        )?));
       }
       if op == "cookie" {
+        db.query("DELETE FROM cookie WHERE expires<=?", &[&now()])?;
         match args[1].as_str() {
           Some(value) => db.query(
             "INSERT INTO cookie(name,value,expires) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value,expires=excluded.expires",
@@ -480,6 +498,10 @@ impl State {
       if let Some(value) = self.values.get(key).filter(|_| op == "get") {
         return Ok(json!(value));
       }
+      // Lookups of missing keys and writes of new keys must not grow the cache without end.
+      if self.values.len() >= 4096 {
+        self.values.clear();
+      }
       // Other windows of the app get a `storage` event for a change, so read the old value only for them.
       let watched = op != "get"
         && listeners()
@@ -498,10 +520,6 @@ impl State {
             .query("SELECT value FROM local WHERE key=?", &[key])?
             .pop()
             .and_then(|mut row| row.pop().flatten());
-          // Lookups of missing keys must not grow the cache without end.
-          if self.values.len() >= 4096 {
-            self.values.clear();
-          }
           self.values.insert(key.to_owned(), value.clone());
           return Ok(json!(value));
         }
