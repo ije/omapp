@@ -207,7 +207,7 @@ impl Cache {
           })
           .collect();
         let hyphens = found.hyphens.as_deref().unwrap_or_default();
-        let breaks = breaks_beside(&found.line, &found.text, wrap, &nowrap, hyphens, None);
+        let breaks = breaks_beside(&found.shown, &found.text, wrap, &nowrap, hyphens, None);
         Found {
           breaks: breaks.into(),
           ..found
@@ -640,6 +640,14 @@ mod tests {
       &Wrapping::default(),
     );
     assert!(tabbed[0].line.width > plain[0].line.width);
+    // Rows break where the tabs reach their stops, as they paint.
+    let wrap = Wrapping {
+      width: Some(px(100.)),
+      ..Default::default()
+    };
+    let source = "a\tb\tc\td\te\tf";
+    let lines = text.shape_text(source, px(16.), &[styled_run(source.len(), false)], &wrap);
+    assert!(lines[0].rows() > 2 && lines[0].extent(px(20.)).width <= px(100.));
   }
 
   fn styled_run(len: usize, rtl: bool) -> crate::TextRun {

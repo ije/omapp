@@ -905,7 +905,7 @@ impl TextSystem {
         pieces,
         wrap.as_ref().filter(|_| alone),
       );
-      let (line, mut breaks) = (&found.line, found.breaks);
+      let (line, mut breaks) = (&found.shown, found.breaks);
       let mut shifts = Rc::default();
       if let Some(wrap) = wrap.filter(|_| !alone) {
         let mut end = 0;
