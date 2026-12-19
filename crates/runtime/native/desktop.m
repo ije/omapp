@@ -228,9 +228,13 @@ static void OmappNativeEmit(NSDictionary *event) {
     os_unfair_lock_lock(&OmappEventsLock);
     if (!OmappEvents) OmappEvents = [NSMutableArray new];
     if (OmappEvents.count >= 4096) [OmappEvents removeObjectAtIndex:0];
-    [OmappEvents addObject:event];
+    // A move replaces the move before it that main did not read yet. That one woke main already.
+    NSDictionary *last = OmappEvents.lastObject;
+    BOOL moved = [event[@"event"] isEqual:@"mouse-move"] && [last[@"event"] isEqual:@"mouse-move"] && [last[@"id"] isEqual:event[@"id"]];
+    if (moved) OmappEvents[OmappEvents.count - 1] = event;
+    else [OmappEvents addObject:event];
     os_unfair_lock_unlock(&OmappEventsLock);
-    if (OmappWake) OmappWake();
+    if (!moved && OmappWake) OmappWake();
 }
 static void OmappLater(dispatch_block_t block) {
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);

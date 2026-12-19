@@ -100,10 +100,19 @@ const SOURCES: [&str; 3] = ["system", "light", "dark"];
 
 #[cfg(not(target_os = "macos"))]
 fn emit(event: Value) {
-  EVENTS
+  let mut events = EVENTS
     .lock()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
-    .push(event);
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  // A move replaces the move before it that main did not read yet. That one woke main already.
+  let moved = |event: &Value| (event["event"] == "mouse-move").then(|| event["id"].clone());
+  if let Some(last) = events.last_mut()
+    && moved(&event).is_some_and(|id| moved(&*last) == Some(id))
+  {
+    *last = event;
+    return;
+  }
+  events.push(event);
+  drop(events);
   if let Some(waker) = WAKER.get() {
     waker.wake();
   }

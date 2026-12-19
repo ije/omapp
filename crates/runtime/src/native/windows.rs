@@ -382,7 +382,8 @@ fn tray_message(wparam: WPARAM, lparam: LPARAM) {
   let (event, uid) = (lparam.0 as u32 & 0xffff, (lparam.0 as u32 >> 16) & 0xffff);
   let Some((id, menu, hwnd, ignore)) = read(|state| {
     let tray = state.trays.iter().find(|tray| tray.uid == uid)?;
-    Some((tray.id, tray.menu.clone(), state.window, tray.ignore))
+    let menu = (event == WM_CONTEXTMENU).then(|| tray.menu.clone());
+    Some((tray.id, menu, state.window, tray.ignore))
   }) else {
     return;
   };
@@ -413,7 +414,7 @@ fn tray_message(wparam: WPARAM, lparam: LPARAM) {
     });
   }
   emit(message);
-  if name == "right-click" && menu.is_array() {
+  if let Some(menu) = menu.filter(Json::is_array) {
     show_menu(&menu, hwnd, cursor());
   }
 }
