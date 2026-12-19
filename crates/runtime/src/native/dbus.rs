@@ -18,6 +18,8 @@ pub(crate) enum Value {
   Sig(String),
   /// The signature of the elements and the elements.
   Array(String, Vec<Value>),
+  /// An `ay` array to send. Read arrays of bytes are `Array`.
+  Bytes(Vec<u8>),
   Struct(Vec<Value>),
   Entry(Box<Value>, Box<Value>),
   Variant(Box<Value>),
@@ -52,6 +54,7 @@ impl Value {
       Self::Path(_) => "o".into(),
       Self::Sig(_) => "g".into(),
       Self::Array(element, _) => format!("a{element}"),
+      Self::Bytes(_) => "ay".into(),
       Self::Struct(fields) => format!(
         "({})",
         fields.iter().map(Self::signature).collect::<String>()
@@ -150,6 +153,10 @@ fn put(out: &mut Vec<u8>, value: &Value) {
       }
       let size = (out.len() - start) as u32;
       out[at..at + 4].copy_from_slice(&size.to_le_bytes());
+    }
+    Value::Bytes(bytes) => {
+      word(out, &(bytes.len() as u32).to_le_bytes());
+      out.extend_from_slice(bytes);
     }
     Value::Struct(fields) => {
       pad(out, 8);
@@ -606,5 +613,12 @@ mod tests {
     .unwrap();
     assert_eq!(read, values);
     assert_eq!(read[1].get("multiple"), Some(&Value::Bool(true)));
+    let bytes = [Value::Bytes(vec![47, 0]), values[1].get("folder").unwrap().clone()];
+    let [a, b] = bytes.map(|value| {
+      let mut out = vec![1];
+      put(&mut out, &value);
+      (out, value.signature())
+    });
+    assert_eq!(a, b);
   }
 }

@@ -74,25 +74,17 @@ pub(super) fn icon(image: &str) -> Result<(i32, i32, Vec<u8>)> {
     _ => std::fs::read(image)?,
   };
   let (mut pixels, width, height, _) = crate::render::raster::image::pixels(&bytes)?;
-  // The decoder gives premultiplied BGRA.
   for pixel in pixels.as_chunks_mut::<4>().0 {
-    let alpha = u32::from(pixel[3]);
-    let straight = |part: u8| match alpha {
-      0 => 0,
-      alpha => (u32::from(part) * 255 / alpha).min(255) as u8,
-    };
-    let [blue, green, red] = [pixel[0], pixel[1], pixel[2]].map(straight);
-    pixel.copy_from_slice(&[alpha as u8, red, green, blue]);
+    pixel.reverse();
   }
   Ok((width as i32, height as i32, pixels))
 }
 
 fn pixmaps(icon: &(i32, i32, Vec<u8>)) -> Value {
-  let bytes = icon.2.iter().map(|byte| Value::Byte(*byte)).collect();
   let image = Value::Struct(vec![
     Value::I32(icon.0),
     Value::I32(icon.1),
-    Value::Array("y".into(), bytes),
+    Value::Bytes(icon.2.clone()),
   ]);
   let images = if icon.2.is_empty() {
     Vec::new()

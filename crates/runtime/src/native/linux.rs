@@ -645,7 +645,7 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
   let folder = |path: &Path| {
     let mut bytes = path.as_os_str().as_encoded_bytes().to_vec();
     bytes.push(0);
-    Value::Array("y".into(), bytes.into_iter().map(Value::Byte).collect())
+    Value::Bytes(bytes)
   };
   let mut options = vec![
     ("handle_token", Value::str(token)),
@@ -1164,8 +1164,8 @@ fn secret_key() -> Result<[u8; 32]> {
       let text = base64.encode(made).into_bytes();
       let secret = Value::Struct(vec![
         session,
-        Value::Array("y".into(), Vec::new()),
-        Value::Array("y".into(), text.into_iter().map(Value::Byte).collect()),
+        Value::Bytes(Vec::new()),
+        Value::Bytes(text),
         Value::str("text/plain"),
       ]);
       let properties = Value::dict(vec![
