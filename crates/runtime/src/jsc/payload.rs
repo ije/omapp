@@ -352,7 +352,9 @@ pub(crate) fn raw(json: String, buffers: Value) -> Value {
 fn output(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Vec<Ptr> {
   let Payload { value, mut buffers } = payload;
   let Value::Array(items) = value else {
-    return vec![result(api, ctx, Payload { value, buffers })];
+    let value = result(api, ctx, Payload { value, buffers });
+    unsafe { (api.protect)(ctx, value) };
+    return vec![value];
   };
   items
     .into_iter()
