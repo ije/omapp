@@ -833,8 +833,15 @@ impl Shelf {
       // family in the order of fontconfig that has it. Marks and joiners stay with the character before them.
       // What no such family has is left to the fallback by script.
       let lacks = |face: &Face, ch: char| ch >= ' ' && face.font.as_swash().charmap().map(ch) == 0;
+      // The characters that the face lacks, with one lookup of its `cmap`.
+      let gaps: Vec<bool> = {
+        let map = face.font.as_swash().charmap();
+        (text[from..to].chars())
+          .map(|ch| ch >= ' ' && map.map(ch) == 0)
+          .collect()
+      };
       let listed = face.request.family.contains('\n');
-      if listed && face.rest.is_none() && text[from..to].chars().any(|ch| lacks(face, ch)) {
+      if listed && face.rest.is_none() && gaps.contains(&true) {
         let request = face.request.clone();
         let mut rest = Vec::new();
         for family in request.family.split('\n').skip(1) {
@@ -853,9 +860,9 @@ impl Shelf {
           .copied()
           .find(|id| !lacks(&self.faces[*id as usize], ch))
       };
-      let missing: Vec<char> = text[from..to]
-        .chars()
-        .filter(|&ch| lacks(face, ch) && listed(ch).is_none())
+      let missing: Vec<char> = (text[from..to].chars().zip(&gaps))
+        .filter(|&(ch, &gap)| gap && listed(ch).is_none())
+        .map(|(ch, _)| ch)
         .collect();
       // Like Chrome, a fallback face also draws the later characters of the span that it has.
       let mut last = FxHashMap::<char, FontId>::default();
@@ -906,11 +913,11 @@ impl Shelf {
       let face = &self.faces[span.font as usize];
       let size = span.size.0;
       let mut run = (from, span.font);
-      let mut chars = text[from..to].char_indices();
+      let mut chars = text[from..to].char_indices().zip(&gaps);
       loop {
-        let next = chars.next();
+        let (next, gap) = chars.next().map_or((None, false), |(next, &gap)| (Some(next), gap));
         let wanted = match next {
-          Some((_, ch)) if lacks(face, ch) => {
+          Some((_, ch)) if gap => {
             let joins = matches!(ch, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}');
             let rest = face.rest.iter().flatten();
             let found = rest
