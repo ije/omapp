@@ -627,6 +627,10 @@ impl Main {
       if self.host.try_borrow_mut().is_err() {
         return self.link.main(ToMain::Native(command));
       }
+      // `close()` and then `destroy()` send two closes.
+      if !self.windows.borrow().contains_key(&id) && !self.link.spawning(id) {
+        return;
+      }
       // On Windows a hide calls `window_event` at once, so the `windows` borrow must end first.
       let removed = self
         .windows
@@ -1108,6 +1112,26 @@ mod tests {
       assert_eq!(reply.try_recv().is_ok(), id == 902);
     }
     assert_eq!(runs(), "event,open902");
+  }
+
+  #[test]
+  fn a_second_close_of_a_window_does_nothing() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = Rc::new(RefCell::new(Host::default()));
+    let link = Link::new();
+    let main = Main::new(None, host, link.clone(), api);
+    main.windows.borrow_mut().insert(5, Window::default());
+    main.windows.borrow_mut().insert(6, Window::default());
+    for _ in 0..2 {
+      main.native(json!({"op":"window","args":["close",5]}));
+    }
+    let closed = link
+      .take_main()
+      .iter()
+      .filter(|message| matches!(message, ToMain::Event("__omappEvent", ..)))
+      .count();
+    assert_eq!(closed, 1);
+    assert!(!link.quitting());
   }
 
   #[test]
