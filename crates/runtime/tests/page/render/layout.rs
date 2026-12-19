@@ -5691,3 +5691,36 @@ fn rows_of_a_table_fieldset_span_their_cells() {
   assert_eq!(rects[0], [rects[1][0], rects[1][1], 62.9, 30.], "{text}");
   assert_eq!(rects[2], [rects[3][0], rects[3][1], 62.9, 20.], "{text}");
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn floats_offsets_and_column_sets_follow_chrome() {
+  // Content that a negative margin pulls up wraps beside and clears floats that ended above the box before it, a
+  // box in a right-to-left parent takes `right` over `left`, and an absolute column set is as wide as its min-content
+  // width. Numbers from Chrome on the same page.
+  let page = "<body style='margin:0;font:10px/10px Helvetica'><style>.w{width:300px;display:flow-root;\
+       margin-bottom:4px;position:relative}.f{float:left;width:100px;height:100px}</style>\
+       <div class=w><div class=f></div><div style='height:150px'></div><div style='height:10px'></div>\
+       <p style='margin:-120px 0 0'><span id=a>x</span></p></div>\
+       <div class=w><div class=f></div><div style='height:150px'></div><div style='height:10px'></div>\
+       <p id=b style='margin:-200px 0 0;clear:left'>x</p></div>\
+       <div class=w dir=rtl><div id=c style='position:relative;left:10px;right:20px;height:10px'></div></div>\
+       <div class=w><div id=e style='position:absolute;columns:3;column-gap:0'>\
+       <div style='width:150px;height:10px'></div></div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  let part = |id: &str, at: usize| rects[id].split(',').nth(at).unwrap().to_owned();
+  assert_eq!(part("a", 0), "100", "{text}");
+  assert_eq!(rects["b"], "0,100,300,10", "{text}");
+  assert_eq!(rects["c"], "-20,0,300,10", "{text}");
+  assert_eq!(part("e", 2), "450", "{text}");
+}
