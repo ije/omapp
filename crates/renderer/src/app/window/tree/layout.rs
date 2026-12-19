@@ -35,6 +35,7 @@ impl Tree {
       ceiling: f32::NEG_INFINITY,
       reach: f32::NEG_INFINITY,
       prune_below: f32::INFINITY,
+      rising: false,
       origin: [0.; 2],
       natural: false,
       naturals: Vec::new(),

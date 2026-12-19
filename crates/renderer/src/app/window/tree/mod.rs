@@ -222,6 +222,9 @@ const THROUGH: u8 = 4;
 const MAY_BE_EMPTY: u8 = 8;
 // The min-content and max-content sizes of the box are the same, so a query of one answers the other (`rigid()`).
 const RIGID: u8 = 16;
+// A box in the flow of the box, or the box, has a negative margin, so later content can go back up beside floats
+// that ended above it.
+const RISING: u8 = 32;
 
 type ContentSizes = (taffy::Size<Option<f32>>, [f32; 10]);
 
@@ -315,7 +318,9 @@ struct Output {
 #[derive(Clone, Copy)]
 struct PlacedFloat {
   rect: [f32; 4],
-  side: f32,
+  right: bool,
+  // The slot of a float with `shape-outside`.
+  shape: Option<u32>,
   text_start: f32,
   source: Option<(u32, u32)>,
 }
@@ -1344,8 +1349,8 @@ impl Tree {
         ]
         .into_iter()
         .all(|len| len.tag() != taffy::CompactLength::LENGTH_TAG || len.value() == 0.);
-    let (mut free, mut below, mut lively, mut floats, mut adjoining) =
-      ([wide, tall], false, false, false, false);
+    let (mut free, mut below, mut lively, mut floats, mut adjoining, mut rising) =
+      ([wide, tall], false, false, false, false, false);
     for &kid in &slot.children {
       let kid = &self.slots[usize::from(kid)];
       let style = kid.taffy();
@@ -1355,6 +1360,13 @@ impl Tree {
       below |= kid.reuse.placed.is_none() || kid.reuse.below;
       lively |= kid.volatile || kid.lively;
       floats |= floated || kid.flow_state & HAS_FLOATS != 0 && kid.style.flow & Flow::BLOCK != 0;
+      rising |= kid.flow_state & RISING != 0 && kid.style.flow & Flow::BLOCK != 0
+        || [style.margin.top, style.margin.bottom]
+          .into_iter()
+          .any(|margin| {
+            let raw = margin.into_raw();
+            raw.has_calc() || raw.value() < 0.
+          });
       adjoining |= block
         && style.position != taffy::Position::Absolute
         && style.display != taffy::Display::None
@@ -1376,7 +1388,8 @@ impl Tree {
     let state = (slot.flow_state & (THROUGH | RIGID))
       | (u8::from(adjoining) * ADJOINING)
       | (u8::from(floats) * HAS_FLOATS)
-      | (u8::from(may_be_empty) * MAY_BE_EMPTY);
+      | (u8::from(may_be_empty) * MAY_BE_EMPTY)
+      | (u8::from(rising) * RISING);
     if mem::replace(&mut slot.flow_state, state) != state {
       outer = true;
     }
@@ -1904,14 +1917,15 @@ struct LayoutTree<'a> {
   grids: &'a mut Vec<grid::Scratch>,
   scale: f32,
   exact: bool,
-  // The margin boxes `[left, top, right, bottom, right side]` of the floats in the formatting context, from the
-  // border box of its root. A float with a shape adds twice its place in `slots`, from 1, to its side.
+  // The floats in the formatting context, with margin boxes from the border box of its root.
   floats: Vec<PlacedFloat>,
   shaped_floats: bool,
   // The lowest top and bottom of all floats of the context, also the ones that ended above the current box.
   ceiling: f32,
   reach: f32,
   prune_below: f32,
+  // Content can go back above the boxes before it, so floats stay in the list after content passes them.
+  rising: bool,
   // Where the border box of the box that `stack` lays out next is in the formatting context.
   origin: [f32; 2],
   // The next box that `compute` lays out is beside floats: it skips the cache, and `stack` places it in the
@@ -2246,7 +2260,14 @@ impl LayoutTree<'_> {
             let f = f.shifted(-x, -y);
             key.extend(f.rect);
             let (node, at) = f.source.unwrap_or((NONE, 0));
-            key.extend([f.side, f.text_start, node as f32, at as f32]);
+            let shape = f.shape.map_or(0., |shape| shape as f32 + 1.);
+            key.extend([
+              f32::from(u8::from(f.right)),
+              shape,
+              f.text_start,
+              node as f32,
+              at as f32,
+            ]);
           }
         }
         if let Some(found) =
@@ -2742,6 +2763,7 @@ impl LayoutTree<'_> {
     // and the floats it placed.
     let quiet = joined
       && self.prune_below.is_infinite()
+      && !self.rising
       && !self.shaped_floats
       && (self.slots[index].flow_state & HAS_FLOATS != 0)
       && self

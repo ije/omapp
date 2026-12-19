@@ -772,8 +772,9 @@ impl LayoutTree<'_> {
       outer
     });
     let origin = if joined { self.origin } else { [0.; 2] };
-    let outer_prune = self.prune_below;
+    let (outer_prune, outer_rising) = (self.prune_below, self.rising);
     if floating {
+      self.rising = joined && self.rising || self.slots[index].flow_state & RISING != 0;
       if !joined {
         self.prune_below = f32::INFINITY;
       } else if let Some(limit) = fixed.or(max.height) {
@@ -961,7 +962,7 @@ impl LayoutTree<'_> {
           } else {
             0.
           };
-        if flow_top >= self.ceiling {
+        if flow_top >= self.ceiling && !self.rising {
           self
             .floats
             .retain(|float| float.rect[3] > flow_top.min(self.prune_below));
@@ -1208,7 +1209,7 @@ impl LayoutTree<'_> {
           (drop, top) = (clear - top, clear);
         }
         let y = origin[1] + top;
-        if floating && y >= self.ceiling {
+        if floating && y >= self.ceiling && !self.rising {
           self
             .floats
             .retain(|float| float.rect[3] > y.min(self.prune_below));
@@ -1388,15 +1389,22 @@ impl LayoutTree<'_> {
                 width = output.size.width;
               }
               let height = output.size.height;
-              placed = Some((output, width <= to - from + 0.01, low));
+              placed = Some((output, width <= to - from + 0.01, low, tall));
               if height <= tall {
                 break;
               }
               tall = height;
             }
-            let Some((output, fits, low)) = placed else {
+            let Some((output, mut fits, mut low, tall)) = placed else {
               unreachable!()
             };
+            // The last pass can be taller than the room it checked: the box must fit beside the floats there too.
+            if output.size.height > tall {
+              let (room, under) = self.beside(edges, y, output.size.height);
+              let x = origin[0] + left;
+              fits &= x >= room[0] - 0.01 && x + width <= room[1] + 0.01;
+              low = low.min(under);
+            }
             if fits || low == f32::INFINITY {
               break output;
             }
@@ -1515,7 +1523,7 @@ impl LayoutTree<'_> {
       }
       hypothetical = contents;
     }
-    self.prune_below = outer_prune;
+    (self.prune_below, self.rising) = (outer_prune, outer_rising);
     if let Some((floats, outer, ceiling, low, shaped)) = context {
       // Like a formatting context root, the box holds its floats.
       let reach = self.reach - inset.top - contents;
@@ -1723,8 +1731,8 @@ impl LayoutTree<'_> {
   ) -> Option<Rc<crate::FloatBands>> {
     let scale = self.scale;
     let mut floats = crate::FloatBands::default();
-    let mut band = |[left, top, right, bottom]: [f32; 4], side: f32| {
-      let sides = if side % 2. == 0. {
+    let mut band = |[left, top, right, bottom]: [f32; 4], right_side: bool| {
+      let sides = if !right_side {
         [(right - content[0]).max(0.), 0.]
       } else {
         [0., (content[0] + span - left).max(0.)]
@@ -1738,7 +1746,8 @@ impl LayoutTree<'_> {
     };
     for &PlacedFloat {
       rect: [left, top, right, bottom],
-      side,
+      right: right_side,
+      shape,
       text_start,
       source,
     } in &self.floats
@@ -1747,29 +1756,27 @@ impl LayoutTree<'_> {
         .filter(|&(node, _)| node == index_of(target))
         .map_or(0, |(_, at)| at);
       let text_start = if at == 0 { top } else { text_start };
-      let side_bit = if side % 2. == 0. { 1 } else { 2 };
+      let side_bit = if right_side { 2 } else { 1 };
       if bottom > content[1] {
         floats
           .clearance
           .push((at, (bottom - content[1]) / scale, side_bit));
       }
-      let shape = (side >= 2.)
-        .then(|| self.slots[(side / 2.) as usize - 1].style.outside.as_ref())
-        .flatten();
+      let shape = shape.and_then(|shape| self.slots[shape as usize].style.outside.as_ref());
       let Some(shape) = shape else {
         if bottom > text_start {
-          band([left, top.max(text_start), right, bottom], side);
+          band([left, top.max(text_start), right, bottom], right_side);
         }
         continue;
       };
       let size = [(right - left) / scale, (bottom - top) / scale];
-      let end = side % 2. != 0.;
+      let end = right_side;
       for &[above, below, x] in shape.rows(size, end, 1. / scale).iter() {
         let x = left + x * scale;
         let [above, below] = [above, below].map(|y| top + y * scale);
         let (from, to) = if end { (x, right) } else { (left, x) };
         if below > text_start {
-          band([from, above.max(text_start), to, below], side);
+          band([from, above.max(text_start), to, below], right_side);
         }
       }
     }
@@ -1787,11 +1794,10 @@ impl LayoutTree<'_> {
     (text_start, source): (f32, Option<(u32, u32)>),
   ) -> [f32; 2] {
     let right = bits & Flow::RIGHT != 0;
-    let shape = match self.slots[usize::from(node)].style.outside {
-      Some(_) => 2. * (usize::from(node) + 1) as f32,
-      None => 0.,
-    };
-    self.shaped_floats |= shape > 0.;
+    let shape = (self.slots[usize::from(node)].style.outside)
+      .as_ref()
+      .map(|_| usize::from(node) as u32);
+    self.shaped_floats |= shape.is_some();
     y = y.max(self.ceiling).max(self.cleared(bits));
     loop {
       let (room, low) = self.beside(edges, y, size[1]);
@@ -1806,9 +1812,9 @@ impl LayoutTree<'_> {
           && self
             .floats
             .iter()
-            .all(|f| f.side == first.side && f.rect[2] > f.rect[0])
+            .all(|f| f.right == first.right && f.rect[2] > f.rect[0])
         {
-          let prior_right = first.side != 0.;
+          let prior_right = first.right;
           let end = |r: [f32; 4]| if prior_right { -r[0] } else { r[2] };
           let edge = self
             .floats
@@ -1834,7 +1840,8 @@ impl LayoutTree<'_> {
         }
         self.floats.push(PlacedFloat {
           rect,
-          side: f32::from(u8::from(right)) + shape,
+          right,
+          shape,
           text_start: text_start.max(y),
           source,
         });
@@ -1852,7 +1859,7 @@ impl LayoutTree<'_> {
       .iter()
       .fold((edges, f32::INFINITY), |(room, low), float| {
         if float.rect[1] < y + height.max(0.01) && float.rect[3] > y {
-          let room = match float.side % 2. == 0. {
+          let room = match !float.right {
             true => [room[0].max(float.rect[2]), room[1]],
             false => [room[0], room[1].min(float.rect[0])],
           };
@@ -1866,10 +1873,10 @@ impl LayoutTree<'_> {
   /// The bottom of the floats that `bits` clears.
   fn cleared(&self, bits: u8) -> f32 {
     self.floats.iter().fold(f32::NEG_INFINITY, |bottom, float| {
-      let side = if float.side % 2. == 0. {
-        Flow::CLEAR_LEFT
-      } else {
+      let side = if float.right {
         Flow::CLEAR_RIGHT
+      } else {
+        Flow::CLEAR_LEFT
       };
       if bits & side != 0 {
         bottom.max(float.rect[3])
