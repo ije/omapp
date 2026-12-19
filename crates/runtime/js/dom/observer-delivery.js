@@ -8,13 +8,17 @@ internal.__omappLayout = () => {
   for (const event of call('dom.scrollEvents')) {
     // The last item can list `content-visibility: auto` boxes, each with whether it skips its contents now.
     if (event.skips) {
-      for (const [id, skipped] of event.skips)
-        wrap(id)?.dispatchEvent(
-          new ContentVisibilityAutoStateChangeEvent('contentvisibilityautostatechange', {
-            bubbles: true,
-            skipped
-          })
-        );
+      for (const [id, skipped] of event.skips) {
+        const node = wrap(id);
+        if (node)
+          dispatch(
+            node,
+            new ContentVisibilityAutoStateChangeEvent('contentvisibilityautostatechange', {
+              bubbles: true,
+              skipped
+            })
+          );
+      }
       continue;
     }
     const [id, kind, block, inline] = event,
@@ -28,15 +32,15 @@ internal.__omappLayout = () => {
         event,
         [block, inline].map(area => (area === null ? null : wrap(area)))
       );
-      node.dispatchEvent(event);
+      dispatch(node, event);
       continue;
     }
     if (kind === 4) {
-      node.dispatchEvent(new Event('scrollend', { bubbles: !id }));
+      dispatch(node, new Event('scrollend', { bubbles: !id }));
       continue;
     }
     hoverVersion = -1;
-    node.dispatchEvent(new Event('scroll', { bubbles: !id }));
+    dispatch(node, new Event('scroll', { bubbles: !id }));
   }
   internal.__omappMediaChanged();
   if (!(
@@ -55,10 +59,11 @@ internal.__omappLayout = () => {
 let observedDepth = 0,
   intersectionTask = false,
   resizeSeen = '';
-// As in Chrome, the depth counts the target too, so a removed target is deeper than the start of a frame.
+// As in Chrome, the depth counts the target too, so a removed target is deeper than the start of a frame. It is the
+// depth in the flat tree, so it goes on from a shadow root to its host.
 const depthOf = node => {
   let depth = 1;
-  for (let rec = node._m.up; rec; rec = rec.up) depth++;
+  for (let rec = node._m.up ?? node._m.host; rec; rec = rec.up ?? rec.host) depth++;
   return depth;
 };
 internal.__omappObserve = first => {
@@ -286,8 +291,14 @@ internal.__omappObserve = first => {
           y = Math.max(by, rt),
           r = Math.min(bx + bw, rr),
           b = Math.min(by + bh, rb);
-        for (let rec = target._m.up; rec && rec.tag[0] !== '#' && rec !== stop; rec = rec.up) {
-          if (marks[rec.id] & 4) {
+        // The clips of the ancestors in the flat tree: a slotted node goes through its slot, a shadow root to its host.
+        const flat = shadows ? path(target) : null;
+        for (
+          let at = 1, rec = flat ? flat[1]?._m : target._m.up;
+          rec && rec !== stop && rec.tag !== '#document' && (flat || rec.tag[0] !== '#');
+          rec = flat ? flat[++at]?._m : rec.up
+        ) {
+          if (rec.tag[0] !== '#' && marks[rec.id] & 4) {
             const j = 4 + rec.id * 8;
             x = Math.max(x, m[j]);
             y = Math.max(y, m[j + 1]);
