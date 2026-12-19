@@ -1209,7 +1209,8 @@ impl Canvas {
     }
     // The page holds the last image only while it paints, so the new one mostly gets its buffer, which holds the
     // pixels of the last image, so only the changed area is copied. The caller releases the tile of the last image.
-    Ok(self.present.then(|| {
+    // A batch that changed no pixel keeps the last image.
+    Ok((self.present && self.changed.is_some()).then(|| {
       let spare = Arc::get_mut(&mut self.image).map(renderer::RenderImage::take_bytes);
       let [w, h] = [width, height].map(|side| side as i32);
       let changed = self.changed.take().map_or([0; 4], |[l, t, r, b]| {
@@ -1615,6 +1616,10 @@ mod tests {
       .unwrap();
     assert_eq!(held.bytes()[4..8], [0, 0, 128, 128]);
     assert_eq!(canvas.image.bytes(), [0; 16]);
+    // A batch that changes no pixel keeps the image.
+    let id = canvas.image.id;
+    let kept = canvas.draw(&[0., 1.], "", &[], &|_| None, None, None);
+    assert!(kept.unwrap().is_none() && canvas.image.id == id);
     let image = svg(r##"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><path d="M0 0h2v2H0Z" fill="#ff0000" opacity="0.5"/></svg>"##, 4, 4).unwrap();
     assert_eq!(image.size().width as u32, 4);
     assert_eq!(image.bytes(), [0, 0, 128, 128].repeat(16));

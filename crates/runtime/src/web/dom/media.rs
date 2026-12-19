@@ -186,7 +186,11 @@ pub(super) fn canvas(
       Some(&*doc),
     );
     state.media.canvases.insert(id, canvas);
-    state.media.retire(id, result?);
+    let Some(old) = result? else {
+      // A batch that changed no pixel, or offscreen drawing, needs no page frame.
+      return Ok(Value::Null);
+    };
+    state.media.retire(id, Some(old));
   } else {
     state.media.retired.extend(
       state
