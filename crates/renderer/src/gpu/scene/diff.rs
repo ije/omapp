@@ -1214,7 +1214,10 @@ impl Scene {
         }
         let mut layer = entry.layer;
         while layer != 0 {
-          self.stale.push(self.digests[layer as usize]);
+          let digest = self.digests[layer as usize];
+          if !self.stale.contains(&digest) {
+            self.stale.push(digest);
+          }
           layer = self.maps[layer as usize].parent;
         }
       }

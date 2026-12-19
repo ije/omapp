@@ -86,8 +86,11 @@ struct Entry {
 // The texels of a tile: (color page, page, texels).
 pub(crate) type Texels = (bool, u32, Rect<i32>);
 
-// The area that freed tiles held on each page, with the frame of the last free there.
-type Freed = FxHashMap<(bool, u32), (Rect<i32>, u32)>;
+// The places of freed tiles on each page, with the frame of their free.
+type Freed = FxHashMap<(bool, u32), Vec<(Rect<i32>, u32)>>;
+
+// A page keeps at most this many freed places. More join the last one.
+const MAX_FREED: usize = 256;
 
 // The tiles of old frames of a stream: the submission after which each can take new pixels, and the area that
 // changed since its frame, `None` for all of it.
@@ -166,15 +169,21 @@ impl<B: PageStore> Atlas<B> {
   fn free(&self, pages: &mut B, tile: Tile) {
     let key = (matches!(tile.kind, PageKind::Color), tile.page);
     let mut freed = self.freed.borrow_mut();
-    let (area, at) = freed.entry(key).or_insert((tile.rect, 0));
-    (*area, *at) = (area.union(tile.rect), self.frame.get());
+    let places = freed.entry(key).or_default();
+    let frame = self.frame.get();
+    let full = places.len() >= MAX_FREED;
+    match places.last_mut().filter(|_| full) {
+      Some((area, at)) => (*area, *at) = (area.union(tile.rect), frame),
+      None => places.push((tile.rect, frame)),
+    }
     pages.remove(tile);
   }
 
   // Notes a new tile at the place of a freed one.
   fn refresh(&self, tile: Tile) {
     let key = (matches!(tile.kind, PageKind::Color), tile.page);
-    if (self.freed.borrow().get(&key)).is_some_and(|(area, _)| area.intersects(tile.rect))
+    if (self.freed.borrow().get(&key))
+      .is_some_and(|places| places.iter().any(|(area, _)| area.intersects(tile.rect)))
       && let Some(fresh) = self.fresh.borrow_mut().as_mut()
     {
       fresh.push((key.0, key.1, tile.rect));
@@ -442,7 +451,10 @@ impl<B: PageStore> Atlas<B> {
     let mut freed = self.freed.borrow_mut();
     if !freed.is_empty() {
       let now = self.frame.get();
-      freed.retain(|_, (_, at)| now.wrapping_sub(*at) < MAX_AGE);
+      freed.retain(|_, places| {
+        places.retain(|(_, at)| now.wrapping_sub(*at) < MAX_AGE);
+        !places.is_empty()
+      });
     }
     drop(freed);
     // Images that no frame drew for a while go when they fill the budget, also while frames run without a pause.
