@@ -188,6 +188,10 @@ pub struct RenderFrame {
   region_at: Option<usize>,
   // The occluders of the window layer, which all damage regions share.
   occluders: Option<Vec<Occluder>>,
+  // Buffers of `draw` and `record_layer`, kept for the next calls.
+  batches: Vec<Batch>,
+  slots: Vec<usize>,
+  reads: Vec<usize>,
 }
 
 // The instance, its bounds, its area and the last instance before it that reads the target.
@@ -1076,19 +1080,23 @@ impl RenderFrame {
     // Skip what a later opaque box hides, since stacked page backgrounds can fill the window many
     // times. An effect that reads the target sees the pixels drawn before it, so a box after the effect
     // hides only the boxes after the effect too.
-    let reads: Vec<usize> = (content.nested.iter())
-      .filter(|nested| {
-        (scene.layers[nested.layer].effect.as_ref())
-          .is_some_and(|effect| effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal)
-      })
-      .map(|nested| nested.at as usize)
-      .collect();
     let near = (self.region_at)
       .filter(|_| layer == 0)
       .map(|at| mem::take(&mut self.near[at]));
     let occluders = match near.as_ref().and_then(|_| self.occluders.take()) {
       Some(occluders) => occluders,
       None => {
+        let mut reads = mem::take(&mut self.reads);
+        reads.clear();
+        reads.extend(
+          (content.nested.iter())
+            .filter(|nested| {
+              (scene.layers[nested.layer].effect.as_ref()).is_some_and(|effect| {
+                effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal
+              })
+            })
+            .map(|nested| nested.at as usize),
+        );
         let min = self.window[0] as f32 * self.window[1] as f32 / 64.;
         let mut occluders: Vec<Occluder> = Vec::new();
         let mut consider = |at: usize, bounds: Rect<f32>| {
@@ -1117,6 +1125,7 @@ impl RenderFrame {
           occluders.truncate(16);
         }
         occluders.sort_unstable_by_key(|occluder| std::cmp::Reverse(occluder.0));
+        self.reads = reads;
         occluders
       }
     };
@@ -1228,8 +1237,8 @@ impl RenderFrame {
   // and a page switches shaders and pages a few times instead of at each line of text.
   fn draw(&mut self) {
     let pending = mem::take(&mut self.pending);
-    let mut batches: Vec<Batch> = Vec::new();
-    let mut slots = Vec::with_capacity(pending.len());
+    let (mut batches, mut slots) = (mem::take(&mut self.batches), mem::take(&mut self.slots));
+    (batches.clear(), slots.clear());
     for (bounds, instance) in &pending {
       let plain = PLAIN && instance.plain();
       let page = instance.page();
@@ -1270,13 +1279,14 @@ impl RenderFrame {
       });
     }
     self.instances.resize(end as usize, Instance::default());
-    for ((_, instance), slot) in pending.iter().zip(slots) {
+    for ((_, instance), &slot) in pending.iter().zip(&slots) {
       let place = &mut batches[slot].3;
       self.instances[*place as usize] = *instance;
       *place += 1;
     }
     self.pending = pending;
     self.pending.clear();
+    (self.batches, self.slots) = (batches, slots);
   }
 
   // The cull region that a nested layer draws in, or none when it doesn't draw.
