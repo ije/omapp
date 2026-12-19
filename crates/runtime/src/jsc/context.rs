@@ -1,24 +1,8 @@
 use super::{
-  Callback, JavaScriptCore, NODE_SCRIPTS, PAGE_SCRIPTS, PAGE_TICK, Ptr, Source, WEB_SCRIPTS,
-  in_place, runtime_bytecode, well_formed,
+  Callback, JavaScriptCore, PAGE_TICK, Ptr, Source, in_place, runtime_bytecode, well_formed,
 };
 use anyhow::{Result, ensure};
 use std::{ptr, rc::Rc};
-
-// The runtime scripts that a context runs at its start.
-pub(crate) enum Runtime {
-  Node,
-  Web,
-  Page,
-}
-
-pub(crate) fn runtime_sources(set: Runtime) -> &'static [Source] {
-  match set {
-    Runtime::Node => &NODE_SCRIPTS,
-    Runtime::Web => &WEB_SCRIPTS,
-    Runtime::Page => &PAGE_SCRIPTS,
-  }
-}
 
 // A JavaScript context of an engine: its global object, and an optional scope object that is `this` of the
 // scripts that the app runs in it. Dropping it releases the context.

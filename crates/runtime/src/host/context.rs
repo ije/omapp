@@ -2,7 +2,7 @@ use crate::{
   host::Host,
   jsc::{
     self, Callback, JavaScriptCore, Ptr, Role,
-    context::{Context as Engine, Runtime, runtime_sources},
+    context::Context as Engine,
     encoding, inspector_connect, inspector_disconnect, inspector_dispatch, payload, script_source,
   },
 };
@@ -181,7 +181,7 @@ unsafe extern "C" fn ffi_call(
   _this: Ptr,
   count: usize,
   args: *const Ptr,
-  exception: *mut Ptr,
+  _exception: *mut Ptr,
 ) -> Ptr {
   let Some(binding) = binding(ctx) else {
     return ptr::null_mut();
@@ -204,9 +204,6 @@ unsafe extern "C" fn ffi_call(
     Ok(crate::node::ffi::Output::Json(value)) => serde_json::json!({"value":value}),
     Err(error) => serde_json::json!({"error":error.to_string()}),
   };
-  if !exception.is_null() {
-    unsafe { *exception = ptr::null_mut() };
-  }
   api.make_text(ctx, &value.to_string())
 }
 
@@ -416,11 +413,11 @@ impl JsContext {
     )?;
     engine.engine.api().attach_aot(ctx);
     if role.has_node_apis() {
-      for &script in runtime_sources(Runtime::Node) {
+      for &script in &jsc::NODE_SCRIPTS {
         engine.run(script)?;
       }
     }
-    for &script in runtime_sources(Runtime::Web) {
+    for &script in &jsc::WEB_SCRIPTS {
       engine.run(script)?;
     }
     engine.engine.take_hooks();
@@ -429,7 +426,7 @@ impl JsContext {
       if dev {
         engine.eval("globalThis.__omappInternal.__omappDev=true", "omapp:dev")?;
       }
-      for &script in runtime_sources(Runtime::Page) {
+      for &script in &jsc::PAGE_SCRIPTS {
         if script.0 != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
           engine.run(script)?;
         }
