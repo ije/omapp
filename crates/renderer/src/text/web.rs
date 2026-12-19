@@ -139,6 +139,7 @@ impl Fonts {
     if names.is_empty() {
       return false;
     }
+    (self.segmented).set(faces.iter().any(|face| !face.rules.ranges.is_empty()));
     drop(faces);
     self.forget_faces();
     self.free_unused(names.iter().map(String::as_str));
@@ -165,7 +166,7 @@ impl Fonts {
     self.cleared.set(self.cleared.get() + 1);
   }
 
-  fn forget_faces(&self) {
+  pub(super) fn forget_faces(&self) {
     self.resolved.borrow_mut().clear();
     self.recent.borrow_mut().clear();
     self.styled.borrow_mut().clear();
@@ -486,6 +487,20 @@ mod tests {
     assert!(Rc::ptr_eq(&shape("Helvetica"), &other));
     assert!(text.remove_face("Brand", 0, 0));
     assert_eq!(shape("Brand").width, before.width);
+  }
+
+  #[test]
+  fn runs_split_by_unicode_range_only_while_such_a_face_stays() {
+    let text = TextSystem::new();
+    let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
+    let rules = FaceRules {
+      ranges: vec![[0x41, 0x5a]],
+      ..FaceRules::default()
+    };
+    text.add_font(georgia, "Brand", rules, 0, 0).unwrap();
+    assert!(text.segmented(&Font::new("Brand")));
+    assert!(text.remove_face("Brand", 0, 0));
+    assert!(!text.segmented.get());
   }
 
   #[test]

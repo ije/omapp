@@ -31,11 +31,7 @@ impl Fonts {
       // An animated value makes many faces. The text of the old ones shapes again.
       if adjusted.len() >= 1024 {
         adjusted.clear();
-        self.resolved.borrow_mut().clear();
-        self.recent.borrow_mut().clear();
-        self.styled.borrow_mut().clear();
-        self.sources.borrow_mut().clear();
-        self.generation.set(self.generation.get() + 1);
+        self.forget_faces();
         self.cleared.set(self.cleared.get() + 1);
       }
       adjusted.push(entry);
