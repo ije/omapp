@@ -636,17 +636,29 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         const list = parts === undefined ? [] : Array.from(parts, part => part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? part : usv(part));
         const native = blobOptions(options) === 'native' && (globalThis.navigator?.platform?.startsWith('Win') ? '\r\n' : '\n');
         // Runs of strings encode once. Each part is made well formed first, so a pair split over two parts stays two U+FFFD.
-        const chunks = []; let text = '', owned = 0;
+        const chunks = [], borrowed = new Set(); let text = '', owned = 0, lazy = false;
         for (const part of list) {
           if (typeof part === 'string') { text += native ? part.replace(/\r\n|\r|\n/g, native) : part; continue; }
           if (text) { chunks.push(encoder.encode(text)); text = ''; owned++; }
-          // A detached buffer gives no bytes.
-          if (part instanceof Blob) { chunks.push(bytesOf(part)); owned++; } else if (!(part.buffer ?? part).detached) chunks.push(bytes(part));
+          // A detached buffer gives no bytes. A picked file stays on disk.
+          if (part instanceof Blob) { const data = blobs.get(part); chunks.push(data); owned++; lazy ||= !(data instanceof Uint8Array); }
+          else if (!(part.buffer ?? part).detached) { const view = bytes(part); chunks.push(view); borrowed.add(view); }
         }
         if (text) { chunks.push(encoder.encode(text)); owned++; }
         // Encoded text and Blob bytes never change, so one such chunk is kept as it is.
         if (chunks.length === 1 && owned === 1) output = chunks[0];
-        else {
+        else if (lazy) {
+          // A part with a file reads only the range that is asked for. Buffers of the caller are copied now.
+          const parts = chunks.map(chunk => borrowed.has(chunk) ? chunk.slice() : chunk);
+          output = { length: parts.reduce((size, part) => size + part.length, 0), read(start, end) {
+            const result = new Uint8Array(Math.max(end - start, 0));
+            for (let i = 0, at = 0; i < parts.length && at < end; at += parts[i++].length) {
+              const part = parts[i], from = Math.max(start, at), to = Math.min(end, at + part.length);
+              if (from < to) result.set(part instanceof Uint8Array ? part.subarray(from - at, to - at) : part.read(from - at, to - at), from - start);
+            }
+            return result;
+          } };
+        } else {
           output = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
           let offset = 0; for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.length; }
         }
@@ -702,7 +714,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     forEach(fn, thisArg) { for (const [key, value] of this) fn.call(thisArg, value, key, this); }
     [Symbol.iterator]() { return this.entries(); }
   }
-  const memoryBodies = new WeakMap(), bodies = new WeakMap(), responses = new WeakMap(), requests = new WeakMap();
+  // `bodyLengths` has the size of a body that streams a picked file.
+  const memoryBodies = new WeakMap(), bodyLengths = new WeakMap(), bodies = new WeakMap(), responses = new WeakMap(), requests = new WeakMap();
   const extractBody = (input, headers) => {
     if (input == null) return null;
     if (input instanceof ReadableStream) { if (input.locked || disturbed(input)) throw new TypeError('Body is already used'); return input; }
@@ -720,7 +733,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     } else if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) blob = new Blob([input]);
     else { blob = new Blob([String(input)]); type = input instanceof URLSearchParams ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'text/plain;charset=UTF-8'; }
     if (type && !headers.has('content-type')) headers.set('content-type', type);
-    const stream = blob.stream(); if (blobs.get(blob) instanceof Uint8Array) memoryBodies.set(stream, blobs.get(blob)); return stream;
+    const stream = blob.stream(), data = blobs.get(blob);
+    if (data instanceof Uint8Array) memoryBodies.set(stream, data); else bodyLengths.set(stream, data.length);
+    return stream;
   };
   // Without `copy` the result can be the bytes of a Blob, which must not change.
   const consume = async (object, signal, copy = true) => {
@@ -755,7 +770,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     if (body && (body.locked || disturbed(body))) throw new TypeError('Body is already used');
     if (!body) return null;
     const branches = body.tee();
-    if (memoryBodies.has(body)) { memoryBodies.set(branches[0], memoryBodies.get(body)); memoryBodies.set(branches[1], memoryBodies.get(body)); }
+    for (const map of [memoryBodies, bodyLengths]) if (map.has(body)) { map.set(branches[0], map.get(body)); map.set(branches[1], map.get(body)); }
     bodies.set(object, branches[0]); return branches[1];
   };
   class Body {
@@ -841,7 +856,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       state.headers = guardedHeaders(mode === 'no-cors' ? 2 : 1, !filled ? undefined : headerInit instanceof Headers ? headers.get(headerInit).list : headerInit ?? list ?? undefined, filled ? null : list);
       const inputBody = source ? input.body : null;
       if ((body != null || inputBody) && (state.method === 'GET' || state.method === 'HEAD')) throw new TypeError('GET and HEAD requests cannot have a body');
-      const stream = body instanceof ReadableStream || body == null && inputBody && !memoryBodies.has(inputBody);
+      const stream = body instanceof ReadableStream || body == null && inputBody && !memoryBodies.has(inputBody) && !bodyLengths.has(inputBody);
       if (stream && body != null && keepalive) throw new TypeError('keepalive requests cannot have a stream body');
       if (stream && body != null && duplex === undefined) throw new TypeError('A stream body requires duplex: half');
       if (stream && mode !== 'same-origin' && mode !== 'cors') throw new TypeError('A stream body requires same-origin or cors mode');
@@ -850,7 +865,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       else if (inputBody) {
         if (inputBody.locked || disturbed(inputBody)) throw new TypeError('Body is already used');
         finalBody = inputBody.pipeThrough(new TransformStream());
-        if (memoryBodies.has(inputBody)) memoryBodies.set(finalBody, memoryBodies.get(inputBody));
+        for (const map of [memoryBodies, bodyLengths]) if (map.has(inputBody)) map.set(finalBody, map.get(inputBody));
       }
       requests.set(this, state);
       bodies.set(this, finalBody);
@@ -1082,7 +1097,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (connecting >= 64 || pending.size >= 256) { queued.push(() => start(data)); return; }
       try {
         signal.throwIfAborted();
-        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader, progress: !!state.sent, kind: init?.[initiator] });
+        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader, length: bodyLengths.get(request.body), progress: !!state.sent, kind: init?.[initiator] });
         pending.set(id, state);
       } catch (error) { if (state.uploadReader) { const reader = state.uploadReader; reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock()); } signal.removeEventListener('abort', state.onAbort); reject(signal.aborted ? signal.reason : new TypeError(error.message)); queued.shift()?.(); }
     };

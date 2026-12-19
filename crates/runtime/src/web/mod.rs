@@ -1012,6 +1012,8 @@ impl State {
         let (demand, mut demand_rx) = mpsc::channel(1);
         let (upload, upload_rx) = mpsc::channel::<Option<bytes::Bytes>>(16);
         let mut upload_rx = (args[0]["stream"] == true).then_some(upload_rx);
+        // A picked file streams with its size, as servers like S3 refuse chunked uploads.
+        let length = args[0]["length"].as_u64();
         // XHR reports upload progress: a body in memory goes in parts, and each part that hyper takes is an event.
         let progress = args[0]["progress"] == true;
         let wake = crate::jsc::Waker::current();
@@ -1047,6 +1049,7 @@ impl State {
                             let streaming = upload_rx.is_some();
                             let parts = progress && !streaming && body.len() > 1 << 16;
                             if parts { request = request.header("content-length", body.len()); }
+                            else if streaming && let Some(length) = length { request = request.header("content-length", length); }
                             let request_body = if parts {
                                 let sender = (events_tx.clone(), wake.clone());
                                 http_body_util::StreamBody::new(futures_util::stream::unfold((body.clone(), 0, sender), |(body, sent, sender)| async move {
