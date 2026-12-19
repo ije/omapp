@@ -331,7 +331,7 @@ impl Hooks for Picture {
           || have[1] < target[1]
           || have[0] >= target[0] * 2 && have[1] >= target[1] * 2
         {
-          media.redecode(self.id, target, cx.window);
+          media.redecode(self.id, target);
         }
         if gone {
           inner(cx.window);

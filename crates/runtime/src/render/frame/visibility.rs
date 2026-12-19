@@ -675,7 +675,7 @@ pub(super) fn forget(
     window.release_image(image);
   }
   for (id, size) in decode {
-    dom.media.redecode(id, size, window);
+    dom.media.redecode(id, size);
   }
   let hidden: rustc_hash::FxHashSet<usize> =
     flips.into_iter().filter(|&id| !cx.shown(id)).collect();

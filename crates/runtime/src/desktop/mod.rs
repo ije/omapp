@@ -1276,7 +1276,8 @@ impl Desktop {
         let (dirty, frame) = {
           let mut store = store.borrow_mut();
           if let Some(page) = store.pages.get_mut(&id) {
-            page.dirty |= page.state.fonts.downloaded();
+            page.dirty |= page.state.fonts.downloaded()
+              | (page.state.media.redecoded).swap(false, std::sync::atomic::Ordering::Acquire);
           }
           (
             store.pages.get(&id).is_some_and(|p| p.dirty)

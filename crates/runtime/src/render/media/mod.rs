@@ -52,13 +52,25 @@ impl File {
       }
     })
   }
+
+  fn same(&self, other: &File) -> bool {
+    match (self, other) {
+      (File::Path(a), File::Path(b)) => a == b,
+      (File::Bytes(a), File::Bytes(b)) => Arc::ptr_eq(a, b),
+      _ => false,
+    }
+  }
 }
 
 // The images of `<img>` files by URL and decode size, which elements share, while one holds them.
-type Shared = rustc_hash::FxHashMap<
-  (Arc<str>, [u32; 2]),
-  Arc<Mutex<(std::sync::Weak<renderer::RenderImage>, [u32; 2])>>,
->;
+// The second value is the size at which the next sweep drops the images that no element holds.
+type Shared = (
+  rustc_hash::FxHashMap<
+    (Arc<str>, [u32; 2]),
+    Arc<Mutex<(std::sync::Weak<renderer::RenderImage>, [u32; 2])>>,
+  >,
+  usize,
+);
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
 // A decode of an image at another size: whether a thread took it, and its image once done. A canvas that needs the
@@ -67,7 +79,8 @@ type Slot = (
   Mutex<(bool, Option<Option<Arc<renderer::RenderImage>>>)>,
   std::sync::Condvar,
 );
-type Redecode = ([u32; 2], Arc<Slot>);
+// The size, the file that decodes, and the slot. A result of a file that the node no longer shows goes.
+type Redecode = ([u32; 2], File, Arc<Slot>);
 
 fn decode_file(
   file: &File,
@@ -85,10 +98,13 @@ fn decode_shared(
 ) -> anyhow::Result<(Arc<renderer::RenderImage>, [u32; 2], Animated)> {
   let shared = key.map(|key| {
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-    let shared = shared.get_or_insert_default();
-    shared.retain(|_, slot| {
-      Arc::strong_count(slot) > 1 || slot.lock().is_ok_and(|slot| slot.0.strong_count() > 0)
-    });
+    let (shared, sweep) = shared.get_or_insert_default();
+    if shared.len() >= (*sweep).max(64) {
+      shared.retain(|_, slot| {
+        Arc::strong_count(slot) > 1 || slot.lock().is_ok_and(|slot| slot.0.strong_count() > 0)
+      });
+      *sweep = shared.len() * 2;
+    }
     shared.entry((key, want)).or_default().clone()
   });
   let mut slot = (shared.as_ref()).map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner));
@@ -183,6 +199,8 @@ pub struct Media {
   // The device size that each loading `<img>` draws at, after the last layout, as two `u32`.
   pub(crate) wants: rustc_hash::FxHashMap<usize, Arc<AtomicU64>>,
   pub(crate) redecodes: std::cell::RefCell<rustc_hash::FxHashMap<usize, Redecode>>,
+  // Set when a decode at another size is done, so the page draws a frame.
+  pub(crate) redecoded: Arc<std::sync::atomic::AtomicBool>,
   // Images whose pixels go after the window uploads them, and the images without pixels by their id.
   pub(crate) fresh: Vec<usize>,
   pub(crate) stubs: rustc_hash::FxHashMap<u64, std::sync::Weak<renderer::RenderImage>>,
@@ -202,6 +220,8 @@ pub struct Media {
   pub(crate) settle: Option<(std::time::Instant, renderer::Timer)>,
   // The count of paints, which tells the canvas sources of one frame.
   pub(crate) painted: u64,
+  // The last use of a canvas source, which orders them.
+  used: std::cell::Cell<u64>,
 }
 
 impl Media {
@@ -271,10 +291,8 @@ impl Media {
       size,
     );
     let mut cache = self.sources.try_borrow_mut().ok()?;
-    let used = [
-      cache.values().map(|source| source.3[0]).max().unwrap_or(0) + 1,
-      self.painted,
-    ];
+    self.used.set(self.used.get() + 1);
+    let used = [self.used.get(), self.painted];
     if let Some((old, _, pixels, last)) = cache.get_mut(&id)
       && *old == key
     {
@@ -311,10 +329,8 @@ impl Media {
   pub(crate) fn keep_pixels(&mut self, id: usize, image: u64, pixels: tiny_skia::Pixmap) {
     let cache = self.sources.get_mut();
     if pixels.data().len() <= SOURCES {
-      let used = [
-        cache.values().map(|source| source.3[0]).max().unwrap_or(0) + 1,
-        u64::MAX,
-      ];
+      *self.used.get_mut() += 1;
+      let used = [self.used.get(), u64::MAX];
       let source = ((image, 0, [0; 2]), None, Rc::new(pixels), used);
       keep(cache, self.painted, id, source);
     }
@@ -403,40 +419,40 @@ impl Media {
   }
 
   // Decodes the image of `id` again at `size`, and wakes the window when it is done.
-  pub(crate) fn redecode(&self, id: usize, size: [u32; 2], window: &mut renderer::Window) {
+  pub(crate) fn redecode(&self, id: usize, size: [u32; 2]) {
     let Some((file, _, key)) = self.files.get(&id) else {
       return;
     };
     let mut redecodes = self.redecodes.borrow_mut();
-    if redecodes.get(&id).is_some_and(|(old, _)| *old == size) {
+    if (redecodes.get(&id)).is_some_and(|(old, from, _)| *old == size && from.same(file)) {
       return;
     }
-    let slot = Redecode::default().1;
-    redecodes.insert(id, (size, slot.clone()));
-    let (file, key, done) = (file.clone(), key.clone(), slot.clone());
+    let done = Arc::<Slot>::default();
+    redecodes.insert(id, (size, file.clone(), done.clone()));
+    let (file, key) = (file.clone(), key.clone());
+    let (redecoded, wake) = (self.redecoded.clone(), crate::jsc::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
       let (state, wait) = &*done;
-      if std::mem::replace(
-        &mut state.lock().unwrap_or_else(PoisonError::into_inner).0,
-        true,
-      ) {
+      // A decode that a new size or file replaced, or that a canvas took, does no work.
+      if Arc::strong_count(&done) == 1
+        || std::mem::replace(
+          &mut state.lock().unwrap_or_else(PoisonError::into_inner).0,
+          true,
+        )
+      {
         return;
       }
-      let image = decode_shared(key, size, &file)
-        .ok()
-        .map(|(image, ..)| image);
+      let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        decode_shared(key, size, &file)
+      }))
+      .ok()
+      .and_then(Result::ok)
+      .map(|(image, ..)| image);
       state.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(image);
       wait.notify_all();
+      redecoded.store(true, std::sync::atomic::Ordering::Release);
+      wake.wake();
     }));
-    fn poll(slot: Arc<Slot>) -> impl FnOnce(&mut renderer::Window, &mut renderer::App) {
-      move |window, _| match Arc::strong_count(&slot) == 1
-        || slot.0.lock().is_ok_and(|state| state.1.is_some())
-      {
-        true => window.refresh(),
-        false => window.next_frame(poll(slot)),
-      }
-    }
-    window.next_frame(poll(slot));
   }
 
   // Takes the images that decoded again. Returns true when one changed.
@@ -446,14 +462,14 @@ impl Media {
       return false;
     }
     let done: Vec<_> = redecodes
-      .extract_if(|_, (_, slot)| {
+      .extract_if(|_, (_, _, slot)| {
         slot
           .0
           .lock()
           .is_ok_and(|state| matches!(state.1, Some(Some(_))))
       })
       .collect();
-    for (id, (_, slot)) in &done {
+    for (id, (_, file, slot)) in &done {
       let image = slot
         .0
         .lock()
@@ -463,6 +479,7 @@ impl Media {
         .flatten();
       if let Some(image) = image
         && let Some(old) = self.images.get(id)
+        && (self.files.get(id)).is_some_and(|(shown, ..)| shown.same(file))
       {
         // The same file at another size: the canvas pixels of the file stay.
         if let Some(source) = self.sources.get_mut().get_mut(id)
@@ -490,8 +507,8 @@ impl Media {
     let redecodes = self.redecodes.try_borrow().ok();
     let slot = (redecodes.as_ref())
       .and_then(|redecodes| redecodes.get(&id))
-      .filter(|(size, _)| size == natural)
-      .map(|(_, slot)| &**slot);
+      .filter(|(size, from, _)| size == natural && from.same(file))
+      .map(|(.., slot)| &**slot);
     if let Some((state, wait)) = slot {
       let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
       if state.0 {
@@ -508,6 +525,9 @@ impl Media {
       .map(|(image, ..)| Arc::new(image));
     if let Some((state, _)) = slot {
       state.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(image.clone());
+      self
+        .redecoded
+        .store(true, std::sync::atomic::Ordering::Release);
     }
     image
   }
@@ -662,7 +682,7 @@ mod tests {
       Arc::new((std::sync::Mutex::new(state), std::sync::Condvar::new()))
     };
     let (small, ..) = super::decode_file(&file, [20, 15]).unwrap();
-    (media.redecodes.get_mut()).insert(1, ([20, 15], slot(true, Some(small))));
+    (media.redecodes.get_mut()).insert(1, ([20, 15], file.clone(), slot(true, Some(small))));
     assert!(media.take_redecoded());
     let shown = media.images[&1].clone();
     assert_ne!(shown.id, image.id);
@@ -677,7 +697,7 @@ mod tests {
     // A decode of the box at the natural size that no thread took yet: the canvas makes it, and the box takes it.
     media.sources.get_mut().clear();
     let queued = slot(false, None);
-    (media.redecodes.get_mut()).insert(1, ([40, 30], queued.clone()));
+    (media.redecodes.get_mut()).insert(1, ([40, 30], file.clone(), queued.clone()));
     draw(&media);
     assert_eq!(decodes(), 1);
     assert!(queued.0.lock().unwrap().0);
@@ -686,7 +706,7 @@ mod tests {
     media.sources.get_mut().clear();
     media.images.insert(1, Arc::new(image.without_bytes()));
     let running = slot(true, None);
-    (media.redecodes.get_mut()).insert(1, ([40, 30], running.clone()));
+    (media.redecodes.get_mut()).insert(1, ([40, 30], file.clone(), running.clone()));
     let thread = std::thread::spawn(move || {
       std::thread::sleep(std::time::Duration::from_millis(20));
       let (image, ..) = super::decode_file(&file, [40, 30]).unwrap();
@@ -696,6 +716,36 @@ mod tests {
     draw(&media);
     assert_eq!(decodes(), 0);
     thread.join().unwrap();
+  }
+
+  #[test]
+  fn decodes_of_a_file_that_the_node_no_longer_shows_go() {
+    use std::sync::Arc;
+    let file = |red: u8| {
+      let mut bytes = Vec::new();
+      image::RgbaImage::from_pixel(8, 8, image::Rgba([red, 0, 0, 255]))
+        .write_to(
+          &mut std::io::Cursor::new(&mut bytes),
+          image::ImageFormat::Png,
+        )
+        .unwrap();
+      super::File::Bytes(bytes.into())
+    };
+    let (old, new) = (file(10), file(20));
+    let mut media = super::Media::default();
+    let (shown, natural, _) = super::decode_file(&new, [0; 2]).unwrap();
+    let shown = Arc::new(shown);
+    media.files.insert(1, (new.clone(), natural, None));
+    media.images.insert(1, shown.clone());
+    let (small, ..) = super::decode_file(&old, [4, 4]).unwrap();
+    let slot = (
+      std::sync::Mutex::new((true, Some(Some(Arc::new(small))))),
+      Default::default(),
+    );
+    (media.redecodes.get_mut()).insert(1, ([4, 4], old, Arc::new(slot)));
+    media.take_redecoded();
+    assert_eq!(media.images[&1].id, shown.id);
+    assert!(media.redecodes.get_mut().is_empty());
   }
 
   #[test]
@@ -722,7 +772,7 @@ mod tests {
       std::sync::Mutex::new((true, Some(Some(Arc::new(small))))),
       Default::default(),
     );
-    (media.redecodes.get_mut()).insert(1, ([750, 500], Arc::new(slot)));
+    (media.redecodes.get_mut()).insert(1, ([750, 500], file.clone(), Arc::new(slot)));
     media.take_redecoded();
     let start = std::time::Instant::now();
     media.source_pixels(1, None).unwrap();
