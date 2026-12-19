@@ -235,28 +235,32 @@ const finish = () => {
   ) {
     const [one, two] = [last.ops[0], ops[0]],
       data = one.node.data,
-      middle = data.slice(0, two.at) + two.removed + data.slice(two.at + two.inserted.length);
-    last.ops[0] = diff(
-      one.node,
-      middle.slice(0, one.at) + one.removed + middle.slice(one.at + one.inserted.length),
-      data
-    );
+      middle = data.slice(0, two.at) + two.removed + data.slice(two.at + two.inserted.length),
+      merged = diff(
+        one.node,
+        middle.slice(0, one.at) + one.removed + middle.slice(one.at + one.inserted.length),
+        data
+      ),
+      grown = merged.removed.length + merged.inserted.length - one.removed.length - one.inserted.length;
+    last.ops[0] = merged;
     last.after = after;
-    return;
+    last.size += grown;
+    history.size += grown;
+  } else {
+    // History is capped at 100 steps and about 8 MB of changed text.
+    const size = ops.reduce(
+      (sum, op) =>
+        sum +
+        (op.removed?.length ?? 0) +
+        (op.inserted?.length ?? 0) +
+        (op.parent
+          ? [...op.added, ...op.removed].reduce((count, node) => count + node.textContent.length, 0)
+          : 0),
+      0
+    );
+    history.undo.push({ ops, sel, after, typed, size });
+    history.size += size;
   }
-  // History is capped at 100 steps and about 8 MB of changed text.
-  const size = ops.reduce(
-    (sum, op) =>
-      sum +
-      (op.removed?.length ?? 0) +
-      (op.inserted?.length ?? 0) +
-      (op.parent
-        ? [...op.added, ...op.removed].reduce((count, node) => count + node.textContent.length, 0)
-        : 0),
-    0
-  );
-  history.undo.push({ ops, sel, after, typed, size });
-  history.size += size;
   while (history.undo.length > 100 || (history.size > 8e6 && history.undo.length > 1))
     history.size -= history.undo.shift().size;
 };
