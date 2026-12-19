@@ -152,7 +152,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     const dependents = [];
     for (const ref of state.dependents ?? []) {
       const dependent = ref.deref(), own = dependent && signals.get(dependent);
-      if (own && !own.aborted) { own.aborted = true; own.reason = state.reason; own.sources = null; dependents.push(dependent); }
+      if (!own || own.aborted) continue;
+      // Other sources hold the dependent while it has listeners, and it can't change after this.
+      for (const source of own.sources ?? []) if (source !== signal) signals.get(source)?.held?.delete(dependent);
+      own.aborted = true; own.reason = state.reason; own.sources = null; dependents.push(dependent);
     }
     state.dependents = state.held = null;
     signal.dispatchEvent(trusted(new Event('abort')));
