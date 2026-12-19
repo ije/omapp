@@ -1,44 +1,44 @@
-# Agents Guide
+# omapp agent guide
 
-A tiny, high performance, and low memory usage electron alternative with compatible API.
+omapp is a small, fast alternative to Electron. It uses little memory and provides an Electron-compatible API.
 
-## Goals
+## Development
 
-- 120FPS max vsync, 0 FPS when idle, low CPU load
-- Small runtime size (less than 15MB)
-- Fast launch (react example app less than 150ms)
-- Low memory usage (react example app less then 80mb)
+During development, you can refactor large parts of the code without approval. This includes changes to the architecture, algorithms, and APIs.
 
-## Important Rules
+- Indent with two spaces.
+- Write in simple technical English.
+- Add comments only when necessary.
+- Use the [omapp-devtools skill](skills/omapp-devtools/SKILL.md) to profile or debug omapp.
 
-- Redesign the architecture, algorithms or APIs as needed without asking. Large refactors are fine during development.
-- Use the `omapp-devtools` skill (`skills/omapp-devtools/SKILL.md`) for profile/debugger.
+## Architecture and compatibility
 
-## Testing
+Before you change a subsystem, read only the relevant section of [Architecture](docs/ARCHITECTURE.md).
+This applies to threads, the bundle, the page pipeline, incremental work, and platform backends.
 
-- Run `node scripts/test.mjs` or `bash scripts/check.sh` by default. The `--headless` option on the test runner skips the render suite.
-- Use `run_hidden` for render tests. Send input to the page and use `draw()` for frames. Keep keyboard focus in the user's app unless the test needs native focus.
-- Prefix tests that need visible windows, native focus, the Dock, or the system clipboard with `interactive_`. Run only the ones you need with `node scripts/test.mjs --interactive <test-name>`. CI runs the full set.
-- Compare DOM, CSS, and Tailwind rendering with Chrome. Never change tests or examples to hide rendering differences.
+Before you change behavior, read the relevant compatibility guide. Update the guide when the behavior changes.
 
-## Code Style
+- [DOM](docs/COMPATIBILITY_DOM.md)
+- [CSS](docs/COMPATIBILITY_CSS.md)
+- [Electron API](docs/COMPATIBILITY_ELECTRON.md)
+- [Node.js](docs/COMPATIBILITY_NODEJS.md)
+- [Windows](docs/COMPATIBILITY_WINDOWS.md)
+- [Linux](docs/COMPATIBILITY_LINUX.md)
 
-- Add comments in code only it's vary important.
-- Use Simple Tech English.
-- Check code format and lint always.
-- Use two spance indent.
+## Checks and tests
 
-## Architecture
+Always check the code format and run Clippy.
+Use `bash scripts/check.sh` to run both checks and the default tests.
+If you run the checks separately, use `node scripts/test.mjs` for the tests.
+Add `--headless` to `node scripts/test.mjs` to skip the render suite.
 
-Read `docs/ARCHITECTURE.md` before you change how a part works: threads, the bundle, the page pipeline, incremental work, or a platform backend. Read only the section of that part.
+### Render tests
 
-## Compatibility
+- Use `run_hidden`. Send input directly to the page. Call `draw()` for each frame.
+- Keep keyboard focus in the user's app unless the test needs native focus.
+- Compare DOM, CSS, and Tailwind output with Chrome. Never change tests or examples to hide differences.
 
-Read the file for the area before you change its behavior, and update it when the behavior changes:
+### Interactive tests
 
-- DOM: `docs/COMPATIBILITY_DOM.md`
-- CSS: `docs/COMPATIBILITY_CSS.md`
-- Electron API: `docs/COMPATIBILITY_ELECTRON.md`
-- Node.js: `docs/COMPATIBILITY_NODEJS.md`
-- Windows: `docs/COMPATIBILITY_WINDOWS.md`
-- Linux: `docs/COMPATIBILITY_LINUX.md`
+Use the `interactive_` prefix for tests that need visible windows, native focus, the Dock, or the system clipboard.
+Run only the tests you need with `node scripts/test.mjs --interactive <test-name>`. CI runs the full suite.
