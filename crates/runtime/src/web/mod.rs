@@ -1206,8 +1206,10 @@ impl State {
         if let Some(fetch) = self
           .fetches
           .get(&args[0].as_u64().context("Expected fetch ID")?)
+          && let Err(mpsc::error::TrySendError::Closed(())) = fetch.demand.try_send(())
         {
-          let _ = fetch.demand.try_send(());
+          // The task ended before this read, and its last event waits unread: poll again.
+          crate::jsc::Waker::current().wake();
         }
         Ok(Value::Null)
       }

@@ -1164,6 +1164,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         Object.assign(responses.get(response), { status: manual ? 0 : event.status, statusText: manual ? '' : event.statusText,
           headers: guardedHeaders(4, manual ? [] : event.headers), url: manual ? '' : event.url, redirected: event.redirected, type: manual ? 'opaqueredirect' : 'basic' });
         state.resolve(response);
+        // The fetch no longer connects, so a queued fetch can start.
+        if (!empty) queued.shift()?.();
         Object.assign(state.timing, { responseStart: performance.now(), responseStatus: event.status, url: event.url });
         if (empty) { timed(state.timing); cleanup(event.id, state); }
       } else if (event.kind === 'chunk') {
