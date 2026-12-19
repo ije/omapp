@@ -22,6 +22,7 @@ pub(super) fn detect(
   dom: &mut PageState,
   styles: &ComputedStyles,
   paint: &[(usize, Rc<css::properties::Style>)],
+  paint_flags: &[u32],
   info: &mut Vec<cull::Info>,
   fresh: &mut Option<Vec<usize>>,
 ) -> (Vec<usize>, Option<Vec<usize>>, bool) {
@@ -165,7 +166,11 @@ pub(super) fn detect(
   let mut memo = cx.view.flags.borrow_mut();
   let mut parts = rustc_hash::FxHashMap::default();
   let mut pseudo_marks = rustc_hash::FxHashMap::default();
-  let mut own_flags = |tag: &str, style: &Rc<css::properties::Style>, id: usize| {
+  // Animated values are new styles in each frame, so the memo would only keep them alive.
+  let mut own_flags = |tag: &str, style: &Rc<css::properties::Style>, id: usize, animated: bool| {
+    if animated {
+      return cull::flags(tag, style, &styles.lengths[id], cx.frame[1]);
+    }
     let kind = if tag.starts_with('#') {
       1
     } else {
@@ -186,9 +191,8 @@ pub(super) fn detect(
     list.push((style.clone(), *lengths, height, flags));
     flags
   };
-  for (id, style) in paint {
-    info[*id].flags = own_flags(&cx.doc.nodes[*id].tag, style, *id)
-      & (cull::MOVES_CONTENT | cull::UNCULLABLE | cull::PINNED);
+  for ((id, _), &flags) in paint.iter().zip(paint_flags) {
+    info[*id].flags = flags;
   }
   // Children come before their parents. A partial pass visits the marked nodes only.
   let mut order: Vec<(u32, usize)> = list
@@ -228,6 +232,7 @@ pub(super) fn detect(
     // A hidden pseudo-element node gets a new revision with a new style. Elements with equal styles share theirs.
     // A kept box whose style changed only in colors takes them in place.
     let (mut rebuilt, mut recolored) = (false, false);
+    let animated = cx.restore_pseudos.iter().any(|(at, _)| *at == id);
     for &pseudo in (cx.doc.pseudos.get(&id).into_iter().flatten()).filter(|&&pseudo| pseudo != 0) {
       let style = &styles.values[pseudo];
       let own_units = units(&styles.lengths[pseudo]);
@@ -277,7 +282,7 @@ pub(super) fn detect(
           .or_insert_with(|| {
             (
               LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-              own_flags(&cx.doc.nodes[pseudo].tag, style, pseudo) | pseudo_reads(style),
+              own_flags(&cx.doc.nodes[pseudo].tag, style, pseudo, animated) | pseudo_reads(style),
             )
           });
         match node {
@@ -400,7 +405,7 @@ pub(super) fn detect(
     let (flags, marks) = match old {
       Some(old) if !restyled => (old.flags, old.marks),
       _ => {
-        let flags = own_flags(&node.tag, style, id);
+        let flags = own_flags(&node.tag, style, id, cx.restored.binary_search(&id).is_ok());
         // List every tag with unrecorded sibling, row, counter or quote dependencies. Those that read only
         // their parent or their table read around them.
         let framed = matches!(node.tag.as_str(), "dialog" | "q" | "slot");

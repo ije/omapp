@@ -681,12 +681,13 @@ pub(super) fn forget(
     flips.into_iter().filter(|&id| !cx.shown(id)).collect();
   {
     let view = cx.view;
-    let (mut svgs, mut kept, mut patches, mut outs, mut fields) = (
+    let (mut svgs, mut kept, mut patches, mut outs, mut fields, mut fades) = (
       view.svgs.borrow_mut(),
       view.kept.borrow_mut(),
       view.patches.borrow_mut(),
       view.outs.borrow_mut(),
       view.fields.borrow_mut(),
+      view.fades.borrow_mut(),
     );
     let layout = &mut dom.layout;
     for &id in &hidden {
@@ -702,6 +703,9 @@ pub(super) fn forget(
       }
       if !fields.is_empty() {
         fields.remove(&id);
+      }
+      if !fades.is_empty() {
+        fades.remove(&id);
       }
       if !layout.containers.is_empty() {
         layout.containers.remove(&id);
@@ -726,6 +730,7 @@ pub(super) fn forget(
     cx.view.patches.borrow_mut().retain(|&id, _| cx.shown(id));
     cx.view.outs.borrow_mut().retain(|&id| cx.shown(id));
     cx.view.fields.borrow_mut().retain(|&id, _| cx.shown(id));
+    cx.view.fades.borrow_mut().retain(|&id, _| cx.shown(id));
     cx.view
       .decoding
       .borrow_mut()

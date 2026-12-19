@@ -51,6 +51,8 @@ struct Cx<'a> {
   pseudo_layers: &'a [usize],
   // The cascade values of animated pseudo-elements.
   restore_pseudos: &'a [(usize, Rc<[Style; 2]>)],
+  // The nodes whose animated values move boxes, sorted.
+  restored: &'a [usize],
 }
 
 impl Cx<'_> {
@@ -149,6 +151,10 @@ impl ViewState {
       self.culled.take();
       self.animated.take();
       self.reach.take();
+      self.fades.take();
+      self.recull.take();
+      self.failed_frames.take();
+      self.pseudo_origins.take();
     }
     // The drawings of ended terminal sessions go now, with their images and timers.
     if !self.terminals.borrow().is_empty() {
@@ -248,19 +254,23 @@ impl ViewState {
     if !dom.fonts.families.is_empty() {
       // Text keeps the fonts that it resolved, so boxes that name a new family change like new boxes.
       let families = std::mem::take(&mut dom.fonts.families);
-      let named = |style: &Style| {
-        style.get(Prop::FONT_FAMILY).is_some_and(|value| {
-          value.split(',').any(|name| {
-            let name = name.trim().trim_matches(['"', '\'']);
-            families
-              .iter()
-              .any(|family| family.eq_ignore_ascii_case(name))
+      // Nodes share their styles, so each style reads its families once.
+      let mut seen = rustc_hash::FxHashMap::default();
+      let mut named = |style: &Style| {
+        *seen.entry(std::ptr::from_ref(style)).or_insert_with(|| {
+          style.get(Prop::FONT_FAMILY).is_some_and(|value| {
+            value.split(',').any(|name| {
+              let name = name.trim().trim_matches(['"', '\'']);
+              families
+                .iter()
+                .any(|family| family.eq_ignore_ascii_case(name))
+            })
           })
         })
       };
       let nodes = &mut dom.layout.layout_nodes;
       for id in 0..nodes.len().min(styles.values.len()) {
-        if styles.every(id).any(named) {
+        if styles.every(id).any(&mut named) {
           nodes[id] = None;
         }
       }
@@ -427,6 +437,8 @@ impl ViewState {
         .map_or(0., |(handle, last)| f32::from(last.y - handle.offset().y));
       [moved - height, moved + 2. * height]
     });
+    let mut restored: Vec<usize> = restore.iter().map(|(id, _)| *id).collect();
+    restored.sort_unstable();
     let fcx = Cx {
       view: self,
       doc: &doc,
@@ -441,6 +453,7 @@ impl ViewState {
       composited: &composited,
       pseudo_layers: &pseudo_layers,
       restore_pseudos: &restore_pseudos,
+      restored: &restored,
     };
     visibility::forget(&fcx, dom, &styles, flips, flipped, window);
     native::sync(&self.controls, &doc, &styles.values);
@@ -472,11 +485,15 @@ impl ViewState {
       .layout_nodes
       .resize_with(doc.nodes.len(), || None);
     let mut info = std::mem::take(&mut dom.layout.cull.info);
+    let paint_flags: Vec<u32> = (paint.iter())
+      .map(|(id, style)| {
+        cull::flags(&doc.nodes[*id].tag, style, &styles.lengths[*id], height)
+          & (cull::MOVES_CONTENT | cull::UNCULLABLE | cull::PINNED)
+      })
+      .collect();
     let unchanged = same
       && !relaid
-      && paint.iter().all(|(id, style)| {
-        let flags = cull::flags(&doc.nodes[*id].tag, style, &styles.lengths[*id], height)
-          & (cull::MOVES_CONTENT | cull::UNCULLABLE | cull::PINNED);
+      && (paint.iter().zip(&paint_flags)).all(|((id, _), &flags)| {
         info
           .get(*id)
           .is_some_and(|info| info.flags & flags == flags)
@@ -527,7 +544,15 @@ impl ViewState {
       dom.layout.cull.painted.dedup();
       (Vec::new(), None, false)
     } else {
-      changes::detect(&fcx, dom, &styles, &paint, &mut info, &mut fresh)
+      changes::detect(
+        &fcx,
+        dom,
+        &styles,
+        &paint,
+        &paint_flags,
+        &mut info,
+        &mut fresh,
+      )
     };
     // Changes built in place move no box, so boxes that read the last frame can keep it, also in a reflow.
     let quiet = (unchanged
