@@ -105,18 +105,19 @@ runs:
             fi
             ;;
         esac
+        # WebKit runs its generators with Bun in both builds. Match Bun's scripts/build/ci-images/spec.ts.
+        case $RUNNER_OS-$RUNNER_ARCH in
+          macOS-ARM64) bun_pkg=@oven/bun-darwin-aarch64 ;;
+          macOS-X64) bun_pkg=@oven/bun-darwin-x64 ;;
+          Linux-X64) bun_pkg=@oven/bun-linux-x64 ;;
+          Linux-ARM64) bun_pkg=@oven/bun-linux-aarch64 ;;
+          Windows-X64) bun_pkg=@oven/bun-windows-x64 ;;
+          Windows-ARM64) bun_pkg=@oven/bun-windows-aarch64 ;;
+          *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        npm install --prefix target/bun "$bun_pkg@1.4.4"
+        export PATH="$PWD/target/bun/node_modules/$bun_pkg/bin:$PATH"
         if [[ '${{ inputs.aot }}' == true ]]; then
-          # Use the Bun release that Bun's CI builds build-jsc.sh's Bun revision with: `bun.version` in Bun's
-          # scripts/build/ci-images/spec.ts.
-          case $RUNNER_OS-$RUNNER_ARCH in
-            macOS-ARM64) bun_pkg=@oven/bun-darwin-aarch64 ;;
-            macOS-X64) bun_pkg=@oven/bun-darwin-x64 ;;
-            Linux-X64) bun_pkg=@oven/bun-linux-x64 ;;
-            Linux-ARM64) bun_pkg=@oven/bun-linux-aarch64 ;;
-            Windows-X64) bun_pkg=@oven/bun-windows-x64 ;;
-            Windows-ARM64) bun_pkg=@oven/bun-windows-aarch64 ;;
-            *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
-          esac
           if [[ $RUNNER_OS-$RUNNER_ARCH == macOS-X64 ]]; then
             # macos-15 has Apple Clang 17 and Homebrew has no Intel bottle for LLVM 21.
             curl -fsSL --retry 5 -o "$RUNNER_TEMP/clang.tar.gz" https://github.com/xpack-dev-tools/clang-xpack/releases/download/v21.1.8-1/xpack-clang-21.1.8-1-darwin-x64.tar.gz
@@ -125,10 +126,6 @@ runs:
             tar -xzf "$RUNNER_TEMP/clang.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/clang"
             export OMAPP_AOT_CLANG=$RUNNER_TEMP/clang/bin/clang
           fi
-          temp=$RUNNER_TEMP
-          [[ $RUNNER_OS != Windows ]] || temp=$(cygpath -m "$temp")
-          npm install --prefix "$temp/bun" "$bun_pkg@1.4.4"
-          export OMAPP_BUN=$temp/bun/node_modules/$bun_pkg/bin/bun
           aot=--aot
         fi
         bash scripts/build-jsc.sh ${aot-} -- ${options-}
