@@ -139,10 +139,16 @@ impl Link {
     let created = self.0.created.load(Ordering::Acquire);
     let mut queues = HashMap::<u64, Arc<PageQueue>>::new();
     for message in self.0.page.take() {
-      if let ToPage::Window(id, _) | ToPage::Bridge(id, _) = message
-        && id <= created
-      {
-        queues.entry(id).or_default().push(message);
+      match message {
+        ToPage::Window(id, _) | ToPage::Bridge(id, _) if id <= created => {
+          queues.entry(id).or_default().push(message);
+        }
+        ToPage::All(ref command) => {
+          for queue in queues.values() {
+            queue.push(ToPage::All(command.clone()));
+          }
+        }
+        _ => {}
       }
     }
     *pages = Some(queues);
@@ -364,6 +370,7 @@ mod tests {
     link.create_window(1, json!({"op":"window","args":["create",1,{}]}));
     link.page(ToPage::Bridge(1, json!("early").into()));
     link.page(ToPage::Bridge(9, json!("nobody").into()));
+    link.page(ToPage::All(json!({"op":"early"})));
     link.set_per_window();
     link.create_window(2, json!({"op":"window","args":["create",2,{}]}));
     let mut host = Host {
@@ -389,7 +396,10 @@ mod tests {
         .collect::<Vec<_>>()
         .join(",")
     };
-    assert_eq!(kinds(1), r#"1:"create",1:"early",all:"theme""#);
+    assert_eq!(
+      kinds(1),
+      r#"1:"create",1:"early",all:"early",all:"theme""#
+    );
     assert_eq!(kinds(2), r#"2:"create",all:"theme",2:"zoom""#);
     assert!(link.queue_of(9).is_none());
     host.call(Role::Main, "quit", json!([3])).unwrap();
