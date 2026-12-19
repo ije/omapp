@@ -34,11 +34,30 @@ fn with_faces(
   if faces.is_empty() {
     return database;
   }
-  let mut database = Arc::unwrap_or_clone(database);
-  for face in faces.iter() {
-    database.push_face_info(face.clone());
+  // The last joined database, as each copy of the shared one costs a copy of all its faces.
+  type Joined = (
+    std::sync::Weak<usvg::fontdb::Database>,
+    std::sync::Weak<[usvg::fontdb::FaceInfo]>,
+    Arc<usvg::fontdb::Database>,
+  );
+  static LAST: Mutex<Option<Joined>> = Mutex::new(None);
+  let mut last = LAST
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if let Some((base, held, joined)) = &*last
+    && base.ptr_eq(&Arc::downgrade(&database))
+    && held.ptr_eq(&Arc::downgrade(faces))
+  {
+    return joined.clone();
   }
-  Arc::new(database)
+  let base = Arc::downgrade(&database);
+  let mut joined = Arc::unwrap_or_clone(database);
+  for face in faces.iter() {
+    joined.push_face_info(face.clone());
+  }
+  let joined = Arc::new(joined);
+  *last = Some((base, Arc::downgrade(faces), joined.clone()));
+  joined
 }
 
 // Scanning all installed fonts takes about 20 ms on macOS, so SVG text loads the files of the families it
