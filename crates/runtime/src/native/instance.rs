@@ -53,6 +53,8 @@ pub(crate) fn request(arguments: &Value) -> Result<bool> {
     }
     Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
   }
+  // The file of an owner that crashed names a port that another program can have now.
+  let _ = std::fs::remove_file(&info);
   let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
   let address = listener.local_addr()?;
   let token = {
