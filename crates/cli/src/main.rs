@@ -319,7 +319,20 @@ The npm package also installs this command as oma.",
     ),
     "build" => {
       let out = out.unwrap_or_else(|| {
-        let out = root.join("dist");
+        // Next to the package.json whose `main` is the entry, also when the entry is in a folder like src.
+        let out = root
+          .ancestors()
+          .find(|folder| folder.join("package.json").is_file())
+          .filter(|folder| {
+            std::fs::read_to_string(folder.join("package.json"))
+              .ok()
+              .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok())
+              .and_then(|package| Some(folder.join(package["main"].as_str()?)))
+              .and_then(|main| main.canonicalize().ok())
+              .is_some_and(|main| main == entry)
+          })
+          .unwrap_or(root)
+          .join("dist");
         if explicit_target {
           out.join(format!("{}-{}", target.platform, target.arch))
         } else {

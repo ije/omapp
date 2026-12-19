@@ -107,6 +107,30 @@ fn resolves_default_entries_with_build_options() {
 }
 
 #[test]
+fn a_main_in_a_folder_builds_next_to_package_json() {
+  let dir = tempfile::tempdir().unwrap();
+  let runtime = dir.path().join("runtime");
+  fs::write(&runtime, binary("windows", "x64")).unwrap();
+  fs::create_dir(dir.path().join("src")).unwrap();
+  fs::write(dir.path().join("src/main.js"), "console.log(42);").unwrap();
+  fs::write(dir.path().join("package.json"), r#"{"main":"src/main.js"}"#).unwrap();
+  let result = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .args(["build", "--target", "windows-x64"])
+    .current_dir(dir.path())
+    .env("OMAPP_RUNTIME", &runtime)
+    .env("OMAPP_JSC_LIBRARY", &runtime)
+    .output()
+    .unwrap();
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  assert!(omapp_runtime::bundle::read(&dir.path().join("dist/windows-x64")).is_ok());
+  assert!(!dir.path().join("src/dist").exists());
+}
+
+#[test]
 fn bundles_electron_pages_and_rejects_unsupported_exports() {
   let dir = tempfile::tempdir().unwrap();
   let runtime = dir.path().join("runtime");
