@@ -146,8 +146,9 @@ impl Fonts {
     true
   }
 
-  // Frees the fonts that the app released and no face uses. Their face ids stay taken, so laid-out text that
-  // has them draws nothing until it lays out again.
+  // Frees the fonts that the app released and no face uses. Their face ids stay taken by stand-in faces, so laid-out
+  // text that has them draws nothing until it lays out again, and the ids of other text stay valid: the box trees
+  // and text caches of the windows stay.
   fn free_unused<'a>(&self, names: impl IntoIterator<Item = &'a str>) {
     let mut gone = Vec::new();
     for name in names {
@@ -163,7 +164,6 @@ impl Fonts {
     }
     self.gone.borrow_mut().extend(gone);
     self.forget_faces();
-    self.cleared.set(self.cleared.get() + 1);
   }
 
   pub(super) fn forget_faces(&self) {
@@ -514,6 +514,7 @@ mod tests {
     let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
     let width = shape("Georgia").width;
     let old = shape("Helvetica\nBrand");
+    let cleared = text.cleared();
     let mut first = None;
     for _ in 0..20 {
       let name = text
@@ -544,6 +545,7 @@ mod tests {
     assert!(pixels.is_none());
     assert_ne!(text.face(&Font::new("Helvetica")), glyph.font);
     assert_eq!(shape("Helvetica\nBrand").width, old.width);
+    assert_eq!(text.cleared(), cleared, "a freed font keeps the box trees");
   }
 
   // Windows share their fonts and often load the same rules, each page its own copy of the file.
