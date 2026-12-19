@@ -965,7 +965,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       throw typeError(name, 'of type string or an instance of RegExp or Function', item);
     });
     const id = sync('watch', pathArg(value), { ...o, ignore: undefined }), watcher = new EventEmitter();
-    if (ignore) watchIgnores.set(watcher, ignore); commit(); watcher.close = () => { if (!watchers.delete(id)) return; sync('unwatch', id); commit(); watcher.emit('close'); }; watcher.ref = () => { watcher._ref = true; return watcher; }; watcher.unref = () => { watcher._ref = false; return watcher; }; watcher._ref = o.persistent !== false; watchers.set(id, watcher); if (listener) watcher.on('change', listener); o.signal?.addEventListener('abort', () => watcher.close(), { once: true }); return watcher; };
+    if (ignore) watchIgnores.set(watcher, ignore); commit(); watcher.close = () => { if (!watchers.delete(id)) return; sync('unwatch', id); commit(); watcher.emit('close'); }; watcher.ref = () => { watcher._ref = true; return watcher; }; watcher.unref = () => { watcher._ref = false; return watcher; }; watcher._ref = o.persistent !== false; watchers.set(id, watcher); if (listener) watcher.on('change', listener); if (o.signal?.aborted) process.nextTick(watcher.close); else o.signal?.addEventListener('abort', () => watcher.close(), { once: true }); return watcher; };
   files.promises.watch = async function* (value, o = {}) { const watcher = files.watch(value, { ...options(o), signal: undefined }); try { for await (const [eventType, filename] of EventEmitter.on(watcher, 'change', { signal: options(o).signal })) yield { eventType, filename }; } finally { watcher.close(); } };
   const polls = new Map();
   files.watchFile = (value, o, listener) => {
@@ -973,8 +973,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     const file = pathArg(value), current = () => files.statSync(file, { throwIfNoEntry: false }) ?? new Stats(new Array(14).fill(0));
     let entry = polls.get(file);
     if (!entry) {
-      entry = Object.assign(new EventEmitter(), { previous: current(), ref() { return this; }, unref() { return this; } });
-      entry.timer = setInterval(() => { const next = current(), previous = entry.previous; entry.previous = next; if (['mtimeMs', 'ctimeMs', 'size', 'ino', 'mode', 'nlink'].some(name => next[name] !== previous[name])) entry.emit('change', next, previous); }, o.interval ?? 5007);
+      entry = Object.assign(new EventEmitter(), { previous: current(), ref() { this.timer.ref(); return this; }, unref() { this.timer.unref(); return this; } });
+      entry.timer = setInterval(() => { const next = current(), previous = entry.previous; entry.previous = next; if (['mtimeMs', 'ctimeMs', 'size', 'ino', 'mode', 'nlink'].some(name => next[name] !== previous[name])) entry.emit('change', next, previous); }, o?.interval ?? 5007);
+      if (o?.persistent === false) entry.timer.unref();
       polls.set(file, entry);
     }
     entry.on('change', listener);
