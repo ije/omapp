@@ -654,9 +654,23 @@ mod tests {
       width: Some(px(100.)),
       ..Default::default()
     };
-    let source = "a\tb\tc\td\te\tf";
-    let lines = text.shape_text(source, px(16.), &[styled_run(source.len(), false)], &wrap);
-    assert!(lines[0].rows() > 2 && lines[0].extent(px(20.)).width <= px(100.));
+    let source = "aa\tbb cc\tdd ee\tff gg\thh ii\tjj";
+    let line = text
+      .shape_text(source, px(16.), &[styled_run(source.len(), false)], &wrap)
+      .remove(0);
+    let glyphs = &line.line.glyphs;
+    let edges: Vec<_> = (line.breaks.iter())
+      .map(|&at| glyphs[at as usize].x)
+      .chain([line.line.width])
+      .collect();
+    let starts = [px(0.)].into_iter().chain(edges.iter().copied());
+    // A space at the end of a row hangs.
+    let rows = starts.zip(&edges).map(|(start, end)| *end - start);
+    assert!(
+      line.rows() > 2 && rows.clone().all(|row| row <= px(105.)),
+      "{:?}",
+      rows.collect::<Vec<_>>()
+    );
   }
 
   fn styled_run(len: usize, rtl: bool) -> crate::TextRun {

@@ -915,7 +915,9 @@ impl Shelf {
       let mut run = (from, span.font);
       let mut chars = text[from..to].char_indices().zip(&gaps);
       loop {
-        let (next, gap) = chars.next().map_or((None, false), |(next, &gap)| (Some(next), gap));
+        let (next, gap) = chars
+          .next()
+          .map_or((None, false), |(next, &gap)| (Some(next), gap));
         let wanted = match next {
           Some((_, ch)) if gap => {
             let joins = matches!(ch, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}');

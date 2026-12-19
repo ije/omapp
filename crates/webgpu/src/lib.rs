@@ -1801,7 +1801,10 @@ impl Gpu {
       (width * pixel).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
     let mut fresh = false;
     // One read of the states: a readback that gets ready later stays for the next call.
-    let states = canvas.readbacks.each_ref().map(|(_, state, _)| state.load(Ordering::Acquire));
+    let states = canvas
+      .readbacks
+      .each_ref()
+      .map(|(_, state, _)| state.load(Ordering::Acquire));
     let newest = (canvas.readbacks.iter().zip(states))
       .filter(|(_, status)| *status == READY)
       .map(|((_, _, frame), _)| *frame)

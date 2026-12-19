@@ -604,7 +604,9 @@ impl Scene {
     // The layers around it draw otherwise, so their cached pixels can't be used.
     self.salt += 1;
     let mut layer = index;
-    while let Some(parent) = parent_of(&self.layers, &self.maps, layer).filter(|parent| *parent != 0) {
+    while let Some(parent) =
+      parent_of(&self.layers, &self.maps, layer).filter(|parent| *parent != 0)
+    {
       if let Some(digest) = self.digests.get_mut(parent) {
         *digest = mix(*digest, self.salt);
       }
