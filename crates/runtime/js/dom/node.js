@@ -692,10 +692,7 @@ class Node {
     const list = listeners.get(name) ?? [];
     if (list.some(item => item.fn === fn && item.capture === capture)) return;
     const scroll = name === 'wheel' || name === 'mousewheel' || name === 'touchstart' || name === 'touchmove';
-    if (name === 'wheel' && !wheeling) {
-      wheeling = true;
-      call('dom.wheel');
-    }
+    if (name === 'wheel' && !wheeling++) call('dom.wheel', true);
     if (name === 'animationiteration' && !iterating) {
       iterating = true;
       call('dom.iterations');
@@ -721,11 +718,13 @@ class Node {
       'abort',
       (item.abort = () => {
         const now = listeners.get(name);
-        if (now.includes(item))
+        if (now.includes(item)) {
           listeners.set(
             name,
             now.filter(other => other !== item)
           );
+          if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
+        }
       }),
       { once: true }
     );
@@ -742,6 +741,7 @@ class Node {
       name,
       list.filter(other => other !== item)
     );
+    if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
   }
   dispatchEvent(event) {
     if (!(event instanceof Event)) throw new TypeError('Expected an Event');

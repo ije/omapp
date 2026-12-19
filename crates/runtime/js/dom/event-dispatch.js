@@ -34,7 +34,8 @@ let readyState = 'loading',
   quiet = 0,
   shadows = 0,
   moving = false,
-  wheeling = false,
+  // The count of `wheel` listeners. The window sends wheel events to the page only while it has some.
+  wheeling = 0,
   iterating = false,
   native = 0,
   hoverVersion = 0;

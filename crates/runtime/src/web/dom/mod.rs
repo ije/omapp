@@ -20,7 +20,7 @@ pub fn call(
   viewport: [f32; 2],
 ) -> Result<Value> {
   if op == "dom.wheel" {
-    state.wheel = true;
+    state.wheel = args[0].as_bool() == Some(true);
     return Ok(Value::Null);
   }
   if op == "dom.iterations" {
