@@ -72,6 +72,8 @@ pub(super) struct Toplevel {
   shape: RefCell<Shape>,
   limits: RefCell<Limits>,
   mapped: Cell<bool>,
+  // An expose came, so the window lost its pixels.
+  exposed: Cell<bool>,
   obscured: Cell<bool>,
   wants: Cell<bool>,
   // Frames come from a timer at the display refresh while this is set. Changing `round` stops a timer.
@@ -254,6 +256,7 @@ impl Toplevel {
         at: Some([i32::from(x), i32::from(y)]),
       }),
       mapped: Cell::new(false),
+      exposed: Cell::new(false),
       obscured: Cell::new(false),
       wants: Cell::new(false),
       ticking: Cell::new(false),
@@ -406,22 +409,23 @@ impl Toplevel {
     }
   }
 
+  // The window lost its pixels, so the next frame draws whole.
   pub fn expose(&self) {
     if self.mapped.get() {
+      self.exposed.set(true);
       events().appearance_changed(self.calls);
     }
   }
 
   pub fn focus(&self, active: bool) {
     self.shape.borrow_mut().active = active;
-    events().changed(self.calls);
+    events().focus_changed(self.calls);
   }
 
   pub fn sync_request(&self, value: sync::Int64) {
     self.shape.borrow_mut().synced = Some(value);
   }
 
-  // A configure in device pixels.
   /// The resize edge under the pointer. Shows its cursor, or the one of the app again.
   pub fn edge(&self, at: crate::Point<Pixels>, held: bool) -> Option<(i8, i8)> {
     let shape = self.shape.borrow();
@@ -464,6 +468,7 @@ impl Toplevel {
     self.shape.borrow().bounds
   }
 
+  // A configure in device pixels.
   pub fn configure(&self, x: i32, y: i32, width: i32, height: i32) {
     let Some(scale) = self.client.upgrade().map(|client| client.scale.get()) else {
       return;
@@ -634,11 +639,13 @@ impl Native for Toplevel {
       shape.drawing_sync = Some(sync);
     }
     let size = shape.bounds.size.to_device(self.scale());
-    Drawable::Ready([size.width.max(1) as u32, size.height.max(1) as u32])
+    let pixels = [size.width.max(1) as u32, size.height.max(1) as u32];
+    Drawable::Ready(pixels, self.exposed.take())
   }
 
+  // A skipped frame keeps the pixels, which fit the last configure, so the window manager stops its wait.
   fn after_draw(&self, drawn: Drawn) {
-    if drawn != Drawn::Shown {
+    if !matches!(drawn, Drawn::Shown | Drawn::Skipped) {
       return;
     }
     let (counter, synced) = {

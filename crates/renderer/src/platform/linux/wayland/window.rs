@@ -131,6 +131,7 @@ pub(super) struct Surface {
   // 0 while the focus of the page takes no text, 2 for a password.
   pub typing: Cell<u8>,
   configure_waiting: Cell<Option<(u32, Option<Asked>)>>,
+  resize_waiting: Cell<Option<Size<Pixels>>>,
   drawing: Cell<bool>,
   roles: Roles,
   shape: RefCell<Shape>,
@@ -222,6 +223,7 @@ impl Surface {
       cursor: Cell::default(),
       typing: Cell::new(1),
       configure_waiting: Cell::default(),
+      resize_waiting: Cell::default(),
       drawing: Cell::default(),
       roles,
       transparent: options.transparent,
@@ -271,7 +273,7 @@ impl Surface {
   pub fn focus(&self, active: bool) {
     self.shape.borrow_mut().active = active;
     let calls = self.calls;
-    soon(move || events().changed(calls));
+    soon(move || events().focus_changed(calls));
   }
 
   fn kick(&self) {
@@ -291,7 +293,8 @@ impl Surface {
 
   fn tick(&self) {
     let pace = &self.pace;
-    if pace.outstanding.get() {
+    // A hidden window gets frames again from `kick` once it is shown and configured.
+    if pace.outstanding.get() || !pace.shown.get() || !pace.configured.get() {
       return;
     }
     let now = Instant::now();
@@ -350,6 +353,10 @@ impl Surface {
     let extent = extent.unwrap_or(shape.extent);
     let scale = scale.unwrap_or(shape.scale);
     let changed = extent != shape.extent || scale != shape.scale;
+    // An unmaximize goes back to the size that the app asked for last.
+    if !shape.maximized && !shape.fullscreen {
+      shape.windowed = extent;
+    }
     let [width, height] = [extent.width, extent.height].map(|side| (side.0.round() as i32).max(1));
     if changed {
       (shape.extent, shape.scale) = (extent, scale);
@@ -381,8 +388,10 @@ impl Surface {
   }
 
   fn configure(&self, serial: u32, asked: Option<Asked>) {
+    // Only the last serial is acked. A configure without toplevel state keeps the state of the one before.
     if self.drawing.get() {
-      self.configure_waiting.set(Some((serial, asked)));
+      let kept = self.configure_waiting.take().and_then(|(_, kept)| kept);
+      self.configure_waiting.set(Some((serial, asked.or(kept))));
       return;
     }
     let extent = {
@@ -516,7 +525,11 @@ impl Native for Surface {
     self.pace.wants.set(more || self.pace.requested.get());
     match self.pace.wants.get() {
       true if self.pace.drew.get() || self.pace.waiting.get() > 0 => self.tick(),
-      true => self.later(RETRY),
+      true => {
+        let client = self.client.upgrade();
+        let period = client.map_or(RETRY, |client| client.period(&self.shape.borrow().outputs));
+        self.later(period)
+      }
       false => {}
     }
   }
@@ -555,7 +568,8 @@ impl Native for Surface {
       self.roles.surface.set_buffer_scale(scale);
     }
     self.draw_scale.set(scale);
-    Drawable::Ready(size())
+    // A hide took the buffer, so a frame that drew nothing would leave the window unmapped.
+    Drawable::Ready(size(), !pace.presented.get())
   }
 
   fn after_draw(&self, drawn: Drawn) {
@@ -582,6 +596,9 @@ impl Native for Surface {
       }
     }
     self.drawing.set(false);
+    if let Some(extent) = self.resize_waiting.take() {
+      self.set_size(Some(extent), None);
+    }
     if self.hide_waiting.take() {
       self.hide();
     }
@@ -634,7 +651,7 @@ impl Native for Surface {
         self.limit();
       }
       // A client can't place a Wayland window.
-      Action::Place(frame) => self.set_size(Some(frame.size), None),
+      Action::Place(frame) => self.act(Action::Resize(frame.size)),
       Action::IgnoreMouse(on) => {
         if let Some(client) = client {
           // An empty input region lets the pointer through. It applies with the next frame.
@@ -652,6 +669,8 @@ impl Native for Surface {
       | Action::Opacity(_)
       | Action::Focusable(_)
       | Action::Aspect(_) => {}
+      // The size applies with a commit, so one during a draw would stretch the old frame.
+      Action::Resize(extent) if self.drawing.get() => self.resize_waiting.set(Some(extent)),
       Action::Resize(extent) => self.set_size(Some(extent), None),
       Action::Move => {
         if let Some(client) = client

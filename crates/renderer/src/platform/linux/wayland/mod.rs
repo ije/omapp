@@ -412,7 +412,6 @@ const AXIS_PIXELS: f32 = 12.;
 
 // Compositors send no momentum, so the scroll goes on here after the fingers lift, and loses its speed as on macOS.
 const DECAY: f32 = 0.325;
-const MOMENTUM_STEP: Duration = Duration::from_micros(16_667);
 
 // The speed of the fingers when they lift, in pixels per second.
 fn lift_speed(steps: &VecDeque<(u32, Point<f32>)>, stop: u32) -> Point<f32> {
@@ -434,9 +433,16 @@ fn lift_speed(steps: &VecDeque<(u32, Point<f32>)>, stop: u32) -> Point<f32> {
   }
 }
 
-// `done` is the part of the way that the steps before went.
-fn momentum(client: Weak<Client>, round: u64, speed: Point<f32>, start: Instant, done: f32) {
-  run_after(MOMENTUM_STEP, move || {
+// `done` is the part of the way that the steps before went. The steps come at the fastest refresh of the displays.
+fn momentum(
+  client: Weak<Client>,
+  round: u64,
+  speed: Point<f32>,
+  start: Instant,
+  done: f32,
+  step: Duration,
+) {
+  run_after(step, move || {
     let Some(strong) = client.upgrade() else {
       return;
     };
@@ -466,7 +472,8 @@ fn momentum(client: Weak<Client>, round: u64, speed: Point<f32>, start: Instant,
       }
     }
     if !ends {
-      momentum(client, round, speed, start, reached);
+      let step = strong.period(&[]);
+      momentum(client, round, speed, start, reached, step);
     }
   });
 }
@@ -1513,7 +1520,15 @@ impl Client {
           let speed = lift_speed(&swipe, stop);
           if speed != Point::default() {
             mouse.gliding = true;
-            momentum(self.me.clone(), mouse.round, speed, Instant::now(), 0.);
+            let step = crate::platform::DEFAULT_REFRESH;
+            momentum(
+              self.me.clone(),
+              mouse.round,
+              speed,
+              Instant::now(),
+              0.,
+              step,
+            );
           }
         }
         let calls = live.hovered();
@@ -2007,12 +2022,12 @@ impl Display for Client {
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {
-    let (window, atlas) = Surface::open(&self, options, calls)?;
+    let (window, handles) = Surface::open(&self, options, calls)?;
     let startup = self.live.borrow_mut().startup.take();
     if let (Some(activation), Some(token)) = (&self.globals.activation, startup) {
       activation.activate(token, window.surface());
     }
-    Ok((window, atlas))
+    Ok((window, handles))
   }
 }
 

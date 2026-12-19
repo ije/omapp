@@ -422,7 +422,8 @@ enum Action {
 }
 
 enum Drawable {
-  Ready([u32; 2]),
+  // The size, and whether the window lost its pixels, so the frame draws whole.
+  Ready([u32; 2], bool),
   Waiting,
   // With the size that a capture draws.
   Hidden([u32; 2]),
@@ -785,7 +786,12 @@ impl Window {
       .as_mut()
       .expect("the render thread owns the window");
     let (pixels, hidden) = match drawable {
-      Some(Drawable::Ready(pixels)) => (pixels, false),
+      Some(Drawable::Ready(pixels, fresh)) => {
+        if fresh {
+          renderer.forget_frame();
+        }
+        (pixels, false)
+      }
       Some(Drawable::Hidden(pixels)) if capture => (pixels, true),
       _ => {
         renderer.flush();
