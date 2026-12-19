@@ -1266,20 +1266,46 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     abort() {
       const controller = this.#request?.controller;
       if (controller) { this.#fail('abort'); controller.abort(); }
-      else this.#drop();
-      this.readyState = 0;
+      // As the standard says, only a done request goes back to UNSENT, so an open request without `send()` stays open.
+      if (this.readyState === 4) { this.#drop(); this.readyState = 0; }
     }
-    get #bytes() { const { chunks = [], size = 0 } = this.#request ?? {}, bytes = new Uint8Array(size); let at = 0; for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; } return bytes; }
-    get responseText() { if (this.responseType !== '' && this.responseType !== 'text') throw new DOMException('The response is not text', 'InvalidStateError'); return this.readyState < 3 ? '' : new TextDecoder().decode(this.#bytes); }
-    get responseXML() { return this.responseType === 'document' && this.readyState === 4 && globalThis.DOMParser && this.#request?.size ? new DOMParser().parseFromString(new TextDecoder().decode(this.#bytes), 'text/html') : null; }
+    // The bytes, the text and the response value are made once and kept, so progress handlers that read them stay linear.
+    get #bytes() {
+      const request = this.#request;
+      if (!request) return new Uint8Array();
+      if (request.bytes?.length !== request.size) {
+        const bytes = request.bytes = new Uint8Array(request.size); let at = 0;
+        for (const chunk of request.chunks) { bytes.set(chunk, at); at += chunk.length; }
+      }
+      return request.bytes;
+    }
+    get #text() {
+      const request = this.#request;
+      if (!request) return '';
+      request.decoder ??= new TextDecoder(); request.text ??= ''; request.decoded ??= 0;
+      while (request.decoded < request.chunks.length) request.text += request.decoder.decode(request.chunks[request.decoded++], { stream: true });
+      if (this.readyState === 4 && !request.flushed) { request.flushed = true; request.text += request.decoder.decode(); }
+      return request.text;
+    }
+    get responseText() { if (this.responseType !== '' && this.responseType !== 'text') throw new DOMException('The response is not text', 'InvalidStateError'); return this.readyState < 3 ? '' : this.#text; }
+    get responseXML() {
+      const request = this.#request;
+      if (this.responseType !== 'document' || this.readyState !== 4 || !globalThis.DOMParser || !request?.size) return null;
+      return request.document ??= new DOMParser().parseFromString(this.#text, 'text/html');
+    }
     get response() {
-      const response = this.#request?.response;
-      if (this.responseType === '' || this.responseType === 'text') return this.responseText;
+      const request = this.#request, response = request?.response, type = this.responseType;
+      if (type === '' || type === 'text') return this.responseText;
       if (this.readyState !== 4 || !response) return null;
-      if (this.responseType === 'json') { try { return JSON.parse(new TextDecoder().decode(this.#bytes)); } catch { return null; } }
-      if (this.responseType === 'arraybuffer') return this.#bytes.buffer;
-      if (this.responseType === 'blob') return adopt(this.#bytes, this.#mime ?? response.headers.get('content-type') ?? '');
-      return this.responseXML;
+      if (request.valueType === type) return request.value;
+      let value = null;
+      if (type === 'json') { try { value = JSON.parse(this.#text); } catch {} }
+      // The value owns the bytes, so the cache lets them go.
+      else if (type === 'arraybuffer') { value = this.#bytes.buffer; request.bytes = null; }
+      else if (type === 'blob') { value = adopt(this.#bytes, this.#mime ?? response.headers.get('content-type') ?? ''); request.bytes = null; }
+      else value = this.responseXML;
+      request.valueType = type; request.value = value;
+      return value;
     }
   }
   class FileReader extends EventTarget {
