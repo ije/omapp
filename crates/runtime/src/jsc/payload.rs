@@ -574,7 +574,7 @@ pub(crate) fn bridge(
 ) -> Result<Ptr> {
   let mut error = ptr::null_mut();
   let arguments = output(api, context, payload);
-  let result = unsafe {
+  let result = api.timed(|| unsafe {
     (api.invoke)(
       context,
       receiver,
@@ -583,7 +583,7 @@ pub(crate) fn bridge(
       arguments.as_ptr(),
       &mut error,
     )
-  };
+  });
   for &argument in &arguments {
     unsafe { (api.unprotect)(context, argument) };
   }
