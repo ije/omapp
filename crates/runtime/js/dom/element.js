@@ -162,6 +162,7 @@ class Element extends Node {
     return nsKey(this, namespace, name) !== null;
   }
   setAttribute(name, value) {
+    if (arguments.length < 2) throw new TypeError('setAttribute() needs a name and a value');
     name = attrName(this, name);
     if (!this._m.attrs.has(name)) badAttr(name);
     this._setAttr(name, value);
@@ -763,15 +764,16 @@ for (const [Type, names] of [
   for (const name of names) {
     const fn = Type.prototype[name];
     Type.prototype[name] = {
-      [name](a, b) {
+      [name]() {
         reactionDepth++;
         try {
-          return fn.call(this, a, b);
+          return fn.apply(this, arguments);
         } finally {
           leave();
         }
       }
     }[name];
+    Object.defineProperty(Type.prototype[name], 'length', { value: fn.length });
   }
 const adjacent = (element, position, node) => {
   position = String(position).toLowerCase();
