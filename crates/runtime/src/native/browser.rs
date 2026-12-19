@@ -141,16 +141,18 @@ impl State {
       }
     }
   }
+  // Detaches every view of the window, also after one fails, and returns the first error.
   pub fn close_window(&mut self, window: u64) -> Result<()> {
+    let mut result = Ok(());
     for (&id, &(parent, _)) in &self.parents {
       if parent == window
         && let Some(browser) = self.views.get(&id)
       {
-        browser.detach()?;
+        result = result.and(browser.detach());
       }
     }
     self.parents.retain(|_, (parent, _)| *parent != window);
-    Ok(())
+    result
   }
 }
 
