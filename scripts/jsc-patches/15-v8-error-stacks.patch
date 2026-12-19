@@ -121,10 +121,10 @@ diff --git a/Source/JavaScriptCore/runtime/ErrorConstructor.cpp b/Source/JavaScr
 diff --git a/Source/JavaScriptCore/runtime/ErrorInstance.cpp b/Source/JavaScriptCore/runtime/ErrorInstance.cpp
 --- a/Source/JavaScriptCore/runtime/ErrorInstance.cpp
 +++ b/Source/JavaScriptCore/runtime/ErrorInstance.cpp
-@@ -570,6 +570,13 @@ void ErrorInstance::computeErrorInfo(VM& vm, bool allocationAllowed)
+@@ -623,6 +623,13 @@ void ErrorInstance::computeErrorInfo(VM& vm, bool allocationAllowed)
              }
          } else {
-             getLineColumnAndSource(vm, m_stackTrace.get(), m_lineColumn, m_sourceURL);
+             getLineColumnAndSource(vm, m_stackTrace.get(), rareData.lineColumn, rareData.sourceURL);
 +#if USE(BUN_JSC_ADDITIONS)
 +            // Possibly the end of a collection: materializeErrorInfoIfNeeded() adds the header later.
 +            if (!m_stackPropertyProvidedByCapturedStackTrace && globalObject()->m_errorStackPrepare) {
@@ -202,8 +202,8 @@ diff --git a/Source/JavaScriptCore/runtime/ErrorInstance.h b/Source/JavaScriptCo
 diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
 --- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
 +++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
-@@ -3269,6 +3269,7 @@ void JSGlobalObject::visitChildrenImpl(JSCell* cell, Visitor& visitor)
- 
+@@ -3311,6 +3311,7 @@ void JSGlobalObject::visitChildrenImpl(JSCell* cell, Visitor& visitor)
+     visitor.append(thisObject->m_structureOfStackTraceLimit);
  #if USE(BUN_JSC_ADDITIONS)
      visitor.append(thisObject->m_asyncContextData);
 +    visitor.append(thisObject->m_errorStackPrepare);

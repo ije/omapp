@@ -115,17 +115,3 @@ diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScript
  /*!
  @function
  @abstract Sets the script execution time limit.
-diff --git a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp b/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
---- a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
-+++ b/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
-@@ -39,6 +39,10 @@ AgentRegistry::~AgentRegistry()
-     // make it difficult to establish a correct destruction order for all agents.
-     for (auto& agent : m_agents)
-         agent->discardAgent();
-+
-+    // Agents keep CheckedPtrs to agents made before them, like the debugger agent to the console agent.
-+    while (!m_agents.isEmpty())
-+        m_agents.removeLast();
- }
- 
- void AgentRegistry::append(UniqueRef<InspectorAgentBase>&& agent)

@@ -148,8 +148,8 @@ extern constinit const AOT::ModuleHost omappAOTModuleHost {
 
 // build-jsc.sh checks that these are its revision and bun_revision. Bun's IR and built-in table must match this
 // compiler, and an image loads only into an engine of the same revisions.
-static constexpr char webKitRevision[] = "ba6029fd86c92b991d4c0ee8aa86ff1b2d167b7d";
-static constexpr char bunRevision[] = "11f320e47c091841c4b66bcfd1aeee67cc03861c";
+static constexpr char webKitRevision[] = "98ba5155977261a0fdb17431816ab17b7fff031b";
+static constexpr char bunRevision[] = "086e1593d2c1cc6bea017bb3a8760fe3983dbea3";
 
 static constexpr std::array<uint8_t, 16> engineIdentity = [] {
     std::array<uint8_t, 16> identity { };

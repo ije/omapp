@@ -71,7 +71,7 @@ diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp b/Source/JavaScript
 +    return Identifier::fromString(vm, url.string());
 +}
 +
-+JSPromise* JSAPIGlobalObject::moduleLoaderImportModule(JSGlobalObject* globalObject, JSModuleLoader*, JSString* specifierValue, RefPtr<ScriptFetchParameters> fetchParams, const SourceOrigin& sourceOrigin, bool deferred)
++JSPromise* JSAPIGlobalObject::moduleLoaderImportModule(JSGlobalObject* globalObject, JSModuleLoader*, JSString* specifierValue, RefPtr<ScriptFetchParameters> fetchParams, const SourceOrigin& sourceOrigin, ModulePhase phase)
 +{
 +    VM& vm = globalObject->vm();
 +    auto scope = DECLARE_THROW_SCOPE(vm);
@@ -84,7 +84,7 @@ diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp b/Source/JavaScript
 +    Identifier origin;
 +    if (const String& string = sourceOrigin.string(); !string.isNull())
 +        origin = Identifier::fromString(vm, string);
-+    auto* result = importModule(globalObject, Identifier::fromString(vm, specifier), origin, WTF::move(fetchParams), nullptr, deferred);
++    auto* result = importModule(globalObject, Identifier::fromString(vm, specifier), origin, WTF::move(fetchParams), nullptr, phase);
 +    RETURN_IF_EXCEPTION(scope, reject());
 +    return result;
 +}

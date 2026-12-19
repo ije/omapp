@@ -143,8 +143,8 @@ diff --git a/Source/JavaScriptCore/heap/SlotVisitor.cpp b/Source/JavaScriptCore/
 diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.h b/Source/JavaScriptCore/runtime/JSGlobalObject.h
 --- a/Source/JavaScriptCore/runtime/JSGlobalObject.h
 +++ b/Source/JavaScriptCore/runtime/JSGlobalObject.h
-@@ -547,6 +547,9 @@ public:
-     std::unique_ptr<Inspector::JSGlobalObjectInspectorController> m_inspectorController;
+@@ -565,6 +565,9 @@ public:
+     std::unique_ptr<Inspector::JSGlobalObjectInspectorController, InspectorControllerDeleter> m_inspectorController;
      // Not const as upstream has it: Bun replaces the debuggable that init() makes with one of a class of its own (Bun__ensureDebugger()).
      RefPtr<JSGlobalObjectDebuggable> m_inspectorDebuggable;
 +#elif OMAPP_JSC_AOT_RUNTIME
@@ -178,15 +178,6 @@ diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/r
          // If we don't know what the sandbox policy is on mach exception handler use is, we'll
          // take the default behavior of blocking its use if the JIT is disabled. JIT disablement
          // is a good proxy indicator for when mach exception handler use would also be blocked.
-@@ -1155,7 +1159,7 @@ void Options::initializeWithOptionsCustomization(NOESCAPE const ScopedLambda<voi
- 
- #if !PLATFORM(COCOA)
- #define OVERRIDE_OPTION_WITH_HEURISTICS(type_, name_, defaultValue_, availability_, description_) \
--                overrideOptionWithHeuristic(name_(), name_##ID, "JSC_" #name_, Availability::availability_);
-+                overrideOptionWithHeuristic(g_jscConfig.options.name_, name_##ID, "JSC_" #name_, Availability::availability_);
-                 FOR_EACH_JSC_OPTION(OVERRIDE_OPTION_WITH_HEURISTICS)
- #undef OVERRIDE_OPTION_WITH_HEURISTICS
- 
 diff --git a/Source/JavaScriptCore/runtime/Options.h b/Source/JavaScriptCore/runtime/Options.h
 --- a/Source/JavaScriptCore/runtime/Options.h
 +++ b/Source/JavaScriptCore/runtime/Options.h
