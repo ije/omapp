@@ -678,7 +678,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (name === 'open') files.promises.open = async (...args) => new FileHandle(await task(...args));
     else if (name.endsWith('File') && name !== 'copyFile') files.promises[name] = (file, ...args) => file instanceof FileHandle ? file[name](...args) : task(file, ...args);
     else if (name[0] !== 'f' && name !== 'close') files.promises[name] = task;
-    files[name] = (...args) => { const callback = name === 'close' && args.length < 2 ? () => {} : typeof args.at(-1) === 'function' ? args.pop() : undefined; prepare(name, args); if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); task(...args).then(result => callback(null, result), callback); };
+    files[name] = (...args) => { const callback = name === 'close' && args.length < 2 ? () => {} : typeof args.at(-1) === 'function' ? args.pop() : undefined; prepare(name, args); if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); task(...args).then(result => process.nextTick(callback, null, result), error => process.nextTick(callback, error)); };
   }
   files.mkdtempDisposableSync = (prefix, options) => {
     const made = files.mkdtempSync(prefix, options), full = path.resolve(String(made)), remove = () => files.rmSync(full, { recursive: true, force: true });
@@ -725,16 +725,16 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     [offset, length, position] = readArgs(buffer, offset, length, position, params);
     if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback);
     if (!length) return process.nextTick(callback, null, 0, buffer);
-    asyncCall('read', fd, length, position).then(data => { view(buffer).set(data, offset); callback(null, data.length, buffer); }, error => callback(failure(error, 'read', [fd])));
+    asyncCall('read', fd, length, position).then(data => { view(buffer).set(data, offset); process.nextTick(callback, null, data.length, buffer); }, error => process.nextTick(callback, failure(error, 'read', [fd])));
   };
-  files.write = (fd, buffer, ...args) => { const callback = args.pop(); asyncCall('write', fd, ...chunk(buffer, ...args)).then(written => callback(null, written, buffer), error => callback(failure(error, 'write', [fd]))); };
+  files.write = (fd, buffer, ...args) => { const callback = args.pop(); asyncCall('write', fd, ...chunk(buffer, ...args)).then(written => process.nextTick(callback, null, written, buffer), error => process.nextTick(callback, failure(error, 'write', [fd]))); };
   // As in Node.js, the promise forms give the callback values as one object.
   files.read[Symbol.for('nodejs.util.promisify.custom')] = (...args) => new Promise((resolve, reject) => files.read(...args, (error, bytesRead, buffer) => error ? reject(error) : resolve({ bytesRead, buffer })));
   files.write[Symbol.for('nodejs.util.promisify.custom')] = (...args) => new Promise((resolve, reject) => files.write(...args, (error, bytesWritten, buffer) => error ? reject(error) : resolve({ bytesWritten, buffer })));
   files.readvSync = (fd, buffers, position) => { const list = vectors(buffers); try { return scatter(list, bytes(sync('read', fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)))); } catch (error) { throw failure(error, 'read', [fd]); } };
   files.writevSync = (fd, buffers, position) => { const data = Buffer.concat(vectors(buffers)); try { return sync('write', fd, data, offsetOrNull(position)); } catch (error) { throw failure(error, 'write', [fd]); } };
-  files.readv = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; const list = vectors(buffers); asyncCall('read', fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)).then(data => callback(null, scatter(list, bytes(data)), buffers), error => callback(failure(error, 'read', [fd]))); };
-  files.writev = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; asyncCall('write', fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)).then(written => callback(null, written, buffers), error => callback(failure(error, 'write', [fd]))); };
+  files.readv = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; const list = vectors(buffers); asyncCall('read', fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)).then(data => process.nextTick(callback, null, scatter(list, bytes(data)), buffers), error => process.nextTick(callback, failure(error, 'read', [fd]))); };
+  files.writev = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; asyncCall('write', fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)).then(written => process.nextTick(callback, null, written, buffers), error => process.nextTick(callback, failure(error, 'write', [fd]))); };
   class Glob {
     #pattern;
     #test;
@@ -850,7 +850,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     while (!step.done) { const [op, file] = step.value; let result; try { result = op === 'readdir' ? await files.promises.readdir(file, { withFileTypes: true }) : await files.promises.lstat(file); } catch { result = op === 'readdir' ? [] : undefined; } step = steps.next(result); }
     yield* step.value;
   };
-  files.glob = (pattern, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; Array.fromAsync(files.promises.glob(pattern, o)).then(list => callback(null, list), callback); };
+  files.glob = (pattern, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; Array.fromAsync(files.promises.glob(pattern, o)).then(list => process.nextTick(callback, null, list), error => process.nextTick(callback, error)); };
   class Dir {
     #entries;
     constructor(path, entries) { this.path = path; this.#entries = entries; }
@@ -865,7 +865,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.Dir = Dir;
   files.opendirSync = (value, o) => new Dir(pathArg(value), files.readdirSync(value, { ...options(o), withFileTypes: true }));
   files.promises.opendir = async (value, o) => new Dir(pathArg(value), await files.promises.readdir(value, { ...options(o), withFileTypes: true }));
-  files.opendir = (value, o, callback) => { if (typeof o === 'function') { callback = o; o = {}; } files.promises.opendir(value, o).then(dir => callback(null, dir), callback); };
+  files.opendir = (value, o, callback) => { if (typeof o === 'function') { callback = o; o = {}; } files.promises.opendir(value, o).then(dir => process.nextTick(callback, null, dir), error => process.nextTick(callback, error)); };
   // The errors of Node.js for cp(): a SystemError with the code of the case, and the OS code in `info`.
   const cpPrefixes = { ERR_FS_CP_DIR_TO_NON_DIR: 'Cannot overwrite non-directory with directory', ERR_FS_CP_EEXIST: 'Target already exists', ERR_FS_CP_EINVAL: 'Invalid src or dest', ERR_FS_CP_FIFO_PIPE: 'Cannot copy a FIFO pipe', ERR_FS_CP_NON_DIR_TO_DIR: 'Cannot overwrite directory with non-directory', ERR_FS_CP_SOCKET: 'Cannot copy a socket file', ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY: 'Cannot overwrite symlink in subdirectory of self', ERR_FS_CP_UNKNOWN: 'Cannot copy an unknown file type', ERR_FS_EISDIR: 'Path is a directory' };
   const cpError = (code, inner, message, at) => { const errno = constants.errno[inner]; return Object.assign(new Error(`${cpPrefixes[code]}: cp returned ${inner} (${message}) ${at}`), { name: 'SystemError', code, errno, syscall: 'cp', path: at, info: { code: inner, message, path: at, syscall: 'cp', errno } }); };
@@ -949,7 +949,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       step = steps.next(op === 'filter' ? await o.filter(...args) : op === 'peek' ? await files.promises[args[1] ? 'stat' : 'lstat'](args[0]).catch(failed => { if (failed.code === 'ENOENT') return null; throw failed; }) : op === 'link' ? await files.promises.readlink(args[0]).catch(notLink) : await files.promises[op](...args));
     }
   };
-  files.cp = (from, to, o, callback) => { if (typeof o === 'function') { callback = o; o = undefined; } if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); cpOptions(o); files.promises.cp(from, to, o).then(() => callback(null), callback); };
+  files.cp = (from, to, o, callback) => { if (typeof o === 'function') { callback = o; o = undefined; } if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); cpOptions(o); files.promises.cp(from, to, o).then(() => process.nextTick(callback, null), error => process.nextTick(callback, error)); };
   // The OS watches change once per task, after all its fs.watch() and close() calls.
   let committing = false;
   const watchIgnores = new WeakMap();
@@ -1564,7 +1564,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     };
     class Resolver extends PromiseResolver {}
     const methods = ['resolve', 'reverse', ...Object.keys(rrtypes).map(type => 'resolve' + (type === 'A' ? '4' : type === 'AAAA' ? '6' : type[0] + type.slice(1).toLowerCase()))];
-    for (const method of methods) Resolver.prototype[method] = function(...args) { const callback = args.pop(); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); PromiseResolver.prototype[method].apply(this, args).then(value => callback(null, value), callback); };
+    for (const method of methods) Resolver.prototype[method] = function(...args) { const callback = args.pop(); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); PromiseResolver.prototype[method].apply(this, args).then(value => process.nextTick(callback, null, value), error => process.nextTick(callback, error)); };
     const lookupService = (address, port) => {
       if (!call('web.tcp.ip', String(address))) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'address' is invalid. Received '${address}'`);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw error(RangeError, 'ERR_SOCKET_BAD_PORT', `Port should be >= 0 and < 65536. Received ${received(port)}.`);
@@ -1579,8 +1579,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     const dns = {
       ...order, Resolver, ADDRCONFIG: 1024, V4MAPPED: 2048, ALL: 256,
       ...Object.fromEntries(methods.map(method => [method, Resolver.prototype[method].bind(resolver)])),
-      lookupService(address, port, callback) { lookupService(address, port).then(result => callback(null, result.hostname, result.service), callback); },
-      lookup(hostname, o, callback) { if (typeof o === 'function') { callback = o; o = {}; } o = typeof o === 'object' && o !== null ? o : { family: o }; resolve(hostname, o).then(list => o.all ? callback(null, list) : callback(null, list[0].address, list[0].family), callback); },
+      lookupService(address, port, callback) { lookupService(address, port).then(result => process.nextTick(callback, null, result.hostname, result.service), error => process.nextTick(callback, error)); },
+      lookup(hostname, o, callback) { if (typeof o === 'function') { callback = o; o = {}; } o = typeof o === 'object' && o !== null ? o : { family: o }; resolve(hostname, o).then(list => o.all ? process.nextTick(callback, null, list) : process.nextTick(callback, null, list[0].address, list[0].family), error => process.nextTick(callback, error)); },
       promises: { ...order, Resolver: PromiseResolver, ...Object.fromEntries(methods.map(method => [method, PromiseResolver.prototype[method].bind(resolver)])), lookupService, lookup: async (hostname, o = {}) => { o = typeof o === 'object' && o !== null ? o : { family: o }; const list = await resolve(hostname, o); return o.all ? list : list[0]; } },
     };
     dns.lookup[promisify.custom] = dns.promises.lookup; dns.lookupService[promisify.custom] = lookupService;

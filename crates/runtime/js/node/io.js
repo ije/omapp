@@ -197,7 +197,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         if (typeof o === 'function') [o, callback] = [{}, o];
         if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
         data = bytesOf(data, 'buffer', o?.defaultEncoding);
-        if (!o?.info) return void asyncCall('zlib', ...args(data, settings(format, inflate, o))).then(result => callback(null, output(result)), error => callback(zlibError(error)));
+        if (!o?.info) return void asyncCall('zlib', ...args(data, settings(format, inflate, o))).then(result => globalThis.process.nextTick(callback, null, output(result)), error => globalThis.process.nextTick(callback, zlibError(error)));
         const engine = new Class(o), chunks = [];
         let size = 0;
         engine.on('data', chunk => { chunks.push(chunk); if ((size += chunk.length) > engine._maxOutputLength) { engine.close(); engine.removeAllListeners('end'); callback(zlibError(new Error(`Cannot create a Buffer larger than ${engine._maxOutputLength} bytes`))); } });
@@ -801,13 +801,13 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       queueMicrotask(() => callback(null, key));
     },
     hkdfSync: (...args) => arrayBuffer(sync('hkdf', ...hkdf(...args))),
-    hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); asyncCall('hkdf', ...args).then(result => callback(null, arrayBuffer(result)), callback); },
+    hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); asyncCall('hkdf', ...args).then(result => globalThis.process.nextTick(callback, null, arrayBuffer(result)), error => globalThis.process.nextTick(callback, error)); },
     scryptSync: (...args) => { try { return output(sync('scrypt', ...scrypt(...args))); } catch (error) { throw scryptError(error); } },
     scrypt: (password, salt, length, o, callback) => {
       if (typeof o === 'function') [o, callback] = [undefined, o];
       const args = scrypt(password, salt, length, o);
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
-      asyncCall('scrypt', ...args).then(result => callback(null, output(result)), error => callback(scryptError(error)));
+      asyncCall('scrypt', ...args).then(result => globalThis.process.nextTick(callback, null, output(result)), error => globalThis.process.nextTick(callback, scryptError(error)));
     },
     timingSafeEqual: (a, b) => { a = input(a); b = input(b); if (a.length !== b.length) throw Object.assign(new RangeError('Input buffers must have the same byte length'), { code: 'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH' }); return codec.equal(a, b); },
     constants: { OPENSSL_VERSION_NUMBER: 0x30000100, RSA_PKCS1_PADDING: 1, RSA_NO_PADDING: 3, RSA_PKCS1_OAEP_PADDING: 4, RSA_X931_PADDING: 5, RSA_PKCS1_PSS_PADDING: 6, RSA_PSS_SALTLEN_DIGEST: -1, RSA_PSS_SALTLEN_MAX_SIGN: -2, RSA_PSS_SALTLEN_AUTO: -2, POINT_CONVERSION_COMPRESSED: 2, POINT_CONVERSION_UNCOMPRESSED: 4, POINT_CONVERSION_HYBRID: 6 },
@@ -818,7 +818,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (typeof name === 'function') [name, callback] = [undefined, name];
       const args = pbkdf2(password, salt, iterations, length, name);
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
-      asyncCall('pbkdf2', ...args).then(result => callback(null, output(result)), callback);
+      asyncCall('pbkdf2', ...args).then(result => globalThis.process.nextTick(callback, null, output(result)), error => globalThis.process.nextTick(callback, error));
     },
     randomUUID(o) {
       if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw typeError('options', 'of type object', o);
