@@ -10,6 +10,8 @@ pub struct Tree {
   // Removed nodes since the last release.
   pub(crate) waiting: usize,
   pub(crate) detached: Vec<usize>,
+  // A held node of each detached root that waits, so the next collect checks it before it walks the subtree.
+  held: rustc_hash::FxHashMap<usize, usize>,
   pub(crate) live: rustc_hash::FxHashSet<usize>,
   pub shadows: rustc_hash::FxHashMap<usize, usize>,
   pub(crate) hosts: rustc_hash::FxHashMap<usize, usize>,
@@ -147,14 +149,22 @@ impl Tree {
           .is_none_or(|node| node.parent.is_some() || node.tag.is_empty())
         || self.hosts.contains_key(&root)
       {
+        self.held.remove(&root);
+        continue;
+      }
+      if let Some(&held) = self.held.get(&root)
+        && self.live.contains(&held)
+        && self.reaches(doc, held, root)
+      {
+        self.detached.push(root);
         continue;
       }
       let mut pending = vec![root];
       let start = dead.len();
-      let mut live = false;
+      let mut live = None;
       while let Some(id) = pending.pop() {
         if self.live.contains(&id) {
-          live = true;
+          live = Some(id);
           break;
         }
         dead.push(id);
@@ -163,9 +173,12 @@ impl Tree {
           pending.push(*root);
         }
       }
-      if live {
+      if let Some(held) = live {
         dead.truncate(start);
         self.detached.push(root);
+        self.held.insert(root, held);
+      } else {
+        self.held.remove(&root);
       }
     }
     dead
@@ -354,6 +367,31 @@ pub(crate) fn slots(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_held_detached_tree_waits_until_its_held_node_dies() {
+    let mut doc = Document::parse("<div><p><i></i><b></b></p></div>");
+    let at = |doc: &Document, tag: &str| {
+      (0..doc.nodes.len())
+        .find(|&id| doc.nodes[id].tag == tag)
+        .unwrap()
+    };
+    let [div, p, i, b] = ["div", "p", "i", "b"].map(|tag| at(&doc, tag));
+    let mut tree = Tree::default();
+    doc.nodes[div].children.retain(|&id| id != p);
+    tree.detach(&mut doc, p);
+    tree.mark_live(&doc, [b].into_iter(), std::iter::empty());
+    assert!(tree.collect(&doc).is_empty());
+    assert_eq!(tree.held.get(&p), Some(&b));
+    assert!(tree.collect(&doc).is_empty());
+    tree.mark_live(&doc, std::iter::empty(), [b].into_iter());
+    let mut dead = tree.collect(&doc);
+    dead.sort_unstable();
+    let mut all = vec![p, i, b];
+    all.sort_unstable();
+    assert_eq!(dead, all);
+    assert!(tree.held.is_empty());
+  }
 
   #[test]
   fn a_slotted_node_gets_the_slot_of_its_host() {
