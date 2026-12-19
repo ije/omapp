@@ -130,7 +130,7 @@ pub(crate) trait WindowEvents: Sync {
   /// A touchpad scroll that its device sent at `sent`.
   #[cfg(target_os = "linux")]
   fn input_at(&self, at: Callbacks, event: Event, sent: std::time::Instant) -> bool;
-  #[cfg(target_os = "macos")]
+  #[cfg(not(target_os = "linux"))]
   fn input_later(&self, at: Callbacks, event: Event);
   #[cfg(target_os = "macos")]
   fn input_motion(&self, at: Callbacks, motion: Motion);

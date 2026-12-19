@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
   Arc, Mutex,
-  atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
+  atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -79,6 +79,7 @@ struct Shared {
 pub struct WindowControl {
   hwnd: isize,
   id: crate::WindowId,
+  frames: Arc<Frames>,
 }
 
 pub(super) struct Frames {
@@ -88,6 +89,12 @@ pub(super) struct Frames {
   queued: AtomicBool,
   forced: AtomicBool,
   active: AtomicBool,
+  // Copies of the state that only main can read, so other threads read the window state without main.
+  scale: AtomicU32,
+  fullscreen: AtomicBool,
+  resizing: AtomicBool,
+  // Changes that other threads posted to main and main did not make yet.
+  pending: AtomicUsize,
   pixels: Mutex<[u32; 2]>,
   background: Mutex<Option<crate::Color>>,
   // The zoom of the page, and its drag areas with the regions above them, top last.
@@ -95,6 +102,19 @@ pub(super) struct Frames {
 }
 
 impl Frames {
+  pub(super) fn wants(&self) -> bool {
+    self.wanted.load(Ordering::Acquire)
+  }
+
+  fn state(&self) -> WindowState {
+    state_of(
+      HWND(self.hwnd as _),
+      f32::from_bits(self.scale.load(Ordering::Acquire)),
+      self.fullscreen.load(Ordering::Acquire),
+      self.resizing.load(Ordering::Acquire),
+    )
+  }
+
   pub(super) fn tick(self: &Arc<Self>, force: bool) {
     if force {
       self.forced.store(true, Ordering::Release);
@@ -122,7 +142,6 @@ impl Frames {
 
 pub(crate) struct Window {
   control: WindowControl,
-  frames: Arc<Frames>,
   drawing: RefCell<Option<Renderer>>,
   atlas: Rc<Atlas>,
   quiet: Quiet,
@@ -190,7 +209,6 @@ impl Window {
     };
     Ok(Self {
       control,
-      frames,
       atlas: renderer.atlas().clone(),
       drawing: RefCell::new(Some(renderer)),
       quiet: Quiet::default(),
@@ -231,6 +249,7 @@ impl Window {
       )?;
       let mut client = RECT::default();
       let _ = GetClientRect(hwnd, &mut client);
+      let scale = GetDpiForWindow(hwnd) as f32 / USER_DEFAULT_SCREEN_DPI as f32;
       let frames = Arc::new(Frames {
         hwnd: hwnd.0 as isize,
         calls: callbacks,
@@ -238,6 +257,10 @@ impl Window {
         queued: AtomicBool::new(false),
         forced: AtomicBool::new(false),
         active: AtomicBool::new(false),
+        scale: AtomicU32::new(scale.to_bits()),
+        fullscreen: AtomicBool::new(false),
+        resizing: AtomicBool::new(false),
+        pending: AtomicUsize::new(0),
         pixels: Mutex::new([client.right as u32, client.bottom as u32]),
         background: Mutex::default(),
         drag: Mutex::new((1., Vec::new())),
@@ -251,7 +274,7 @@ impl Window {
           .map(|handler| RefCell::new(handler.install(hwnd))),
         callbacks,
         chromeless: options.titlebar_hidden || options.frameless,
-        scale: Cell::new(GetDpiForWindow(hwnd) as f32 / USER_DEFAULT_SCREEN_DPI as f32),
+        scale: Cell::new(scale),
         frames: frames.clone(),
         movable: Cell::new(options.movable),
         closable: Cell::new(true),
@@ -293,7 +316,7 @@ impl Window {
         .map(|value| value.round() as i32);
       reposition(hwnd, [x, y, 0, 0], SWP_NOSIZE);
       let scale = GetDpiForWindow(hwnd) as f32 / USER_DEFAULT_SCREEN_DPI as f32;
-      shared.scale.set(scale);
+      shared.set_scale(scale);
       let [left, top, right, bottom] = match options.outer_size {
         true => [0; 4],
         false => insets(hwnd),
@@ -312,6 +335,7 @@ impl Window {
         WindowControl {
           hwnd: hwnd.0 as isize,
           id: callbacks.id,
+          frames: frames.clone(),
         },
         frames,
         (shared.client().size, shared.scale.get()),
@@ -435,10 +459,15 @@ impl WindowControl {
         f(&shared);
       }
     };
-    match on_main() {
-      true => run(),
-      false => native_post(Box::new(run)),
+    if on_main() {
+      return run();
     }
+    let frames = self.frames.clone();
+    frames.pending.fetch_add(1, Ordering::AcqRel);
+    native_post(Box::new(move || {
+      run();
+      frames.pending.fetch_sub(1, Ordering::AcqRel);
+    }));
   }
 
   fn query<R: Send>(&self, f: impl FnOnce(&Shared) -> R + Send) -> Option<R> {
@@ -570,7 +599,12 @@ impl WindowControl {
     self.query(|shared| shared.focused()).unwrap_or(false)
   }
 
+  // Off main, the state comes without a wait for main, which can wait for this thread. After a change that main did
+  // not make yet, main gives the state, so it shows the change.
   pub fn state(&self) -> Option<WindowState> {
+    if !on_main() && self.frames.pending.load(Ordering::Acquire) == 0 {
+      return Some(self.frames.state());
+    }
     self.query(|shared| shared.state())
   }
 
@@ -622,6 +656,45 @@ pub(super) fn key_down(message: &MSG) -> bool {
   }) || events().input(callbacks, event);
   // The input method takes its keys in TranslateMessage, so those always go on.
   taken && message.wParam.0 as u16 != VK_PROCESSKEY.0
+}
+
+// The content in screen points. Win32 answers these queries on any thread.
+fn content_of(hwnd: HWND, scale: f32) -> Rect {
+  let (mut client, mut origin) = (RECT::default(), POINT::default());
+  // SAFETY: plain window queries into locals.
+  unsafe {
+    let _ = GetClientRect(hwnd, &mut client);
+    let _ = ClientToScreen(hwnd, &mut origin);
+  }
+  let rect = RECT {
+    left: origin.x,
+    top: origin.y,
+    right: origin.x + client.right,
+    bottom: origin.y + client.bottom,
+  };
+  points(rect, scale)
+}
+
+fn state_of(hwnd: HWND, scale: f32, fullscreen: bool, resizing: bool) -> WindowState {
+  let mut frame = RECT::default();
+  // SAFETY: plain window and monitor queries into locals, which work on any thread.
+  unsafe {
+    let _ = GetWindowRect(hwnd, &mut frame);
+    let monitor =
+      monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).unwrap_or_default();
+    WindowState {
+      frame: points(frame, scale),
+      content: content_of(hwnd, scale),
+      minimized: IsIconic(hwnd).as_bool(),
+      maximized: IsZoomed(hwnd).as_bool() && !fullscreen,
+      fullscreen,
+      visible: IsWindowVisible(hwnd).as_bool(),
+      occluded: cloaked(hwnd),
+      resizing,
+      display: points(monitor.rcMonitor, scale),
+      work_area: points(monitor.rcWork, scale),
+    }
+  }
 }
 
 // The width of the frame edges on each side: left, top, right, bottom.
@@ -832,19 +905,12 @@ impl Shared {
   }
 
   fn client(&self) -> Rect {
-    let (mut client, mut origin) = (RECT::default(), POINT::default());
-    // SAFETY: plain window queries into locals.
-    unsafe {
-      let _ = GetClientRect(self.hwnd, &mut client);
-      let _ = ClientToScreen(self.hwnd, &mut origin);
-    }
-    let rect = RECT {
-      left: origin.x,
-      top: origin.y,
-      right: origin.x + client.right,
-      bottom: origin.y + client.bottom,
-    };
-    points(rect, self.scale.get())
+    content_of(self.hwnd, self.scale.get())
+  }
+
+  fn set_scale(&self, scale: f32) {
+    self.scale.set(scale);
+    self.frames.scale.store(scale.to_bits(), Ordering::Release);
   }
 
   fn style(&self) -> isize {
@@ -1011,28 +1077,12 @@ impl Shared {
   }
 
   fn state(&self) -> WindowState {
-    let hwnd = self.hwnd;
-    let scale = self.scale.get();
-    let mut frame = RECT::default();
-    // SAFETY: plain window and monitor queries into locals.
-    unsafe {
-      let _ = GetWindowRect(hwnd, &mut frame);
-      let monitor =
-        monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).unwrap_or_default();
-      let fullscreen = self.windowed.get().is_some();
-      WindowState {
-        frame: points(frame, scale),
-        content: self.client(),
-        minimized: IsIconic(hwnd).as_bool(),
-        maximized: self.zoomed() && !fullscreen,
-        fullscreen,
-        visible: IsWindowVisible(hwnd).as_bool(),
-        occluded: cloaked(hwnd),
-        resizing: self.resizing.get(),
-        display: points(monitor.rcMonitor, scale),
-        work_area: points(monitor.rcWork, scale),
-      }
-    }
+    state_of(
+      self.hwnd,
+      self.scale.get(),
+      self.windowed.get().is_some(),
+      self.resizing.get(),
+    )
   }
 
   fn apply(&self, change: WindowChange) {
@@ -1269,8 +1319,10 @@ impl Shared {
         (kept & !(chrome.0 as isize), info.rcMonitor, false)
       }
     };
+    let fullscreen = self.windowed.get().is_some();
+    self.frames.fullscreen.store(fullscreen, Ordering::Release);
     // A fullscreen window is rude, so the taskbar goes behind it.
-    polite(hwnd, self.windowed.get().is_none());
+    polite(hwnd, !fullscreen);
     // SAFETY: plain window calls. The frame change below applies the style.
     unsafe {
       SetWindowLongPtrW(hwnd, GWL_STYLE, style);
@@ -1602,7 +1654,8 @@ impl Shared {
             // Alt-tab can leave Alt held for us, since its release went to another window.
             let now = (keys::held(), keys::caps_lock());
             self.seen.set(Some(now));
-            events().input(callbacks, Event::ModifiersChanged { modifiers: now.0 });
+            // Not `input`: it waits for the page thread, which can wait for main while it opens this window.
+            events().input_later(callbacks, Event::ModifiersChanged { modifiers: now.0 });
           }
           events().changed(callbacks);
           None
@@ -1620,11 +1673,13 @@ impl Shared {
         WM_EXITSIZEMOVE => {
           self.sizing_loop.set(false);
           self.resizing.set(false);
+          self.frames.resizing.store(false, Ordering::Release);
           events().changed(callbacks);
           None
         }
         WM_SIZING => {
           self.resizing.set(true);
+          self.frames.resizing.store(true, Ordering::Release);
           self.keep_aspect(wparam.0 as u32, &mut *(lparam.0 as *mut RECT));
           Some(1)
         }
@@ -1640,9 +1695,7 @@ impl Shared {
             crate::size(px(pixels[0] as f32), px(pixels[1] as f32)) / scale,
             scale,
           );
-          if self.frames.wanted.load(Ordering::Acquire) {
-            want_frames(&self.frames, true);
-          }
+          want_frames(&self.frames, true);
           // Live resizing draws at once, so the content keeps up with the frame.
           self.frames.tick(true);
           Some(0)
@@ -1663,7 +1716,7 @@ impl Shared {
           if shown {
             self.block_owner(true);
           }
-          if shown && self.frames.wanted.load(Ordering::Acquire) {
+          if shown {
             want_frames(&self.frames, true);
           }
           if shown || flags.contains(SWP_HIDEWINDOW) {
@@ -1700,15 +1753,19 @@ impl Shared {
         }
         WM_DPICHANGED => {
           let scale = f32::from(wparam.0 as u16) / USER_DEFAULT_SCREEN_DPI as f32;
-          self.scale.set(scale);
+          self.set_scale(scale);
           let mut rect = *(lparam.0 as *const RECT);
           if self.zoomed()
             && let Some(info) = monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST))
           {
             rect = info.rcWork;
           }
+          let pixels = *lock(&self.frames.pixels);
           reposition(hwnd, extent(rect), SET_WINDOW_POS_FLAGS::default());
-          events().resized(callbacks, self.client().size, scale);
+          // A new pixel size came with `WM_SIZE`, which sent the scale already.
+          if *lock(&self.frames.pixels) == pixels {
+            events().resized(callbacks, self.client().size, scale);
+          }
           Some(0)
         }
         WM_NCHITTEST => {

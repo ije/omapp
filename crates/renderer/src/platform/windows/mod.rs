@@ -589,8 +589,8 @@ fn points(rect: RECT, scale: f32) -> Rect {
   Rect::new(corner, extent) / scale
 }
 
-// A monitor, and whether its thread looks at its windows again without a wake.
-type Pacer = (isize, bool);
+// A monitor, and the number of windows on it that its thread saw when it last looked.
+type Pacer = (isize, usize);
 
 struct Pacing {
   // The windows that want frames, and the monitors that have a pacing thread.
@@ -608,17 +608,19 @@ fn monitor_of(frames: &window::Frames) -> isize {
   unsafe { MonitorFromWindow(HWND(frames.hwnd as _), MONITOR_DEFAULTTONEAREST) }.0 as isize
 }
 
+// A window joins only while it wants frames. The page thread clears that before it leaves, under the same lock, so a
+// late join from main cannot keep an idle window in the list.
 fn want_frames(frames: &Arc<window::Frames>, on: bool) {
   let mut state = lock(&PACING.state);
   let (windows, pacers) = &mut *state;
   if on {
-    if windows.iter().any(|other| Arc::ptr_eq(other, frames)) {
+    if !frames.wants() || windows.iter().any(|other| Arc::ptr_eq(other, frames)) {
       return;
     }
     windows.push(frames.clone());
     let monitor = monitor_of(frames);
     if pacers.iter().all(|(other, _)| *other != monitor) {
-      pacers.push((monitor, false));
+      pacers.push((monitor, 0));
       drop(thread::spawn(move || pace(monitor)));
     }
     PACING.wanted.notify_all();
@@ -628,7 +630,7 @@ fn want_frames(frames: &Arc<window::Frames>, on: bool) {
 }
 
 // For the pacing thread of monitor `me`, with the windows on `monitors`: the windows that it ticks, the monitors
-// that need a thread, and whether a waiting thread has windows now.
+// that need a thread, and whether another thread has other windows than it saw.
 fn share(me: isize, monitors: &[isize], pacers: &[Pacer]) -> (Vec<usize>, Vec<isize>, bool) {
   let mine = (0..monitors.len())
     .filter(|&at| monitors[at] == me)
@@ -637,7 +639,7 @@ fn share(me: isize, monitors: &[isize], pacers: &[Pacer]) -> (Vec<usize>, Vec<is
   let mut wake = false;
   for &monitor in monitors.iter().filter(|&&monitor| monitor != me) {
     match pacers.iter().find(|(other, _)| *other == monitor) {
-      Some(&(_, busy)) => wake |= !busy,
+      Some(&(_, seen)) => wake |= monitors.iter().filter(|&&on| on == monitor).count() != seen,
       None if !spawn.contains(&monitor) => spawn.push(monitor),
       None => {}
     }
@@ -667,7 +669,7 @@ fn pace(monitor: isize) {
         let monitors: Vec<_> = windows.iter().map(|frames| monitor_of(frames)).collect();
         let (mine, spawn, wake) = share(monitor, &monitors, pacers);
         for other in spawn {
-          pacers.push((other, false));
+          pacers.push((other, 0));
           drop(thread::spawn(move || pace(other)));
         }
         if wake {
@@ -681,11 +683,10 @@ fn pace(monitor: isize) {
             .filter(|frames| !cloaked(HWND(frames.hwnd as _)))
             .cloned(),
         );
-        let at = pacers.iter().position(|(other, _)| *other == monitor);
-        let Some(at) = at else {
-          return;
-        };
-        pacers[at].1 = !mine.is_empty();
+        // Only this thread removes its entry.
+        let at = (pacers.iter().position(|(other, _)| *other == monitor))
+          .expect("a pacing thread keeps its entry");
+        pacers[at].1 = mine.len();
         if !due.is_empty() {
           break;
         }
@@ -785,12 +786,15 @@ mod tests {
   fn each_monitor_thread_ticks_its_windows_and_hands_on_the_others() {
     // Windows on monitors 1, 2, 1 and 3. Monitor 2 has an idle thread, monitor 3 has none.
     let monitors = [1, 2, 1, 3, 3];
-    let (mine, spawn, wake) = super::share(1, &monitors, &[(1, true), (2, false)]);
+    let (mine, spawn, wake) = super::share(1, &monitors, &[(1, 2), (2, 0)]);
     assert_eq!(mine, [0, 2]);
     assert_eq!(spawn, [3]);
     assert!(wake);
-    // A busy thread needs no wake, and a window that moved off this monitor leaves it.
-    let (mine, spawn, wake) = super::share(2, &[1, 1], &[(1, true), (2, true)]);
+    // A thread that saw its windows needs no wake, and a window that moved off this monitor leaves it.
+    let (mine, spawn, wake) = super::share(2, &[1, 1], &[(1, 2), (2, 1)]);
     assert!(mine.is_empty() && spawn.is_empty() && !wake);
+    // A thread with only a cloaked window, which looks again only after a while, wakes for a window that moves in.
+    let (_, _, wake) = super::share(1, &[2, 2], &[(1, 0), (2, 1)]);
+    assert!(wake);
   }
 }

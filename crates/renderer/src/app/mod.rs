@@ -345,7 +345,7 @@ impl WindowEvents for Events {
     .unwrap_or(false)
   }
 
-  #[cfg(target_os = "macos")]
+  #[cfg(not(target_os = "linux"))]
   fn input_later(&self, at: Callbacks, event: Event) {
     queue(at, move |window, app| {
       window.dispatch_native(event, app, false);
