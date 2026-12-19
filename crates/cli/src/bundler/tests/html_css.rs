@@ -618,7 +618,7 @@ fn resolved_html_survives_relocation() {
     .unwrap();
     engine.validate_bundle(&files).unwrap();
     assert_eq!(
-      omapp_runtime::desktop::Desktop::from_bundle(bundle)
+      omapp_runtime::desktop::Desktop::load_bundle(bundle, false)
         .unwrap()
         .check()
         .unwrap(),

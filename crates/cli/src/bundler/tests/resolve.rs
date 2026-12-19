@@ -203,7 +203,7 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
         omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
         let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
         assert_eq!(
-          omapp_runtime::desktop::Desktop::from_bundle(bundle)
+          omapp_runtime::desktop::Desktop::load_bundle(bundle, false)
             .unwrap()
             .check()
             .unwrap(),
@@ -473,7 +473,7 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
       assert!(bundle.scripts.contains_key(&format!("node_modules/{name}")));
     }
     assert_eq!(
-      omapp_runtime::desktop::Desktop::from_bundle(bundle)
+      omapp_runtime::desktop::Desktop::load_bundle(bundle, false)
         .unwrap()
         .check()
         .unwrap(),
@@ -2000,7 +2000,7 @@ fn addons_with_libraries_in_their_folder_or_other_packages_load_in_packaged_apps
     }
     let bundle = omapp_runtime::bundle::read(&moved).unwrap();
     assert_eq!(
-      omapp_runtime::desktop::Desktop::from_bundle(bundle)
+      omapp_runtime::desktop::Desktop::load_bundle(bundle, false)
         .unwrap()
         .check()
         .unwrap(),
