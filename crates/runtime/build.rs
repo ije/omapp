@@ -96,7 +96,18 @@ fn main() {
   let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
   // Zopfli is slow without optimization, so debug builds use miniz.
   let release = env::var("PROFILE").as_deref() == Ok("release");
+  let fnv = |bytes: &[u8]| {
+    (bytes.iter()).fold(0xcbf29ce484222325u64, |hash, &byte| {
+      (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+  };
+  // Zopfli takes seconds for the scripts, so an output whose text did not change stays.
   let pack = |path: PathBuf, text: &str| {
+    let stamp = path.with_added_extension("hash");
+    let hash = format!("{:016x}", fnv(text.as_bytes()));
+    if path.exists() && fs::read_to_string(&stamp).is_ok_and(|old| old == hash) {
+      return;
+    }
     let data = if release {
       let mut data = Vec::new();
       zopfli::compress(
@@ -110,7 +121,8 @@ fn main() {
     } else {
       miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 10)
     };
-    fs::write(path, data).unwrap();
+    fs::write(&path, data).unwrap();
+    fs::write(stamp, hash).unwrap();
   };
   for file in [
     "js",
@@ -140,87 +152,104 @@ fn main() {
   );
   let platform = electron_platform::Platform::new(&target);
   fs::write(out.join("electron_platform.rs"), platform.native_dispatch()).unwrap();
-  let mut scripts = 0u64;
-  let mut hash = |path: &std::path::Path, text: &str| {
-    let bytes = path.to_string_lossy().into_owned() + text;
-    scripts = scripts.wrapping_add(bytes.bytes().fold(0xcbf29ce484222325, |hash, byte| {
-      (hash ^ byte as u64).wrapping_mul(0x100000001b3)
-    }));
-  };
+  let mut jobs = Vec::new();
   for dir in ["js", "js/electron", "js/node", "js/web"] {
     fs::create_dir_all(out.join(dir)).unwrap();
     let files = fs::read_dir(root.join(dir))
       .unwrap()
       .map(|entry| entry.unwrap().path())
       .filter(|path| path.extension().is_some_and(|ext| ext == "js"));
-    let dom = root.join("js/dom.js");
-    for path in files.chain((dir == "js").then(|| dom.clone())) {
-      let mut source = if path == dom {
-        assert!(!dom.exists(), "js/dom.js is assembled from js/dom/");
-        let parts = root.join("js/dom");
-        let mut files: std::collections::HashSet<_> = fs::read_dir(&parts)
-          .unwrap()
-          .map(|entry| entry.unwrap().file_name())
-          .filter(|name| {
-            std::path::Path::new(name)
-              .extension()
-              .is_some_and(|ext| ext == "js")
-          })
-          .collect();
-        let mut body = String::from("'use strict';\n(() => {\n");
-        for &name in DOM_PARTS {
-          assert!(
-            files.remove(std::ffi::OsStr::new(name)),
-            "Missing or duplicate DOM part: {name}"
-          );
-          body.push_str(&fs::read_to_string(parts.join(name)).unwrap());
-          body.push('\n');
-        }
-        assert!(files.is_empty(), "Unlisted DOM parts: {files:?}");
-        body.push_str("})();\n");
-        body
-      } else {
-        fs::read_to_string(&path).unwrap()
-      };
-      // Strip whitespace and comments and shorten local names, but don't compress:
-      // compression loses script completion values.
-      if source.contains("__platform") {
-        source = platform.javascript(&source);
-      }
-      let allocator = oxc_allocator::Allocator::default();
-      let parsed = oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::script())
-        .with_options(oxc_parser::ParseOptions {
-          allow_return_outside_function: true,
-          ..Default::default()
-        })
-        .parse();
-      assert!(
-        !parsed.diagnostics.has_errors(),
-        "Cannot parse {}",
-        path.display()
-      );
-      // Top-level names and the `name` of functions and classes stay.
-      let mangled = oxc_mangler::Mangler::new()
-        .with_options(oxc_mangler::MangleOptions {
-          top_level: Some(false),
-          keep_names: oxc_mangler::MangleOptionsKeepNames::all_true(),
-          ..Default::default()
-        })
-        .build(&parsed.program);
-      let text = oxc_codegen::Codegen::new()
-        .with_options(oxc_codegen::CodegenOptions {
-          ascii_only: true,
-          comments: oxc_codegen::CommentOptions::disabled(),
-          ..oxc_codegen::CodegenOptions::minify()
-        })
-        .with_scoping(Some(mangled.scoping))
-        .build(&parsed.program)
-        .code;
-      assert!(text.is_ascii(), "{} must stay ASCII", path.display());
-      hash(path.strip_prefix(&root).unwrap(), &text);
-      pack(out.join(dir).join(path.file_name().unwrap()), &text);
+    jobs.extend(files.map(|path| (dir, path)));
+    if dir == "js" {
+      jobs.push((dir, root.join("js/dom.js")));
     }
   }
+  let dom = root.join("js/dom.js");
+  let script = |(dir, path): &(&str, PathBuf)| {
+    let mut source = if *path == dom {
+      assert!(!dom.exists(), "js/dom.js is assembled from js/dom/");
+      let parts = root.join("js/dom");
+      let mut files: std::collections::HashSet<_> = fs::read_dir(&parts)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| {
+          std::path::Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext == "js")
+        })
+        .collect();
+      let mut body = String::from("'use strict';\n(() => {\n");
+      for &name in DOM_PARTS {
+        assert!(
+          files.remove(std::ffi::OsStr::new(name)),
+          "Missing or duplicate DOM part: {name}"
+        );
+        body.push_str(&fs::read_to_string(parts.join(name)).unwrap());
+        body.push('\n');
+      }
+      assert!(files.is_empty(), "Unlisted DOM parts: {files:?}");
+      body.push_str("})();\n");
+      body
+    } else {
+      fs::read_to_string(path).unwrap()
+    };
+    // Strip whitespace and comments and shorten local names, but don't compress:
+    // compression loses script completion values.
+    if source.contains("__platform") {
+      source = platform.javascript(&source);
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::script())
+      .with_options(oxc_parser::ParseOptions {
+        allow_return_outside_function: true,
+        ..Default::default()
+      })
+      .parse();
+    assert!(
+      !parsed.diagnostics.has_errors(),
+      "Cannot parse {}",
+      path.display()
+    );
+    // Top-level names and the `name` of functions and classes stay.
+    let mangled = oxc_mangler::Mangler::new()
+      .with_options(oxc_mangler::MangleOptions {
+        top_level: Some(false),
+        keep_names: oxc_mangler::MangleOptionsKeepNames::all_true(),
+        ..Default::default()
+      })
+      .build(&parsed.program);
+    let text = oxc_codegen::Codegen::new()
+      .with_options(oxc_codegen::CodegenOptions {
+        ascii_only: true,
+        comments: oxc_codegen::CommentOptions::disabled(),
+        ..oxc_codegen::CodegenOptions::minify()
+      })
+      .with_scoping(Some(mangled.scoping))
+      .build(&parsed.program)
+      .code;
+    assert!(text.is_ascii(), "{} must stay ASCII", path.display());
+    pack(out.join(dir).join(path.file_name().unwrap()), &text);
+    // A sum of the hashes does not depend on the order of the files.
+    let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+    fnv((name + &text).as_bytes())
+  };
+  // The scripts build on a few threads, as Cargo runs this script alone.
+  let next = std::sync::atomic::AtomicUsize::new(0);
+  let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
+  let scripts = std::thread::scope(|scope| {
+    let workers: Vec<_> = (0..threads)
+      .map(|_| {
+        scope.spawn(|| {
+          let mut sum = 0u64;
+          while let Some(job) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            sum = sum.wrapping_add(script(job));
+          }
+          sum
+        })
+      })
+      .collect();
+    (workers.into_iter()).fold(0u64, |sum, worker| sum.wrapping_add(worker.join().unwrap()))
+  });
   println!("cargo:rustc-env=OMAPP_RUNTIME_SCRIPTS={scripts:016x}");
   let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
   let directory = root.join(format!("../../target/bun-jsc/{target}-{arch}"));
