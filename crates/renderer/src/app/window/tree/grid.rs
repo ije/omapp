@@ -191,6 +191,8 @@ pub(super) struct Item {
   node: usize,
   // Where the margin box goes in the free space of its area, or `None` when it stretches.
   align: [Option<f32>; 2],
+  // `safe` alignment: an item larger than its area takes its start.
+  safe: [bool; 2],
   // The item aligns on its first or last baseline in its row.
   baseline: Option<bool>,
   flags: u8,
@@ -564,8 +566,12 @@ pub(super) fn size<'a>(
         if targets.is_empty() {
           continue;
         }
+        // Under a max-content constraint, auto minimums take the max-content contribution limited by fixed max
+        // track sizes, also in the step of max-content minimums.
+        let limited =
+          available.is_none() && !rows && (step == 0 || targets.iter().all(|&i| min(i) == Auto));
         let value = match step {
-          0 if available.is_none() && !rows => contribution[2]
+          0 | 2 if limited => contribution[2]
             .min(
               (start..start + span)
                 .map(|i| match max(i) {
@@ -935,7 +941,11 @@ impl LayoutTree<'_> {
       0 => [margin.left + margin.right, edges.left + edges.right],
       _ => [margin.top + margin.bottom, edges.top + edges.bottom],
     };
-    Some(size.max(sides) + margins)
+    let outer = match taffy.box_sizing {
+      taffy::BoxSizing::ContentBox => size + sides,
+      taffy::BoxSizing::BorderBox => size.max(sides),
+    };
+    Some(outer + margins)
   }
 
   // Gives a subgrid the tracks of its area and the line names in it. A layout from before them doesn't hold.
@@ -1124,6 +1134,9 @@ impl LayoutTree<'_> {
     }
     // The content width that the grid has, when it doesn't take the width of its columns.
     let mut block = available[0];
+    // As for the max-content width, the tracks of the min-content width have no size to resolve percents and to
+    // repeat in, though they size in no room.
+    let mut bases = available;
     if block.is_none() {
       available[0] = match inputs.available_space.width {
         // The min-content width lays out the columns in no room.
@@ -1155,6 +1168,7 @@ impl LayoutTree<'_> {
           block
         }
       };
+      bases[0] = available[0].filter(|_| inputs.available_space.width != Space::MinContent);
     }
     let rtl = styled.flow & Flow::RTL_BLOCK != 0;
     // The gap of the parent for each axis that takes its tracks. The parent tracks hold the subgrid's margin, border
@@ -1275,7 +1289,7 @@ impl LayoutTree<'_> {
         );
         explicit[axis] = count;
       } else {
-        let base = available[axis];
+        let base = bases[axis];
         // Like Chrome, without a size the repetitions fill the max size, or else just reach the min size.
         let limit = |size: taffy::Size<Option<f32>>| {
           [size.width, size.height][axis]
@@ -1351,6 +1365,16 @@ impl LayoutTree<'_> {
       let tall = !auto[1] || own.align_self.or(styled.align_items) == Some(AlignItems::Stretch);
       let (column, _) = alignment(0, tall);
       let (row, baseline) = alignment(1, column.is_none() || !auto[0]);
+      let safe = [
+        own.justify_self.or(grid.justify_items),
+        own.align_self.or(styled.align_items),
+      ]
+      .map(|value| {
+        matches!(
+          value,
+          Some(AlignItems::SafeCenter | AlignItems::SafeFlexEnd)
+        )
+      });
       let subgrid = (own.grid.as_deref()).map_or([false; 2], |own| {
         own.axes.each_ref().map(|axis| axis.subgrid)
       });
@@ -1359,6 +1383,7 @@ impl LayoutTree<'_> {
       items.push(Item {
         node: child,
         align: [column.filter(|_| !subgrid[0]), row.filter(|_| !subgrid[1])],
+        safe,
         baseline: baseline.filter(|_| !subgrid[1]),
         flags,
         subgrid,
@@ -1569,9 +1594,7 @@ impl LayoutTree<'_> {
         for (index, (position, span)) in placed.iter().enumerate() {
           if let [Some(column), Some(row)] = *position {
             at_of[index] = [column, row];
-            if table.is_none() {
-              mark(occupied, &mut rows, at_of[index], *span);
-            }
+            mark(occupied, &mut rows, at_of[index], *span);
           }
         }
         // Bound dense-placement cell scans, then fall back to sparse placement.
@@ -1654,21 +1677,16 @@ impl LayoutTree<'_> {
           }
         }
         cells.clear();
-        cells.extend((at_of.iter().zip(placed.iter()).zip(items.iter())).map(
-          |((at, (_, span)), item)| {
-            let mut cell = [at[0], at[1], span[0], span[1]];
-            if item.flags & GridItem::CAPTION != 0 {
-              cell[2] = count[0];
+        cells.extend((at_of.iter().zip(placed.iter())).map(|(at, (_, span))| {
+          let mut cell = [at[0], at[1], span[0], span[1]];
+          for axis in 0..2 {
+            if shared[axis].is_some() {
+              cell[axis] = cell[axis].min(explicit[axis] - 1);
+              cell[axis + 2] = cell[axis + 2].min(explicit[axis] - cell[axis]);
             }
-            for axis in 0..2 {
-              if shared[axis].is_some() {
-                cell[axis] = cell[axis].min(explicit[axis] - 1);
-                cell[axis + 2] = cell[axis + 2].min(explicit[axis] - cell[axis]);
-              }
-            }
-            cell
-          },
-        ));
+          }
+          cell
+        }));
         if !self.exact {
           let state = self.slots[index].cold_mut().grid.get_or_insert_default();
           let mut key = mem::take(&mut state.key);
@@ -1698,7 +1716,7 @@ impl LayoutTree<'_> {
         None if table.is_some() && axis == 1 => count[axis],
         None => count[axis].min(LINES),
       };
-      let (auto, base) = (&grid.axes[axis].auto, available[axis]);
+      let (auto, base) = (&grid.axes[axis].auto, bases[axis]);
       let defined = definitions[axis].len();
       definitions[axis].extend((defined..count).map(|i| {
         (auto.get((i - defined) % auto.len().max(1)))
@@ -2109,7 +2127,8 @@ impl LayoutTree<'_> {
             None => self.outer_height(child, Some(width), area),
           };
           boxes[i] = [
-            x + (area - size) * fraction.unwrap_or(0.),
+            x + (area - size).max(if item.safe[0] { 0. } else { f32::MIN })
+              * fraction.unwrap_or(0.),
             area,
             size,
             height,
@@ -2771,7 +2790,7 @@ impl LayoutTree<'_> {
       }
       let shim = shims.get(i).copied().unwrap_or(0.) - lift;
       let y = y
-        + (area - height) * fraction.unwrap_or(0.)
+        + (area - height).max(if item.safe[1] { 0. } else { f32::MIN }) * fraction.unwrap_or(0.)
         + if item.baseline == Some(true) {
           -shim
         } else {
@@ -2970,8 +2989,10 @@ impl LayoutTree<'_> {
         room[axis][1] = end.unwrap_or(ends[axis][1]).max(room[axis][0]);
       }
       let align = |value: Option<AlignItems>| match value {
-        Some(AlignItems::Center | AlignItems::SafeCenter) => taffy::AlignItems::CENTER,
-        Some(AlignItems::FlexEnd | AlignItems::SafeFlexEnd) => taffy::AlignItems::END,
+        Some(AlignItems::Center) => taffy::AlignItems::CENTER,
+        Some(AlignItems::SafeCenter) => taffy::AlignItems::SAFE_CENTER,
+        Some(AlignItems::FlexEnd) => taffy::AlignItems::END,
+        Some(AlignItems::SafeFlexEnd) => taffy::AlignItems::SAFE_END,
         _ => taffy::AlignItems::START,
       };
       let line = |[start, end]: [f32; 2]| taffy::Line { start, end };

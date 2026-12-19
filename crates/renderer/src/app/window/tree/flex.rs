@@ -68,8 +68,9 @@ impl LayoutTree<'_> {
         .resolve_or_zero(inputs.parent_size.width, calc)
         + style.border.resolve_or_zero(inputs.parent_size.width, calc))
       .horizontal_axis_sum();
+      let adjust = super::adjust(style, inputs.parent_size.width).width;
       let [least, most] = [style.min_size.width, style.max_size.width]
-        .map(|size| size.maybe_resolve(inputs.parent_size.width, calc));
+        .map(|size| (size.maybe_resolve(inputs.parent_size.width, calc)).maybe_add(adjust));
       // Warning: the width of an earlier layout of this row would resolve the percent widths of its items.
       self.rows.remove(&(usize::from(node) as u32));
       let mut widest = 0f32;
@@ -79,9 +80,8 @@ impl LayoutTree<'_> {
         if own.display == taffy::Display::None || own.position == taffy::Position::Absolute {
           continue;
         }
+        // The layout of the item takes its own min and max widths.
         let margin = own.margin.resolve_or_zero(None, calc).horizontal_axis_sum();
-        let [low, high] =
-          [own.min_size.width, own.max_size.width].map(|size| size.maybe_resolve(None, calc));
         let width = self
           .compute_child_layout(
             child,
@@ -98,7 +98,7 @@ impl LayoutTree<'_> {
           )
           .size
           .width;
-        widest = widest.max(width.maybe_clamp(low, high) + margin);
+        widest = widest.max(width + margin);
       }
       let width = (widest + edges).maybe_clamp(least, most).max(edges);
       return LayoutOutput::from_outer_size(taffy::Size { width, height: 0. });
@@ -298,7 +298,6 @@ impl LayoutTree<'_> {
     };
     let own = self.slots[index].taffy();
     if lift > 0. && own.flex_wrap == taffy::FlexWrap::NoWrap {
-      use taffy::ResolveOrZero;
       let calc = |value, basis| crate::style::resolve_calc(value, basis);
       let width = inputs.parent_size.width;
       let edges =
@@ -454,7 +453,6 @@ impl LayoutTree<'_> {
       return;
     }
     let mut lines = self.flex_lines(index);
-    use taffy::ResolveOrZero;
     let calc = |value, basis| crate::style::resolve_calc(value, basis);
     let edges = style.padding.resolve_or_zero(parent_width, calc)
       + style.border.resolve_or_zero(parent_width, calc);
@@ -462,7 +460,7 @@ impl LayoutTree<'_> {
     let gap = style
       .gap
       .height
-      .resolve_or_zero(Some(output.size.height), calc);
+      .resolve_or_zero(Some(output.size.height - edges.vertical_axis_sum()), calc);
     let stretch = matches!(
       style.align_content.keyword,
       taffy::AlignContentKeyword::Normal | taffy::AlignContentKeyword::Stretch

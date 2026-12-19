@@ -514,8 +514,12 @@ impl LayoutTree<'_> {
           .max(probe(taffy::AvailableSpace::MinContent));
       }
       let style = self.slots[index].taffy();
-      let [min, max] = [style.min_size.width, style.max_size.width]
-        .map(|size| size.maybe_resolve(parent_size.width, calc));
+      let adjust = super::adjust(style, parent_size.width).width;
+      let [min, max] = [style.min_size.width, style.max_size.width].map(|size| {
+        size
+          .maybe_resolve(parent_size.width, calc)
+          .maybe_add(adjust)
+      });
       let sized = LayoutInput {
         known_dimensions: taffy::Size {
           width: Some(width.maybe_clamp(min, max)),

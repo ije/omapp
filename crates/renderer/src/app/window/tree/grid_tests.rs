@@ -224,9 +224,10 @@ fn items_of_one_track_size_tracks_of_every_kind() {
       1000.,
     )
   };
+  // Under max-content, an auto minimum takes the max-content contribution limited by a fixed maximum.
   assert_eq!(
     sized(None, true, false),
-    [50., 40., 25., 78., 33., 60., 70.]
+    [50., 40., 25., 78., 33., 20., 70.]
   );
   assert_eq!(
     sized(Some(150.), false, false),
@@ -2292,4 +2293,109 @@ fn rows_fill_a_percent_min_or_max_height_like_chrome() {
     grid.max_h(Length::Fraction(0.08))
   });
   assert_eq!(round(tracks(&tree)[1].clone(), 100.), [10., 4., 10.]);
+}
+
+#[test]
+fn a_grid_that_shrinks_to_fit_keeps_the_width_functions_of_later_boxes() {
+  // The shrink-to-fit width of the first item must not turn off the `width: min-content` of the next one.
+  let inner = node().id(2usize).grid().child(words(3, &[20.]));
+  let mut sized = words(4, &[30., 30.]);
+  sized.style().sizing = Some(Rc::new(crate::Sizing {
+    key: 1,
+    width: Some((crate::ContentWidth::Min, Box::new(|found| found))),
+    height: None,
+    width_limits: None,
+    ratio: None,
+    definite: false,
+  }));
+  let mut column = node().flex().flex_col().children([inner, sized]);
+  column.style().align_items = Some(crate::AlignItems::FlexStart);
+  let tree = laid_out(column, 400.);
+  assert_eq!(place(&tree, 2)[2], 20.);
+  assert_eq!(place(&tree, 4)[2], 30.);
+}
+
+#[test]
+fn min_content_widths_treat_percent_tracks_as_auto_and_repeat_in_the_max_width() {
+  // CSS Grid 2 §7.2.1: a percent track is `auto` for the intrinsic sizes of the grid, so a flex item keeps its word.
+  let style = columns(
+    vec![track(TrackSize::Length(Length::Fraction(0.5)))],
+    Vec::new(),
+  );
+  let narrow = |grid: Node| laid_out(node().flex().w(px(35.)).child(grid), 400.);
+  let tree = narrow(grid(style).child(words(2, &[40.])));
+  assert_eq!(place(&tree, 1)[2], 40.);
+  // §7.2.3.2: `auto-fill` repeats in the max width, also for the min-content width.
+  let mut style = columns(Vec::new(), Vec::new());
+  style.axes[0].repeat = Some(Box::new(crate::AutoRepeat {
+    at: 0,
+    tracks: vec![fixed(100.)],
+    names: Vec::new(),
+    before: 0,
+    fit: false,
+  }));
+  let tree = narrow(grid(style).max_w(px(300.)));
+  assert_eq!(place(&tree, 1)[2], 300.);
+}
+
+#[test]
+fn the_minimum_contribution_of_a_content_box_adds_its_padding() {
+  // Like Chrome, `min-width: 100px; padding: 0 20px` on a content box gives a column of 140px.
+  let mut item = node()
+    .id(2usize)
+    .overflow_hidden()
+    .min_w(px(100.))
+    .pl(px(20.))
+    .pr(px(20.));
+  item.style().content_box = true;
+  let tree = laid_out(
+    grid(columns(vec![fr(1.)], Vec::new()))
+      .w(px(50.))
+      .child(item),
+    400.,
+  );
+  assert_eq!(tracks(&tree)[0], [140.]);
+}
+
+#[test]
+fn safe_alignment_keeps_an_item_larger_than_its_area_at_the_start() {
+  let mut item = node().id(2usize).w(px(200.)).h(px(200.));
+  item.style().align_self = Some(AlignItems::SafeFlexEnd);
+  item.style().justify_self = Some(AlignItems::SafeCenter);
+  let mut small = node().id(3usize).w(px(20.)).h(px(20.));
+  small.style().align_self = Some(AlignItems::SafeFlexEnd);
+  small.style().justify_self = Some(AlignItems::SafeCenter);
+  let style = columns(vec![fixed(100.); 2], vec![fixed(100.)]);
+  let tree = laid_out(grid(style).children([item, small]), 400.);
+  assert_eq!(place(&tree, 2)[..2], [0., 0.]);
+  assert_eq!(place(&tree, 3)[..2], [140., 80.]);
+}
+
+#[test]
+fn wrapping_rows_add_the_padding_of_content_boxes_to_their_min_content_widths() {
+  // Like Chrome, a content box adds its padding to its min-width and to the max-width of an item.
+  let min_content = |row: Node| {
+    let style = columns(vec![track(TrackSize::MinContent)], Vec::new());
+    tracks(&laid_out(grid(style).child(row), 400.))[0].clone()
+  };
+  let mut row = node()
+    .id(2usize)
+    .flex()
+    .flex_wrap()
+    .min_w(px(200.))
+    .pl(px(20.))
+    .pr(px(20.));
+  row.style().content_box = true;
+  assert_eq!(min_content(row), [240.]);
+  let mut item = node()
+    .id(3usize)
+    .max_w(px(50.))
+    .pl(px(10.))
+    .pr(px(10.))
+    .child(node().w(px(100.)).h(px(5.)));
+  item.style().content_box = true;
+  assert_eq!(
+    min_content(node().id(2usize).flex().flex_wrap().child(item)),
+    [70.]
+  );
 }
