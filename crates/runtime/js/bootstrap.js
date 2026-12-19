@@ -1087,6 +1087,7 @@
     page?.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
     if (page) page.load = null;
     for (const [id, request] of captures) if (request.win === win.id) { captures.delete(id); request.reject(destroyed()); }
+    try { internal.__omappBridgeClosed('preload:' + win.id); } catch (error) { hooks.report(error); }
     for (const [target, name] of [[win.webContents, 'destroyed'], [win, 'closed'], [app, 'window-close']]) try { target?.emit(name); } catch (error) { hooks.report(error); }
     if (windows.size) return;
     if (closing) willQuit();
