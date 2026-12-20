@@ -587,6 +587,40 @@ pub(super) fn size<'a>(
           _ => contribution[2],
         };
         let mut space = value - (start..start + span).map(current).sum::<f32>() - gaps(span);
+        // Like Chrome, a table cell that spans columns gives its min-content width to them as a table gives its
+        // width: between their min-content and max-content widths by the room between these, then past their
+        // max-content widths by these.
+        if table
+          && !growing
+          && span > 1
+          && space > 1e-3
+          && targets.len() == span
+          && targets.iter().all(|&i| tracks[i] == (Auto, Auto))
+        {
+          let target = value - gaps(span);
+          let most = |i: usize| {
+            if limit[i].is_finite() {
+              limit[i].max(base[i])
+            } else {
+              base[i]
+            }
+          };
+          let (least, room, full) = targets
+            .iter()
+            .fold((0., 0., 0.), |(least, room, full), &i| {
+              (least + base[i], room + most(i) - base[i], full + most(i))
+            });
+          for &i in targets.iter() {
+            let share = match target <= full {
+              true if room > 0. => base[i] + (target - least) * (most(i) - base[i]) / room,
+              true => base[i],
+              false if full > 0. => most(i) + (target - full) * most(i) / full,
+              false => most(i) + (target - full) / targets.len() as f32,
+            };
+            planned[i] = Some(planned[i].unwrap_or(0.).max(share - base[i]));
+          }
+          continue;
+        }
         if let [i] = targets[..]
           && !flexible
         {

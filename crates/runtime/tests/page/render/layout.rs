@@ -309,7 +309,9 @@ fn columns_share_a_spanning_cell_by_their_own_widths_like_chrome() {
            </td><td id=b>bb</td><td id=c>ccc</td></tr></table><table><tr><td colspan=3>wide span cell with a lot of \
            text in it</td></tr><tr><td id=d>a</td><td id=e>bb</td><td id=f>ccc</td></tr></table><table><tr><td \
            colspan=2>wide span cell with a lot of text in it more more more more more more more</td></tr><tr><td id=g>\
-           short</td><td id=h>a bit longer text in this cell</td></tr></table></body>",
+           short</td><td id=h>a bit longer text in this cell</td></tr></table><table style='width:200px'><tr><td colspan=2>\
+           averyveryverylongwordthatdoesnotbreak</td></tr><tr><td id=i>some words here</td><td id=j>x</td></tr></table>\
+           </body>",
     )],
   );
   let rects = rects(&text);
@@ -322,6 +324,9 @@ fn columns_share_a_spanning_cell_by_their_own_widths_like_chrome() {
     ("f", "117.33,68.5,88.11,19.5"),
     ("g", "2,129,71.74,19.5"),
     ("h", "75.74,129,322.26,19.5"),
+    // The min-content width of the spanning cell goes past the max-content widths of the columns by these.
+    ("i", "2,174,214.42,19.5"),
+    ("j", "218.42,174,21.71,19.5"),
   ] {
     assert_eq!(rects[id], rect, "{id}: {text}");
   }
