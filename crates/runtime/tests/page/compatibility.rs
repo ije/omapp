@@ -2576,6 +2576,11 @@ fn structured_clone_follows_chrome() {
         const {{port1,port2}}=new MessageChannel(),moved=new ArrayBuffer(4);port2.close();
         assert.throws(()=>port1.postMessage(1,[port1]),{{name:'DataCloneError'}});assert.throws(()=>port1.postMessage(()=>1),{{name:'DataCloneError'}});
         port1.postMessage(moved,[moved]);assert.strictEqual(moved.detached,true);
+        const ends=[],pair=new MessageChannel();pair.port1.on('close',()=>ends.push(1));pair.port2.on('close',()=>ends.push(2));pair.port1.close();pair.port1.close();
+        const relay=new Worker(`require('node:worker_threads').parentPort.once('message',port=>{{port.postMessage('bye');port.close();}});`,{{eval:true}}),{{port1:near,port2:far}}=new MessageChannel(),heard=[];
+        near.on('message',m=>heard.push(m));near.on('close',()=>heard.push('close'));relay.postMessage(far,[far]);
+        for(let i=0;i<1000&&heard.length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
+        assert.strictEqual(ends.join()+'|'+heard.join(),'1,2|bye,close');await relay.terminate();
         assert.strictEqual(cloneCheck(back),cloneExpected);await echo.terminate();
         for(const value of [()=>1,Symbol('s'),{{f(){{}}}},new WeakMap(),Promise.resolve()])assert.throws(()=>structuredClone(value),{{name:'DataCloneError',message:'An object could not be cloned.'}});
         const detached=new ArrayBuffer(4);detached.transfer();

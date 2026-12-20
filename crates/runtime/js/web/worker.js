@@ -410,7 +410,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (this._closed) return;
       this._closed = true; this._pending.length = 0;
       this._remote?.close();
-      if (!this._inbox) return;
+      this._end();
+      if (!this._inbox) return void this._peer?._end();
       remotes.delete(this._inbox);
       call('web.worker.channel.subscribe', subscriber, this._inbox, false);
       call('web.worker.channel.post', subscriber, this._outbox, '0');
@@ -426,7 +427,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     // read wait in the mailbox of its name.
     _wire() {
       if (this._inbox) remotes.delete(this._inbox);
-      else { const name = '\0port:' + crypto.randomUUID() + ':'; this._peer._subscribe(name + 'b'); this._inbox = name + 'a'; }
+      else { const name = '\0port:' + crypto.randomUUID() + ':'; this._peer?._subscribe(name + 'b'); this._inbox = name + 'a'; }
       call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), this._inbox, false, this._pending.map(entry => entry instanceof Queued ? entry.raw ?? message(entry.data, entry.ports) : message(entry)));
       this._detach();
       return this._inbox;
@@ -436,16 +437,21 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const port = new MessagePort();
       port._pending = this._pending;
       if (this._inbox) { port._inbox = this._inbox; port._outbox = this._outbox; remotes.set(this._inbox, port); }
-      else { port._peer = this._peer; this._peer._peer = port; }
+      else if ((port._peer = this._peer)) this._peer._peer = port;
       return port;
     }
     _detach() { this._gone = this._closed = true; this._pending = []; }
     _take(raw) {
       if (this._closed) return;
       if (raw[0] !== '0') { this._pending.push(new Queued(null, null, raw)); if (this._started) this._deliver(); return; }
-      this._closed = true; this._pending.length = 0; remotes.delete(this._inbox);
+      // As in browsers, the messages sent before the close still come. Later messages of this end go nowhere.
+      remotes.delete(this._inbox);
       call('web.worker.channel.subscribe', subscriber, this._inbox, false);
+      this._inbox = this._outbox = this._peer = undefined;
+      this._end();
     }
+    // As in Node.js, both ends emit 'close' once.
+    _end() { if (this._ended) return; this._ended = true; task(() => this._emit('close')); }
   }
   // A port of a connection to a shared worker, on either side.
   class RemotePort extends MessagePort {
