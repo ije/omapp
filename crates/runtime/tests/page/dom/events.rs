@@ -1198,6 +1198,12 @@ fn form_values_steps_and_checks_like_chrome() {
         check('disabled options are not sent', () => [...new FormData($('f')).keys()].join() === 't');
         check('only a datalist is a list', () => $('f').t.list === null && ($('f').t.setAttribute('list', 'real'), $('f').t.list === $('real')));
         check('a datalist ancestor bars validation', () => !$('barred').willValidate && $('barred').checkValidity());
+        const m = input('month'); m.value = '1969-12';
+        check('months before 1970', () => m.valueAsNumber === -1 && m.valueAsDate.toISOString() === '1969-12-01T00:00:00.000Z' && (m.stepDown(), m.value === '1969-11') && (m.valueAsNumber = -0.5, m.value === '1969-12') && (m.valueAsNumber = 1.5, m.value === '1970-03'));
+        const w = input('week'), week = time => ((w.valueAsNumber = time), w.value);
+        check('the week of any time', () => [week(Date.UTC(2024, 0, 3, 12)), week(Date.UTC(2021, 0, 1)), week(Date.UTC(2024, 0, 1) - 1)].join() === '2024-W01,2020-W53,2023-W52');
+        const l = input('datetime-local'), local = value => ((l.value = value), l.value);
+        check('normalized local times', () => [local('2024-01-01T10:00:00'), local('2024-01-01T10:00:00.120'), local('2024-01-01 10:00:05.5')].join() === '2024-01-01T10:00,2024-01-01T10:00:00.12,2024-01-01T10:00:05.5');
         "#,
   );
 }

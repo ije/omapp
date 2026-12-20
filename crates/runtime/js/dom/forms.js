@@ -41,7 +41,7 @@ const sanitize = (type, value) =>
         : /^(date|time|datetime-local|month|week)$/.test(type) && Number.isNaN(stepKinds[type][3](value))
           ? ''
           : type === 'datetime-local'
-            ? value.replace(' ', 'T')
+            ? stepKinds[type][4](stepKinds[type][3](value))
             : value;
 const assign = (node, value) => {
   const old = node.value;
@@ -183,7 +183,8 @@ const stepKinds = {
       const [date, time] = text.split(/[T ]/);
       return time === undefined ? NaN : day(date) + clock(time);
     },
-    value => dayText(value) + 'T' + clockText(value)
+    // The normalized form drops the zeros that end the fraction.
+    value => (dayText(value) + 'T' + clockText(value)).replace(/(\.\d*?)0+$/, '$1')
   ],
   month: [
     1,
@@ -193,7 +194,11 @@ const stepKinds = {
       const m = /^(\d{4,})-(\d\d)$/.exec(text);
       return m && +m[1] && m[2] > 0 && m[2] <= 12 ? (m[1] - 1970) * 12 + (m[2] - 1) : NaN;
     },
-    value => pad(1970 + Math.floor(value / 12), 4) + '-' + pad((value % 12) + 1),
+    // Like Chrome, a fraction rounds away from zero.
+    value => {
+      value = Math.sign(value) * Math.round(Math.abs(value));
+      return pad(1970 + Math.floor(value / 12), 4) + '-' + pad((((value % 12) + 12) % 12) + 1);
+    },
     true
   ],
   week: [
@@ -206,9 +211,12 @@ const stepKinds = {
       const value = weekStart(+m[1]) + (m[2] - 1) * 6048e5;
       return value < weekStart(+m[1] + 1) ? value : NaN;
     },
+    // The week that holds the time, from its Monday.
     value => {
+      value = Math.floor(value / 864e5) * 864e5;
+      value -= ((new Date(value).getUTCDay() + 6) % 7) * 864e5;
       const year = new Date(value + 3 * 864e5).getUTCFullYear();
-      return pad(year, 4) + '-W' + pad((value - weekStart(year)) / 6048e5 + 1);
+      return pad(year, 4) + '-W' + pad(Math.round((value - weekStart(year)) / 6048e5) + 1);
     },
     true
   ]
@@ -755,7 +763,7 @@ class HTMLInputElement extends HTMLElement {
       value = kind?.[5] ? this.valueAsNumber : NaN;
     return Number.isNaN(value)
       ? null
-      : new Date(this.type === 'month' ? Date.UTC(1970 + Math.floor(value / 12), value % 12) : value);
+      : new Date(this.type === 'month' ? utc(1970 + Math.floor(value / 12), ((value % 12) + 12) % 12, 1) : value);
   }
   set valueAsDate(date) {
     if (!stepKinds[this.type]?.[5])
