@@ -402,8 +402,11 @@ fn agents_emit_free_and_remove_sockets_like_node() {
         while(!Object.keys(agent.freeSockets).length)await new Promise(resolve=>setTimeout(resolve,5));
         assert.deepStrictEqual(seen,[['free','127.0.0.1',false],['socket',false]]);
         const [name]=Object.keys(agent.freeSockets),socket=agent.freeSockets[name][0];
+        // As in Node.js, removeSocket() keeps a writable free socket in the pool.
         agent.removeSocket(socket,{host:'127.0.0.1',port:server.address().port});
-        assert.deepStrictEqual(Object.keys(agent.freeSockets),[]);socket.destroy();server.close();
+        assert.strictEqual(agent.freeSockets[name].length,1);socket.destroy();
+        while(agent.freeSockets[name])await new Promise(resolve=>setTimeout(resolve,5));
+        server.close();
     "#,
   );
 }
