@@ -25,6 +25,7 @@ globalThis.__omappSQLite = native => {
     authorizers.delete(id);
     try { call(op, id); } catch {}
   });
+  const text = (name, value) => { if (typeof value !== 'string') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be a string.`); return value; };
   const boolean = (name, value) => {
     if (typeof value !== 'boolean') throw new TypeError(name + ' must be a boolean');
     return value;
@@ -97,6 +98,19 @@ globalThis.__omappSQLite = native => {
       if (typeof sql !== 'string') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "sql" argument must be a string.');
       return new StatementSync(token, this.#connection, call('sqlite.prepare', this.#id, sql), this.#options);
     }
+    location(dbName = 'main') { open(this); return call('sqlite.location', this.#id, text('dbName', dbName)); }
+    enableDefensive(active) { open(this); call('sqlite.defensive', this.#id, null, boolean('active', active)); }
+    serialize(dbName = 'main') { open(this); return call('sqlite.serialize', this.#id, text('dbName', dbName)); }
+    deserialize(buffer, options = {}) {
+      open(this);
+      if (!ArrayBuffer.isView(buffer)) throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "buffer" argument must be an ArrayBufferView.');
+      call('sqlite.deserialize', this.#id, text('options.dbName', options.dbName ?? 'main'), buffer);
+    }
+    createTagStore(capacity = 1000) {
+      open(this);
+      if (!Number.isInteger(capacity) || capacity < 0) throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "capacity" argument must be a non-negative integer.');
+      return new SQLTagStore(token, this, capacity);
+    }
     setAuthorizer(callback) {
       open(this);
       if (callback !== null && typeof callback !== 'function') throw new TypeError('Authorizer must be a function or null');
@@ -137,8 +151,9 @@ globalThis.__omappSQLite = native => {
       this.#unknown = options.allowUnknownNamedParameters ?? false;
       resources.register(this, { op: 'sqlite.releaseStatement', id: this.#id }, this);
     }
+    #live() { if (this.#id === undefined || !this.#connection.open) throw fail(Error, 'ERR_INVALID_STATE', 'statement has been finalized'); return this.#id; }
     #bind(args) {
-      if (this.#id === undefined || !this.#connection.open) throw fail(Error, 'ERR_INVALID_STATE', 'statement has been finalized');
+      this.#live();
       if (this.#cursor?.active) {
         this.#cursor.active = false;
         this.#cursor.invalidated = true;
@@ -219,6 +234,12 @@ globalThis.__omappSQLite = native => {
     get sourceSQL() { return this.#source; }
     columns() { return call('sqlite.columns', this.#id); }
     get expandedSQL() { return call('sqlite.expandedSQL', this.#id); }
+    stat(counter) {
+      if (typeof counter !== 'string') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "counter" argument must be a string.');
+      if (!Object.hasOwn(counters, counter)) throw fail(TypeError, 'ERR_INVALID_ARG_VALUE', 'The "counter" argument is not a valid statistic name.');
+      return call('sqlite.stat', this.#live(), counters[counter]);
+    }
+    resetStats() { call('sqlite.stat', this.#live(), null); }
     setReadBigInts(enabled) { this.#bigints = boolean('readBigInts', enabled); }
     setReturnArrays(enabled) { this.#arrays = boolean('returnArrays', enabled); }
     setAllowBareNamedParameters(enabled) { this.#bare = boolean('allowBareNamedParameters', enabled); }
@@ -230,6 +251,32 @@ globalThis.__omappSQLite = native => {
       this.#id = undefined;
       resources.unregister(this);
     }
+  }
+  // The counters of sqlite3_stmt_status().
+  const counters = { __proto__: null, fullscanStep: 1, sort: 2, autoindex: 3, vmStep: 4, reprepare: 5, run: 6, filterMiss: 7, filterHit: 8, memused: 99 };
+  // Keeps the statements of tagged templates, and drops the least recently used one when it is full.
+  class SQLTagStore {
+    #db; #capacity; #cache = new Map();
+    constructor(key, db, capacity) { if (key !== token) throw new TypeError('Illegal constructor'); this.#db = db; this.#capacity = capacity; }
+    #statement(strings) {
+      const sql = strings.join('?');
+      let statement = this.#cache.get(sql);
+      if (statement) this.#cache.delete(sql);
+      else {
+        statement = this.#db.prepare(sql);
+        if (this.#cache.size >= this.#capacity) this.#cache.delete(this.#cache.keys().next().value);
+      }
+      if (this.#capacity) this.#cache.set(sql, statement);
+      return statement;
+    }
+    get(strings, ...values) { return this.#statement(strings).get(...values); }
+    all(strings, ...values) { return this.#statement(strings).all(...values); }
+    iterate(strings, ...values) { return this.#statement(strings).iterate(...values); }
+    run(strings, ...values) { return this.#statement(strings).run(...values); }
+    clear() { this.#cache.clear(); }
+    get size() { return this.#cache.size; }
+    get capacity() { return this.#capacity; }
+    get db() { return this.#db; }
   }
   if (Symbol.dispose) {
     DatabaseSync.prototype[Symbol.dispose] = function () { if (this.isOpen) this.close(); };

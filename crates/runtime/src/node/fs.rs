@@ -336,7 +336,14 @@ impl Files {
           ("O_SYNC", libc::O_SYNC),
           ("O_DSYNC", libc::O_DSYNC),
           ("O_NONBLOCK", libc::O_NONBLOCK),
+          ("UV_FS_O_FILEMAP", 0),
+          ("UV_FS_O_TEMPORARY", 0),
+          ("UV_FS_O_SHORT_LIVED", 0),
+          ("UV_FS_O_SEQUENTIAL", 0),
+          ("UV_FS_O_RANDOM", 0),
         ]);
+        #[cfg(target_vendor = "apple")]
+        fs.push(("O_SYMLINK", libc::O_SYMLINK));
         let fs: serde_json::Map<_, _> = fs
           .into_iter()
           .map(|(name, value)| (name.to_owned(), json!(value)))

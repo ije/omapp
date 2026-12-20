@@ -136,6 +136,11 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
     getHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },
     writeHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },
     setFlagsFromString() {},
+    // There is no code cache, so any fixed tag works.
+    cachedDataVersionTag: () => 0x6f6d6170,
+    isStringOneByteRepresentation(text) { if (typeof text !== 'string') throw Object.assign(new TypeError(`The "content" argument must be of type string. Received type ${typeof text} (${String(text)})`), { code: 'ERR_INVALID_ARG_TYPE' }); return !/[^\x00-\xff]/.test(text); },
+    // As in Node.js without NODE_V8_COVERAGE, they do nothing.
+    takeCoverage() {}, stopCoverage() {},
     serialize: value => Buffer.from(JSON.stringify(value)),
     deserialize: bytes => JSON.parse(Buffer.from(bytes).toString()),
   };

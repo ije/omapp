@@ -323,7 +323,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const constants = sync('constants');
   Object.setPrototypeOf(constants.fs, null);
   let system;
-  const details = () => system ??= sync('os.info');
+  const details = fresh => fresh || !system ? system = sync('os.info') : system;
 
   const makePath = windows => {
     const sep = windows ? '\\' : '/', isSep = windows ? c => c === 47 || c === 92 : c => c === 47;
@@ -711,6 +711,24 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     const made = await files.promises.mkdtemp(prefix, options), full = path.resolve(String(made)), remove = () => files.promises.rm(full, { recursive: true, force: true });
     return { path: made, remove, [Symbol.asyncDispose]: remove };
   };
+  // As mkstemp(3): a new file of mode 0o600, named by the prefix and six random characters.
+  const tempFile = (prefix, o, open) => {
+    pathArg(prefix, 'prefix');
+    const encoding = prefix instanceof Uint8Array ? 'buffer' : options(o).encoding, base = String(prefix instanceof URL ? url.fileURLToPath(prefix) : prefix);
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', name = () => { let text = base; for (let i = 0; i < 6; i++) text += chars[Math.random() * 62 | 0]; return text; };
+    const fail = error => { throw Object.assign(error, { message: error.message.replace(/, \w+ '.*'$/, `, mkstemp '${base}XXXXXX'`), syscall: 'mkstemp', path: base + 'XXXXXX' }); };
+    return open(name, file => encodeName(file, encoding), fail);
+  };
+  files.mkstempSync = (prefix, o) => tempFile(prefix, o, (name, encode, fail) => { for (;;) { const file = name(); try { return { path: encode(file), fd: files.openSync(file, 'wx', 0o600) }; } catch (error) { if (error.code !== 'EEXIST') fail(error); } } });
+  files.promises.mkstemp = (prefix, o) => tempFile(prefix, o, async (name, encode, fail) => { for (;;) { const file = name(); try { return { __proto__: null, path: encode(file), handle: await files.promises.open(file, 'wx', 0o600) }; } catch (error) { if (error.code !== 'EEXIST') fail(error); } } });
+  files.mkstemp = (prefix, o, callback) => { if (typeof o === 'function') [o, callback] = [undefined, o]; if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); let result; try { result = files.mkstempSync(prefix, o); } catch (error) { return void process.nextTick(callback, error); } process.nextTick(callback, null, result); };
+  // As in Node.js, only macOS has lchmod(): O_SYMLINK opens the link itself.
+  if (info.platform === 'darwin') {
+    files.lchmodSync = (file, mode) => { const fd = files.openSync(file, S.O_WRONLY | S.O_SYMLINK); try { files.fchmodSync(fd, mode); } finally { files.closeSync(fd); } };
+    files.lchmod = (file, mode, callback) => { if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); try { files.lchmodSync(file, mode); } catch (error) { return void process.nextTick(callback, error); } process.nextTick(callback, null); };
+    files.promises.lchmod = async (file, mode) => { const handle = await files.promises.open(file, S.O_WRONLY | S.O_SYMLINK); try { await handle.chmod(mode); } finally { await handle.close(); } };
+  }
+  files.openAsBlobSync = (file, o = {}) => new Blob([files.readFileSync(file)], { type: o.type ?? '' });
   files._toUnixTimestamp = seconds;
   files.realpathSync.native = files.realpathSync; files.realpath.native = files.realpath;
   files.existsSync = value => { try { return sync('exists', pathArg(value)); } catch { return false; } };
@@ -877,13 +895,15 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   };
   files.glob = (pattern, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; Array.fromAsync(files.promises.glob(pattern, o)).then(list => process.nextTick(callback, null, list), error => process.nextTick(callback, error)); };
   class Dir {
-    #entries;
-    constructor(path, entries) { this.path = path; this.#entries = entries; }
+    #path; #entries;
+    constructor(path, entries) { this.#path = path; this.#entries = entries; }
+    get path() { return this.#path; }
     readSync() { if (!this.#entries) throw error(Error, 'ERR_DIR_CLOSED', 'Directory handle was closed'); return this.#entries.shift() ?? null; }
     read(callback) { if (!callback) { try { return Promise.resolve(this.readSync()); } catch (error) { return Promise.reject(error); } } const entry = this.readSync(); queueMicrotask(() => callback(null, entry)); }
     closeSync() { if (!this.#entries) throw error(Error, 'ERR_DIR_CLOSED', 'Directory handle was closed'); this.#entries = null; }
     close(callback) { let failed = null; try { this.closeSync(); } catch (error) { if (!callback) return Promise.reject(error); failed = error; } if (callback) queueMicrotask(() => callback(failed)); else return Promise.resolve(); }
-    async *[Symbol.asyncIterator]() { try { for (let entry; (entry = this.readSync());) yield entry; } finally { if (this.#entries) this.closeSync(); } }
+    async *entries() { try { for (let entry; (entry = this.readSync());) yield entry; } finally { if (this.#entries) this.closeSync(); } }
+    [Symbol.asyncIterator]() { return this.entries(); }
     [Symbol.dispose]() { if (this.#entries) this.closeSync(); }
     [Symbol.asyncDispose]() { return this.#entries ? this.close() : Promise.resolve(); }
   }
@@ -1654,19 +1674,33 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (/^xterm-256/.test(env.TERM)) return 8;
     return env.COLORTERM || /ansi|color|linux|direct|^con\d*x\d|^rxvt|^screen|^xterm|^vt[12][02]0|^(?:eterm|cons25|console|cygwin|dtterm|gnome|hurd|jfbterm|konsole|kterm|mlterm|putty|st)$/i.test(env.TERM ?? '') ? 4 : 1;
   };
-  let ttyStreams;
+  let ttyStreams, ttyModules;
   const ttyStream = name => (ttyStreams ??= (() => {
-    const { Readable, Writable } = streams ?? globalThis.__omapp.stream, unsupported = message => error(Error, 'ERR_TTY_INIT_FAILED', `TTY initialization failed: ${message}`);
-    function ReadStream(fd) { throw unsupported(tty.isatty(fd) ? 'reading a terminal is not supported' : 'uv_tty_init returned EINVAL (invalid argument)'); }
-    function WriteStream(fd) {
-      if (!(this instanceof WriteStream)) return new WriteStream(fd);
-      if ((fd !== 1 && fd !== 2) || !tty.isatty(fd)) throw unsupported('uv_tty_init returned EINVAL (invalid argument)');
-      Writable.call(this, { write(data, _encoding, done) { call('process.write', fd, data); done(); } });
-      Object.assign(this, { fd, isTTY: true });
-      resizable(this);
+    const { Socket, stdin } = ttyModules(), unsupported = message => error(Error, 'ERR_TTY_INIT_FAILED', `TTY initialization failed: ${message}`);
+    const check = (fd, ok) => { if (!ok || !tty.isatty(fd)) throw unsupported('uv_tty_init returned EINVAL (invalid argument)'); };
+    const callable = Class => new Proxy(Class, { apply: (target, _, args) => new target(...args) });
+    // As in Node.js, they are sockets without an address. Only descriptor 0 reads, and only 1 and 2 write.
+    class ReadStream extends Socket {
+      constructor(fd, options) {
+        check(fd, fd === 0);
+        super({ readableHighWaterMark: 0, ...options });
+        Object.assign(this, { pending: false, isRaw: false, isTTY: true });
+        stdin(this);
+      }
+      setRawMode(flag) { flag = !!flag; sync('tty.raw', flag); this.isRaw = flag; return this; }
     }
-    for (const [type, base] of [[ReadStream, Readable], [WriteStream, Writable]]) { Object.setPrototypeOf(type.prototype, base.prototype); Object.setPrototypeOf(type, base); }
+    class WriteStream extends Socket {
+      constructor(fd) {
+        check(fd, fd === 1 || fd === 2);
+        super({ readableHighWaterMark: 0 });
+        Object.assign(this, { pending: false, fd, _type: 'tty' });
+        this._read = () => {};
+        this._write = (data, _encoding, done) => { call('process.write', fd, data); done(); };
+        resizable(this);
+      }
+    }
     Object.assign(WriteStream.prototype, {
+      isTTY: true,
       getColorDepth: colorDepth,
       hasColors(count, env) { if (env === undefined && (count === undefined || (typeof count === 'object' && count !== null))) { env = count; count = 16; } else integer(count, 'count', 2); return count <= 2 ** colorDepth(env); },
       getWindowSize() { return sync('tty.size', this.fd) ?? [80, 24]; },
@@ -1676,7 +1710,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       moveCursor(dx, dy, callback) { return this.write(codes.moveCursor(dx, dy), callback); },
     });
     for (const [index, name] of ['columns', 'rows'].entries()) Object.defineProperty(WriteStream.prototype, name, { configurable: true, enumerable: true, get() { return this.getWindowSize()[index]; } });
-    return { ReadStream, WriteStream };
+    return { ReadStream: callable(ReadStream), WriteStream: callable(WriteStream) };
   })())[name];
   const codes = {
     clearLine: direction => direction < 0 ? '\x1b[1K' : direction > 0 ? '\x1b[0K' : '\x1b[2K',
@@ -1688,7 +1722,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   // The signals with a listener on `process` go to the listeners, and the others keep their default action.
   let signaled = false, signalTarget = null;
   const signals = process => { signalTarget = process.on('newListener', name => { if (Object.hasOwn(constants.signals, name) && !process.listenerCount(name)) { sync('signal.watch', name, true); signaled = true; } }).on('removeListener', name => { if (Object.hasOwn(constants.signals, name) && name !== 'SIGWINCH' && !process.listenerCount(name)) sync('signal.watch', name, false); }); };
-  let streams;
-  const terminal = (stream, modules) => { streams = modules; return resizable(Object.setPrototypeOf(stream, tty.WriteStream.prototype)); };
+  // bootstrap.js gives the `net.Socket` class and the reader of stdin.
+  const terminal = modules => { ttyModules = modules; };
   return { Buffer, buffer, fs: files, Glob, path, os, util, url, string_decoder: { StringDecoder }, assert, querystring, get dns() { return dnsModule(); }, tty, details, sync, asyncCall, bytes, codes, poll, terminal, signals, typeError, rangeError };
 };

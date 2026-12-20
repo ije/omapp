@@ -249,6 +249,9 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     close() { if (this.closed) return; this.closed = true; this.input.off('data', this.#data); this.input.off('end', this.#end); this.input.pause?.(); this.emit('close'); }
     pause() { this.input.pause?.(); this.emit('pause'); return this; }
     resume() { this.input.resume?.(); this.emit('resume'); return this; }
+    get columns() { return this.output?.columns || Infinity; }
+    // Without line editing the cursor is at the end of the prompt and the line. Each character counts as one column.
+    getCursorPos() { const offset = (this.#prompt + this.line).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').length, columns = this.columns; return { rows: Math.floor(offset / columns), cols: offset % columns }; }
     setPrompt(prompt) { this.#prompt = prompt; }
     getPrompt() { return this.#prompt; }
     prompt() { this.output?.write(this.#prompt); }

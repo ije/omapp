@@ -1645,6 +1645,82 @@ fn node_core_modules() {
 }
 
 #[test]
+fn node_console_process_workers_fs_and_sqlite_extras() {
+  run(
+    r#"
+        const {assert,fs,path,os,events,module:mod,perf_hooks:perf,worker_threads:wt,v8,readline,stream,constants,console:{Console},sqlite:{DatabaseSync}}=__omapp;
+        const lines = [], out = Object.assign(new events.EventEmitter(), { write: text => { lines.push(text); return true; } });
+        const c = new Console(out), { log } = c;
+        log('a %d', 1); c.clear();
+        assert.deepStrictEqual(lines, ['a 1\n']);
+        assert.ok(Object.hasOwn(Console.prototype, 'log') && c.log !== Console.prototype.log);
+        class Mine extends Console { log(...args) { super.log('mine', ...args); } }
+        new Mine(out).log('x'); assert.strictEqual(lines.at(-1), 'mine x\n');
+        assert.strictEqual(console.createTask('t').run(() => 5), 5);
+        assert.strictEqual(typeof console.context().log, 'function');
+        assert.strictEqual(constants.ENOTTY, os.constants.errno.ENOTTY); assert.strictEqual(constants.RTLD_LAZY, os.constants.dlopen.RTLD_LAZY);
+        assert.strictEqual(os.constants.signals.SIGIOT, os.constants.signals.SIGABRT); assert.strictEqual(fs.constants.UV_FS_O_FILEMAP, 0);
+        if (process.platform === 'darwin') assert.strictEqual(fs.constants.O_SYMLINK, 0x200000);
+        if (process.platform !== 'win32') {
+          assert.ok(process.getgroups().includes(process.getegid()));
+          assert.throws(() => process.setuid('omapp-no-such-user'), { code: 'ERR_UNKNOWN_CREDENTIAL', message: 'User identifier does not exist: omapp-no-such-user' });
+          assert.throws(() => process.setgid({}), { code: 'ERR_INVALID_ARG_TYPE' });
+          if (process.getuid() !== 0) assert.throws(() => process.setuid(0), { code: 'EPERM' });
+        }
+        const cpu = process.threadCpuUsage(); assert.ok(cpu.user >= 0 && cpu.system >= 0);
+        assert.strictEqual(process.domain, null);
+        let reffed = 0; process.ref({ ref() { reffed++; } }); process.unref({ [Symbol.for('nodejs.unref')]() { reffed++; } }); assert.strictEqual(reffed, 2);
+        assert.ok(!process.hasUncaughtExceptionCaptureCallback());
+        process.setUncaughtExceptionCaptureCallback(() => {}); assert.ok(process.hasUncaughtExceptionCaptureCallback());
+        assert.throws(() => process.setUncaughtExceptionCaptureCallback(() => {}), { code: 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET' });
+        process.setUncaughtExceptionCaptureCallback(null);
+        assert.deepStrictEqual(Object.keys(process.finalization), ['register', 'registerBeforeExit', 'unregister']);
+        assert.strictEqual(typeof events.init, 'function'); assert.strictEqual(events.usingDomains, false);
+        const target = new EventTarget(); events.setMaxListeners(3, target); assert.strictEqual(target[events.kMaxEventTargetListeners], 3); assert.strictEqual(events.getMaxListeners(target), 3);
+        function Old() { events.init.call(this); } Object.setPrototypeOf(Old.prototype, events.prototype); assert.strictEqual(new Old().listenerCount('x'), 0);
+        assert.ok(Object.values(mod.constants.compileCacheStatus).includes(mod.enableCompileCache().status));
+        assert.strictEqual(mod.getSourceMapsSupport().enabled, false); assert.strictEqual(mod.findSourceMap('/x.js'), undefined);
+        assert.strictEqual(perf.constants.NODE_PERFORMANCE_GC_MAJOR, 4);
+        const ab = new ArrayBuffer(8); wt.markAsUntransferable(ab); assert.ok(wt.isMarkedAsUntransferable(ab) && !wt.isMarkedAsUntransferable({}));
+        assert.throws(() => structuredClone(ab, { transfer: [ab] }), { name: 'DataCloneError' });
+        const secret = { a: 1 }; wt.markAsUncloneable(secret);
+        assert.throws(() => structuredClone(secret), { name: 'DataCloneError' }); assert.throws(() => structuredClone({ inner: [secret] }), { name: 'DataCloneError' });
+        assert.strictEqual(wt.threadName, ''); assert.strictEqual(wt.isInternalThread, false);
+        const { port1, port2 } = new wt.MessageChannel(), order = [], first = () => order.push(1);
+        port1.on('ping', () => order.push(2)); port1.once('ping', first);
+        assert.ok(port1.eventNames().includes('ping')); assert.strictEqual(port1.listenerCount('ping'), 2); assert.strictEqual(port1.getMaxListeners(), 10);
+        port1.emit('ping'); port1.emit('ping'); assert.deepStrictEqual(order, [2, 1, 2]);
+        port1.once('once', first); port1.off('once', first); assert.strictEqual(port1.listenerCount('once'), 0);
+        port1.close(); port2.close();
+        assert.strictEqual(v8.isStringOneByteRepresentation('caf\u00e9'), true); assert.strictEqual(v8.isStringOneByteRepresentation('\u4e16'), false);
+        assert.strictEqual(typeof v8.cachedDataVersionTag(), 'number'); v8.takeCoverage(); v8.stopCoverage();
+        const rl = readline.createInterface({ input: new stream.PassThrough(), output: Object.assign(out, { columns: 10 }), prompt: '> ' });
+        assert.strictEqual(rl.columns, 10); assert.deepStrictEqual(rl.getCursorPos(), { rows: 0, cols: 2 }); rl.close();
+        const file = new File(['ab'], 'n.txt', { lastModified: 5 }); assert.deepStrictEqual([file.name, file.lastModified, Object.hasOwn(file, 'name')], ['n.txt', 5, false]);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omapp-gaps-'));
+        const made = fs.mkstempSync(path.join(dir, 't-')); assert.ok(/t-[A-Za-z0-9]{6}$/.test(made.path)); fs.writeSync(made.fd, 'x'); fs.closeSync(made.fd);
+        assert.strictEqual((fs.statSync(made.path).mode & 0o777), 0o600);
+        const promised = await fs.promises.mkstemp(path.join(dir, 'p-')); await promised.handle.close(); assert.ok(fs.existsSync(promised.path));
+        assert.throws(() => fs.mkstempSync(path.join(dir, 'none', 'x-')), { code: 'ENOENT', syscall: 'mkstemp' });
+        assert.strictEqual(fs.FileReadStream, fs.ReadStream); assert.strictEqual(fs.createReadStream(made.path).autoClose, true);
+        assert.strictEqual(fs.openAsBlobSync(made.path).size, 1);
+        if (process.platform === 'darwin') { fs.symlinkSync(made.path, path.join(dir, 'link')); fs.lchmodSync(path.join(dir, 'link'), 0o700); assert.strictEqual(fs.lstatSync(path.join(dir, 'link')).mode & 0o777, 0o700); assert.strictEqual(fs.statSync(made.path).mode & 0o777, 0o600); }
+        const opened = fs.opendirSync(dir), names = []; for await (const entry of opened.entries()) names.push(entry.name); assert.ok(opened.path === dir && names.length >= 2);
+        fs.rmSync(dir, { recursive: true });
+        const db = new DatabaseSync(':memory:'); assert.strictEqual(db.location(), null);
+        db.exec('CREATE TABLE t (a)'); db.exec('INSERT INTO t VALUES (1), (2)');
+        const select = db.prepare('SELECT a FROM t'); select.all(); assert.ok(select.stat('vmStep') > 0 && select.stat('run') === 1); select.resetStats(); assert.strictEqual(select.stat('run'), 0);
+        assert.throws(() => select.stat('nope'), { code: 'ERR_INVALID_ARG_VALUE' });
+        const copy = new DatabaseSync(':memory:'), bytes = db.serialize(); assert.ok(bytes instanceof Uint8Array && bytes.length > 0);
+        copy.deserialize(bytes); assert.deepStrictEqual(copy.prepare('SELECT a FROM t').all().map(row => row.a), [1, 2]);
+        db.enableDefensive(false); db.enableDefensive(true);
+        const tags = db.createTagStore(2); assert.strictEqual(tags.get`SELECT a FROM t WHERE a = ${2}`.a, 2); tags.all`SELECT a FROM t`; tags.run`INSERT INTO t VALUES (${3})`;
+        assert.deepStrictEqual([tags.size, tags.capacity, tags.db === db], [2, 2, true]); tags.clear(); assert.strictEqual(tags.size, 0);
+    "#,
+  );
+}
+
+#[test]
 fn node_zlib_options_and_errors() {
   run(
     r#"

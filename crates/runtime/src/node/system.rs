@@ -50,6 +50,14 @@ pub(crate) mod win {
     ) -> i32;
     // The read, write and other operation counts, then their byte counts.
     pub fn GetProcessIoCounters(process: isize, counters: *mut [u64; 6]) -> i32;
+    pub fn GetCurrentThread() -> isize;
+    pub fn GetThreadTimes(
+      thread: isize,
+      creation: *mut u64,
+      exit: *mut u64,
+      kernel: *mut u64,
+      user: *mut u64,
+    ) -> i32;
   }
   // PROCESS_BASIC_INFORMATION.
   #[repr(C)]
@@ -1739,6 +1747,45 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         )
       }
     }
+    // The CPU time of the calling thread, in microseconds.
+    "process.threadCpu" => {
+      #[cfg(target_vendor = "apple")]
+      unsafe {
+        let thread = libc::pthread_mach_thread_np(libc::pthread_self());
+        let mut info: libc::thread_basic_info = std::mem::zeroed();
+        let mut count = (size_of::<libc::thread_basic_info>() / size_of::<libc::integer_t>()) as _;
+        let result = libc::thread_info(
+          thread,
+          libc::THREAD_BASIC_INFO as _,
+          (&raw mut info).cast(),
+          &mut count,
+        );
+        ensure!(result == 0, "thread_info failed");
+        let micros = |time: libc::time_value_t| {
+          i64::from(time.seconds) * 1_000_000 + i64::from(time.microseconds)
+        };
+        Ok(json!({"user":micros(info.user_time),"system":micros(info.system_time)}))
+      }
+      #[cfg(all(unix, not(target_vendor = "apple")))]
+      {
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut usage) };
+        let micros = |time: libc::timeval| time.tv_sec * 1_000_000 + time.tv_usec;
+        Ok(json!({"user":micros(usage.ru_utime),"system":micros(usage.ru_stime)}))
+      }
+      #[cfg(windows)]
+      unsafe {
+        let (mut creation, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
+        win::GetThreadTimes(
+          win::GetCurrentThread(),
+          &mut creation,
+          &mut exit,
+          &mut kernel,
+          &mut user,
+        );
+        Ok(json!({"user":user / 10,"system":kernel / 10}))
+      }
+    }
     "umask" => {
       #[cfg(unix)]
       unsafe {
@@ -1860,6 +1907,156 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
             window.Bottom - window.Top + 1
           ]));
         }
+      }
+      Ok(Value::Null)
+    }
+    // As in Node.js, the groups always hold the effective group.
+    #[cfg(unix)]
+    "process.groups" => unsafe {
+      let mut groups = vec![0; libc::getgroups(0, std::ptr::null_mut()).max(0) as usize];
+      let count = libc::getgroups(groups.len() as _, groups.as_mut_ptr());
+      groups.truncate(count.max(0) as usize);
+      let effective = libc::getegid();
+      if !groups.contains(&effective) {
+        groups.push(effective);
+      }
+      Ok(json!(groups))
+    },
+    // Sets a user or group id. Names are looked up. An unknown name gives `{"unknown": name}`.
+    #[cfg(unix)]
+    "process.setid" => unsafe {
+      let user = |value: &Value| -> Result<Option<libc::uid_t>> {
+        let Some(name) = value.as_str() else {
+          return Ok(Some(value.as_u64().context("Expected id")? as libc::uid_t));
+        };
+        let mut buffer = vec![0 as libc::c_char; 16384];
+        let (mut entry, mut result): (libc::passwd, _) = (std::mem::zeroed(), std::ptr::null_mut());
+        let name = std::ffi::CString::new(name)?;
+        libc::getpwnam_r(
+          name.as_ptr(),
+          &mut entry,
+          buffer.as_mut_ptr(),
+          buffer.len(),
+          &mut result,
+        );
+        Ok((!result.is_null()).then_some(entry.pw_uid))
+      };
+      let group = |value: &Value| -> Result<Option<libc::gid_t>> {
+        let Some(name) = value.as_str() else {
+          return Ok(Some(value.as_u64().context("Expected id")? as libc::gid_t));
+        };
+        let mut buffer = vec![0 as libc::c_char; 16384];
+        let (mut entry, mut result): (libc::group, _) = (std::mem::zeroed(), std::ptr::null_mut());
+        let name = std::ffi::CString::new(name)?;
+        libc::getgrnam_r(
+          name.as_ptr(),
+          &mut entry,
+          buffer.as_mut_ptr(),
+          buffer.len(),
+          &mut result,
+        );
+        Ok((!result.is_null()).then_some(entry.gr_gid))
+      };
+      let unknown = |value: &Value| Ok(json!({ "unknown": value }));
+      let result = match args[0].as_str().unwrap_or_default() {
+        kind @ ("setuid" | "seteuid") => {
+          let Some(id) = user(&args[1])? else {
+            return unknown(&args[1]);
+          };
+          if kind == "setuid" {
+            libc::setuid(id)
+          } else {
+            libc::seteuid(id)
+          }
+        }
+        kind @ ("setgid" | "setegid") => {
+          let Some(id) = group(&args[1])? else {
+            return unknown(&args[1]);
+          };
+          if kind == "setgid" {
+            libc::setgid(id)
+          } else {
+            libc::setegid(id)
+          }
+        }
+        "setgroups" => {
+          let mut ids = Vec::new();
+          for value in args[1].as_array().context("Expected groups")? {
+            let Some(id) = group(value)? else {
+              return unknown(value);
+            };
+            ids.push(id);
+          }
+          libc::setgroups(ids.len() as _, ids.as_ptr())
+        }
+        "initgroups" => {
+          let Some(id) = user(&args[1])? else {
+            return unknown(&args[1]);
+          };
+          let Some(extra) = group(&args[2])? else {
+            return unknown(&args[2]);
+          };
+          let Some(entry) = libc::getpwuid(id).as_ref() else {
+            return unknown(&args[1]);
+          };
+          libc::initgroups(entry.pw_name, extra as _)
+        }
+        kind => bail!("Unknown id kind {kind}"),
+      };
+      if result != 0 {
+        return Err(std::io::Error::last_os_error().into());
+      }
+      Ok(Value::Null)
+    },
+    // The raw mode of libuv for the terminal of stdin. The first mode comes back at exit.
+    "tty.raw" => {
+      #[cfg(unix)]
+      unsafe {
+        static SAVED: std::sync::Mutex<Option<libc::termios>> = std::sync::Mutex::new(None);
+        extern "C" fn reset() {
+          if let Ok(saved) = SAVED.try_lock()
+            && let Some(mode) = *saved
+          {
+            unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &mode) };
+          }
+        }
+        let mut saved = SAVED.lock().unwrap();
+        if saved.is_none() {
+          let mut mode = std::mem::zeroed();
+          if libc::tcgetattr(0, &mut mode) != 0 {
+            return Err(std::io::Error::last_os_error().into());
+          }
+          *saved = Some(mode);
+          libc::atexit(reset);
+        }
+        let mut mode = saved.unwrap();
+        if args[0] == true {
+          mode.c_iflag &= !(libc::BRKINT | libc::ICRNL | libc::INPCK | libc::ISTRIP | libc::IXON);
+          mode.c_oflag |= libc::ONLCR;
+          mode.c_cflag |= libc::CS8;
+          mode.c_lflag &= !(libc::ECHO | libc::ICANON | libc::IEXTEN | libc::ISIG);
+          mode.c_cc[libc::VMIN] = 1;
+          mode.c_cc[libc::VTIME] = 0;
+        }
+        if libc::tcsetattr(0, libc::TCSADRAIN, &mode) != 0 {
+          return Err(std::io::Error::last_os_error().into());
+        }
+      }
+      #[cfg(windows)]
+      unsafe {
+        use windows::Win32::System::Console::*;
+        let handle = GetStdHandle(STD_INPUT_HANDLE)?;
+        let mut mode = CONSOLE_MODE::default();
+        GetConsoleMode(handle, &mut mode)?;
+        let line = ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT;
+        SetConsoleMode(
+          handle,
+          if args[0] == true {
+            mode & !line | ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT
+          } else {
+            mode & !ENABLE_VIRTUAL_TERMINAL_INPUT | line
+          },
+        )?;
       }
       Ok(Value::Null)
     }

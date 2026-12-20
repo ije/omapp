@@ -23,6 +23,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   for (const name of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']) if (globalThis[name]) views[name] = globalThis[name];
   // True when a JSON round trip gives the same value as a structured clone: no shared objects and no types
   // that JSON changes.
+  // The objects of `markAsUncloneable()` and `markAsUntransferable()` of `node:worker_threads`.
+  let uncloneables = null, untransferables = null;
   const plain = value => {
     if (Object.prototype.toJSON !== undefined || Array.prototype.toJSON !== undefined) return false;
     const seen = new Set();
@@ -31,7 +33,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const type = typeof value;
       if (type === 'string' || type === 'boolean') return true;
       if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0);
-      if (type !== 'object' || seen.has(value)) return false;
+      if (type !== 'object' || seen.has(value) || uncloneables?.has(value)) return false;
       seen.add(value);
       const proto = Object.getPrototypeOf(value);
       if (Array.isArray(value)) { if (proto !== Array.prototype) return false; for (let i = 0; i < value.length; i++) if (!walk(value[i])) return false; return true; }
@@ -137,6 +139,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (type === 'bigint') return { b: String(value) };
       if (type === 'symbol' || type === 'function' && !extend) uncloneable();
       if (seen.has(value)) return { r: seen.get(value) };
+      if (uncloneables?.has(value)) throw new DOMException('Cannot clone object of unsupported type.', 'DataCloneError');
       const id = nodes.length; seen.set(value, id); nodes.push(null);
       let node, box;
       const proto = Object.getPrototypeOf(value);
@@ -254,6 +257,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     const values = list == null ? [] : Array.from(list);
     const stream = v => v instanceof ReadableStream || v instanceof WritableStream || v instanceof TransformStream;
     if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
+    if (values.some(v => untransferables?.has(v))) throw new DOMException('Cannot transfer object of unsupported type.', 'DataCloneError');
     if (values.some(v => v instanceof ArrayBuffer && v.detached)) detached();
     if (values.some(v => v._gone || v._remote)) throw new DOMException('A MessagePort was already transferred', 'DataCloneError');
     if (values.some(v => stream(v) && (v instanceof TransformStream ? v.readable.locked || v.writable.locked || values.includes(v.readable) || values.includes(v.writable) : v.locked))) throw new DOMException('A locked stream cannot be transferred', 'DataCloneError');
@@ -296,15 +300,23 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     _referenced = true;
     addEventListener(type, listener, options) { super.addEventListener(type, listener, options); if (type === 'message' && listener && !options?.signal?.aborted) this._messageListeners.add(listener); }
     removeEventListener(type, listener, options) { super.removeEventListener(type, listener, options); if (type === 'message') this._messageListeners.delete(listener); }
-    on(type, listener) { const list = this._listeners.get(type) ?? []; list.push(listener); this._listeners.set(type, list); return this; }
-    once(type, listener) { const once = (...args) => { this.off(type, once); listener(...args); }; once.listener = listener; return this.on(type, once); }
+    _add(type, listener, prepend) { const list = this._listeners.get(type) ?? []; if (prepend) list.unshift(listener); else list.push(listener); this._listeners.set(type, list); return this; }
+    on(type, listener) { return this._add(type, listener); }
+    _once(type, listener) { const once = (...args) => { this.off(type, once); listener(...args); }; once.listener = listener; return once; }
+    once(type, listener) { return this._add(type, this._once(type, listener)); }
+    prependListener(type, listener) { return this._add(type, listener, true); }
+    prependOnceListener(type, listener) { return this._add(type, this._once(type, listener), true); }
     // As in Node.js, this removes the last match only, and a listener of once() by its own function too.
     off(type, listener) { const list = this._listeners.get(type), index = list?.findLastIndex(fn => fn === listener || fn.listener === listener) ?? -1; if (index >= 0) list.splice(index, 1); return this; }
-    addListener(type, listener) { return this.on(type, listener); }
+    addListener(type, listener) { return this._add(type, listener); }
     removeListener(type, listener) { return this.off(type, listener); }
     removeAllListeners(type) { if (type === undefined) this._listeners.clear(); else this._listeners.delete(type); return this; }
     listenerCount(type) { return this._listeners.get(type)?.length ?? 0; }
-    setMaxListeners() { return this; }
+    listeners(type) { return (this._listeners.get(type) ?? []).map(fn => fn.listener ?? fn); }
+    rawListeners(type) { return [...this._listeners.get(type) ?? []]; }
+    eventNames() { return [...this._listeners.keys()].filter(type => this._listeners.get(type).length); }
+    setMaxListeners(count) { this._maxListeners = count; return this; }
+    getMaxListeners() { return this._maxListeners ?? 10; }
     emit(type, value) { const count = this.listenerCount(type); this._emit(type, value); return count > 0; }
     ref() { this._referenced = true; return this; }
     unref() { this._referenced = false; return this; }
@@ -358,17 +370,17 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     _closed = false;
     constructor(source, options = {}, node, resourceLimits) {
       super();
-      if (node) this.resourceLimits = resourceLimits;
+      if (node) this._limits = resourceLimits;
       const start = (text, bundled = false) => {
         if (this._closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this.threadId = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this.resourceLimits] : options.workerData));
-        workers.set(this.threadId, this);
-        for (const message of this._queue.splice(0)) call('web.worker.send', this.threadId, ...message);
+        this._id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name] : options.workerData));
+        workers.set(this._id, this);
+        for (const message of this._queue.splice(0)) call('web.worker.send', this._id, ...message);
       };
       const url = String(source), failed = error => { this._discard(); this._emit('error', error); };
       if (options.eval && nativeAccess) start(url);
-      // A bundled worker starts at once, so that `threadId` is known. Its load error still comes as an event.
+      // A bundled worker starts at once, so that its id is known. Its load error still comes as an event.
       else if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!nativeAccess && !jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
@@ -382,16 +394,16 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     }
     postMessage(value, options) {
       if (this._closed) return;
-      const wire = message(value, options, this.threadId === undefined && 'wait');
-      if (this.threadId === undefined) this._queue.push(wire); else call('web.worker.send', this.threadId, ...wire);
+      const wire = message(value, options, this._id === undefined && 'wait');
+      if (this._id === undefined) this._queue.push(wire); else call('web.worker.send', this._id, ...wire);
     }
     // Messages that never leave give back the memory that they hold.
     _discard() { this._closed = true; for (const message of this._queue.splice(0)) for (const item of message) if (typeof item === 'number') take(item); }
     terminate() {
       this._discard();
       if (this._exitCode !== undefined) return Promise.resolve(this._exitCode);
-      if (this.threadId === undefined) return Promise.resolve(0);
-      call('web.worker.terminate', this.threadId);
+      if (this._id === undefined) return Promise.resolve(0);
+      call('web.worker.terminate', this._id);
       return new Promise(resolve => this.once('exit', resolve));
     }
   }
@@ -400,8 +412,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     constructor(source, options = {}) {
       const { maxYoungGenerationSizeMb = -1, maxOldGenerationSizeMb = -1, codeRangeSizeMb = -1, stackSizeMb = 4 } = options.resourceLimits ?? {};
       super(source, options, true, { maxYoungGenerationSizeMb, maxOldGenerationSizeMb, codeRangeSizeMb, stackSizeMb });
-      this.once('exit', () => { this.resourceLimits = {}; });
+      this._name = options.name ?? 'WorkerThread';
     }
+    get threadId() { return this._exitCode === undefined ? this._id ?? -1 : -1; }
+    get threadName() { return this._name; }
+    get resourceLimits() { return this._exitCode === undefined ? this._limits : {}; }
   }
   // A port whose pair has an end in another context has an `_inbox` and an `_outbox` channel name. Its pending
   // messages are `Queued` raw messages of the channel or values with their ports from this context, and plain data
@@ -446,7 +461,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       call('web.worker.channel.subscribe', subscriber, this._inbox, false);
       call('web.worker.channel.post', subscriber, this._outbox, '0');
     }
-    on(type, listener) { super.on(type, listener); if (type === 'message') this.start(); return this; }
+    _add(type, listener, prepend) { super._add(type, listener, prepend); if (type === 'message') this.start(); return this; }
     _subscribe(inbox) {
       this._inbox = inbox; this._outbox = inbox.slice(0, -1) + (inbox.endsWith('a') ? 'b' : 'a');
       remotes.set(inbox, this);
@@ -596,6 +611,10 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     },
     api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, get workerData() { return startData()[0] ?? null; }, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), get resourceLimits() { return startData()[2] ?? {}; },
       setEnvironmentData: (key, value) => { if (value === undefined) environment().delete(key); else environment().set(key, value); }, getEnvironmentData: key => environment().get(key),
-      receiveMessageOnPort: port => port._pending?.length ? { message: port._next()[0] } : undefined },
+      receiveMessageOnPort: port => port._pending?.length ? { message: port._next()[0] } : undefined,
+      get threadName() { return info.main ? '' : startData()[3] ?? 'WorkerThread'; }, isInternalThread: false,
+      markAsUncloneable: value => { if (value !== null && (typeof value === 'object' || typeof value === 'function')) (uncloneables ??= new WeakSet()).add(value); },
+      markAsUntransferable: value => { if (value !== null && (typeof value === 'object' || typeof value === 'function')) (untransferables ??= new WeakSet()).add(value); },
+      isMarkedAsUntransferable: value => !!untransferables?.has(value) },
   };
 };

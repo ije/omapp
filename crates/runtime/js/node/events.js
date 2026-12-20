@@ -1,6 +1,8 @@
 (() => {
   const internal = globalThis.__omappInternal;
-  const capture = Symbol('kCapture'), errorMonitor = Symbol('events.errorMonitor'), captureRejectionSymbol = Symbol.for('nodejs.rejection'), targets = new WeakMap();
+  const capture = Symbol('kCapture'), errorMonitor = Symbol('events.errorMonitor'), captureRejectionSymbol = Symbol.for('nodejs.rejection');
+  // As in Node.js, the limit of an EventTarget is a property of it.
+  const kMaxEventTargetListeners = Symbol('events.maxEventTargetListeners'), kMaxEventTargetListenersWarned = Symbol('events.maxEventTargetListenersWarned');
   const abortError = signal => Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' });
   const received = value => value == null ? String(value) : typeof value === 'function' ? `function ${value.name}` : typeof value === 'object' ? `an instance of ${value.constructor?.name ?? 'Object'}` : `type ${typeof value} (${typeof value === 'string' ? `'${value.length > 28 ? value.slice(0, 25) + '...' : value}'` : typeof value === 'bigint' ? value + 'n' : Object.is(value, -0) ? '-0' : String(value)})`;
   const invalid = (name, types, value) => Object.assign(new TypeError(`The "${name}" ${name.includes('.') ? 'property' : 'argument'} must be ${types}. Received ${received(value)}`), { code: 'ERR_INVALID_ARG_TYPE' });
@@ -165,11 +167,11 @@
   let targetListeners = () => [];
   const getEventListeners = (emitter, name) => typeof EventTarget !== 'undefined' && emitter instanceof EventTarget ? targetListeners(emitter, name) : emitter.listeners?.(name) ?? [];
   globalThis.__omappEventTargets = listeners => { targetListeners = listeners; };
-  const getMaxListeners = target => { if (typeof target?.getMaxListeners === 'function') return target.getMaxListeners(); if (target instanceof EventTarget) return targets.get(target) ?? (target instanceof AbortSignal ? 0 : defaultMax); throw invalid('emitter', 'an instance of EventEmitter or EventTarget', target); };
+  const getMaxListeners = target => { if (typeof target?.getMaxListeners === 'function') return target.getMaxListeners(); if (target instanceof EventTarget) return target[kMaxEventTargetListeners] ?? (target instanceof AbortSignal ? 0 : defaultMax); throw invalid('emitter', 'an instance of EventEmitter or EventTarget', target); };
   const setMaxListeners = (value = defaultMax, ...list) => {
     limit(value, 'setMaxListeners');
     if (!list.length) defaultMax = value;
-    for (const target of list) { if (target instanceof EventTarget) targets.set(target, value); else if (typeof target?.setMaxListeners === 'function') target.setMaxListeners(value); else throw invalid('eventTargets', 'an instance of EventEmitter or EventTarget', target); }
+    for (const target of list) { if (target instanceof EventTarget) { target[kMaxEventTargetListeners] = value; target[kMaxEventTargetListenersWarned] = false; } else if (typeof target?.setMaxListeners === 'function') target.setMaxListeners(value); else throw invalid('eventTargets', 'an instance of EventEmitter or EventTarget', target); }
   };
   const addAbortListener = (signal, listener) => {
     if (!(signal instanceof AbortSignal)) throw invalid('signal', 'an instance of AbortSignal', signal);
@@ -181,5 +183,6 @@
     return { [Symbol.dispose]() { removed = true; signal.removeEventListener('abort', listener); } };
   };
   Object.defineProperty(EventEmitter, 'captureRejections', { enumerable: true, get: () => EventEmitter.prototype[capture], set: value => { if (typeof value !== 'boolean') throw invalid('EventEmitter.captureRejections', 'of type boolean', value); EventEmitter.prototype[capture] = value; } });
-  globalThis.__omappEvents = Object.assign(EventEmitter, { EventEmitter, once, on, errorMonitor, captureRejectionSymbol, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener });
+  // `init()` is the constructor for old code that calls `EventEmitter.init.call(this)`. omapp has no domains.
+  globalThis.__omappEvents = Object.assign(EventEmitter, { EventEmitter, once, on, errorMonitor, captureRejectionSymbol, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener, kMaxEventTargetListeners, kMaxEventTargetListenersWarned, usingDomains: false, init(options) { EventEmitter.call(this, options); } });
 })();

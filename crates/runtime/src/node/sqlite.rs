@@ -58,6 +58,23 @@ pub(crate) mod ffi {
     ) -> c_int;
     pub fn sqlite3_close(db: *mut sqlite3) -> c_int;
     pub fn sqlite3_libversion() -> *const c_char;
+    pub fn sqlite3_db_filename(db: *mut sqlite3, name: *const c_char) -> *const c_char;
+    pub fn sqlite3_serialize(
+      db: *mut sqlite3,
+      schema: *const c_char,
+      size: *mut i64,
+      flags: c_uint,
+    ) -> *mut u8;
+    pub fn sqlite3_deserialize(
+      db: *mut sqlite3,
+      schema: *const c_char,
+      data: *mut u8,
+      size: i64,
+      capacity: i64,
+      flags: c_uint,
+    ) -> c_int;
+    pub fn sqlite3_malloc64(size: u64) -> *mut c_void;
+    pub fn sqlite3_stmt_status(statement: *mut sqlite3_stmt, op: c_int, reset: c_int) -> c_int;
     pub fn sqlite3_errmsg(db: *mut sqlite3) -> *const c_char;
     pub fn sqlite3_errstr(code: c_int) -> *const c_char;
     pub fn sqlite3_extended_errcode(db: *mut sqlite3) -> c_int;
@@ -412,6 +429,61 @@ impl State {
         );
         return Ok(json!(self.next_id));
       }
+      if matches!(
+        op,
+        "sqlite.location" | "sqlite.defensive" | "sqlite.serialize" | "sqlite.deserialize"
+      ) {
+        let database = self.databases.get(&id).context("Database is not open")?;
+        let schema = CString::new(args[1].as_str().unwrap_or("main"))?;
+        return match op {
+          "sqlite.location" => {
+            let name = ffi::sqlite3_db_filename(database.0, schema.as_ptr());
+            // A database in memory has an empty name.
+            Ok(if name.is_null() || *name == 0 {
+              Value::Null
+            } else {
+              json!(CStr::from_ptr(name).to_string_lossy())
+            })
+          }
+          "sqlite.defensive" => {
+            database.check(ffi::sqlite3_db_config(
+              database.0,
+              ffi::SQLITE_DBCONFIG_DEFENSIVE,
+              i32::from(args[2] == true),
+              ptr::null_mut::<i32>(),
+            ))?;
+            Ok(Value::Null)
+          }
+          "sqlite.serialize" => {
+            let mut size = 0;
+            let data = ffi::sqlite3_serialize(database.0, schema.as_ptr(), &mut size, 0);
+            if data.is_null() {
+              ensure!(size == 0, "Cannot serialize the database");
+              return Ok(crate::jsc::payload::write(Vec::new()));
+            }
+            let bytes = std::slice::from_raw_parts(data, size as usize).to_vec();
+            ffi::sqlite3_free(data.cast());
+            Ok(crate::jsc::payload::write(bytes))
+          }
+          _ => {
+            let bytes = crate::node::bytes(&args[2])?;
+            let data = ffi::sqlite3_malloc64(bytes.len().max(1) as u64).cast::<u8>();
+            ensure!(!data.is_null(), "Cannot allocate the database");
+            ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+            let size = bytes.len() as i64;
+            // SQLite owns the copy (FREEONCLOSE) and can grow it (RESIZEABLE).
+            database.check(ffi::sqlite3_deserialize(
+              database.0,
+              schema.as_ptr(),
+              data,
+              size,
+              size,
+              3,
+            ))?;
+            Ok(Value::Null)
+          }
+        };
+      }
       if op == "sqlite.releaseStatement" {
         self.statements.remove(&id);
         return Ok(Value::Null);
@@ -536,6 +608,16 @@ impl State {
           database.check(ffi::sqlite3_reset(raw))?;
           Ok(Value::Null)
         }
+        // A counter of sqlite3_stmt_status(), or no counter to reset them all.
+        "sqlite.stat" => match args[1].as_i64() {
+          Some(counter) => Ok(json!(ffi::sqlite3_stmt_status(raw, counter as i32, 0))),
+          None => {
+            for counter in [1, 2, 3, 4, 5, 6, 7, 8, 99] {
+              ffi::sqlite3_stmt_status(raw, counter, 1);
+            }
+            Ok(Value::Null)
+          }
+        },
         "sqlite.expandedSQL" => {
           let text = ffi::sqlite3_expanded_sql(raw);
           ensure!(!text.is_null(), "Cannot expand SQL");

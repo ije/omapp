@@ -299,17 +299,17 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     if (!__platformAvailable('utilityProcess.fork')) rest[utilityFork] = true;
     return new UtilityProcess(fork(modulePath, args, { ...rest, env: { ...env, OMAPP_PARENT_PORT: '1' }, stdio: ['ignore', stdout, stderr, 'ipc'] }));
   } });
-  // A thread of its own reads stdin from the first read on, so no thread of the shared pool waits for input.
-  const stdin = () => {
+  // A thread of its own reads stdin from the first read on, so no thread of the shared pool waits for input. A
+  // `tty.ReadStream` gives itself as the stream.
+  const stdin = (readable = new stream.Readable()) => {
     let id = null, referenced = true;
-    const readable = new stream.Readable({
-      read() {
-        // Without stdin, like a closed descriptor 0, the stream ends at once.
-        if (id === null) { id = call('child.input') ?? -1; if (id < 0) return this.push(null); children.set(id, { child: { fd0: readable, stdio: [], emit() {}, get _unreferenced() { return !referenced || readable.destroyed || !readable.readableFlowing && !readable.listenerCount('readable'); } } }); }
-        else if (this._paused) { this._paused = false; call('child.pause', id, 'fd0', false); }
-      },
-      destroy(error, callback) { if (id > 0) call('child.destroy', id, 'fd0'); callback(error); },
-    });
+    const destroy = readable._destroy;
+    readable._read = function() {
+      // Without stdin, like a closed descriptor 0, the stream ends at once.
+      if (id === null) { id = call('child.input') ?? -1; if (id < 0) return this.push(null); children.set(id, { child: { fd0: readable, stdio: [], emit() {}, get _unreferenced() { return !referenced || readable.destroyed || !readable.readableFlowing && !readable.listenerCount('readable'); } } }); }
+      else if (this._paused) { this._paused = false; call('child.pause', id, 'fd0', false); }
+    };
+    readable._destroy = function(error, callback) { if (id > 0) call('child.destroy', id, 'fd0'); destroy.call(this, error, callback); };
     return Object.assign(readable, { fd: 0, ref() { referenced = true; return this; }, unref() { referenced = false; return this; } });
   };
   let flush;

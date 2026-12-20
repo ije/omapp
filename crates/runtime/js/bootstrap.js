@@ -49,8 +49,9 @@
   const inspector = globalThis.__omappInspect, { inspect, formatWithOptions } = inspector;
   delete globalThis.__omappInspect;
   const cell = value => typeof value === 'string' ? inspect(value) : inspect(value, { depth: 0, breakLength: Infinity });
-  // `output` gets the level and the text of each line. A console has its own groups, counts and timers.
-  const makeConsole = output => {
+  // `output` gets the level and the text of each line, and `clear` clears the screen. A console has its own groups,
+  // counts and timers.
+  const makeConsole = (output, clear) => {
     let group = '';
     const write = (level, text) => output(level, group ? text.replace(/^/gm, group) : text);
     const print = level => (...args) => write(level, formatWithOptions({}, ...args));
@@ -75,6 +76,7 @@
       group: (...label) => { if (label.length) print('log')(...label); group += '  '; },
       groupCollapsed: (...label) => { if (label.length) print('log')(...label); group += '  '; },
       groupEnd: () => { group = group.slice(2); },
+      clear,
       table(data, columns) {
         if (data === null || typeof data !== 'object') return print('log')(data);
         const keys = [], rows = [], map = data instanceof Map;
@@ -99,16 +101,25 @@
     };
   };
   // As in Node.js, a Console writes `warn`, `error`, `trace` and failed asserts to `stderr`, and the rest to `stdout`.
+  // Its methods are on the prototype, and each instance has them bound, so they can be passed around.
+  const consoleState = Symbol('console'), consoleNames = ['log', 'info', 'debug', 'warn', 'error', 'dir', 'time', 'timeEnd', 'timeLog', 'trace', 'assert', 'clear', 'count', 'countReset', 'group', 'groupEnd', 'table', 'dirxml', 'groupCollapsed'];
+  // As in Node.js, clear() clears a terminal only.
+  const clearTerminal = stream => () => { if (stream.isTTY && globalThis.process?.env.TERM !== 'dumb') stream.write('\x1b[1;1H\x1b[0J'); };
   class Console {
     constructor(stdout, stderr) {
       if (typeof stdout?.write !== 'function') ({ stdout, stderr } = stdout ?? {});
       if (typeof stdout?.write !== 'function') throw Object.assign(new TypeError('The "stdout" argument must be a writable stream'), { code: 'ERR_CONSOLE_WRITABLE_STREAM' });
       stderr ??= stdout;
-      Object.assign(this, makeConsole((level, text) => (level === 'warn' || level === 'error' ? stderr : stdout).write(text + '\n')));
+      Object.defineProperty(this, consoleState, { value: makeConsole((level, text) => (level === 'warn' || level === 'error' ? stderr : stdout).write(text + '\n'), clearTerminal(stdout)) });
+      for (const name of consoleNames) this[name] = this[name].bind(this);
     }
   }
+  for (const name of consoleNames) Object.defineProperty(Console.prototype, name, { configurable: true, writable: true, value: { [name](...args) { return this[consoleState][name](...args); } }[name] });
+  // Chrome and Node.js have these for the inspector. Without one they do nothing.
+  const profiler = { profile() {}, profileEnd() {}, timeStamp() {} }, logLine = (level, text) => call('log', text, level);
+  const clearConsole = role === 'main' ? () => { if (globalThis.process) clearTerminal(process.stdout)(); } : () => {};
   // As in Node.js and Chrome, apps and loggers can replace the methods.
-  globalThis.console = Object.assign(makeConsole((level, text) => call('log', text, level)), { Console });
+  globalThis.console = Object.assign(makeConsole(logLine, clearConsole), profiler, { Console, context: () => Object.assign(makeConsole(logLine, clearConsole), profiler), createTask: () => ({ run: fn => fn() }) });
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as
@@ -538,6 +549,7 @@
   delete globalThis.__omappServe;
   node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec, each);
   delete globalThis.__omappNode;
+  node.terminal(() => ({ Socket: netModule().api.Socket, stdin: childProcess().stdin }));
   const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect));
   const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each));
   let ioMade;
@@ -609,6 +621,8 @@
   });
   const memoryUsage = () => { const heap = codec.memory(); return { rss: memoryUsage.rss(), heapTotal: heap.heapCapacity, heapUsed: heap.heapSize, external: heap.extraMemorySize, arrayBuffers: 0 }; };
   memoryUsage.rss = () => call('node.process.memory');
+  let capture = null;
+  const captureCallbacks = [];
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
     version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, openssl: opensslVersion, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
@@ -654,8 +668,31 @@
     report: Object.freeze({ compact: false, directory: '', filename: '', getReport: () => ({}), reportOnFatalError: false, reportOnSignal: false, reportOnUncaughtException: false, signal: 'SIGUSR2', writeReport: () => '' }),
     sourceMapsEnabled: false,
     setSourceMapsEnabled() {},
-    hasUncaughtExceptionCaptureCallback: () => false,
-    setUncaughtExceptionCaptureCallback() {},
+    hasUncaughtExceptionCaptureCallback: () => capture !== null,
+    setUncaughtExceptionCaptureCallback(fn) {
+      if (fn !== null && typeof fn !== 'function') throw node.typeError('fn', 'of type function or null', fn);
+      if (fn !== null && capture !== null) throw Object.assign(new Error('`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active'), { code: 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET' });
+      capture = fn;
+    },
+    addUncaughtExceptionCaptureCallback(fn) { if (typeof fn !== 'function') throw node.typeError('fn', 'of type function', fn); captureCallbacks.push(fn); },
+    threadCpuUsage: previous => { const usage = call('node.process.threadCpu'); return previous ? { user: usage.user - previous.user, system: usage.system - previous.system } : usage; },
+    ref: item => { if (item?.[Symbol.for('nodejs.ref')]) item[Symbol.for('nodejs.ref')](); else item?.ref?.(); },
+    unref: item => { if (item?.[Symbol.for('nodejs.unref')]) item[Symbol.for('nodejs.unref')](); else item?.unref?.(); },
+    openStdin: () => process.stdin.resume(),
+    domain: null,
+    // As in Node.js, a callback runs at `exit` or `beforeExit` while its object lives.
+    finalization: (() => {
+      const tokens = new WeakMap(), entries = new Map(), registry = new FinalizationRegistry(token => entries.delete(token));
+      const run = event => () => { for (const [token, [ref, callback, on]] of entries) { const object = ref.deref(); if (on === event && object) { entries.delete(token); callback(object, event); } } };
+      const add = event => (object, callback) => {
+        if (object === null || typeof object !== 'object' && typeof object !== 'function') throw node.typeError('obj', 'of type object', object);
+        if (typeof callback !== 'function') throw node.typeError('callback', 'of type function', callback);
+        if (!entries.size) { process.once('exit', run('exit')); process.once('beforeExit', run('beforeExit')); }
+        const token = {};
+        tokens.set(object, token); entries.set(token, [new WeakRef(object), callback, event]); registry.register(object, token, token);
+      };
+      return { register: add('exit'), registerBeforeExit: add('beforeExit'), unregister(object) { const token = tokens.get(object); if (token) { entries.delete(token); registry.unregister(token); } } };
+    })(),
     // As in Node.js, values that are already set stay.
     loadEnvFile(path = '.env') { for (const [key, value] of Object.entries(node.util.parseEnv(node.fs.readFileSync(path, 'utf8')))) if (!Object.hasOwn(env, key)) env[key] = value; },
   });
@@ -667,12 +704,28 @@
     for (const name of ['NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'OMAPP_PARENT_PORT']) delete env[name];
     childProcess().connect(fd, port);
   }
-  if (info.platform !== 'win32') Object.assign(process, { getuid: () => node.details().ids[0], geteuid: () => node.details().ids[1], getgid: () => node.details().ids[2], getegid: () => node.details().ids[3] });
+  if (info.platform !== 'win32') Object.assign(process, { getuid: () => node.details().ids[0], geteuid: () => node.details().ids[1], getgid: () => node.details().ids[2], getegid: () => node.details().ids[3], getgroups: () => call('node.process.groups') });
+  // As in Node.js, only the main thread can change the ids.
+  if (info.platform !== 'win32' && workers.api.isMainThread) {
+    const setId = (kind, ...values) => {
+      const result = call('node.process.setid', kind, ...values);
+      if (result) throw Object.assign(new Error(`${kind.endsWith('uid') || kind === 'initgroups' && result.unknown === values[0] ? 'User' : 'Group'} identifier does not exist: ${result.unknown}`), { code: 'ERR_UNKNOWN_CREDENTIAL' });
+      node.details(true);
+    };
+    const id = (value, name) => { if (typeof value !== 'number' && typeof value !== 'string') throw node.typeError(name, 'one of type number or string', value); return value; };
+    for (const kind of ['setuid', 'seteuid', 'setgid', 'setegid']) process[kind] = value => setId(kind, id(value, 'id'));
+    process.initgroups = (user, extraGroup) => setId('initgroups', id(user, 'user'), id(extraGroup, 'extraGroup'));
+    process.setgroups = groups => {
+      if (!Array.isArray(groups)) throw node.typeError('groups', 'an instance of Array', groups);
+      setId('setgroups', groups.map((group, index) => id(group, `groups[${index}]`)));
+    };
+  }
   // As in Electron, the main process of an app logs an uncaught exception and goes on. A packaged app on macOS
   // also shows it in a message box.
   const desktop = role === 'main' && !info.node && workers.api.isMainThread, headless = role === 'main' && info.node && workers.api.isMainThread;
   uncaught = (error, origin = 'uncaughtException') => {
     process.emit('uncaughtExceptionMonitor', error, origin);
+    if (capture ? (capture(error), true) : captureCallbacks.some(fn => fn(error) === true)) return true;
     if (process.listenerCount('uncaughtException')) process.emit('uncaughtException', error, origin);
     // As in Node.js, a headless script ends with code 1 and the `exit` event.
     else if (headless) { console.error(error); exit(1); }
@@ -703,17 +756,17 @@
   });
   addEventListener('rejectionhandled', event => process.emit('rejectionHandled', event.promise));
   const output = fd => {
-    const tty = node.tty.isatty(fd), writable = new (stream().Writable)({ write(data, _encoding, done) { call('process.write', fd, data); done(); } });
+    const tty = node.tty.isatty(fd), writable = tty ? new node.tty.WriteStream(fd) : new (stream().Writable)({ write(data, _encoding, done) { call('process.write', fd, data); done(); } });
     // Writes stay synchronous so they keep their order with console output.
     writable.write = (data, encoding, callback) => { if (typeof encoding === 'function') { callback = encoding; encoding = undefined; } call('process.write', fd, typeof data === 'string' && !encoding ? data : Buffer.from(data, encoding)); if (callback) queueMicrotask(callback); return true; };
-    Object.defineProperties(writable, { fd: { value: fd, enumerable: true }, isTTY: { value: tty || undefined, enumerable: true } });
-    return tty ? node.terminal(writable, stream()) : writable;
+    if (!tty) Object.defineProperties(writable, { fd: { value: fd, enumerable: true }, isTTY: { value: undefined, enumerable: true } });
+    return writable;
   };
   const outputs = [];
   for (const [fd, name] of [[1, 'stdout'], [2, 'stderr']]) Object.defineProperty(process, name, { enumerable: true, configurable: true, get: () => outputs[fd] ??= output(fd), set: value => { outputs[fd] = value; } });
   const fs = node.fs;
   let stdin;
-  Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= Object.assign(childProcess().stdin(), { isTTY: node.tty.isatty(0) || undefined, setRawMode() { return this; } }); } });
+  Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= node.tty.isatty(0) ? new node.tty.ReadStream(0) : Object.assign(childProcess().stdin(), { isTTY: undefined, setRawMode() { return this; } }); } });
   const fileStream = (self, file, o, flags) => {
     const handle = typeof o.fd === 'object' && o.fd !== null ? o.fd : null;
     if (o.windowsHandle !== undefined) throw Object.assign(o.fd !== undefined ? new TypeError('Option "windowsHandle" cannot be used in combination with option "fd"') : new TypeError('The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js'), { code: o.fd !== undefined ? 'ERR_INCOMPATIBLE_OPTION_PAIR' : 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
@@ -773,9 +826,11 @@
       close(callback) { if (callback) { if (this.closed) queueMicrotask(callback); else this.once('close', callback); } if (this.writable) this.end(); else this.destroy(); }
       destroySoon() { this.end(); }
     }
+    for (const Type of [ReadStream, WriteStream]) Object.defineProperty(Type.prototype, 'autoClose', { get() { return this._autoClose; }, set(value) { this._autoClose = value; } });
     return { ReadStream, WriteStream };
   });
-  Object.defineProperties(fs, { ReadStream: { get: () => fileStreams().ReadStream, enumerable: true, configurable: true }, WriteStream: { get: () => fileStreams().WriteStream, enumerable: true, configurable: true } });
+  // `FileReadStream` and `FileWriteStream` are the old names, as in Node.js.
+  for (const [name, key] of [['ReadStream', 'ReadStream'], ['WriteStream', 'WriteStream'], ['FileReadStream', 'ReadStream'], ['FileWriteStream', 'WriteStream']]) Object.defineProperty(fs, name, { get: () => fileStreams()[key], enumerable: true, configurable: true });
   Object.assign(fs, { createReadStream: (file, o) => new (fileStreams().ReadStream)(file, o), createWriteStream: (file, o) => new (fileStreams().WriteStream)(file, o) });
   const { path, os } = node;
   let ready = false, nextWindow = 0, resolveReady;
@@ -1749,7 +1804,8 @@
       disable() { if (!timer) return false; clearInterval(timer); timer = null; return true; },
     });
   };
-  const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay, eventLoopUtilization: performance.eventLoopUtilization, timerify: performance.timerify };
+  const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay, eventLoopUtilization: performance.eventLoopUtilization, timerify: performance.timerify,
+    constants: { NODE_PERFORMANCE_GC_MAJOR: 4, NODE_PERFORMANCE_GC_MINOR: 1, NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP: 2, NODE_PERFORMANCE_GC_INCREMENTAL: 8, NODE_PERFORMANCE_GC_WEAKCB: 16, NODE_PERFORMANCE_GC_FLAGS_NO: 0, NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED: 2, NODE_PERFORMANCE_GC_FLAGS_FORCED: 4, NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING: 8, NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE: 16, NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY: 32, NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE: 64 } };
   // A context is a bare global of this VM, as for ShadowRealm. Its globals and the properties of the sandbox are copied both ways around each run.
   const vm = once(() => {
     const contexts = new WeakMap(), named = options => typeof options === 'string' ? options : options?.filename;
@@ -1806,7 +1862,7 @@
   lazy(modules, 'sqlite', sqlite);
   lazy(modules, 'test', once(() => installTest({ assert: node.assert, process, inspect })));
   lazy(modules, 'ffi', ffi);
-  lazy(modules, 'constants', once(() => Object.assign({}, os.constants.errno, os.constants.priority, os.constants.signals, fs.constants, crypto().constants)));
+  lazy(modules, 'constants', once(() => Object.assign({}, os.constants.dlopen, os.constants.errno, os.constants.priority, os.constants.signals, fs.constants, crypto().constants)));
   const builtins = Object.defineProperties({}, Object.getOwnPropertyDescriptors(modules));
   Object.assign(builtins, { module: null, 'fs/promises': fs.promises });
   lazy(builtins, 'stream/promises', () => stream().promises);
@@ -1885,6 +1941,14 @@
     register() {},
     registerHooks() { return { deregister() {} }; },
     syncBuiltinESMExports() {},
+    // The build already compiled the code, so there is no compile cache, and stacks are not source mapped.
+    constants: Object.freeze({ __proto__: null, compileCacheStatus: Object.freeze({ __proto__: null, FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 }) }),
+    enableCompileCache: () => ({ status: 0, message: 'omapp has no compile cache' }),
+    flushCompileCache() {},
+    getCompileCacheDir() {},
+    getSourceMapsSupport: () => ({ __proto__: null, enabled: false, nodeModules: false, generatedCode: false }),
+    setSourceMapsSupport(enabled) { if (typeof enabled !== 'boolean') throw node.typeError('enabled', 'of type boolean', enabled); },
+    findSourceMap() {},
     Module, builtinModules: Object.keys(builtins).map(name => prefixed.has(name) ? 'node:' + name : name), isBuiltin, _cache: moduleCache, _pathCache: Object.create(null),
     wrapper: ['(function (exports, require, module, __filename, __dirname) { ', '\n});'], globalPaths: [],
     _extensions: Object.assign(Object.create(null), {

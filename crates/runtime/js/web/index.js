@@ -703,12 +703,15 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   class File extends Blob {
+    #name; #lastModified;
     constructor(parts, name, options) {
       if (arguments.length < 2) throw new TypeError('File requires parts and a name');
-      super(parts, options); this.name = usv(name);
+      super(parts, options); this.#name = usv(name);
       const time = options?.lastModified === undefined ? Date.now() : Number(options.lastModified);
-      this.lastModified = Number.isFinite(time) ? Math.trunc(time) : 0;
+      this.#lastModified = Number.isFinite(time) ? Math.trunc(time) : 0;
     }
+    get name() { return this.#name; }
+    get lastModified() { return this.#lastModified; }
   }
   for (const [Type, length] of [[Blob, 0], [File, 2]]) { Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name }); Object.defineProperty(Type, 'length', { configurable: true, value: length }); }
   const forms = new WeakMap();
