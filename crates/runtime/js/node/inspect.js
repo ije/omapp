@@ -409,6 +409,8 @@ globalThis.__omappInspect = (() => {
     // The pair counts as equal only while it is compared, so a failed or finished pair can't answer a later compare.
     memo.set(a, b);
     try {
+      // As in Node.js, errors also compare their `cause` and `errors`, which are not enumerable.
+      if (a instanceof Error && (!deepEqual(a.cause, b.cause, strict, memo) || !deepEqual(a.errors, b.errors, strict, memo))) return false;
       const used = kind === 'Map' || kind === 'Set' ? new Set() : null, find = (list, match) => { for (const other of list) if (typeof other === 'object' && other !== null && !a.has(other) && !used.has(other) && match(other)) { used.add(other); return true; } return false; };
       if (kind === 'Map') {
         if (a.size !== b.size) return false;
