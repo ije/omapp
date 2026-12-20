@@ -1561,6 +1561,8 @@ fn node_core_modules() {
         assert.strictEqual(util.inspect(Buffer.from('hi')),'<Buffer 68 69>');
         assert.throws(()=>assert.deepStrictEqual({a:1},{a:'1'}),{code:'ERR_ASSERTION'});
         await assert.rejects(Promise.reject(new TypeError('x')),TypeError);
+        assert.deepStrictEqual(JSON.stringify(util.parseArgs({args:['--foo','-','-f','-x'],options:{foo:{type:'string',short:'f',multiple:true}},strict:false}).values),'{"foo":["-","-x"]}');
+        assert.throws(()=>util.parseArgs({args:['--foo','-x'],options:{foo:{type:'string'}}}),{code:'ERR_PARSE_ARGS_INVALID_OPTION_VALUE',message:"Option '--foo' argument is ambiguous.\nDid you forget to specify the option argument for '--foo'?\nTo specify an option argument starting with a dash use '--foo=-XYZ'."});
         assert.deepStrictEqual(util.parseArgs({args:['-v','--name=x','pos'],options:{verbose:{type:'boolean',short:'v'},name:{type:'string'}},allowPositionals:true}).positionals,['pos']);
         assert.deepStrictEqual(path.parse('/home/u/f.txt'),{root:'/',dir:'/home/u',base:'f.txt',ext:'.txt',name:'f'});
         assert.strictEqual(path.win32.format({dir:'C:\\a',name:'b',ext:'.c'}),'C:\\a\\b.c');

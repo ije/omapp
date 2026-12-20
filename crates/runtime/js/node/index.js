@@ -1050,6 +1050,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       if (strict && !option) fail('ERR_PARSE_ARGS_UNKNOWN_OPTION', `Unknown option '${rawName}'`);
       if (strict && option?.type === 'string' && value === undefined) fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName} <value>' argument missing`);
       if (strict && option?.type === 'boolean' && inline) fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName}' does not take an argument`);
+      if (strict && option?.type === 'string' && !inline && value.length > 1 && value[0] === '-') fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName}' argument is ambiguous.\nDid you forget to specify the option argument for '${rawName}'?\nTo specify an option argument starting with a dash use '--${name}=-XYZ'${rawName[1] === '-' ? '' : ` or '${rawName}-XYZ'`}.`);
       tokens.push({ kind: 'option', name, rawName, index, value, inlineValue: value === undefined ? undefined : inline });
       const result = option?.type === 'boolean' ? value !== false : value ?? true;
       if (option?.multiple) (values[name] ??= []).push(result); else values[name] = result;
@@ -1061,14 +1062,14 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         const eq = arg.indexOf('='), name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
         if (eq > 0) store(name, '--' + name, i, arg.slice(eq + 1), true);
         else if (allowNegative && name.startsWith('no-') && options[name.slice(3)]?.type === 'boolean') store(name.slice(3), arg, i, false, false);
-        else if (options[name]?.type === 'string') store(name, arg, i, i + 1 < args.length && !args[i + 1].startsWith('-') ? args[++i] : undefined, false);
+        else if (options[name]?.type === 'string') store(name, arg, i, i + 1 < args.length ? args[++i] : undefined, false);
         else store(name, arg, i, undefined, false);
       } else if (arg.startsWith('-') && arg !== '-') {
         for (let j = 1; j < arg.length; j++) {
           const letter = arg[j], name = short[letter] ?? letter;
           if (options[name]?.type !== 'string') { store(name, '-' + letter, i, undefined, false); continue; }
           if (j + 1 < arg.length) store(name, '-' + letter, i, arg.slice(j + 1), true);
-          else store(name, '-' + letter, i, i + 1 < args.length && !args[i + 1].startsWith('-') ? args[++i] : undefined, false);
+          else store(name, '-' + letter, i, i + 1 < args.length ? args[++i] : undefined, false);
           break;
         }
       } else {
