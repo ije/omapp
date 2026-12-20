@@ -519,6 +519,63 @@ impl Book {
     (glyphs, pens.xs)
   }
 
+  // Like Chrome, characters that the faces of `font-family` lack come from the system font before the other
+  // fallbacks, so symbols like ✓ and ★ take SF. Returns the system font when `text` has such characters.
+  fn system_font(&mut self, id: FontId, text: &str) -> Option<FontId> {
+    if text.is_ascii() || !self.system.contains_key(&id) {
+      return None;
+    }
+    let mut found = false;
+    for ch in text.chars().filter(|ch| !ch.is_ascii()) {
+      found |= match self.needs.get(&(id, ch)) {
+        Some(&needed) => needed,
+        None => {
+          if self.needs.len() >= 1 << 16 {
+            self.needs.clear();
+          }
+          let needed = !joins(ch) && self.face(id).glyph(ch).is_none() && {
+            let (system, listed) = self.system_faces(id);
+            (listed.iter()).all(|&face| self.face(face).glyph(ch).is_none())
+              && system.is_some_and(|face| self.face(face).glyph(ch).is_some())
+          };
+          self.needs.insert((id, ch), needed);
+          needed
+        }
+      };
+    }
+    found
+      .then(|| self.system[&id].1.as_ref().and_then(|made| made.0))
+      .flatten()
+  }
+
+  // The system font in the weight and style of the face `id`, and the faces of the other families of its list.
+  fn system_faces(&mut self, id: FontId) -> Fallbacks {
+    let (font, made) = &self.system[&id];
+    if let Some(made) = made {
+      return made.clone();
+    }
+    let font = Font {
+      synthetic: [None; 2],
+      weight: (font.weight / 100.).round() * 100.,
+      ..font.clone()
+    };
+    let listed = (font.family.split('\n').skip(1))
+      .filter_map(|family| {
+        self.font(&Font {
+          family: family.into(),
+          ..font.clone()
+        })
+      })
+      .collect();
+    let system = self.font(&Font {
+      family: ".SystemUIFont".into(),
+      ..font
+    });
+    let made = (system, listed);
+    self.system.get_mut(&id).expect("listed face").1 = Some(made.clone());
+    made
+  }
+
   fn shape_whole(
     &mut self,
     text: &str,
@@ -568,6 +625,27 @@ impl Book {
           Some(&font),
         )
       };
+      if let Some(system) = self.system_font(span.font, piece) {
+        let font = self.sized(system, size);
+        own.push((CFRetained::as_ptr(&font).as_ptr() as usize, system));
+        let (mut at, mut on) = (start, false);
+        for ch in piece.chars() {
+          let units = ch.len_utf16() as CFIndex;
+          on = self.needs.get(&(span.font, ch)) == Some(&true) || on && joins(ch);
+          if on {
+            // SAFETY: the range is inside the string, and the value is a font.
+            unsafe {
+              CFMutableAttributedString::set_attribute(
+                Some(&string),
+                CFRange::new(at, units),
+                Some(kCTFontAttributeName),
+                Some(&font),
+              )
+            };
+          }
+          at += units;
+        }
+      }
       if self.faces[span.font as usize].unkerned {
         // SAFETY: the range is inside the string, and the value is a number.
         unsafe {
@@ -841,6 +919,11 @@ pub(super) fn same(a: &Line, b: &Line) -> bool {
       (a.font, a.size, a.id, a.index, a.emoji, a.y) == (b.font, b.size, b.id, b.index, b.emoji, b.y)
         && (a.x - b.x).abs() < px(1e-3)
     })
+}
+
+// Joiners and variation selectors go with the characters around them.
+fn joins(ch: char) -> bool {
+  matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}')
 }
 
 #[cfg(test)]

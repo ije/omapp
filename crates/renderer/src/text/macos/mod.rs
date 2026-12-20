@@ -365,6 +365,9 @@ struct Added {
   serial: u32,
 }
 
+// The system font of a face of a `font-family` list, and the faces of the other families.
+type Fallbacks = (Option<FontId>, Rc<[FontId]>);
+
 #[derive(Default)]
 struct Book {
   faces: Vec<Face>,
@@ -384,6 +387,11 @@ struct Book {
   scratch: Scratch,
   /// The last language that hyphenated, with its locale.
   locale: Option<(String, Option<CFRetained<CFLocale>>)>,
+  /// For the faces of `font-family` lists: the font, and once text needs them, the system font in its weight and
+  /// the faces of the other families.
+  system: FxHashMap<FontId, (Font, Option<Fallbacks>)>,
+  /// Whether a character in a face of `system` takes the system font.
+  needs: FxHashMap<(FontId, char), bool>,
 }
 
 #[derive(Default)]
@@ -434,15 +442,15 @@ impl TextSystem {
   }
 
   pub fn font(&self, font: &Font) -> Option<FontId> {
-    // Like Chrome, characters that the faces of `font-family` lack come from the system font before the other
-    // fallbacks, so symbols like ✓ and ★ take SF.
-    if font.family.contains("SystemUIFont") {
-      return self.0.borrow_mut().font(font);
+    let mut book = self.0.borrow_mut();
+    let id = book.font(font)?;
+    if !font.family.contains("SystemUIFont") {
+      book
+        .system
+        .entry(id)
+        .or_insert_with(|| (font.clone(), None));
     }
-    self.0.borrow_mut().font(&Font {
-      family: format!("{}\n.SystemUIFont", font.family).into(),
-      ..font.clone()
-    })
+    Some(id)
   }
 
   pub fn metrics(&self, font: FontId) -> FaceMetrics {
@@ -1166,13 +1174,13 @@ mod tests {
   #[test]
   fn later_families_fill_in_missing_glyphs_before_the_system_fonts() {
     let text = TextSystem::default();
-    let fonts = |family: &str| {
+    let fonts = |family: &str, sample: &str| {
       let id = text.font(&Font::new(family)).unwrap();
       let line = text.shape(
-        "aא",
+        sample,
         px(16.),
         &[Span {
-          len: "aא".len(),
+          len: sample.len(),
           font: id,
           size: px(16.),
           letter_spacing: px(0.),
@@ -1187,11 +1195,17 @@ mod tests {
         .map(|glyph| name(&text, glyph.font))
         .collect::<Vec<_>>()
     };
-    let alone = fonts("Helvetica");
-    let listed = fonts("Helvetica\nTimes New Roman");
+    let alone = fonts("Helvetica", "aא");
+    let listed = fonts("Helvetica\nTimes New Roman", "aא");
     assert!(
-      alone[0].contains("#cascade\n.SystemUIFont") && !alone[1].starts_with("TimesNewRoman"),
+      alone[0].starts_with("Helvetica") && !alone[1].starts_with("TimesNewRoman"),
       "{alone:?}"
+    );
+    // Like Chrome, the system font comes before the other fallbacks.
+    let marked = fonts("Georgia", "a✓");
+    assert!(
+      marked[0].starts_with("Georgia") && marked[1].starts_with(".SF"),
+      "{marked:?}"
     );
     assert!(
       listed[0].contains("#cascade") && listed[1].starts_with("TimesNewRoman"),
@@ -1316,8 +1330,7 @@ mod tests {
         font(400. + step as f32 * 0.37);
       }
     }
-    // Each weight has its instance and the copy of it that falls back to the system font.
-    assert!(text.0.borrow().faces.len() - faces <= 2 * 112 + 16);
+    assert!(text.0.borrow().faces.len() - faces <= 112);
     assert_eq!(font(600.), bold);
   }
 
