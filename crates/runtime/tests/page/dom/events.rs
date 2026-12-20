@@ -1216,6 +1216,9 @@ fn form_values_steps_and_checks_like_chrome() {
         text.setSelectionRange(1, 3, 'backward'); text.selectionStart = 2;
         check('selectionStart keeps the direction', () => text.selectionDirection === 'backward' && text.selectionEnd === 3 && (text.selectionEnd = 4, text.selectionDirection === 'backward'));
         check('selectionStart is unsigned', () => (text.selectionStart = -1, text.selectionStart === 5 && text.selectionEnd === 5));
+        const picker = document.createElement('select'); picker.innerHTML = '<option>a<option>b<option id=last>c'; document.body.append(picker);
+        picker.querySelector('#last').setAttribute('selected', ''); picker.focus(); __omappDispatch('keydown', [], { key: 'ArrowDown' });
+        check('keys start at the selected option', () => picker.value === 'c');
         const limit = input('text', { maxlength: '-1' }); document.body.append(limit); limit.focus(); __omappInput('abc');
         check('an invalid maxlength is no limit', () => !limit.validity.tooLong);
         globalThis.selects = 0; text.setSelectionRange(0, 0); setTimeout(() => { text.addEventListener('select', () => selects++); text.setRangeText('XY', 1, 3); });

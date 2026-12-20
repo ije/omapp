@@ -774,7 +774,7 @@ const nativeEvent = (name, ids, data) => {
         /^(ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(event.key)) ||
       (tag === 'select' && plain && event.key.length === 1 && event.key !== ' ')
     ) {
-      const list = options(target).filter(option => !disabled(option)),
+      const list = selectedness(target, true).filter(option => !disabled(option)),
         index = list.findIndex(option => option._current);
       const next =
         event.key.length === 1
