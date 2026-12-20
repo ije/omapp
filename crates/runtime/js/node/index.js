@@ -1008,7 +1008,15 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     EOL: windows ? '\r\n' : '\n', devNull: windows ? '\\\\.\\nul' : '/dev/null',
     platform: () => info.platform, arch: () => info.arch, machine: () => details().machine, release: () => details().release, version: () => details().version,
     type: () => ({ darwin: 'Darwin', win32: 'Windows_NT', linux: 'Linux' })[info.platform],
-    homedir: () => info.homedir, tmpdir: () => String(info.tmpdir).replace(/(.)[\\/]+$/, '$1'), hostname: () => info.hostname, endianness: () => 'LE',
+    homedir: () => info.homedir, tmpdir: () => {
+      // As in Node.js, read the environment at each call and drop one trailing separator.
+      const env = globalThis.process?.env;
+      if (!env) return String(info.tmpdir).replace(/(.)[\\/]+$/, '$1');
+      if (windows) { const path = env.TEMP || env.TMP || `${env.SystemRoot || env.windir}\\temp`; return path.length > 1 && path.endsWith('\\') && path.at(-2) !== ':' ? path.slice(0, -1) : path; }
+      const path = env.TMPDIR || env.TMP || env.TEMP || '/tmp';
+      return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+    },
+    hostname: () => info.hostname, endianness: () => 'LE',
     availableParallelism: () => info.parallelism,
     cpus: () => { const live = sync('os.cpus'); return Array.from({ length: live.length || info.parallelism }, (_, index) => { const [user = 0, nice = 0, sys = 0, idle = 0, irq = 0, speed = 0] = live[index] ?? []; return { model: details().model, speed: speed || details().speed, times: { user, nice, sys, idle, irq } }; }); },
     totalmem: () => details().totalmem, freemem: () => sync('os.freemem'), uptime: () => sync('os.uptime'), loadavg: () => sync('os.loadavg'),

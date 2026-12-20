@@ -1578,6 +1578,7 @@ fn node_core_modules() {
         assert.throws(()=>url.fileURLToPath('file:///a%2F'),e=>e.code==='ERR_INVALID_FILE_URL_PATH'&&e.input.href==='file:///a%2F');
         assert.deepStrictEqual([url.urlToHttpOptions(new URL('http://[::1]:21/a?b')).hostname,url.urlToHttpOptions({}).path],['::1','']);
         assert.ok(os.totalmem()>0&&os.cpus().length>0&&(process.platform!=='linux'||os.cpus()[0].times.idle>0)&&!os.tmpdir().endsWith('/')&&typeof os.userInfo().username==='string');
+        if(process.platform!=='win32'){const saved=process.env.TMPDIR;try{process.env.TMPDIR='/tmpdir/';assert.strictEqual(os.tmpdir(),'/tmpdir');process.env.TMPDIR='/';assert.strictEqual(os.tmpdir(),'/');}finally{if(saved===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=saved;}}
         assert.deepStrictEqual(querystring.parse('a=1&a=2&b=x+y'),Object.assign(Object.create(null),{a:['1','2'],b:'x y'}));
         const decoder=new StringDecoder('utf8'),euro=Buffer.from('€');assert.strictEqual(decoder.write(euro.subarray(0,1))+decoder.end(euro.subarray(1)),'€');
         const emitter=new events.EventEmitter();let added;emitter.on('newListener',name=>added=name);emitter.on('x',()=>{});assert.strictEqual(added,'x');
