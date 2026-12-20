@@ -50,9 +50,11 @@ internal.__omappClipboard = (type, items = {}, plain = false) => {
       else data.setData('text/plain', call('terminal.text', terminalOf(target), true) ?? '');
     } else if (type === 'paste') {
       if (state) internal.__omappInput(text, undefined, undefined, false, null, 'insertFromPaste', data);
-    } else if (state && !active.isContentEditable)
-      data.setData('text/plain', state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end)));
-    else if (selection.rangeCount && !selection.isCollapsed) {
+    } else if (state && !active.isContentEditable) {
+      // Like Chrome, a field without a selection leaves the clipboard as it is.
+      if (state.start !== state.end)
+        data.setData('text/plain', state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end)));
+    } else if (selection.rangeCount && !selection.isCollapsed) {
       // Like Chrome, a copy of the page holds the text and the HTML of the selection.
       const box = docView.createElement('div');
       box.append(selection.ranges[0].cloneContents());

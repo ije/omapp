@@ -1263,6 +1263,8 @@ fn text_fields_limit_typing_to_maxlength_and_one_line() {
         check('line breaks become spaces in an input', () => $('b').value === 'x y z' && log.at(-1) === 'b:x y z');
         $('c').focus(); __omappInput('ab\ncdef');
         check('a textarea keeps line breaks within maxlength', () => $('c').value === 'ab\nc');
+        $('c').setSelectionRange(1, 1);
+        check('a copy without a selection writes nothing', () => __omappEdit('copy') === 'null' && __omappEdit('cut') === 'null' && $('c').value === 'ab\nc');
         "#,
   );
 }
