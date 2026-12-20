@@ -137,6 +137,7 @@ fn child_process_output_stdin_errors_and_signals() {
         assert(failureOrder.join(',') === 'error,close', 'Failure event order');
         const sleeper = spawn('/bin/sleep', ['30']);
         await once(sleeper, 'spawn');
+        assert(sleeper.kill(0) && sleeper.signalCode === null, 'Signal 0 checks that the child lives');
         assert(sleeper.kill() && sleeper.killed, 'Kill');
         const killed = await once(sleeper, 'close');
         assert(killed[0] === null && killed[1] === 'SIGTERM', 'Signal exit');

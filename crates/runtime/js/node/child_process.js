@@ -112,7 +112,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     unref() { call('child.unref',this.#id,true);this._unreferenced=true;return this; }
     [Symbol.dispose]() { if (!this.killed) this.kill(); }
     kill(signal = 'SIGTERM') {
-      if (typeof signal === 'number') signal = Object.keys(globalThis.__omapp.os.constants.signals).find(name => globalThis.__omapp.os.constants.signals[name] === signal) ?? signal;
+      if (typeof signal === 'number') signal = signal === 0 ? '0' : Object.keys(globalThis.__omapp.os.constants.signals).find(name => globalThis.__omapp.os.constants.signals[name] === signal) ?? signal;
       if (typeof signal !== 'string') throw Object.assign(new TypeError(`Unknown signal: ${signal}`), { code: 'ERR_UNKNOWN_SIGNAL' });
       if (this.#id === undefined) return false;
       const killed = call('child.kill', this.#id, signal);

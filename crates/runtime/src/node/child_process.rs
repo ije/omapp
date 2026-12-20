@@ -775,6 +775,10 @@ impl Process {
     let (Some(child), None) = (&mut self.child, self.status) else {
       return Ok(false);
     };
+    // As in Node.js, signal 0 only checks that the child was not reaped.
+    if signal == "0" {
+      return Ok(true);
+    }
     #[cfg(unix)]
     {
       let number = crate::node::SIGNALS
