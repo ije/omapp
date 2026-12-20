@@ -101,7 +101,8 @@
       Object.assign(this, makeConsole((level, text) => (level === 'warn' || level === 'error' ? stderr : stdout).write(text + '\n')));
     }
   }
-  globalThis.console = Object.freeze(Object.assign(makeConsole((level, text) => call('log', text, level)), { Console }));
+  // As in Node.js and Chrome, apps and loggers can replace the methods.
+  globalThis.console = Object.assign(makeConsole((level, text) => call('log', text, level)), { Console });
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as

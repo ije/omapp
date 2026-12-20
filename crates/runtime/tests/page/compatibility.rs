@@ -1188,6 +1188,18 @@ fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
 }
 
 #[test]
+fn node_console_methods_can_be_replaced() {
+  run(
+    r#"
+        const {assert}=__omapp;
+        const log=console.log;
+        console.log=()=>'patched';
+        try{assert.strictEqual(console.log(),'patched');}finally{console.log=log;}
+    "#,
+  );
+}
+
+#[test]
 fn node_timeout_refresh_restarts_a_fired_timer() {
   run(
     r#"
