@@ -291,7 +291,12 @@ const fireClick = (target, init = {}, native = false) => {
 };
 // Every `click` MouseEvent runs this, also from `dispatchEvent`, and Base UI's switches and checkboxes rely on that.
 const activateClick = (target, event, init = {}, native = false) => {
-  const activator = path(target).find(node => node.nodeType === 1 && activation(node)),
+  // As in the standard, only a click that bubbles activates an ancestor of its target.
+  const activator = event.bubbles
+      ? path(target).find(node => node.nodeType === 1 && activation(node))
+      : target.nodeType === 1 && activation(target)
+        ? target
+        : undefined,
     kind = activator?.localName === 'input' ? activator.type : '';
   // As in browsers, a script click still checks a disabled checkbox or radio.
   if (activator && disabled(activator) && (native || (kind !== 'checkbox' && kind !== 'radio')))

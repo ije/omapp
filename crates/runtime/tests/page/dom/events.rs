@@ -1024,6 +1024,14 @@ fn checkbox_and_radio_activation_runs_before_listeners() {
         c.addEventListener('click', () => tracked = c.checked, { once: true });
         c.click();
         check('user toggles skip page setters, like React tracks', () => writes === 0 && tracked === false);
+        const inner = document.createElement('span'), link = document.createElement('a');
+        document.getElementById('l').append(inner);
+        link.href = '#moved';
+        link.append(document.createElement('b'));
+        document.body.append(link);
+        inner.dispatchEvent(new MouseEvent('click'));
+        link.firstChild.dispatchEvent(new MouseEvent('click'));
+        check('a click that does not bubble activates no ancestor', () => document.getElementById('lc').checked && location.hash === '');
         "#,
   );
 }
