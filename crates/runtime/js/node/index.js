@@ -443,8 +443,18 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         if (fromOrig === toOrig) return '';
         from = windows ? fromOrig.toLowerCase() : fromOrig; to = windows ? toOrig.toLowerCase() : toOrig;
         if (from === to) return '';
-        // An index in the lower-case path, in the original path: 'İ' becomes two code units in lower case.
-        const origin = index => { if (to.length === toOrig.length) return index; let folded = 0, at = 0; for (const c of toOrig) { if (folded >= index) break; folded += c.toLowerCase().length; at += c.length; } return at; };
+        // As in Node.js, compare whole parts when lower case changes the length, as 'İ' does.
+        if (from.length !== fromOrig.length || to.length !== toOrig.length) {
+          const a = fromOrig.split('\\'), b = toOrig.split('\\');
+          if (!a.at(-1)) a.pop();
+          if (!b.at(-1)) b.pop();
+          const length = Math.min(a.length, b.length);
+          let i = 0;
+          while (i < length && a[i].toLowerCase() === b[i].toLowerCase()) i++;
+          if (!i) return toOrig;
+          if (i === length) return b.length > length ? b.slice(i).join('\\') : a.length > length ? '..\\'.repeat(a.length - 1 - i) + '..' : '';
+          return '..\\'.repeat(a.length - i) + b.slice(i).join('\\');
+        }
         let fromStart = 0, fromEnd = from.length, toStart = 0, toEnd = to.length;
         if (windows) { while (fromStart < fromEnd && from.charCodeAt(fromStart) === 92) fromStart++; while (fromEnd - 1 > fromStart && from.charCodeAt(fromEnd - 1) === 92) fromEnd--; while (toStart < toEnd && to.charCodeAt(toStart) === 92) toStart++; while (toEnd - 1 > toStart && to.charCodeAt(toEnd - 1) === 92) toEnd--; }
         else { fromStart = toStart = 1; }
@@ -453,7 +463,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         for (; i < length; i++) { const c = from.charCodeAt(fromStart + i); if (c !== to.charCodeAt(toStart + i)) break; if (c === code) last = i; }
         if (i !== length) { if (windows && last === -1) return toOrig; }
         else {
-          if (toLen > length) { if (to.charCodeAt(toStart + i) === code) return toOrig.slice(origin(toStart + i + 1)); if (i === (windows ? 2 : 0)) return toOrig.slice(origin(toStart + i)); }
+          if (toLen > length) { if (to.charCodeAt(toStart + i) === code) return toOrig.slice(toStart + i + 1); if (i === (windows ? 2 : 0)) return toOrig.slice(toStart + i); }
           if (fromLen > length) { if (from.charCodeAt(fromStart + i) === code) last = i; else if (i === (windows ? 2 : 0)) last = windows ? 3 : 0; }
           if (windows && last === -1) last = 0;
         }
@@ -461,9 +471,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         for (i = fromStart + last + 1; i <= fromEnd; ++i) if (i === fromEnd || from.charCodeAt(i) === code) out += out.length ? sep + '..' : '..';
         toStart += last;
         if (!windows) return out + toOrig.slice(toStart);
-        if (out.length) return out + toOrig.slice(origin(toStart), origin(toEnd));
+        if (out.length) return out + toOrig.slice(toStart, toEnd);
         if (to.charCodeAt(toStart) === 92) ++toStart;
-        return toOrig.slice(origin(toStart), origin(toEnd));
+        return toOrig.slice(toStart, toEnd);
       },
       // Unlike `fs.glob()`, the match is case-sensitive on all platforms, as in Node.js.
       matchesGlob(p, pattern) {
