@@ -1488,11 +1488,17 @@ impl State {
           )?;
           events.push(json!({"server":server,"id":socket,"kind":"connection","address":address}));
         }
-        let accepted = events.len();
+        let (accepted, mut sources) = (events.len(), 0);
         self.connections.retain(|&id, socket| {
-          crate::web::drain(&mut events, id, &mut socket.events, &["close"]).is_none()
+          let before = events.len();
+          let open = crate::web::drain(&mut events, id, &mut socket.events, &["close"]).is_none();
+          sources += usize::from(events.len() > before);
+          open
         });
-        events[accepted..].sort_by_key(|event| event["order"].as_u64());
+        // Give the events of several sockets in the order they happened, as libuv does. The orders are unique.
+        if sources > 1 {
+          events[accepted..].sort_unstable_by_key(|event| event["order"].as_u64());
+        }
         Ok(json!(events))
       }
       _ => bail!("Unsupported TCP operation: {op}"),

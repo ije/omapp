@@ -59,11 +59,9 @@ fail test-http-client-get-url.js
 fail test-http-client-race-2.js
 fail test-http-client-race.js
 fail test-http-client-response-domain.js
-fail test-http-client-spurious-aborted.js
 fail test-http-common.js
 fail test-http-debug.js
 fail test-http-destroyed-socket-write2.js
-fail test-http-dns-error.js
 fail test-http-header-value-relaxed.js
 fail test-http-incoming-matchKnownFields.js
 fail test-http-invalidheaderfield2.js
@@ -71,7 +69,6 @@ fail test-http-malformed-request.js
 fail test-http-max-header-size.js
 fail test-http-nodelay.js
 fail test-http-outgoing-chunked-drain-multibyte.js
-fail test-http-outgoing-destroyed.js
 fail test-http-outgoing-properties.js
 fail test-http-outgoing-proto.js
 fail test-http-outgoing-writableFinished.js
@@ -213,7 +210,6 @@ fail test-tls-off-thread-cert-loading-disabled.js
 fail test-tls-off-thread-cert-loading-system.js
 fail test-tls-off-thread-cert-loading.js
 fail test-tls-options-boolean-check.js
-fail test-tls-over-http-tunnel.js
 fail test-tls-passphrase.js
 fail test-tls-peer-certificate-encoding.js
 fail test-tls-peer-certificate-multi-keys.js
@@ -332,3 +328,4 @@ skip test-fs-negative-zero.js # spawns omapp with -e code, which a built app doe
 skip test-fs-realpath-pipe.js # spawns omapp with -e code, which a built app does not run
 skip test-fs-rmSync-special-char-additional-error.js # Node.js on macOS gives ENOTEMPTY from its own rm, omapp gives the EACCES of the file
 skip test-util-getcallsites-sourcemap.js # runs a fixture that is not in the bundle
+skip test-http-outgoing-destroyed.js # flaky: fails with "socket hang up" in 2 of 6 runs
