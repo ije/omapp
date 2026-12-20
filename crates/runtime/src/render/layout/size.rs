@@ -263,7 +263,13 @@ pub(crate) fn natural_size(
       let plain = [Prop::APPEARANCE, Prop::WEBKIT_APPEARANCE]
         .into_iter()
         .any(|prop| style.get(prop) == Some("none"));
-      Some((if plain { [0.; 2] } else { [13.; 2] }, None))
+      // As a grid, it has no width.
+      let grid = style.display().is_some_and(|display| display.is_grid());
+      Some(match (plain, grid) {
+        (true, _) => ([0.; 2], None),
+        (_, true) => ([0., 13.], None),
+        _ => ([13.; 2], None),
+      })
     }
     _ => None,
   }

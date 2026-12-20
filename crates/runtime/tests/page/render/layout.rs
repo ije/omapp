@@ -5864,6 +5864,31 @@ fn details_without_a_summary_show_the_default_one_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn checkboxes_shown_as_grids_have_no_width_like_chrome() {
+  // Numbers from Chrome on the same page, from the top of the body.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw(2);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<!doctype html><body class=w style='margin:0'><div><input type=checkbox id=a style='display:grid'></div><div>\
+           <input type=radio id=b style='display:inline-grid'></div><div><input type=checkbox id=c \
+           style='display:block'></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [("a", "4,0,0,13"), ("b", "5,19,0,13"), ("c", "4,38.5,13,13")] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn content_images_replace_the_content_of_elements_like_chrome() {
   let blue = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAGklEQVR4nGNkYPjPQC5gIlsnw6hmksEQ1QwAdvUBEw72NYwAAAAASUVORK5CYII=)";
   let page = format!(
