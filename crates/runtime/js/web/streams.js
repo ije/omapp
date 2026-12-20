@@ -1121,7 +1121,8 @@
   const tsFinish = (ts, run, ok, fail) => {
     const c = ts.controller;
     if (c.finish) return c.finish.promise;
-    const finish = c.finish = new Deferred(), result = run(c);
+    // An error of the stream clears the algorithms, and a later abort still settles.
+    const finish = c.finish = new Deferred(), result = promiseCall(run, undefined, [c]);
     tcClearAlgorithms(c);
     upon(result, () => ok(finish), error => { fail(error); finish.reject(error); });
     return finish.promise;
