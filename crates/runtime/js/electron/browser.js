@@ -4,6 +4,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   const eventOf = (fields = {}) => ({ ...fields, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
   const failure = text => { const match = /^(\w*Error): ([\s\S]*)$/.exec(text ?? ''); return match ? Object.assign(new Error(match[2]), { name: match[1] }) : new Error(text); };
   let nextRequest = 0;
+  // Electron's warning for a deprecated name: once, and not with `process.noDeprecation`.
+  const deprecate = (name, next) => { let warned = false; return () => { if (!warned && !process.noDeprecation) { warned = true; console.warn(`(electron) '${name}' is deprecated and will be removed. Please use '${next}' instead.`); } }; };
   class Contents extends EventEmitter {
     get ipc() { return this._ipc ??= newIpc(); }
     isLoadingMainFrame() { return this.isLoading(); }
@@ -66,6 +68,11 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     static {
       const properties = { audioMuted: ['isAudioMuted', 'setAudioMuted'], backgroundThrottling: ['getBackgroundThrottling', 'setBackgroundThrottling'], frameRate: ['getFrameRate', 'setFrameRate'], userAgent: ['getUserAgent', 'setUserAgent'], zoomMode: ['getZoomMode', 'setZoomMode'], caretBrowsingEnabled: ['isCaretBrowsingEnabled', 'setCaretBrowsingEnabled'], zoomFactor: ['getZoomFactor', 'setZoomFactor'], zoomLevel: ['getZoomLevel', 'setZoomLevel'] };
       for (const [name, [get, set]] of Object.entries(properties)) Object.defineProperty(this.prototype, name, { get() { return this[get](); }, set(value) { this[set](value); }, configurable: true });
+      // The history methods that Electron deprecated for `navigationHistory`.
+      for (const [name, next = name] of [['canGoBack'], ['canGoForward'], ['canGoToOffset'], ['goBack'], ['goForward'], ['goToIndex'], ['goToOffset'], ['clearHistory', 'clear']]) {
+        const warn = deprecate(`webContents.${name}`, `webContents.navigationHistory.${next}`);
+        this.prototype[name] = function(...args) { warn(); return this.navigationHistory[next](...args); };
+      }
     }
   }
   class WebContents extends Contents {
@@ -446,10 +453,13 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     getPreloadScripts() { return []; }
     registerPreloadScript() { throw unsupportedPreloads(); }
     unregisterPreloadScript() {}
+    getPreloads() { warnPreloads[0](); return []; }
+    setPreloads(preloads) { warnPreloads[1](); if (!Array.isArray(preloads)) throw new TypeError('Expected an array of preload paths'); if (preloads.length) throw unsupportedPreloads(); }
     get netLog() { return this.#netLog ??= { currentlyLogging: false, startLogging: () => Promise.reject(new Error('netLog is not supported')), stopLogging: () => Promise.resolve() }; }
     #netLog;
   }
   const unsupportedPreloads = () => new Error('Session preload scripts are not supported. Use webPreferences.preload or a <script type="preload">');
+  const warnPreloads = [deprecate('session.getPreloads', 'session.getPreloadScripts'), deprecate('session.setPreloads', 'session.registerPreloadScript')];
   const hooks = { download() {} };
   const session = Object.freeze({
     fromPartition(partition) {

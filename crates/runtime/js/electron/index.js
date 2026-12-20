@@ -10,6 +10,7 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     toJPEG(quality = 90) { return this.isEmpty() ? Buffer.alloc(0) : bytes(image({ op: 'jpeg', quality }, this.#png)); }
     // The image keeps its pixels after the first read, as they don't change.
     toBitmap() { return this.isEmpty() ? Buffer.alloc(0) : Buffer.from(this.#bitmap ??= bytes(image({ op: 'bitmap' }, this.#png))); }
+    getBitmap() { if (!warnedBitmap) { warnedBitmap = true; process.emitWarning('getBitmap() is deprecated, use toBitmap() instead.', 'DeprecationWarning'); } return this.toBitmap(); }
     toDataURL() { return 'data:image/png;base64,' + this.toPNG().toString('base64'); }
     resize({ width, height } = {}) {
       if (this.isEmpty() || (width === undefined && height === undefined)) return this;
@@ -25,6 +26,7 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     set isMacTemplateImage(value) { this.#template = !!value; }
     getNativeHandle() { throw new Error('nativeImage.getNativeHandle() is not supported'); }
   }
+  let warnedBitmap = false;
   const image = (options, data = new Uint8Array()) => call('native.image', options, data);
   const bytes = value => Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength);
   const empty = () => new NativeImage(Buffer.alloc(0), 0, 0);

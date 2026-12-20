@@ -1184,7 +1184,10 @@
   };
   // A window with no page: its content is the views of its `contentView`. A `BrowserWindow` adds a page under them.
   class BaseWindow extends events.EventEmitter {
-    #frames = false;
+    #frames = false; #id;
+    get id() { return this.#id; }
+    get contentView() { return states.get(this).view; }
+    set contentView(view) { this.setContentView(view); }
     constructor(options = {}) {
       super();
       if (!ready) throw Error('Call app.whenReady() before creating a window');
@@ -1208,7 +1211,7 @@
       const effect = effectStates.indexOf(options.visualEffectState ?? 'followWindow');
       if (effect < 0) throw new TypeError(`Invalid visualEffectState: ${options.visualEffectState}`);
       options.visualEffectState = effect;
-      this.id = ++nextWindow;
+      this.#id = ++nextWindow;
       call('window', 'create', this.id, options);
       if (page) Object.defineProperty(this, 'webContents', { value: new WebContents(this.id), enumerable: true });
       // The native window reports its bounds later, so the first content bounds come from the title bar height.
@@ -1222,7 +1225,6 @@
         parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect,
         preferences: { ...browsers.safe, javascript: true, ...preferences }, enabled: true, fullScreenable: true, missionControl: false, windowsMenu: false, kiosk: false, simple: false, tabbing: tabbingIdentifier, view: browsers.contentView(this, options) });
       windows.set(this.id, this);
-      Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });
       if (icon != null) this.setIcon(icon);
       if (fullscreenable === false) this.setFullScreenable(false);
       if (icon != null && info.platform === 'win32') this.setIcon(icon);
