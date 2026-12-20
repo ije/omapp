@@ -10,13 +10,14 @@ const drop = (list, node) => {
   const i = list.indexOf(node);
   if (i >= 0) list.splice(i, 1);
 };
+// As the standard says, a new change replaces the pending event with one that keeps its old state, in a new task.
 const toggled = (node, oldState, newState, source = null) => {
   if (node._toggle) {
-    Object.assign(node._toggle, { newState, source });
-    return;
+    clearTimeout(node._toggle.timer);
+    oldState = node._toggle.oldState;
   }
   const state = (node._toggle = { oldState, newState, source });
-  setTimeout(() => {
+  state.timer = setTimeout(() => {
     node._toggle = null;
     dispatch(node, new ToggleEvent('toggle', state));
   }, 0);
@@ -179,12 +180,11 @@ class HTMLDialogElement extends HTMLElement {
     if (!this.open) return;
     dispatch(this, new ToggleEvent('beforetoggle', { oldState: 'open', newState: 'closed' }));
     if (!this.open) return;
-    // Chrome fires `close` before `toggle`.
-    setTimeout(() => dispatch(this, new Event('close')), 0);
     toggled(this, 'open', 'closed');
+    setTimeout(() => dispatch(this, new Event('close')), 0);
     const previous = this._focus;
     this.removeAttribute('open');
-    if (result !== undefined && result !== null) this.returnValue = result;
+    if (result !== undefined) this.returnValue = result;
     if (previous?.isConnected && active && this.contains(active)) previous.focus();
   }
   requestClose(result) {

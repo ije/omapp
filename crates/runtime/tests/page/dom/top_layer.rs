@@ -162,11 +162,34 @@ fn popovers_follow_the_auto_stack_light_dismiss_and_invokers() {
         .eval(
             r#"
         const toggles = toggleLog.filter(entry => entry.includes(':toggle:'));
-        if (toggles.join() !== 'a:toggle:closed>closed,b:toggle:closed>closed,c:toggle:closed>open,m:toggle:closed>open,h:toggle:closed>closed') throw Error('coalesced toggles ' + toggles.join());
+        if (toggles.join() !== 'h:toggle:closed>closed,b:toggle:closed>closed,a:toggle:closed>closed,c:toggle:closed>open,m:toggle:closed>open') throw Error('coalesced toggles ' + toggles.join());
     "#,
             "test",
         )
         .unwrap();
+}
+
+#[test]
+fn toggle_events_follow_the_last_change_and_close_takes_null() {
+  let (_, engine) = checked_page(
+    "<body><dialog id=d></dialog><div id=p1 popover=manual></div><div id=p2 popover=manual></div></body>",
+    r#"
+        const $ = id => document.getElementById(id), d = $('d'), other = document.createElement('dialog');
+        document.body.append(other); other.show(); other.close(null);
+        check('close(null) gives "null"', () => other.returnValue === 'null');
+        globalThis.events = [];
+        for (const node of [d, $('p1'), $('p2')]) for (const type of ['toggle', 'close']) node.addEventListener(type, e => events.push(node.id + ':' + type + (e.newState ? ':' + e.oldState + '>' + e.newState : '')));
+        $('p1').showPopover(); $('p2').showPopover(); $('p2').hidePopover(); $('p1').hidePopover();
+        d.show(); setTimeout(() => d.close());
+        "#,
+  );
+  for _ in 0..10 {
+    engine.tick().unwrap();
+  }
+  assert_eq!(
+    engine.eval("events.join()", "test").unwrap(),
+    "p2:toggle:closed>closed,p1:toggle:closed>closed,d:toggle:closed>open,d:toggle:open>closed,d:close"
+  );
 }
 
 #[test]
