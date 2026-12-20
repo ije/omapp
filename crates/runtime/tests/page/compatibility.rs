@@ -1188,7 +1188,7 @@ fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
 }
 
 #[test]
-fn node_console_labels_and_patches_match_node() {
+fn node_console_labels_tables_and_patches_match_node() {
   run(
     r#"
         const {assert}=__omapp, out=[];
@@ -1196,6 +1196,8 @@ fn node_console_labels_and_patches_match_node() {
         own.count({});own.count({});own.count(1);own.count('1');own.time(5);own.timeEnd('5');
         assert.deepStrictEqual(out.splice(0,4),['[object Object]: 1\n','[object Object]: 2\n','1: 1\n','1: 2\n']);
         assert.match(out.shift(),/^5: [\d.]+ms\n$/);
+        own.table(new Map([['x',{a:1}]]));own.table(new Set([2]));
+        assert.deepStrictEqual(out,["┌───────────────────┬─────┬──────────┐\n│ (iteration index) │ Key │ Values   │\n├───────────────────┼─────┼──────────┤\n│ 0                 │ 'x' │ { a: 1 } │\n└───────────────────┴─────┴──────────┘\n","┌───────────────────┬────────┐\n│ (iteration index) │ Values │\n├───────────────────┼────────┤\n│ 0                 │ 2      │\n└───────────────────┴────────┘\n"]);
         const log=console.log;
         console.log=()=>'patched';
         try{assert.strictEqual(console.log(),'patched');}finally{console.log=log;}

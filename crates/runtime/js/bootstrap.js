@@ -77,15 +77,20 @@
       groupEnd: () => { group = group.slice(2); },
       table(data, columns) {
         if (data === null || typeof data !== 'object') return print('log')(data);
-        const keys = [], rows = [];
-        let values = false;
-        for (const [index, value] of data instanceof Map ? data : Object.entries(data)) {
-          const row = { '(index)': typeof index === 'string' ? index : cell(index) };
+        const keys = [], rows = [], map = data instanceof Map;
+        let values = false, index = '(index)';
+        // As in Node.js, a Map or a Set is a list of its entries, and values stay whole.
+        if (map || data instanceof Set) {
+          index = '(iteration index)'; values = true;
+          if (map) keys.push('Key');
+          for (const entry of data) rows.push(map ? { [index]: String(rows.length), Key: cell(entry[0]), Values: cell(entry[1]) } : { [index]: String(rows.length), Values: cell(entry) });
+        } else for (const [name, value] of Object.entries(data)) {
+          const row = { [index]: name };
           if (value !== null && typeof value === 'object') for (const key of columns ?? Object.keys(value)) { if (!keys.includes(key)) keys.push(key); if (key in value) row[key] = cell(value[key]); }
           else { row.Values = cell(value); values = true; }
           rows.push(row);
         }
-        const header = ['(index)', ...keys, ...(values ? ['Values'] : [])];
+        const header = [index, ...keys, ...(values ? ['Values'] : [])];
         const widths = header.map(name => Math.max(name.length, ...rows.map(row => (row[name] ?? '').length)) + 2);
         const line = (left, middle, right) => left + widths.map(width => '─'.repeat(width)).join(middle) + right;
         const cells = list => '│' + list.map((text, i) => ' ' + text.padEnd(widths[i] - 1)).join('│') + '│';
