@@ -512,10 +512,8 @@ const validity = (node, members) => {
             node.hasAttribute('multiple') && type === 'email' ? value.split(',') : [value]
           ).every(part => new RegExp('^(?:' + attr('pattern') + ')$', 'v').test(part));
         } catch {}
-      if (node._edited !== undefined && attr('maxlength') !== null)
-        flags.tooLong = length > Number(attr('maxlength'));
-      if (node._edited !== undefined && attr('minlength') !== null)
-        flags.tooShort = length < Number(attr('minlength'));
+      if (node._edited !== undefined && node.maxLength >= 0) flags.tooLong = length > node.maxLength;
+      if (node._edited !== undefined && node.minLength >= 0) flags.tooShort = length < node.minLength;
       const range = stepRange(node);
       if (range) {
         const [number, min, max, base, step] = range;
