@@ -3,9 +3,13 @@ globalThis.__omappSQLite = native => {
   const databases = new WeakMap(), authorizers = new Map();
   let authorizing = false;
   // SQLite state is borrowed while the authorizer runs, so native calls must not re-enter it.
+  // The error that a user-defined function threw. It replaces the SQLite error of the call.
+  let thrown;
   const call = (...args) => {
-    if (authorizing) throw new Error('SQLite cannot be used inside an authorizer');
+    if (authorizing) throw new Error('SQLite cannot be used inside an authorizer or a user-defined function');
+    thrown = undefined;
     try { return native(...args); } catch (error) {
+      if (thrown !== undefined) { const original = thrown; thrown = undefined; throw original; }
       const [message, errcode, errstr] = String(error?.message).split('\x01');
       if (errstr !== undefined) Object.assign(error, { message, code: 'ERR_SQLITE_ERROR', errcode: Number(errcode), errstr });
       throw error;
@@ -18,6 +22,35 @@ globalThis.__omappSQLite = native => {
     if (!callback) return 0;
     authorizing = true;
     try { return callback(action, ...args); } finally { authorizing = false; }
+  };
+  // Functions of `function()` and `aggregate()` by id. sqlite.rs gives the arguments of a function, or an object
+  // with the op, the key of the group and the arguments for an aggregate. Integers come as text and blobs as base64,
+  // and the result goes back as JSON.
+  const functions = new Map();
+  let nextFunction = 0;
+  const decode = (value, bigints) => value === null || typeof value !== 'object' ? value : 'integer' in value ? integer(value.integer, bigints) : 'base64' in value ? Uint8Array.fromBase64(value.base64) : Number(value.real);
+  globalThis.__omappSqliteFunction = (id, call) => {
+    const entry = functions.get(id);
+    authorizing = true;
+    try {
+      const args = (Array.isArray(call) ? call : call.args ?? []).map(value => decode(value, entry.bigints));
+      let result;
+      if (Array.isArray(call)) result = entry.fn(...args);
+      else {
+        const { groups } = entry, acc = groups.has(call.key) ? groups.get(call.key) : typeof entry.start === 'function' ? entry.start() : entry.start;
+        if (call.op === 'step' || call.op === 'inverse') { groups.set(call.key, entry[call.op](acc, ...args)); return 'null'; }
+        if (call.op === 'final') groups.delete(call.key);
+        result = entry.result ? entry.result(acc) : acc;
+      }
+      if (result === undefined || result === null || typeof result === 'string') return JSON.stringify(result ?? null);
+      if (typeof result === 'number') return JSON.stringify(Number.isFinite(result) ? result : { real: String(result) });
+      if (typeof result === 'bigint') return JSON.stringify(result >= -9223372036854775808n && result <= 9223372036854775807n ? { integer: String(result) } : { error: 'BigInt value is too large for SQLite' });
+      if (ArrayBuffer.isView(result)) return JSON.stringify({ base64: new Uint8Array(result.buffer, result.byteOffset, result.byteLength).toBase64() });
+      return JSON.stringify({ error: result instanceof Promise ? 'Asynchronous user-defined functions are not supported' : 'Returned JavaScript value cannot be converted to a SQLite value' });
+    } catch (error) {
+      thrown = error;
+      return JSON.stringify({ error: String(error?.message ?? error) });
+    } finally { authorizing = false; }
   };
   const resources = new FinalizationRegistry(({ op, id, cursor }) => {
     if (cursor && !cursor.active) return;
@@ -56,6 +89,7 @@ globalThis.__omappSQLite = native => {
     // Statements keep the connection they were made on, so a reopen doesn't revive them.
     // The connection holds the database, so a live statement keeps it from being released.
     #connection;
+    #functions = [];
     constructor(path, options = {}) {
       if (path instanceof URL && path.protocol === 'file:') path = decodeURIComponent(path.pathname);
       else if (ArrayBuffer.isView(path)) path = new TextDecoder().decode(path);
@@ -85,6 +119,7 @@ globalThis.__omappSQLite = native => {
       open(this);
       call('sqlite.close', this.#id);
       authorizers.delete(this.#id); databases.delete(this);
+      for (const id of this.#functions.splice(0)) functions.delete(id);
       this.#id = undefined; this.#connection.open = false;
       resources.unregister(this);
     }
@@ -105,6 +140,30 @@ globalThis.__omappSQLite = native => {
       open(this);
       if (!ArrayBuffer.isView(buffer)) throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "buffer" argument must be an ArrayBufferView.');
       call('sqlite.deserialize', this.#id, text('options.dbName', options.dbName ?? 'main'), buffer);
+    }
+    #define(name, options, entry, count, kind) {
+      text('name', name);
+      for (const key of ['useBigIntArguments', 'varargs', 'deterministic', 'directOnly']) if (options[key] !== undefined && typeof options[key] !== 'boolean') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.${key}" argument must be a boolean.`);
+      const id = ++nextFunction;
+      functions.set(id, { ...entry, bigints: !!options.useBigIntArguments });
+      try { call('sqlite.function', this.#id, name, id, options.varargs ? -1 : Math.max(count, 0), !!options.deterministic, !!options.directOnly, kind); }
+      catch (error) { functions.delete(id); throw error; }
+      this.#functions.push(id);
+    }
+    function(name, options, fn) {
+      open(this);
+      if (typeof options === 'function') [options, fn] = [{}, options];
+      if (typeof fn !== 'function') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "function" argument must be a function.');
+      if (options === null || typeof options !== 'object') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "options" argument must be an object.');
+      this.#define(name, options, { fn }, fn.length, 0);
+    }
+    aggregate(name, options) {
+      open(this);
+      if (options === null || typeof options !== 'object') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "options" argument must be an object.');
+      const { start, step, result, inverse } = options;
+      if (start === undefined || start !== null && typeof start === 'object') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "options.start" argument must be a function or a primitive value.');
+      for (const [key, value] of [['step', step], ['result', result], ['inverse', inverse]]) if ((key === 'step' || value !== undefined) && typeof value !== 'function') throw fail(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.${key}" argument must be a function.`);
+      this.#define(name, options, { start, step, result, inverse, groups: new Map() }, Math.max(step.length, inverse?.length ?? 0) - 1, inverse ? 2 : 1);
     }
     createTagStore(capacity = 1000) {
       open(this);

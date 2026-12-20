@@ -316,6 +316,19 @@ impl JsContext {
           .parse::<i32>()
           .context("Authorizer must return a SQLite authorization code")
       }));
+    let callback_api = api.clone();
+    binding
+      .sqlite
+      .borrow_mut()
+      .set_function_callback(Rc::new(move |id, args| {
+        let name = "__omappSqliteFunction";
+        let function = self::binding(ctx)
+          .context("The JavaScript context is closed")?
+          .hook(ctx, name)?;
+        callback_api.call_json(ctx, function, name, &[&id.to_string(), &args], |value| {
+          callback_api.text(ctx, value)
+        })
+      }));
     binding.web.borrow_mut().configure_storage(
       &host.borrow().app,
       match role {

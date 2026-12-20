@@ -18,6 +18,8 @@ pub(crate) mod ffi {
   pub enum sqlite3 {}
   pub enum sqlite3_stmt {}
   pub enum sqlite3_backup {}
+  pub enum sqlite3_context {}
+  pub enum sqlite3_value {}
   type Destructor = Option<unsafe extern "C" fn(*mut c_void)>;
   type Authorizer = Option<
     unsafe extern "C" fn(
@@ -45,7 +47,8 @@ pub(crate) mod ffi {
       SQLITE_OPEN_NOMUTEX = 0x8000, SQLITE_OPEN_FULLMUTEX = 0x10000,
       SQLITE_DBCONFIG_ENABLE_FKEY = 1002, SQLITE_DBCONFIG_DEFENSIVE = 1010,
       SQLITE_DBCONFIG_DQS_DML = 1013, SQLITE_DBCONFIG_DQS_DDL = 1014,
-      SQLITE_DENY = 1, SQLITE_IGNORE = 2
+      SQLITE_DENY = 1, SQLITE_IGNORE = 2, SQLITE_UTF8 = 1, SQLITE_DETERMINISTIC = 0x800,
+      SQLITE_DIRECTONLY = 0x80000
   }
   pub const SQLITE_PREPARE_PERSISTENT: c_uint = 1;
   #[link(name = "sqlite3")]
@@ -117,6 +120,53 @@ pub(crate) mod ffi {
     pub fn sqlite3_sql(statement: *mut sqlite3_stmt) -> *const c_char;
     pub fn sqlite3_expanded_sql(statement: *mut sqlite3_stmt) -> *mut c_char;
     pub fn sqlite3_free(data: *mut c_void);
+    pub fn sqlite3_create_function_v2(
+      db: *mut sqlite3,
+      name: *const c_char,
+      count: c_int,
+      flags: c_int,
+      data: *mut c_void,
+      function: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+      step: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+      last: Option<unsafe extern "C" fn(*mut sqlite3_context)>,
+      destroy: Destructor,
+    ) -> c_int;
+    pub fn sqlite3_user_data(context: *mut sqlite3_context) -> *mut c_void;
+    pub fn sqlite3_aggregate_context(context: *mut sqlite3_context, size: c_int) -> *mut c_void;
+    pub fn sqlite3_create_window_function(
+      db: *mut sqlite3,
+      name: *const c_char,
+      count: c_int,
+      flags: c_int,
+      data: *mut c_void,
+      step: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+      last: Option<unsafe extern "C" fn(*mut sqlite3_context)>,
+      value: Option<unsafe extern "C" fn(*mut sqlite3_context)>,
+      inverse: Option<unsafe extern "C" fn(*mut sqlite3_context, c_int, *mut *mut sqlite3_value)>,
+      destroy: Destructor,
+    ) -> c_int;
+    pub fn sqlite3_value_type(value: *mut sqlite3_value) -> c_int;
+    pub fn sqlite3_value_int64(value: *mut sqlite3_value) -> i64;
+    pub fn sqlite3_value_double(value: *mut sqlite3_value) -> f64;
+    pub fn sqlite3_value_text(value: *mut sqlite3_value) -> *const u8;
+    pub fn sqlite3_value_blob(value: *mut sqlite3_value) -> *const c_void;
+    pub fn sqlite3_value_bytes(value: *mut sqlite3_value) -> c_int;
+    pub fn sqlite3_result_null(context: *mut sqlite3_context);
+    pub fn sqlite3_result_int64(context: *mut sqlite3_context, value: i64);
+    pub fn sqlite3_result_double(context: *mut sqlite3_context, value: f64);
+    pub fn sqlite3_result_text(
+      context: *mut sqlite3_context,
+      text: *const c_char,
+      size: c_int,
+      destructor: Destructor,
+    );
+    pub fn sqlite3_result_blob(
+      context: *mut sqlite3_context,
+      data: *const c_void,
+      size: c_int,
+      destructor: Destructor,
+    );
+    pub fn sqlite3_result_error(context: *mut sqlite3_context, message: *const c_char, size: c_int);
     pub fn sqlite3_bind_parameter_count(statement: *mut sqlite3_stmt) -> c_int;
     pub fn sqlite3_bind_parameter_name(statement: *mut sqlite3_stmt, index: c_int)
     -> *const c_char;
@@ -204,6 +254,176 @@ unsafe extern "C" fn authorize(
   .unwrap_or(ffi::SQLITE_DENY)
 }
 
+// Calls a JavaScript function with the function id and the arguments, as JSON both ways.
+pub(crate) type FunctionCallback = Rc<dyn Fn(u64, String) -> Result<String>>;
+struct Function {
+  id: u64,
+  callback: FunctionCallback,
+}
+unsafe extern "C" fn drop_function(data: *mut std::ffi::c_void) {
+  drop(unsafe { Box::from_raw(data.cast::<Function>()) });
+}
+// Integers go as text and blobs as base64, so they keep all of their bits through JSON.
+unsafe fn arguments(count: std::ffi::c_int, values: *mut *mut ffi::sqlite3_value) -> Value {
+  use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
+  (0..count.max(0) as usize)
+    .map(|index| unsafe {
+      let value = *values.add(index);
+      let bytes = |data: *const u8| {
+        let size = ffi::sqlite3_value_bytes(value).max(0) as usize;
+        if data.is_null() {
+          &[][..]
+        } else {
+          std::slice::from_raw_parts(data, size)
+        }
+      };
+      match ffi::sqlite3_value_type(value) {
+        ffi::SQLITE_INTEGER => json!({"integer": ffi::sqlite3_value_int64(value).to_string()}),
+        ffi::SQLITE_FLOAT => {
+          let number = ffi::sqlite3_value_double(value);
+          if number.is_finite() {
+            json!(number)
+          } else {
+            json!({"real": number.to_string()})
+          }
+        }
+        ffi::SQLITE_TEXT => json!(String::from_utf8_lossy(bytes(ffi::sqlite3_value_text(
+          value
+        )))),
+        ffi::SQLITE_BLOB => {
+          json!({"base64": base64.encode(bytes(ffi::sqlite3_value_blob(value).cast()))})
+        }
+        _ => Value::Null,
+      }
+    })
+    .collect()
+}
+// Calls the JavaScript side and sets the result, or only an error for the steps of an aggregate.
+// `{"error": message}` fails the call.
+unsafe fn run(context: *mut ffi::sqlite3_context, payload: impl FnOnce() -> Value, step: bool) {
+  use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
+  let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
+    let function = unsafe { &*ffi::sqlite3_user_data(context).cast::<Function>() };
+    Ok(serde_json::from_str(&(function.callback)(
+      function.id,
+      serde_json::to_string(&payload())?,
+    )?)?)
+  }));
+  let fail = |message: &str| unsafe {
+    ffi::sqlite3_result_error(context, message.as_ptr().cast(), message.len() as _)
+  };
+  unsafe {
+    match result {
+      Ok(Ok(value)) if step => {
+        if let Some(message) = value["error"].as_str() {
+          fail(message);
+        }
+      }
+      Ok(Ok(Value::Null)) => ffi::sqlite3_result_null(context),
+      Ok(Ok(Value::Number(number))) => {
+        ffi::sqlite3_result_double(context, number.as_f64().unwrap_or_default())
+      }
+      Ok(Ok(Value::String(text))) => ffi::sqlite3_result_text(
+        context,
+        text.as_ptr().cast(),
+        text.len() as _,
+        ffi::SQLITE_TRANSIENT(),
+      ),
+      Ok(Ok(value)) => {
+        if let Some(integer) = value["integer"].as_str().and_then(|text| text.parse().ok()) {
+          ffi::sqlite3_result_int64(context, integer);
+        } else if let Some(real) = value["real"].as_str().and_then(|text| text.parse().ok()) {
+          ffi::sqlite3_result_double(context, real);
+        } else if let Some(data) = value["base64"]
+          .as_str()
+          .and_then(|text| base64.decode(text).ok())
+        {
+          ffi::sqlite3_result_blob(
+            context,
+            data.as_ptr().cast(),
+            data.len() as _,
+            ffi::SQLITE_TRANSIENT(),
+          );
+        } else {
+          fail(
+            value["error"]
+              .as_str()
+              .unwrap_or("User-defined function failed"),
+          );
+        }
+      }
+      Ok(Err(error)) => fail(&error.to_string()),
+      Err(_) => fail("User-defined function failed"),
+    }
+  }
+}
+unsafe extern "C" fn call_function(
+  context: *mut ffi::sqlite3_context,
+  count: std::ffi::c_int,
+  values: *mut *mut ffi::sqlite3_value,
+) {
+  unsafe { run(context, || arguments(count, values), false) };
+}
+// Each group of an aggregate gets a key in its aggregate context. Key 0 is a group without rows.
+unsafe fn group(context: *mut ffi::sqlite3_context, create: bool) -> u64 {
+  static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+  let slot =
+    unsafe { ffi::sqlite3_aggregate_context(context, if create { 8 } else { 0 }) }.cast::<u64>();
+  if slot.is_null() {
+    return 0;
+  }
+  unsafe {
+    if *slot == 0 {
+      *slot = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    }
+    *slot
+  }
+}
+unsafe extern "C" fn aggregate_step(
+  context: *mut ffi::sqlite3_context,
+  count: std::ffi::c_int,
+  values: *mut *mut ffi::sqlite3_value,
+) {
+  unsafe {
+    run(
+      context,
+      || json!({"op": "step", "key": group(context, true), "args": arguments(count, values)}),
+      true,
+    )
+  };
+}
+unsafe extern "C" fn aggregate_inverse(
+  context: *mut ffi::sqlite3_context,
+  count: std::ffi::c_int,
+  values: *mut *mut ffi::sqlite3_value,
+) {
+  unsafe {
+    run(
+      context,
+      || json!({"op": "inverse", "key": group(context, true), "args": arguments(count, values)}),
+      true,
+    )
+  };
+}
+unsafe extern "C" fn aggregate_value(context: *mut ffi::sqlite3_context) {
+  unsafe {
+    run(
+      context,
+      || json!({"op": "value", "key": group(context, true)}),
+      false,
+    )
+  };
+}
+unsafe extern "C" fn aggregate_final(context: *mut ffi::sqlite3_context) {
+  unsafe {
+    run(
+      context,
+      || json!({"op": "final", "key": group(context, false)}),
+      false,
+    )
+  };
+}
+
 struct Backup {
   raw: *mut ffi::sqlite3_backup,
   _destination: Database,
@@ -263,12 +483,16 @@ pub(crate) struct State {
   databases: HashMap<u64, Database>,
   authorizers: HashMap<u64, Box<Authorization>>,
   authorizer_callback: Option<AuthorizerCallback>,
+  function_callback: Option<FunctionCallback>,
   next_id: u64,
 }
 
 impl State {
   pub(crate) fn set_authorizer_callback(&mut self, callback: AuthorizerCallback) {
     self.authorizer_callback = Some(callback);
+  }
+  pub(crate) fn set_function_callback(&mut self, callback: FunctionCallback) {
+    self.function_callback = Some(callback);
   }
   pub(crate) fn call(&mut self, role: Role, op: &str, args: &Value) -> Result<Value> {
     ensure!(
@@ -428,6 +652,70 @@ impl State {
           },
         );
         return Ok(json!(self.next_id));
+      }
+      // A function or an aggregate of JavaScript: its name, id, argument count (-1 for any), deterministic, direct
+      // only, and for an aggregate 1, or 2 when it has an inverse and is also a window function.
+      if op == "sqlite.function" {
+        let database = self.databases.get(&id).context("Database is not open")?;
+        let name = CString::new(args[1].as_str().context("Expected function name")?)?;
+        let function = Box::into_raw(Box::new(Function {
+          id: args[2].as_u64().context("Expected function id")?,
+          callback: self
+            .function_callback
+            .clone()
+            .context("SQLite function bridge is unavailable")?,
+        }))
+        .cast();
+        let count = args[3].as_i64().unwrap_or(-1).try_into()?;
+        let flags = ffi::SQLITE_UTF8
+          | if args[4] == true {
+            ffi::SQLITE_DETERMINISTIC
+          } else {
+            0
+          }
+          | if args[5] == true {
+            ffi::SQLITE_DIRECTONLY
+          } else {
+            0
+          };
+        // SQLite drops the function when it is replaced, when the call fails, and when the database closes.
+        database.check(match args[6].as_u64() {
+          Some(2) => ffi::sqlite3_create_window_function(
+            database.0,
+            name.as_ptr(),
+            count,
+            flags,
+            function,
+            Some(aggregate_step),
+            Some(aggregate_final),
+            Some(aggregate_value),
+            Some(aggregate_inverse),
+            Some(drop_function),
+          ),
+          Some(1) => ffi::sqlite3_create_function_v2(
+            database.0,
+            name.as_ptr(),
+            count,
+            flags,
+            function,
+            None,
+            Some(aggregate_step),
+            Some(aggregate_final),
+            Some(drop_function),
+          ),
+          _ => ffi::sqlite3_create_function_v2(
+            database.0,
+            name.as_ptr(),
+            count,
+            flags,
+            function,
+            Some(call_function),
+            None,
+            None,
+            Some(drop_function),
+          ),
+        })?;
+        return Ok(Value::Null);
       }
       if matches!(
         op,

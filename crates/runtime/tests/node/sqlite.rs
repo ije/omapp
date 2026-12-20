@@ -217,3 +217,51 @@ fn sqlite_statement_of_a_reopened_database_is_finalized() {
     )
     .unwrap();
 }
+
+#[test]
+fn sqlite_functions_and_aggregates_of_javascript() {
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  engine
+    .eval(
+      r#"
+        const db = new __omapp.sqlite.DatabaseSync(':memory:');
+        const assert = (value, message) => { if (!value) throw Error(message); };
+        const error = fn => { try { fn(); } catch (error) { return error; } throw Error('No error'); };
+        db.function('same', x => x);
+        db.function('one', () => 1);
+        db.function('big', () => 5n);
+        db.function('many', { varargs: true, deterministic: true }, (...args) => args.length);
+        const row = db.prepare("SELECT typeof(one()) t, typeof(big()) b, same(1.5) a, same(x'0102') c, many(1, 2, 3) n, same(NULL) z, same('é') s").get();
+        assert(row.t === 'real' && row.b === 'integer' && row.a === 1.5 && row.c.join() === '1,2' && row.n === 3 && row.z === null && row.s === 'é', JSON.stringify(row));
+        db.function('kind', { useBigIntArguments: true }, x => typeof x);
+        assert(db.prepare('SELECT kind(1) k').get().k === 'bigint', 'BigInt arguments');
+        const thrown = new TypeError('boom');
+        db.function('fail', () => { throw thrown; });
+        assert(error(() => db.prepare('SELECT fail()').get()) === thrown, 'Thrown error');
+        db.function('object', () => ({}));
+        assert(error(() => db.prepare('SELECT object()').get()).message === 'Returned JavaScript value cannot be converted to a SQLite value', 'Bad result');
+        assert(error(() => db.prepare('SELECT same(9007199254740993)').get()).code === 'ERR_OUT_OF_RANGE', 'Unsafe integer');
+        db.function('nested', () => db.prepare('SELECT 1').get());
+        assert(/user-defined function/.test(error(() => db.prepare('SELECT nested()').get()).message), 'Nested use');
+        db.exec('CREATE TABLE t (g, v); INSERT INTO t VALUES (1, 1), (1, 2), (2, 5), (2, NULL)');
+        db.aggregate('total', { start: 0, step: (sum, v) => sum + (v ?? 0) });
+        db.aggregate('joined', { start: () => [], step: (list, v) => { list.push(v); return list; }, result: list => list.join('|') });
+        const groups = db.prepare('SELECT g, total(v) s, joined(v) j FROM t GROUP BY g').all();
+        assert(JSON.stringify(groups) === '[{"g":1,"s":3,"j":"1|2"},{"g":2,"s":5,"j":"5|"}]', JSON.stringify(groups));
+        assert(db.prepare('SELECT total(v) s FROM t WHERE 0').get().s === 0, 'Empty group');
+        db.aggregate('moving', { start: 0, step: (sum, v) => sum + (v ?? 0), inverse: (sum, v) => sum - (v ?? 0) });
+        const window = db.prepare('SELECT moving(v) OVER (ORDER BY rowid ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) w FROM t').all().map(row => row.w);
+        assert(window.join() === '1,3,7,5', window.join());
+        assert(error(() => db.prepare('SELECT total(v) OVER (ORDER BY rowid) FROM t').all()).message === 'total() may not be used as a window function', 'No inverse');
+        assert(error(() => db.aggregate('x', { start: {} , step() {} })).code === 'ERR_INVALID_ARG_TYPE', 'Start');
+        db.close();
+    "#,
+      "sqlite-functions",
+    )
+    .unwrap();
+}
