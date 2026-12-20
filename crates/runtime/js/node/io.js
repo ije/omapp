@@ -241,11 +241,14 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     prompt() { this.output?.write(this.#prompt); }
     question(query, options, callback) { callback = typeof options === 'function' ? options : callback; if (this.closed) throw Object.assign(new Error('readline was closed'), { code: 'ERR_USE_AFTER_CLOSE' }); this.output?.write(query); this.#questions.push(callback); }
     write(data) { if (!this.closed) this.#data(String(data)); }
-    async *[Symbol.asyncIterator]() {
-      const forward = error => this.emit('error', error);
+    // As in Node.js, lines queue from this call on, not from the first next().
+    [Symbol.asyncIterator]() {
+      const forward = error => this.emit('error', error), lines = EventEmitter.on(this, 'line', { close: ['close'] });
       this.input.on('error', forward);
-      try { for await (const [line] of EventEmitter.on(this, 'line', { close: ['close'] })) yield line; }
-      finally { this.input.off('error', forward); this.close(); }
+      return (async function* (rl) {
+        try { for await (const [line] of lines) yield line; }
+        finally { rl.input.off('error', forward); rl.close(); }
+      })(this);
     }
   }
   class PromiseInterface extends Interface {
