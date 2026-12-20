@@ -55,6 +55,8 @@ struct Checked {
   // The server name for messages. rustls takes only valid DNS names, so another name goes out with no SNI.
   host: String,
   reject: bool,
+  // A hash of the options of the checks and of the client certificate. A session resumes only with the same ones.
+  options: u64,
   // The Node.js code and message of the last failed check.
   failure: Mutex<Option<(&'static str, String)>>,
 }
@@ -1310,7 +1312,17 @@ impl State {
               Err(_) => (ServerName::try_from("invalid")?, false),
             };
             let resume = options["session"].as_u64();
-            let kept = resume.and_then(|id| saved(id, false, |saved| saved.kept.clone()).flatten());
+            let print = {
+              use std::hash::{Hash, Hasher};
+              let mut hasher = std::collections::hash_map::DefaultHasher::new();
+              for name in ["servername", "ca", "cert", "key", "check", "reject"] {
+                options[name].to_string().hash(&mut hasher);
+              }
+              hasher.finish()
+            };
+            let kept = resume
+              .and_then(|id| saved(id, false, |saved| saved.kept.clone()).flatten())
+              .filter(|(checked, _)| checked.options == print);
             let (mut config, checked) = if let Some((checked, creds)) = kept {
               let config = ClientConfig::builder()
                 .dangerous()
@@ -1335,6 +1347,7 @@ impl State {
                 hostname: options["check"] != true,
                 host: host.into(),
                 reject: options["reject"] != false,
+                options: print,
                 failure: Mutex::default(),
               });
               let builder = ClientConfig::builder()
