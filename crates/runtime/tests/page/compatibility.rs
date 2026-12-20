@@ -1038,6 +1038,42 @@ fn page_websockets_take_no_options_object() {
 }
 
 #[test]
+fn page_websocket_follows_chrome_without_a_connection() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let result = page
+    .eval(
+      r#"(() => {
+        'use strict';
+        const name = f => { try { return f(); } catch (e) { return e.name; } }, out = [];
+        out.push(name(() => new WebSocket()), name(() => new WebSocket('ws://[')), name(() => new WebSocket('ws://127.0.0.1:9/#')));
+        const s = new WebSocket('http://127.0.0.1:9/a');
+        out.push(s.url, Object.keys(s).length, name(() => { s.readyState = 1; }), Object.keys(WebSocket.prototype).includes('send'));
+        s.binaryType = 'nope'; out.push(s.binaryType); s.binaryType = 'arraybuffer'; out.push(s.binaryType);
+        out.push(name(() => s.send()), name(() => s.send('x')), name(() => s.close(999)), name(() => s.close(undefined, 'why')), name(() => s.close(1000, 'x'.repeat(124))));
+        s.close('3000'); out.push(s.readyState); s.send('héllo'); out.push(s.bufferedAmount);
+        const e = new CloseEvent('close', { code: 70000, reason: 5, wasClean: 1 });
+        out.push(name(() => new CloseEvent()), e.code, e.reason === '5', e.wasClean, Object.keys(e).length);
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    "TypeError,SyntaxError,SyntaxError,ws://127.0.0.1:9/a,0,TypeError,true,blob,arraybuffer,TypeError,InvalidStateError,InvalidAccessError,InvalidAccessError,SyntaxError,2,6,TypeError,4464,true,true,0"
+  );
+}
+
+#[test]
 fn page_workers_from_strings_need_js_execute() {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow_mut().update_app(|app| {
@@ -1292,6 +1328,12 @@ fn node_http_and_websocket_adapters() {
         const ws=new __omapp.ws.WebSocket(`ws://127.0.0.1:${address.port}/`);
         const result=await new Promise((resolve,reject)=>{ws.on('open',()=>ws.send('echo'));ws.on('message',data=>resolve(data.toString()));ws.on('error',reject);});
         assert(result==='echo','WebSocket adapter');ws.close();
+        const codes=new Promise(resolve=>wss.once('connection',ws=>ws.on('close',resolve)));
+        const plain=new WebSocket(`ws://127.0.0.1:${address.port}/`);await new Promise(resolve=>plain.onopen=resolve);
+        plain.send('m');const message=await new Promise(resolve=>plain.onmessage=resolve);
+        assert(message.isTrusted&&message.origin===`ws://127.0.0.1:${address.port}`,'WebSocket message origin '+message.origin);
+        plain.close();const closed=await new Promise(resolve=>plain.onclose=resolve);
+        assert(closed.code===1005&&closed.wasClean&&closed.isTrusted&&await codes===1005,'close() sends no code: '+closed.code);
         const seen=new Promise(resolve=>wss.once('connection',(_,request)=>resolve([request.headers['x-token'],request.headers['sec-websocket-protocol']])));
         const headed=new WebSocket(`ws://127.0.0.1:${address.port}/`,{protocols:['chat'],headers:{'X-Token':'abc'}});
         const [token,protocol]=await seen;assert(token==='abc'&&protocol==='chat','WebSocket headers '+token+' '+protocol);headed.close();wss.close();server.close();

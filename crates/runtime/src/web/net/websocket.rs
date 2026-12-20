@@ -19,8 +19,9 @@ use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{
   WebSocketStream,
   tungstenite::{
-    Message,
+    Error, Message,
     client::IntoClientRequest,
+    error::ProtocolError,
     protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode},
   },
 };
@@ -55,7 +56,14 @@ async fn run(
   // Reads must go on while a send waits for the peer, or two peers that both stream can deadlock.
   let read = async {
     while let Some(message) = reader.next().await {
-      let event = match message? {
+      let event = match message {
+        // As in Chrome, a lost connection gives only `close`. Protocol errors also give `error`.
+        Err(Error::Io(_) | Error::ConnectionClosed | Error::AlreadyClosed)
+        | Err(Error::Protocol(ProtocolError::ResetWithoutClosingHandshake)) => break,
+        Err(error) => return Err(error.into()),
+        Ok(message) => message,
+      };
+      let event = match event {
         Message::Text(text) => {
           crate::native::devtools::update(record, |request| request.received(text.as_bytes()));
           json!({"kind":"message","text":text.as_str()}).into()
@@ -266,6 +274,17 @@ impl State {
             );
           }
         }
+        if !role.has_node_apis() {
+          for name in ["pragma", "cache-control"] {
+            (request.headers_mut())
+              .insert(name, hyper::header::HeaderValue::from_static("no-cache"));
+          }
+        }
+        // Electron sends this origin for the pages of an app.
+        if role != crate::jsc::Role::Main && !request.headers().contains_key("origin") {
+          (request.headers_mut())
+            .insert("origin", hyper::header::HeaderValue::from_static("file://"));
+        }
         if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = role
           && !request.headers().contains_key("user-agent")
         {
@@ -297,8 +316,16 @@ impl State {
             } else {
               Box::new(stream)
             };
+            // As in Chrome, a client takes messages of any size.
+            let config = WebSocketConfig::default()
+              .max_message_size(None)
+              .max_frame_size(None);
             let (socket, response) =
-              tokio_tungstenite::client_async_with_config(request, stream, Some(limits())).await?;
+              tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await?;
+            ensure!(
+              !response.headers().contains_key("sec-websocket-extensions"),
+              "Server selected an unrequested extension"
+            );
             let protocol = response
               .headers()
               .get("sec-websocket-protocol")
@@ -319,9 +346,9 @@ impl State {
         let id = args[0].as_u64().context("Expected socket ID")?;
         let socket = self.sockets.get(&id).context("WebSocket is closed")?;
         let message = if op == "close" {
-          let code = args[1].as_u64().unwrap_or(1000) as u16;
-          Message::Close(Some(CloseFrame {
-            code: CloseCode::from(code),
+          // Without a code, the close frame is empty.
+          Message::Close(args[1].as_u64().map(|code| CloseFrame {
+            code: CloseCode::from(code as u16),
             reason: args[2].as_str().unwrap_or("").to_owned().into(),
           }))
         } else if args[2] == true {

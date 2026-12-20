@@ -915,53 +915,92 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     constructor(type, options) { options ??= {}; super(type, options); this.data = options.data ?? null; this.origin = options.origin ?? ''; this.ports = options.ports ?? []; this.source = options.source ?? null; this.lastEventId = options.lastEventId ?? ''; }
   }
   class CloseEvent extends Event {
-    constructor(type, options) { options ??= {}; super(type, options); this.code = options.code ?? 0; this.reason = options.reason ?? ''; this.wasClean = !!options.wasClean; }
+    #code; #reason; #clean;
+    constructor(type, options = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'CloseEvent': 1 argument required, but only 0 present.");
+      super(type, options);
+      this.#code = Number(options?.code ?? 0) & 0xffff; this.#reason = usv(options?.reason ?? ''); this.#clean = !!options?.wasClean;
+    }
+    get code() { return this.#code; }
+    get reason() { return this.#reason; }
+    get wasClean() { return this.#clean; }
   }
   const sockets = new Map(), acceptSocket = Symbol();
+  let socketEvent;
   // Fetch errors of addresses that the private-network rule blocks.
   const blocked = new WeakSet();
   class WebSocket extends EventTarget {
+    #id; #url = ''; #origin = ''; #state = 0; #buffered = 0; #protocol = ''; #binaryType = 'blob';
     constructor(url, protocols = []) {
       super();
-      this.binaryType = 'blob'; this.bufferedAmount = 0; this.readyState = 0; this.protocol = ''; this.extensions = '';
-      if (url === acceptSocket) { this._socket = protocols; this.url = ''; }
+      if (url === acceptSocket) this.#id = protocols;
       else {
-        const address = new URL(url, globalThis.location?.href);
+        if (!arguments.length) throw new TypeError("Failed to construct 'WebSocket': 1 argument required, but only 0 present.");
+        let address;
+        try { address = new URL(url, globalThis.location?.href); } catch { throw new DOMException(`The URL '${url}' is invalid.`, 'SyntaxError'); }
         if (address.protocol === 'http:') address.protocol = 'ws:';
         if (address.protocol === 'https:') address.protocol = 'wss:';
-        if (!['ws:', 'wss:'].includes(address.protocol) || address.hash) throw new DOMException('Invalid WebSocket URL', 'SyntaxError');
+        if (!['ws:', 'wss:'].includes(address.protocol) || address.href.includes('#')) throw new DOMException('Invalid WebSocket URL', 'SyntaxError');
         // As in Node, outside pages the second argument can be `{ protocols, headers }`.
         let headers = null;
         const list = value => typeof value === 'object' && value !== null && Symbol.iterator in value;
         if (node && typeof protocols === 'object' && protocols !== null && !list(protocols)) ({ protocols = [], headers = null } = protocols);
         protocols = list(protocols) ? Array.from(protocols, String) : [String(protocols)];
         if (new Set(protocols).size !== protocols.length || protocols.some(p => !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(p))) throw new DOMException('Invalid WebSocket protocols', 'SyntaxError');
-        this.url = address.href;
-        this._socket = call('web.socket.connect', this.url, protocols, headers && Object.fromEntries(new Headers(headers)));
+        this.#url = address.href; this.#origin = address.origin;
+        this.#id = call('web.socket.connect', this.#url, protocols, headers && Object.fromEntries(new Headers(headers)));
       }
-      sockets.set(this._socket, this);
+      sockets.set(this.#id, this);
     }
+    get url() { return this.#url; }
+    get readyState() { return this.#state; }
+    get bufferedAmount() { return this.#buffered; }
+    get extensions() { return ''; }
+    get protocol() { return this.#protocol; }
+    get binaryType() { return this.#binaryType; }
+    set binaryType(value) { if (value === 'blob' || value === 'arraybuffer') this.#binaryType = value; }
     send(data) {
-      if (this.readyState === 0) throw new DOMException('WebSocket is connecting', 'InvalidStateError');
-      if (this.readyState !== 1) return;
+      if (!arguments.length) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
+      if (this.#state === 0) throw new DOMException('WebSocket is connecting', 'InvalidStateError');
       const binary = data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data);
-      this.bufferedAmount += call('web.socket.send', this._socket, data instanceof Blob ? bytesOf(data) : binary ? bytes(data) : String(data), binary);
+      if (!binary) data = usv(data);
+      // As in Chrome, data for a closing or closed socket only counts as buffered.
+      if (this.#state !== 1) this.#buffered += binary ? data.size ?? data.byteLength : new TextEncoder().encode(data).length;
+      else this.#buffered += call('web.socket.send', this.#id, data instanceof Blob ? bytesOf(data) : binary ? bytes(data) : data, binary);
     }
-    close(code = 1000, reason = '') {
-      if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException('Invalid close code', 'InvalidAccessError');
-      reason = String(reason);
+    close(code = undefined, reason = undefined) {
+      // Chrome clamps the code. Without a code, the close frame is empty.
+      if (code !== undefined || reason !== undefined) {
+        code = Math.trunc(Math.min(Math.max(Number(code) || 0, 0), 65535));
+        if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException('Invalid close code', 'InvalidAccessError');
+      }
+      reason = reason === undefined ? '' : usv(reason);
       if (new TextEncoder().encode(reason).length > 123) throw new DOMException('Close reason is too long', 'SyntaxError');
-      if (this.readyState >= 2) return;
-      if (this.readyState === 0) {
+      if (this.#state >= 2) return;
+      if (this.#state === 0) {
         // As the standard says, this fails the connection: CLOSING now, then `error` and `close` in a task.
-        call('web.socket.abort', this._socket); sockets.delete(this._socket); this.readyState = 2;
-        setTimeout(() => { this.readyState = 3; this.dispatchEvent(new Event('error')); this.dispatchEvent(new CloseEvent('close', { code: 1006 })); }, 0);
-      } else { call('web.socket.close', this._socket, code, reason); this.readyState = 2; }
+        call('web.socket.abort', this.#id); sockets.delete(this.#id); this.#state = 2;
+        setTimeout(() => { this.#state = 3; this.dispatchEvent(trusted(new Event('error'))); this.dispatchEvent(trusted(new CloseEvent('close', { code: 1006 }))); }, 0);
+      } else { call('web.socket.close', this.#id, code ?? null, reason); this.#state = 2; }
+    }
+    static {
+      socketEvent = (socket, event) => {
+        if (event.kind === 'open') { socket.#state = 1; socket.#protocol = event.protocol; socket.dispatchEvent(trusted(new Event('open'))); }
+        else if (event.kind === 'written') socket.#buffered = Math.max(0, socket.#buffered - event.bytes);
+        else if (event.kind === 'message') {
+          if (socket.#state === 1) socket.dispatchEvent(trusted(new MessageEvent('message', { origin: socket.#origin, data: event.text ?? (socket.#binaryType === 'arraybuffer' ? decodeBytes(event.bytes).buffer : adopt(decodeBytes(event.bytes), '')) })));
+        } else {
+          socket.#state = 3; sockets.delete(event.id);
+          if (event.kind === 'error') socket.dispatchEvent(trusted(new Event('error')));
+          socket.dispatchEvent(trusted(new CloseEvent('close', { code: event.code ?? 1006, reason: event.reason ?? '', wasClean: event.clean })));
+        }
+      };
     }
   }
   for (const [name, value] of Object.entries({ CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })) {
-    Object.defineProperty(WebSocket, name, { value }); Object.defineProperty(WebSocket.prototype, name, { value });
+    Object.defineProperty(WebSocket, name, { value, enumerable: true }); Object.defineProperty(WebSocket.prototype, name, { value, enumerable: true });
   }
+  for (const Type of [WebSocket, CloseEvent]) for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor') Object.defineProperty(Type.prototype, key, { enumerable: true });
   internal.__omappAcceptSocket = id => new WebSocket(acceptSocket, id);
   // A stream that ends or breaks connects again after `retry` ms. A wrong response, a blocked address or `close()`
   // ends the source.
@@ -1129,17 +1168,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     return true;
   };
   const poll = () => {
-    if (sockets.size) each(call('web.socket.poll'), event => {
-      const socket = sockets.get(event.id); if (!socket) return;
-      if (event.kind === 'open') { socket.readyState = 1; socket.protocol = event.protocol; socket.dispatchEvent(new Event('open')); }
-      else if (event.kind === 'written') socket.bufferedAmount = Math.max(0, socket.bufferedAmount - event.bytes);
-      else if (event.kind === 'message') { if (socket.readyState === 1) socket.dispatchEvent(new MessageEvent('message', { data: event.text ?? (socket.binaryType === 'arraybuffer' ? decodeBytes(event.bytes).buffer : adopt(decodeBytes(event.bytes), '')) })); }
-      else {
-        socket.readyState = 3; sockets.delete(event.id);
-        if (event.kind === 'error') socket.dispatchEvent(new Event('error'));
-        socket.dispatchEvent(new CloseEvent('close', { code: event.code ?? 1006, reason: event.reason ?? '', wasClean: event.clean }));
-      }
-    });
+    if (sockets.size) each(call('web.socket.poll'), event => { const socket = sockets.get(event.id); if (socket) socketEvent(socket, event); });
     for (const [id, state] of pending) if (state.controller && !state.controller.deref()) cleanup(id, state);
     if (jobs.size) for (const { id, value, error } of call('web.crypto.poll')) {
       const job = jobs.get(id); jobs.delete(id);
