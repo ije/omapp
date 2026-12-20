@@ -29,7 +29,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     constructor(options = {}) {
       super({ ...options, allowHalfOpen: !!options.allowHalfOpen, emitClose: false, signal: undefined }); this._context = each.context(); if (options.signal) this._abortOn(options.signal); this.connecting = false; this.pending = true; this.bytesRead = 0; this._accepted = 0; this._referenced = true; this.allowHalfOpen = !!options.allowHalfOpen;
       // After the peer ends, the stream ends the writable side, and a later write fails with EPIPE as in Node.js.
-      if (!this.allowHalfOpen) this.on('end', () => { this._fin = true; });
+      this.on('end', () => { if (!this.allowHalfOpen) this._fin = true; });
       this._read = () => { if (this._paused && !this.destroyed) { this._paused = false; call('web.tcp.pause', this._socket, false); } };
       this._write = (chunk, _encoding, callback) => {
         if (this._socket === undefined && !this.connecting) { callback(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error)); return; }
@@ -345,8 +345,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
         else if (event.kind === 'end') {
           socket.push(null); socket.read(0);
-          // As in Node.js, a socket at EOF with unread data keeps the process alive only while it writes.
-          if (socket.readableLength && !socket.readableFlowing) socket._idle = true;
+          // As in Node.js, a socket at EOF keeps the process alive only while it writes: libuv stops reading it.
+          socket._idle = true;
         }
         else if (event.kind === 'error') socket.destroy(failure(event));
         else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded) { socket._idle = true; socket.once('end', () => socket.destroy()); } else socket.destroy(); }
