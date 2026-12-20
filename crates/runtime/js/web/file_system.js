@@ -100,10 +100,11 @@
             let type = 'write', data = chunk, at = state.cursor;
             if (chunk && typeof chunk === 'object' && !(chunk instanceof Blob) && !(chunk instanceof ArrayBuffer) && !ArrayBuffer.isView(chunk)) {
               type = String(chunk.type);
-              if (type === 'seek') { if (chunk.position === undefined) throw new TypeError('Missing position'); state.cursor = position(chunk.position); return; }
-              if (type === 'truncate') { if (chunk.size === undefined) throw new TypeError('Missing size'); resize(state, position(chunk.size)); state.cursor = Math.min(state.cursor, state.size); return; }
-              if (type !== 'write' || chunk.data === undefined) throw new TypeError('Invalid write command');
-              data = chunk.data; if (chunk.position !== undefined) at = position(chunk.position);
+              if (type === 'seek') { if (chunk.position == null) throw new DOMException('Missing position', 'SyntaxError'); state.cursor = position(chunk.position); return; }
+              if (type === 'truncate') { if (chunk.size == null) throw new DOMException('Missing size', 'SyntaxError'); resize(state, position(chunk.size)); state.cursor = Math.min(state.cursor, state.size); return; }
+              if (type !== 'write') throw new TypeError('Invalid write command');
+              if (chunk.data == null) throw chunk.data === null ? new TypeError('Missing data') : new DOMException('Missing data', 'SyntaxError');
+              data = chunk.data; if (chunk.position != null) at = position(chunk.position);
             }
             const input = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new TextEncoder().encode(String(data));
             resize(state, Math.max(state.size, at + input.byteLength)); state.data.set(input, at); state.cursor = at + input.byteLength;
