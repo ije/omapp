@@ -877,3 +877,29 @@ fn page_workers_have_no_native_hooks() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn canvas_styles_stay_live_and_check_their_values_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const mk = (w = 4, h = 4) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d'); };
+        const px = (c, x = 0, y = 0) => [...c.getImageData(x, y, 1, 1).data].join();
+        const later = mk(), gradient = later.createLinearGradient(0, 0, 4, 0);
+        later.fillStyle = gradient; gradient.addColorStop(0, 'red'); gradient.addColorStop(1, 'red'); later.fillRect(0, 0, 4, 4);
+        const saved = mk(), other = saved.createLinearGradient(0, 0, 4, 0);
+        saved.fillStyle = other; saved.save(); saved.fillStyle = 'blue'; other.addColorStop(0, 'lime'); other.addColorStop(1, 'lime'); saved.restore(); saved.fillRect(0, 0, 4, 4);
+        const tile = mk(2, 2); tile.fillStyle = 'red'; tile.fillRect(0, 0, 1, 2);
+        const tiled = mk(), pattern = tiled.createPattern(tile.canvas, 'repeat');
+        tiled.fillStyle = pattern; pattern.setTransform(new DOMMatrix().translate(1, 0)); tiled.fillRect(0, 0, 4, 4);
+        same([px(later), px(saved), px(tiled), px(tiled, 1, 0)], ['255,0,0,255', '0,255,0,255', '0,0,0,0', '255,0,0,255'], 'live gradients and patterns');
+        const c = mk(); c.textBaseline = 'bogus'; c.imageSmoothingQuality = 'bogus'; c.lang = 5;
+        same([c.textBaseline, c.imageSmoothingQuality, c.lang], ['alphabetic', 'low', '5'], 'enums');
+        const sizes = [new ImageData(1.5, 2), new ImageData('3', 2), c.createImageData(-3, 2), c.createImageData(3.7, 2)].map(d => [d.width, d.height]);
+        same(sizes, [[1, 2], [3, 2], [3, 2], [3, 2]], 'image data sizes');
+        c.roundRect(0, 0, 4, 4, [null]); c.roundRect(0, 0, 4, 4, [NaN]);
+        const empty = document.createElement('canvas'); empty.width = 0;
+        same(empty.toDataURL(), 'data:,', 'empty canvas');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}

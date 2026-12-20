@@ -22,7 +22,8 @@ fn new_canvas(node: &Node) -> Result<Option<crate::render::raster::canvas::Canva
       .map_or(default, |value| value as u32)
   };
   let [width, height] = [size("width", 300), size("height", 150)];
-  if width.max(height) > crate::render::raster::canvas::MAX_SIDE {
+  // A canvas without pixels, like one too large, has no bitmap.
+  if width.min(height) == 0 || width.max(height) > crate::render::raster::canvas::MAX_SIDE {
     return Ok(None);
   }
   let mut canvas = crate::render::raster::canvas::Canvas::new(width, height)?;

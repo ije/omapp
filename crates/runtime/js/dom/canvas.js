@@ -1,12 +1,15 @@
 class ImageData {
   constructor(data, width, height) {
-    if (typeof data === 'number') {
-      height = width;
-      width = data;
+    // As in Chrome, the sizes are unsigned longs.
+    if (!ArrayBuffer.isView(data)) {
+      height = width >>> 0;
+      width = data >>> 0;
+      if (!width || !height) throw new DOMException('Invalid image dimensions', 'IndexSizeError');
       data = new Uint8ClampedArray(width * height * 4);
     } else {
       if (!(data instanceof Uint8ClampedArray)) throw new TypeError('Expected Uint8ClampedArray');
-      height ??= data.length / (width * 4);
+      width >>>= 0;
+      height = height === undefined ? data.length / (width * 4) : height >>> 0;
     }
     if (
       !Number.isInteger(width) ||

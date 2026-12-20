@@ -15,10 +15,11 @@ class CanvasPath {
   }
   roundRect(x, y, width, height, radii = 0) {
     const list = (Array.isArray(radii) ? radii : [radii]).map(v =>
-      typeof v === 'object' ? [+v.x || 0, +v.y || 0] : [+v, +v]
+      typeof v === 'object' ? [+v?.x || 0, +v?.y || 0] : [+v, +v]
     );
     if (!list.length || list.length > 4 || list.some(r => r[0] < 0 || r[1] < 0))
       throw new RangeError('Invalid corner radii');
+    if (![x, y, width, height, ...list.flat()].every(Number.isFinite)) return;
     const [a, b, c, d] =
       list.length === 1
         ? [list[0], list[0], list[0], list[0]]
@@ -212,9 +213,24 @@ class CanvasRenderingContext2D extends CanvasPath {
   }
   restore() {
     if (this._stack.length) {
-      this._state = this._stack.pop();
+      const state = (this._state = this._stack.pop());
       this._op(1);
+      // A gradient or pattern can change after a save, and draws with its current stops and transform.
+      if (typeof state.fillStyle === 'object') this._paint('fillStyle', 4, state.fillStyle);
+      if (typeof state.strokeStyle === 'object') this._paint('strokeStyle', 5, state.strokeStyle);
     }
+  }
+  _paint(name, code, value) {
+    this._state[name] = value;
+    (value._users ??= new Set()).add(this);
+    const image = value._image;
+    image?._context?._flush?.();
+    const text = value._spec(image === this.canvas ? -1 : image?._id);
+    this._texts.push(text);
+    this._op(code, text.length);
+    if (image instanceof ImageBitmap) bitmapDraws.add(this);
+    else if (image?._context instanceof CanvasRenderingContext2D && image !== this.canvas) this._read(image._context);
+    else if (image?._context && image !== this.canvas) this._flush();
   }
   setTransform(a, b, c, d, e, f) {
     if (arguments.length < 2) ({ a, b, c, d, e, f } = DOMMatrix.fromMatrix(a));
@@ -405,7 +421,7 @@ class CanvasRenderingContext2D extends CanvasPath {
   }
   createImageData(width, height) {
     if (width instanceof ImageData) return new ImageData(width.width, width.height);
-    return new ImageData(width, height);
+    return new ImageData(Math.abs(Math.trunc(width)), Math.abs(Math.trunc(height)));
   }
   getImageData(x, y, width, height) {
     this._flush();
@@ -683,19 +699,8 @@ for (const [name, code] of [
       return this._state[name];
     },
     set(value) {
-      if (code < 6 && (value instanceof CanvasGradient || value instanceof CanvasPattern)) {
-        this._state[name] = value;
-        const image = value._image;
-        image?._context?._flush?.();
-        const text = value._spec(image === this.canvas ? -1 : image?._id);
-        this._texts.push(text);
-        this._op(code, text.length);
-        if (image instanceof ImageBitmap) bitmapDraws.add(this);
-        else if (image?._context instanceof CanvasRenderingContext2D && image !== this.canvas)
-          this._read(image._context);
-        else if (image?._context && image !== this.canvas) this._flush();
-        return;
-      }
+      if (code < 6 && (value instanceof CanvasGradient || value instanceof CanvasPattern))
+        return this._paint(name, code, value);
       if (code === 6) {
         const text = String(value);
         value = canvasParsed(canvasFonts, 'dom.canvasFont', text);
@@ -708,7 +713,10 @@ for (const [name, code] of [
           fontVariantCaps: /(^| )small-caps /.test(value) ? 'small-caps' : 'normal'
         });
         return this._font();
-      } else if (code < 9) value = String(value);
+      } else if (code < 9) {
+        value = String(value);
+        if (code === 8 && !textBaselines.has(value)) return;
+      }
       else if (
         ((value = Number(value)), !(code === 9 ? value >= 0 && value <= 1 : value > 0 && value < Infinity))
       )
@@ -794,6 +802,7 @@ for (const [name, code, valid] of [
       }
     }
   });
+const textBaselines = new Set(['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom']);
 const usedFont = ({ fontKerning, fontStretch, fontVariantCaps, font }) =>
   `${fontKerning === 'none' ? 'nokern ' : ''}${fontStretch === 'normal' ? '' : fontStretch + ' '}${
     fontVariantCaps === 'normal' || fontVariantCaps === 'small-caps' ? '' : fontVariantCaps + ' '
@@ -908,9 +917,19 @@ for (const name of ['imageSmoothingQuality', 'lang'])
       return this._state[name];
     },
     set(value) {
-      this._state[name] = value;
+      value = String(value);
+      if (name === 'lang' || /^(low|medium|high)$/.test(value)) this._state[name] = value;
     }
   });
+// As in Chrome, a context draws with the current stops and transform of its gradient or pattern.
+const restyle = style => {
+  for (const context of style._users ?? []) {
+    const state = context._state;
+    if (state.fillStyle === style) context._paint('fillStyle', 4, style);
+    if (state.strokeStyle === style) context._paint('strokeStyle', 5, style);
+    if (state.fillStyle !== style && state.strokeStyle !== style) style._users.delete(context);
+  }
+};
 class CanvasGradient {
   constructor(shape) {
     this._shape = shape.map(Number);
@@ -924,6 +943,7 @@ class CanvasGradient {
     if (parsed === null) throw new DOMException(`'${color}' is not a valid color`, 'SyntaxError');
     this._stops.push([offset, parsed]);
     this._text = undefined;
+    restyle(this);
   }
   _spec() {
     return (this._text ??= 'gradient:' + JSON.stringify([this._shape, this._stops.toSorted((a, b) => a[0] - b[0])]));
@@ -935,8 +955,10 @@ class CanvasPattern {
   }
   setTransform(matrix) {
     matrix = DOMMatrix.fromMatrix(matrix);
-    if ([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite))
+    if ([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)) {
       this._matrix = matrix;
+      restyle(this);
+    }
   }
   _spec(id) {
     const { a, b, c, d, e, f } = this._matrix;
