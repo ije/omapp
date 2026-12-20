@@ -1,7 +1,4 @@
 
-## Order (1)
-omapp puts delay-150 before delay-(--d)
-
 ## @keyframes (- Tailwind, + omapp) (2)
 - ping: 75%,100% transform:scale(2);75%,100% opacity:0
 + ping: 75% transform:scale(2);75% opacity:0;100% transform:scale(2);100% opacity:0
@@ -14,7 +11,7 @@ omapp puts delay-150 before delay-(--d)
 - | :-moz-ui-invalid {box-shadow:none}
 + | ::-webkit-search-decoration {appearance:none}
 
-7 differences
+6 differences
 
 # Each class of Tailwind
 

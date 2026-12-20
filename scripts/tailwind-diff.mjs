@@ -177,7 +177,9 @@ const report = (title, lines) => {
   if (lines.length > 50) console.log(`… and ${lines.length - 50} more`)
 }
 
-const mine = new Map(ours.classes)
+// A class can have parts that sort apart, like a core utility and a custom one.
+const mine = new Map()
+for (const [name, text] of ours.classes) mine.set(name, (mine.get(name) ?? '') + text)
 report('Classes only Tailwind compiles', [...theirs.keys()].filter(name => !mine.has(name)))
 report('Classes only omapp compiles', [...mine.keys()].filter(name => !theirs.has(name)))
 const rules = []
@@ -189,7 +191,7 @@ for (const [name, text] of theirs) {
 report('Rules that differ', rules)
 const both = order.filter(name => mine.has(name))
 const place = new Map(both.map((name, i) => [name, i]))
-const sorted = ours.classes.map(([name]) => name).filter(name => place.has(name))
+const sorted = [...mine.keys()].filter(name => place.has(name))
 report('Order', sorted.slice(1).flatMap((name, i) => (place.get(name) < place.get(sorted[i]) ? [`omapp puts ${sorted[i]} before ${name}`] : [])))
 
 const [a, b] = [parse(tailwind), parse(ours.css)]
