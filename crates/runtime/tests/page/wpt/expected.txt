@@ -11,7 +11,6 @@ FileAPI/FileReader/test_securityerrors-manual.html 0/0 error
 FileAPI/FileReader/workers.html 0/1 error
 FileAPI/blob/Blob-constructor-dom.window.js 2/4
 FileAPI/blob/Blob-constructor.any.js 71/73
-FileAPI/blob/Blob-textStream.any.js 0/8
 FileAPI/file/send-file-form-controls.html 0/12 error
 FileAPI/file/send-file-form-iso-2022-jp.html 0/6 error
 FileAPI/file/send-file-form-punctuation.html 0/27 error
@@ -28,8 +27,8 @@ FileAPI/filelist-section/filelist_multiple_selected_files-manual.html 0/0 error
 FileAPI/filelist-section/filelist_selected_file-manual.html 0/0 error
 FileAPI/historical.https.html 11/12
 FileAPI/idlharness-manual.html 0/0 error
-FileAPI/idlharness.any.js 4/5
-FileAPI/idlharness.html 4/5
+FileAPI/idlharness.any.js 64/111
+FileAPI/idlharness.html 30/69
 FileAPI/progress-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file_img-manual.html 0/0 error
@@ -44,7 +43,7 @@ FileAPI/url/url-in-tags.window.js 0/4 error
 FileAPI/url/url-lifetime.html 0/2 error
 FileAPI/url/url-reload.window.js 0/2 error
 FileAPI/url/url-with-fetch.any.js 14/16
-FileAPI/url/url-with-xhr.any.js 10/14
+FileAPI/url/url-with-xhr.any.js 13/14
 FileAPI/url/url_createobjecturl_file-manual.html 0/1 error
 IndexedDB/back-forward-cache-open-connection.window.js 0/1
 IndexedDB/back-forward-cache-open-transaction.window.js 0/1
@@ -62,7 +61,7 @@ IndexedDB/idbfactory-open-opaque-origin.html 0/4 error
 IndexedDB/idbfactory-origin-isolation.html 0/1 error
 IndexedDB/idbindex-cross-realm-methods.html 0/7 error
 IndexedDB/idbobjectstore-cross-realm-methods.html 0/11 error
-IndexedDB/idlharness.any.js 11/12
+IndexedDB/idlharness.any.js 93/207
 IndexedDB/key_invalid.any.js 33/35
 IndexedDB/keypath-exceptions.any.js 5/6
 IndexedDB/keypath.any.js 19/20
@@ -79,14 +78,12 @@ IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error
 IndexedDB/worker-termination-aborts-upgrade.window.js 0/1
 dom/events/Body-FrameSet-Event-Handlers.html 24/48
-dom/events/Event-dispatch-click.html 31/33 error
-dom/events/Event-dispatch-click.tentative.html 5/6
+dom/events/Event-dispatch-click.html 32/33 error
 dom/events/Event-dispatch-on-disabled-elements.html 4/9 error
 dom/events/Event-dispatch-redispatch.html 3/4
 dom/events/Event-dispatch-single-activation-behavior.html 33/132
 dom/events/Event-dispatch-throwing-multiple-globals.html 0/2 error
 dom/events/Event-isTrusted.any.js 0/1
-dom/events/Event-subclasses-constructors.html 48/49
 dom/events/Event-timestamp-cross-realm-getter.html 0/1 error
 dom/events/Event-timestamp-high-resolution.https.html 0/1
 dom/events/Event-timestamp-safe-resolution.html 0/1
@@ -95,13 +92,11 @@ dom/events/EventListener-handleEvent-cross-realm.html 0/5
 dom/events/EventListener-incumbent-global-1.sub.html 0/1
 dom/events/EventListener-incumbent-global-2.sub.html 0/1
 dom/events/EventListener-invoke-legacy.html 0/6 error
-dom/events/EventTarget-dispatchEvent.html 22/25
+dom/events/EventTarget-dispatchEvent.html 23/25
 dom/events/click-on-absolute-pseudo.html 0/1
-dom/events/event-global-event-targets.html 4/5
-dom/events/event-global-extra.window.js 0/6 error
+dom/events/event-global-extra.window.js 1/6 error
 dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html 0/1
 dom/events/event-global-is-still-set-when-reporting-exception-onerror.html 0/1
-dom/events/event-global-replaceable.html 1/2 error
 dom/events/event-listener-not-fully-active-adopted-node.html 0/5 error
 dom/events/event-listener-not-fully-active-callback.html 0/4 error
 dom/events/event-listener-not-fully-active-navigated.html 0/3 error
@@ -151,9 +146,8 @@ dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-document.
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-root.html 0/0 error
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-window.html 0/0 error
 dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html 8/12
-dom/events/passive-by-default-non-node.html 1/2
 dom/events/pointer-event-document-move.html 0/1
-dom/events/relatedTarget.window.js 0/6
+dom/events/relatedTarget.window.js 4/6
 dom/events/scrolling/iframe-chains.html 0/1
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html 0/0 error
 dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html 0/2 error
@@ -376,7 +370,7 @@ dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.htm
 dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html 0/5
 dom/traversal/TreeWalker-realm.html 0/2
 encoding/big5-encoder.html 1/13
-encoding/idlharness.any.js 7/8
+encoding/idlharness.any.js 41/57
 encoding/iso-2022-jp-decoder.any.js 0/38
 encoding/iso-2022-jp-encoder.html 1/12
 encoding/json-document-utf8.html 0/5 error
@@ -430,14 +424,9 @@ html/browsers/the-window-object/named-access-on-the-window-object/prototype.html
 html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html 2/7 error
 html/dom/access-key-label.html 1/2
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
-html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html 2/5
-html/dom/documents/dom-tree-accessors/document.forms.html 3/6
+html/dom/documents/dom-tree-accessors/document.forms.html 4/6
 html/dom/documents/dom-tree-accessors/document.getElementsByName/document.getElementsByName-namespace.html 0/1
 html/dom/documents/dom-tree-accessors/document.head-02.html 0/1
-html/dom/documents/dom-tree-accessors/document.images.html 8/11
-html/dom/documents/dom-tree-accessors/document.title-01.html 1/4
-html/dom/documents/dom-tree-accessors/document.title-09.html 0/5
-html/dom/documents/dom-tree-accessors/document.title-not-in-html-svg.html 0/2
 html/dom/documents/dom-tree-accessors/nameditem-02.html 5/12
 html/dom/documents/dom-tree-accessors/nameditem-adoption.html 0/1
 html/dom/documents/dom-tree-accessors/nameditem-insertion-attr-mutation.html 0/1
@@ -446,7 +435,6 @@ html/dom/documents/dom-tree-accessors/nameditem-no-shadowing.tentative.html 1/8
 html/dom/documents/dom-tree-accessors/nameditem-sandboxed-iframe.html 0/2
 html/dom/documents/dom-tree-accessors/nameditem-setattribute-attr-mutation.html 0/4
 html/dom/documents/resource-metadata-management/document-compatmode-03.html 0/1
-html/dom/documents/resource-metadata-management/document-cookie.html 3/5
 html/dom/documents/resource-metadata-management/document-lastModified.html 0/1
 html/dom/documents/resource-metadata-management/document-promises-with-defer-script.tentative.html 0/0 error
 html/dom/documents/resource-metadata-management/document-promises-with-document-open-inside-domcontentloaded-of-parsed-document.tentative.html 0/2 error
@@ -456,8 +444,7 @@ html/dom/documents/resource-metadata-management/document-promises.tentative.html
 html/dom/elements/global-attributes/cdata-dir_auto.html 1/4 error
 html/dom/elements/global-attributes/custom-attrs.html 0/1
 html/dom/elements/global-attributes/dir-assorted.window.js 38/41
-html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 9/21
-html/dom/elements/global-attributes/dir-auto-form-associated.window.js 18/22
+html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 10/21
 html/dom/elements/global-attributes/dir-not-changed-text-input-typing.html 0/1 error
 html/dom/elements/global-attributes/dir-slots-directionality.html 10/17
 html/dom/elements/global-attributes/lang-attribute-document-element-replacement.html 0/1
@@ -475,11 +462,11 @@ html/dom/elements/global-attributes/the-lang-attribute-009.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-010.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-011.html 0/1
 html/dom/elements/images/bypass-cache-revalidation.html 0/1 error
-html/dom/elements/the-innertext-and-outertext-properties/getter.html 264/276
+html/dom/elements/the-innertext-and-outertext-properties/getter.html 267/276
 html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 124/126
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 42/43
-html/dom/historical.html 11/13
-html/dom/idlharness.https.html 5/6
+html/dom/historical.html 12/13
+html/dom/idlharness.https.html 119/298
 html/dom/partial-updates/tentative/fragment/sanitize-default.html 0/1 error
 html/dom/partial-updates/tentative/fragment/sanitize-nested.html 0/3
 html/dom/partial-updates/tentative/fragment/sanitize-regular.html 0/1
@@ -571,7 +558,7 @@ html/dom/render-blocking/stylesheet-link-href-change-keeps-blocking.html 0/1
 html/dom/self-origin.any.js 0/1
 html/dom/self-origin.sub.html 1/11 error
 streams/callback-incumbent.html 0/5 error
-streams/idlharness.any.js 3/4
+streams/idlharness.any.js 152/228
 streams/queuing-strategies-size-function-navigation.window.js 0/24 error
 streams/queuing-strategies-size-function-per-global.window.js 0/2
 streams/readable-streams/cross-realm-crash.window.js 0/1
@@ -593,5 +580,4 @@ url/failure.html 1162/1387
 url/idlharness.any.js 67/77
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
-url/urlencoded-parser.any.js 103/105
 url/urlsearchparams-constructor.any.js 31/32
