@@ -5997,7 +5997,8 @@ fn columns_without_a_height_take_the_flex_bases_of_their_items_like_chrome() {
     <div class=w><div class=c id=b><div id=b1 style='flex:1 1 0px;height:32px'>text</div><div style='flex:1 1 0px'></div></div></div>\
     <div class=w><div class=c id=c><div id=c1 style='flex:1 1 0%;height:32px'>text</div><div id=c2 style='flex:1 1 0%;min-height:10px'></div></div></div>\
     <div class=w><div class=c id=d style='min-height:100px'><div id=d1 style='flex:1 1 0%;height:32px'></div><div style='flex:1 1 0%'></div></div></div>\
-    <div class=w><div class=c id=e><div id=e1 style='flex:1 1 auto;height:32px'></div></div></div>";
+    <div class=w><div class=c id=e><div id=e1 style='flex:1 1 auto;height:32px'></div></div></div>\
+    <div class=w><div class=c id=f><div id=f1 style='height:20px'></div><div id=f2 style='flex:1;height:32px'></div></div></div>";
   let text = run_hidden(
     &format!(
       r#"{RECTS}
@@ -6020,6 +6021,8 @@ fn columns_without_a_height_take_the_flex_bases_of_their_items_like_chrome() {
     ("d", "0,0,100,100"),
     ("d1", "0,0,100,46"),
     ("e1", "0,0,100,32"),
+    ("f", "0,0,100,28"),
+    ("f2", "0,28,100,0"),
   ] {
     assert_eq!(rects[id], rect, "{id} {text}");
   }

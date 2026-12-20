@@ -141,7 +141,7 @@ impl LayoutTree<'_> {
     }
     // Like Chrome, a column that doesn't wrap and has no height is as tall as the hypothetical heights of its items,
     // so a flex basis of `0%` or `0px` leaves the `height` of an item out. Taffy takes their max-content
-    // contributions. This covers items with a length or percent flex basis.
+    // contributions. This covers columns with an item of a length or percent flex basis.
     let style = self.slots[usize::from(node)].taffy();
     let percent =
       |size: taffy::Dimension| !size.is_auto() && size.maybe_resolve(None, calc).is_none();
@@ -171,9 +171,8 @@ impl LayoutTree<'_> {
         );
         own.position == taffy::Position::Absolute
           || own.display == taffy::Display::None
-          || !own.flex_basis.is_auto()
-            && !own.flex_basis.is_content()
-            && !own.flex_basis.is_sizing_keyword()
+          || !own.flex_basis.is_sizing_keyword()
+            && own.aspect_ratio.is_none()
             && ![
               own.size.height,
               own.min_size.height.into(),
@@ -222,6 +221,7 @@ impl LayoutTree<'_> {
         ]
         .map(|value: taffy::Dimension| value.maybe_resolve(None, calc).maybe_add(size.height));
         let scroll = own.overflow.y.is_scroll_container();
+        let auto = own.flex_basis.is_auto();
         let mut probe = super::grid::input(
           taffy::Size {
             width: Some(item),
@@ -245,6 +245,7 @@ impl LayoutTree<'_> {
         };
         let basis = match basis {
           Some(basis) => basis,
+          None if auto => height.unwrap_or_else(|| measure(self)),
           None => measure(self),
         };
         let least = match least {
