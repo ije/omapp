@@ -320,7 +320,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const invalidTag = length => Object.assign(new TypeError(`Invalid authentication tag length: ${length}`), { code: 'ERR_CRYPTO_INVALID_AUTH_TAG' });
   const invalidState = name => Object.assign(new Error(`Invalid state for operation ${name}`), { code: 'ERR_CRYPTO_INVALID_STATE' });
   // The mode and key size of a cipher name.
+  // The AES OIDs of NIST end with 1, 2, 3, 4 or 6 for these modes, plus 20 for 192 bits or 40 for 256 bits.
+  const aesModes = ['ecb', 'cbc', 'ofb', 'cfb', , 'gcm'];
   const cipherOf = name => {
+    const id = /^2\.16\.840\.1\.101\.3\.4\.1\.(\d+)$/.exec(name);
+    if (id && aesModes[id[1] % 20 - 1] && id[1] < 60) name = `aes-${128 + 64 * Math.floor(id[1] / 20)}-${aesModes[id[1] % 20 - 1]}`;
     const match = /^(?:aes-(128|192|256)-(cbc|ctr|ecb|cfb|cfb8|ofb|gcm)|aes(128|192|256)|id-aes(128|192|256)-(gcm)|(chacha20-poly1305))$/i.exec(name);
     return match && [(match[2] ?? match[5] ?? match[6] ?? 'cbc').toLowerCase(), Number(match[1] ?? match[3] ?? match[4] ?? 256) / 8];
   };
@@ -402,7 +406,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       let out = Buffer.alloc(0);
       if (this.#block) {
         try { out = output(call('web.crypto.aes', this.#mode, this.#key, this.#iv, this.#rest, this.#decrypt, this.#padding)); }
-        catch (error) { throw error.message === 'bad decrypt' ? Object.assign(new Error('error:1C800064:Provider routines::bad decrypt'), { code: 'ERR_OSSL_BAD_DECRYPT' }) : Object.assign(new Error('error:1C80006B:Provider routines::wrong final block length'), { code: 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH' }); }
+        catch (error) { error.message === 'bad decrypt' ? fail('ERR_OSSL_BAD_DECRYPT', 'error:1C800064:Provider routines::bad decrypt') : fail('ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH', 'error:1C80006B:Provider routines::wrong final block length'); }
         this.#rest = Buffer.alloc(0);
       } else if (this.#aead) {
         if (this.#decrypt && !this.#tag) throw new Error('Unsupported state or unable to authenticate data');
@@ -424,7 +428,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     setAutoPadding(padding = true) { if (this.#done) throw invalidState('setAutoPadding'); this.#padding = !!padding; return this; }
   }
-  const fail = (code, message, Type = Error) => { throw Object.assign(new Type(message), { code }); };
+  // OpenSSL errors also have the library and the reason of their message.
+  const fail = (code, message, Type = Error) => { const [, library, reason] = /^error:\w+:([^:]*):[^:]*:(.*)$/.exec(message) ?? []; throw Object.assign(new Type(message), library ? { library, reason, code } : { code }); };
   const unsupported = () => fail('ERR_OSSL_UNSUPPORTED', 'error:1E08010C:DECODER routines::unsupported');
   const der = (bytes, at = 0) => {
     let length = bytes[at + 1], start = at + 2;
@@ -503,30 +508,36 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (kty === 'OKP' && (value.crv === 'Ed25519' || value.crv === 'X25519')) { const x = field('x'), kind = value.crv.toLowerCase(); if (x.length !== 32 || (type === 'private' && field('d').length !== 32)) fail('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK OKP key', TypeError); return type === 'private' ? { type, kind, x, d: field('d') } : { type, kind, x }; }
     fail('ERR_CRYPTO_INVALID_JWK', kty === 'EC' || kty === 'OKP' ? 'Unsupported JWK curve' : 'Invalid JWK key type', TypeError);
   };
-  // Encrypted keys: PKCS #8 with PBES2, PBKDF2 and AES-CBC, and the PEM encryption of OpenSSL (DEK-Info) for PKCS #1 and SEC1.
-  const aesIds = { '608648016503040102': 'aes-128-cbc', '608648016503040116': 'aes-192-cbc', '60864801650304012a': 'aes-256-cbc' }, prfIds = { '2a864886f70d0207': 'sha1', '2a864886f70d0208': 'sha224', '2a864886f70d0209': 'sha256', '2a864886f70d020a': 'sha384', '2a864886f70d020b': 'sha512' };
-  const pbes2Id = '2a864886f70d01050d', pbkdf2Id = '2a864886f70d01050c', idOf = (table, name) => Object.keys(table).find(id => table[id] === name);
-  const keyCipher = name => { const cipher = String(name).toLowerCase(); return idOf(aesIds, cipher) ? cipher : fail('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher'); };
-  const cbc = (decrypt, cipher, key, iv, data) => {
+  // Encrypted keys: PKCS #8 with PBES2, PBKDF2 and AES, and the PEM encryption of OpenSSL (DEK-Info) for PKCS #1 and SEC1.
+  const prfIds = { '2a864886f70d0207': 'sha1', '2a864886f70d0208': 'sha224', '2a864886f70d0209': 'sha256', '2a864886f70d020a': 'sha384', '2a864886f70d020b': 'sha512' };
+  const pbes2Id = '2a864886f70d01050d', pbkdf2Id = '2a864886f70d01050c', aesPrefix = '6086480165030401';
+  const keyCipher = name => {
+    const [mode, size] = cipherOf(String(name)) ?? fail('ERR_CRYPTO_UNKNOWN_CIPHER', 'Unknown cipher');
+    if (!(aesModes.indexOf(mode) in [0, 1, 2, 3])) fail('ERR_OSSL_EVP_CIPHER_PARAMETER_ERROR', 'error:0300007A:digital envelope routines::cipher parameter error');
+    return [`aes-${size * 8}-${mode}`, mode, size];
+  };
+  const crypt = (decrypt, cipher, key, iv, data) => {
     const engine = new Cipher(decrypt, cipher, key, iv);
-    try { return Buffer.concat([engine.update(data), engine.final()]); } catch (error) { throw error.code === 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH' ? Object.assign(new Error('error:1C800064:Provider routines::bad decrypt'), { code: 'ERR_OSSL_BAD_DECRYPT' }) : error; }
+    try { return Buffer.concat([engine.update(data), engine.final()]); } catch (error) { if (error.code !== 'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH') throw error; fail('ERR_OSSL_BAD_DECRYPT', 'error:1C800064:Provider routines::bad decrypt'); }
   };
   // EVP_BytesToKey of OpenSSL with MD5, one round and the first 8 bytes of the IV as salt.
   const bytesToKey = (password, salt, size) => { let key = Buffer.alloc(0), block = Buffer.alloc(0); while (key.length < size) key = Buffer.concat([key, block = hashOf('md5', Buffer.concat([block, password, salt]))]); return key.subarray(0, size); };
   const pbes2 = (bytes, password) => {
     const [[, algorithm], [, data]] = items(der(bytes)[1]), [[, id], [, params]] = items(algorithm);
     if (id.toString('hex') !== pbes2Id) unsupported();
-    const [[, kdf], [, scheme]] = items(params), [[, kdfId], [, kdfParams]] = items(kdf), [[, cipherId], [, iv]] = items(scheme), [[, salt], [, count], ...rest] = items(kdfParams);
-    const cipher = aesIds[cipherId.toString('hex')], prf = rest.find(([tag]) => tag === 0x30), hash = prf ? prfIds[items(prf[1])[0][1].toString('hex')] : 'sha1';
-    if (kdfId.toString('hex') !== pbkdf2Id || !cipher || !hash) unsupported();
-    return cbc(true, cipher, output(sync('pbkdf2', password, salt, count.reduce((sum, byte) => sum * 256 + byte, 0), Number(cipher.slice(4, 7)) / 8, hash)), iv, data);
+    const [[, kdf], [, scheme]] = items(params), [[, kdfId], [, kdfParams]] = items(kdf), [[, cipherId], iv] = items(scheme), [[, salt], [, count], ...rest] = items(kdfParams);
+    const hex = cipherId.toString('hex'), prf = rest.find(([tag]) => tag === 0x30), hash = prf ? prfIds[items(prf[1])[0][1].toString('hex')] : 'sha1';
+    if (kdfId.toString('hex') !== pbkdf2Id || hex.length !== 18 || !hex.startsWith(aesPrefix) || !hash) unsupported();
+    const [cipher, mode, size] = keyCipher('2.16.840.1.101.3.4.1.' + cipherId.at(-1));
+    return crypt(true, cipher, output(sync('pbkdf2', password, salt, count.reduce((sum, byte) => sum * 256 + byte, 0), size, hash)), mode === 'ecb' ? null : iv?.[1], data);
   };
   const encrypt = (bytes, type, o) => {
-    const cipher = keyCipher(o.cipher), password = Buffer.from(input(o.passphrase)), size = Number(cipher.slice(4, 7)) / 8, iv = fill(Buffer.alloc(16));
-    if (type !== 'pkcs8') return [cbc(false, cipher, bytesToKey(password, iv.subarray(0, 8), size), iv, bytes), `Proc-Type: 4,ENCRYPTED\nDEK-Info: ${cipher.toUpperCase()},${iv.toString('hex').toUpperCase()}\n\n`];
+    const [cipher, mode, size] = keyCipher(o.cipher), password = Buffer.from(input(o.passphrase)), iv = mode === 'ecb' ? null : fill(Buffer.alloc(16));
+    if (type !== 'pkcs8') return iv ? [crypt(false, cipher, bytesToKey(password, iv.subarray(0, 8), size), iv, bytes), `Proc-Type: 4,ENCRYPTED\nDEK-Info: ${cipher.toUpperCase()},${iv.toString('hex').toUpperCase()}\n\n`] : fail('ERR_OSSL_PEM_UNSUPPORTED_CIPHER', 'error:04800071:PEM routines::unsupported cipher');
     const salt = fill(Buffer.alloc(16)), key = output(sync('pbkdf2', password, salt, 2048, size, 'sha256'));
-    const kdf = tlv(0x30, oid(pbkdf2Id), tlv(0x30, tlv(4, salt), int(Buffer.of(8, 0)), tlv(0x30, oid(idOf(prfIds, 'sha256')), Buffer.of(5, 0))));
-    return [tlv(0x30, tlv(0x30, oid(pbes2Id), tlv(0x30, kdf, tlv(0x30, oid(idOf(aesIds, cipher)), tlv(4, iv)))), tlv(4, cbc(false, cipher, key, iv, bytes))), ''];
+    const kdf = tlv(0x30, oid(pbkdf2Id), tlv(0x30, tlv(4, salt), int(Buffer.of(8, 0)), tlv(0x30, oid(Object.keys(prfIds)[2]), Buffer.of(5, 0))));
+    const scheme = tlv(0x30, oid(aesPrefix + ((size - 16) * 2.5 + aesModes.indexOf(mode) + 1).toString(16).padStart(2, '0')), iv ? tlv(4, iv) : Buffer.of(5, 0));
+    return [tlv(0x30, tlv(0x30, oid(pbes2Id), tlv(0x30, kdf, scheme)), tlv(4, crypt(false, cipher, key, iv, bytes))), ''];
   };
   const publicOf = ({ d, p, q, dp, dq, qi, ...data }) => ({ ...data, type: 'public' });
   const keys = new WeakMap(), token = Symbol();
@@ -574,17 +585,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   class SecretKeyObject extends KeyObject {}
   class PublicKeyObject extends KeyObject {}
   class PrivateKeyObject extends KeyObject {}
-  const load = (value, want) => {
+  const load = (value, want, name = 'key') => {
     if (value instanceof KeyObject || value?.key instanceof KeyObject) {
       const data = keys.get(value.key ?? value);
       if (data.type === want || (want === 'public' && data.type === 'private')) return want === 'public' ? publicOf(data) : data;
-      fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want}.`, TypeError);
+      fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want === 'public' ? 'private or public' : want}.`, TypeError);
     }
     const opts = typeof value === 'string' || ArrayBuffer.isView(value) || value instanceof ArrayBuffer ? { key: value } : value ?? {}, format = opts.format ?? 'pem';
     let data;
     if (format === 'jwk') data = fromJwk(opts.key);
     else {
-      if (typeof opts.key !== 'string' && !ArrayBuffer.isView(opts.key) && !(opts.key instanceof ArrayBuffer)) fail('ERR_INVALID_ARG_TYPE', 'The "key.key" property must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView.', TypeError);
+      if (typeof opts.key !== 'string' && !ArrayBuffer.isView(opts.key) && !(opts.key instanceof ArrayBuffer)) fail('ERR_INVALID_ARG_TYPE', `The "${name}.key" property must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView.`, TypeError);
       let bytes = Buffer.from(input(opts.key, opts.encoding)), type = opts.type;
       // OpenSSL asks for a missing PEM passphrase, and Node.js cancels the prompt.
       const password = () => opts.passphrase != null ? Buffer.from(input(opts.passphrase)) : format === 'pem' ? fail('ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED', 'error:07880109:common libcrypto routines::interrupted or cancelled') : fail('ERR_MISSING_PASSPHRASE', 'Passphrase required for encrypted key', TypeError);
@@ -595,18 +606,18 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         bytes = Buffer.from(body.slice(Math.max(blank, 0)).replace(/\s+/g, ''), 'base64');
         if (match[1] === 'ENCRYPTED PRIVATE KEY') bytes = pbes2(bytes, password());
         else if (/Proc-Type:\s*4,ENCRYPTED/.test(headers)) {
-          const cipher = dek && aesIds[idOf(aesIds, dek[1].toLowerCase())] || unsupported(), iv = Buffer.from(dek[2], 'hex');
-          bytes = cbc(true, cipher, bytesToKey(password(), iv.subarray(0, 8), Number(cipher.slice(4, 7)) / 8), iv, bytes);
+          const [cipher, , size] = dek && cipherOf(dek[1]) ? keyCipher(dek[1]) : unsupported(), iv = Buffer.from(dek[2], 'hex');
+          bytes = crypt(true, cipher, bytesToKey(password(), iv.subarray(0, 8), size), iv, bytes);
         }
-      } else if (format !== 'der') fail('ERR_INVALID_ARG_VALUE', `The property 'key.format' is invalid. Received ${inspect(format)}`, TypeError);
+      } else if (format !== 'der') fail('ERR_INVALID_ARG_VALUE', `The property '${name}.format' is invalid. Received ${inspect(format)}`, TypeError);
       else if (type === 'pkcs1' && want === 'public') type = 'pkcs1-public';
       else if (type === 'pkcs8' && bytes[0] === 0x30) { let first; try { first = items(der(bytes)[1])[0][0]; } catch {} if (first === 0x30) bytes = pbes2(bytes, password()); }
       try {
         if (type === 'x509') { const fields = items(der(der(bytes)[1])[1]); bytes = tlv(0x30, fields[fields[0][0] === 0xa0 ? 6 : 5][1]); type = 'spki'; }
-        data = type === 'spki' ? spki(bytes) : type === 'pkcs8' ? pkcs8(bytes) : type === 'sec1' ? ecKey(bytes) : type === 'pkcs1' ? rsaKey(bytes, 'private') : type === 'pkcs1-public' ? rsaKey(bytes, 'public') : fail('ERR_INVALID_ARG_VALUE', `The property 'key.type' is invalid. Received ${inspect(type)}`, TypeError);
+        data = type === 'spki' ? spki(bytes) : type === 'pkcs8' ? pkcs8(bytes) : type === 'sec1' ? ecKey(bytes) : type === 'pkcs1' ? rsaKey(bytes, 'private') : type === 'pkcs1-public' ? rsaKey(bytes, 'public') : fail('ERR_INVALID_ARG_VALUE', `The property '${name}.type' is invalid. Received ${inspect(type)}`, TypeError);
       } catch (error) { if (error.code) throw error; unsupported(); }
     }
-    if (data.type === 'secret' || (want === 'private' && data.type === 'public')) fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want}.`, TypeError);
+    if (data.type === 'secret' || (want === 'private' && data.type === 'public')) fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want === 'public' ? 'private or public' : want}.`, TypeError);
     return want === 'public' ? publicOf(data) : data;
   };
   const secret = (value, encoding) => value instanceof KeyObject ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${value.type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
@@ -852,16 +863,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (keyEncoding && !Buffer.isEncoding(keyEncoding) && keyEncoding !== 'buffer') { genEncoding = generator; generator = keyEncoding; keyEncoding = false; }
       if (!generator) generator = 2;
       else if (typeof generator === 'number') int32(generator, 'generator', -2147483648);
-      else if (typeof generator === 'string') generator = Buffer.from(generator, genEncoding || 'buffer');
-      else if (!ArrayBuffer.isView(generator) && !(generator instanceof ArrayBuffer)) throw typeError('generator', 'of type number or string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', generator);
-      const g = typeof generator === 'number' ? (generator <= 1 ? badGenerator() : bytesOfBig(BigInt(generator))) : trim(Buffer.from(input(generator)));
-      if (bigOf(g) <= 1n) badGenerator();
+      else if (typeof generator !== 'string' && !ArrayBuffer.isView(generator) && !(generator instanceof ArrayBuffer)) throw typeError('generator', 'of type number or string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', generator);
+      // As in Node.js, 'buffer' reads strings as UTF-8.
+      const bytesOf = (value, encoding) => trim(Buffer.from(input(value, encoding === 'buffer' ? undefined : encoding || undefined)));
+      const g = typeof generator === 'number' ? bytesOfBig(BigInt(Math.max(generator, 0))) : bytesOf(generator, genEncoding);
       let p;
       if (typeof sizeOrKey === 'number') {
         if (sizeOrKey < 2) fail('ERR_OSSL_DH_MODULUS_TOO_SMALL', 'error:0280007E:Diffie-Hellman routines::modulus too small');
         if (sizeOrKey < 512) fail('ERR_INVALID_ARG_VALUE', 'Invalid DH parameters', TypeError);
-        p = output(call('web.crypto.prime', sizeOrKey, true));
-      } else p = trim(Buffer.from(input(sizeOrKey, keyEncoding || undefined)));
+      } else p = bytesOf(sizeOrKey, keyEncoding);
+      if (bigOf(g) <= 1n || (p?.length >= 64 && bigOf(g) >= bigOf(p))) badGenerator();
+      p ??= output(call('web.crypto.prime', sizeOrKey, true));
       super(dhToken);
       dhState(this, p, g, p.length * 8 - Math.clz32(p[0]) + 23);
       Object.defineProperty(this, 'verifyError', { value: typeof sizeOrKey === 'number' ? 0 : dhCheck(p, g), enumerable: true });
@@ -908,9 +920,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     return trim(bytes);
   };
   const diffieHellman = o => {
-    const a = load(o?.privateKey, 'private'), b = load(o?.publicKey, 'public');
-    if (a.kind !== b.kind || a.curve !== b.curve || (a.kind !== 'ec' && a.kind !== 'x25519' && a.kind !== 'dh')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', `Incompatible key types for Diffie-Hellman: ${a.kind} and ${b.kind}`);
-    if (a.kind === 'dh') { if (!a.prime.equals(b.prime) || !a.generator.equals(b.generator)) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', 'Incompatible key types for Diffie-Hellman: dh and dh'); return dhSecret(a.prime, () => a.d, b.x); }
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) throw typeError('options', 'of type object', o);
+    for (const name of ['privateKey', 'publicKey']) if (o[name] == null) fail('ERR_INVALID_ARG_VALUE', `The property 'options.${name}' is invalid. Received ${inspect(o[name])}`, TypeError);
+    const a = load(o.privateKey, 'private', 'options.privateKey'), b = load(o.publicKey, 'public', 'options.publicKey');
+    if (a.kind !== b.kind || (a.kind !== 'ec' && a.kind !== 'x25519' && a.kind !== 'dh')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', `Incompatible key types for Diffie-Hellman: ${a.kind} and ${b.kind}`);
+    if (a.curve !== b.curve || (a.kind === 'dh' && (!a.prime.equals(b.prime) || !a.generator.equals(b.generator)))) fail('ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS', 'error:1C8000CB:Provider routines::mismatching domain parameters');
+    if (a.kind === 'dh') return dhSecret(a.prime, () => a.d, b.x);
     try { return output(call('web.crypto.ecdh', a.curve ?? 'X25519', a.d, b.x)); } catch { fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to derive the shared secret'); }
   };
   // RSA encryption with OAEP (the default) or PKCS #1 v1.5, and the private key encryption of PKCS #1 v1.5 signatures.
@@ -1023,8 +1038,139 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     try { return [...args, digest(name)]; } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError); }
   };
   const fill = (target, offset = 0, size) => { const bytes = input(target, undefined, true); size ??= bytes.length - offset; for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size))); return target; };
+  // X.509 certificates. The text forms are the ones of OpenSSL.
+  const nodes = bytes => { const list = []; for (let at = 0; at < bytes.length;) { const [tag, value, next] = der(bytes, at); list.push({ tag, value, raw: bytes.subarray(at, next) }); at = next; } return list; };
+  const oidText = bytes => { const parts = bytes[0] < 80 ? [Math.floor(bytes[0] / 40), bytes[0] % 40] : [2, bytes[0] - 80]; for (let i = 1, value = 0; i < bytes.length; i++) { value = value * 128 + (bytes[i] & 127); if (!(bytes[i] & 128)) { parts.push(value); value = 0; } } return parts.join('.'); };
+  const nameIds = { '2.5.4.3': 'CN', '2.5.4.6': 'C', '2.5.4.7': 'L', '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU', '1.2.840.113549.1.9.1': 'emailAddress', '2.5.4.5': 'serialNumber', '0.9.2342.19200300.100.1.25': 'DC', '0.9.2342.19200300.100.1.1': 'UID', '2.5.4.9': 'street', '2.5.4.12': 'title', '2.5.4.42': 'GN', '2.5.4.4': 'SN', '2.5.4.17': 'postalCode', '2.5.4.15': 'businessCategory', '2.5.4.97': 'organizationIdentifier', '2.5.4.46': 'dnQualifier', '2.5.4.43': 'initials', '2.5.4.13': 'description', '1.3.6.1.4.1.311.60.2.1.3': 'jurisdictionC' };
+  const signatureIds = { '1.2.840.113549.1.1.5': ['sha1WithRSAEncryption', 'sha1'], '1.2.840.113549.1.1.11': ['sha256WithRSAEncryption', 'sha256'], '1.2.840.113549.1.1.12': ['sha384WithRSAEncryption', 'sha384'], '1.2.840.113549.1.1.13': ['sha512WithRSAEncryption', 'sha512'], '1.2.840.113549.1.1.14': ['sha224WithRSAEncryption', 'sha224'], '1.2.840.113549.1.1.4': ['md5WithRSAEncryption', 'md5'], '1.2.840.10045.4.1': ['ecdsa-with-SHA1', 'sha1'], '1.2.840.10045.4.3.1': ['ecdsa-with-SHA224', 'sha224'], '1.2.840.10045.4.3.2': ['ecdsa-with-SHA256', 'sha256'], '1.2.840.10045.4.3.3': ['ecdsa-with-SHA384', 'sha384'], '1.2.840.10045.4.3.4': ['ecdsa-with-SHA512', 'sha512'], '1.3.101.112': ['ED25519', null], '1.2.840.113549.1.1.10': ['rsassaPss', null] };
+  // Strings of a name. Other types are null, as in Node.js.
+  const nameText = ({ tag, value }) => tag === 0x0c ? value.toString('utf8') : tag === 0x1e ? Buffer.from(value).swap16().toString('utf16le') : [0x12, 0x13, 0x14, 0x16, 0x1a].includes(tag) ? value.toString('latin1') : null;
+  const certTime = ({ tag, value }) => { const text = value.toString('latin1'), full = tag === 0x18 ? text : (Number(text.slice(0, 2)) < 50 ? '20' : '19') + text; return new Date(Date.UTC(+full.slice(0, 4), full.slice(4, 6) - 1, +full.slice(6, 8), +full.slice(8, 10), +full.slice(10, 12), +full.slice(12, 14))); };
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const timeText = date => `${months[date.getUTCMonth()]} ${String(date.getUTCDate()).padStart(2)} ${date.toISOString().slice(11, 19)} ${date.getUTCFullYear()} GMT`;
+  const invalidCert = () => fail('ERR_CRYPTO_INVALID_X509_CERTIFICATE', 'Invalid X509 certificate');
+  const rdnsOf = node => nodes(node.value).map(set => { const entries = nodes(set.value); return entries.length ? entries.map(entry => { const [id, value] = nodes(entry.value); return { oid: oidText(id.value), value: nameText(value) ?? value.raw }; }) : invalidCert(); });
+  // As in RFC 2253, with one line for each name.
+  const escapeName = value => value.replace(/[,+"\\<>;]/g, '\\$&').replace(/^[ #]| $/g, '\\$&');
+  const nameString = node => rdnsOf(node).map(rdn => rdn.map(({ oid, value }) => `${nameIds[oid] ?? oid}=${typeof value === 'string' ? escapeName(value).replace(/[\0-\x1f\x7f]/g, c => '\\' + c.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase()) : '#' + value.toString('hex').toUpperCase()}`).join(' + ')).join('\n');
+  const nameObject = node => { const result = { __proto__: null }; for (const { oid, value } of rdnsOf(node).flat()) { const key = nameIds[oid] ?? oid; if (typeof value !== 'string') continue; result[key] = key in result ? [].concat(result[key], value) : value; } return result; };
+  // Each name is [label, text, utf8]. The text of a name with unsafe characters is quoted, as in Node.js.
+  const generalNames = bytes => nodes(bytes).map(({ tag, value }) => {
+    const kind = tag & 0x1f;
+    if (kind === 7) return ['IP Address', value.length === 4 ? [...value].join('.') : value.length === 16 ? Array.from({ length: 8 }, (_, i) => value.readUInt16BE(2 * i).toString(16).toUpperCase()).join(':') : `<invalid length=${value.length}>`];
+    if (kind === 4) return ['DirName', rdnsOf(nodes(value)[0]).reverse().map(rdn => rdn.map(({ oid, value }) => `${nameIds[oid] ?? oid}=${typeof value === 'string' ? escapeName(value) : '#' + value.toString('hex').toUpperCase()}`).join('+')).join(','), true];
+    if (kind === 8) return ['Registered ID', oidText(value)];
+    if (kind === 0) {
+      const [id, inner] = nodes(value), oid = oidText(id.value), text = inner && nodes(inner.value)[0];
+      const known = { '1.3.6.1.5.5.7.8.5': ['XmppAddr', 0x0c], '1.3.6.1.5.5.7.8.7': ['SRVName', 0x16] }[oid];
+      return known && text?.tag === known[1] ? ['othername', `${known[0]}:${known[1] === 0x0c ? text.value.toString('utf8') : text.value.toString('latin1')}`, known[1] === 0x0c] : ['othername', '<unsupported>'];
+    }
+    return [{ 1: 'email', 2: 'DNS', 6: 'URI' }[kind] ?? { 3: 'X400Name', 5: 'EdiPartyName' }[kind], kind === 3 || kind === 5 ? '<unsupported>' : value.toString('latin1')];
+  });
+  const altText = ([label, text, utf8]) => `${label}:${/^[^"\\,']*$/.test(text) && (utf8 ? !/[\0-\x1f\x7f]/.test(text) : /^[ -~]*$/.test(text)) || text[0] === '<' ? text : `"${text.replace(/["\\]/g, '\\$&').replace(utf8 ? /[,'\0-\x1f\x7f]/g : /[,'\0-\x1f\x7f-\xff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))}"`}`;
+  const parseCert = raw => {
+    let cert;
+    try {
+      const [{ value }] = nodes(raw), [tbs, algorithm, signature] = nodes(value), fields = nodes(tbs.value), versioned = fields[0].tag === 0xa0;
+      const version = versioned ? nodes(fields[0].value)[0].value : Buffer.of(0);
+      const [serial, , issuer, validity, subject, key, ...rest] = fields.slice(versioned ? 1 : 0), [from, to] = nodes(validity.value), [id, parameters] = nodes(algorithm.value);
+      const extensions = rest.find(({ tag }) => tag === 0xa3);
+      cert = { raw, tbs, version, serial: serial.value, issuer, subject, key, from: certTime(from), to: certTime(to), algorithm: oidText(id.value), parameters: parameters?.raw, signature: signature.value.subarray(1),
+        extensions: extensions ? nodes(nodes(extensions.value)[0].value).map(({ value }) => { const parts = nodes(value); return { oid: oidText(parts[0].value), critical: parts.length === 3 && parts[1].value[0] !== 0, value: parts.at(-1).value }; }) : [] };
+    } catch (error) { if (error.code && error.code !== 'ERR_OSSL_UNSUPPORTED') throw error; fail('ERR_OSSL_ASN1_WRONG_TAG', 'error:0680007B:asn1 encoding routines::wrong tag'); }
+    if (cert.version.length > 1 || cert.version[0] > 2) fail('ERR_OSSL_X509_INVALID_VERSION', 'error:05800088:x509 certificate routines::invalid version');
+    return cert;
+  };
+  const extension = (cert, oid) => cert.extensions.find(item => item.oid === oid)?.value;
+  const fingerprint = (cert, name) => hashOf(name, cert.raw).toString('hex').toUpperCase().match(/../g).join(':');
+  const altNames = cert => { const value = extension(cert, '2.5.29.17'); return value ? generalNames(der(value)[1]) : []; };
+  const infoAccess = cert => { const value = extension(cert, '1.3.6.1.5.5.7.1.1'); return value && nodes(der(value)[1]).map(({ value }) => { const [method, name] = nodes(value), [kind, text, utf8] = generalNames(name.raw)[0]; return [`${{ '1.3.6.1.5.5.7.48.1': 'OCSP', '1.3.6.1.5.5.7.48.2': 'CA Issuers' }[oidText(method.value)] ?? oidText(method.value)} - ${kind}`, text, utf8]; }); };
+  const certKey = cert => wrap(spki(cert.key.raw));
+  const certs = new WeakMap();
+  const certOf = self => certs.get(self) ?? fail('ERR_INVALID_THIS', 'Value of "this" must be of type X509Certificate', TypeError);
+  const pemOf = cert => `-----BEGIN CERTIFICATE-----\n${cert.raw.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
+  const certFields = {
+    subject: cert => nameString(cert.subject),
+    subjectAltName: cert => { const names = altNames(cert); return names.length ? names.map(altText).join(', ') : undefined; },
+    issuer: cert => nameString(cert.issuer),
+    issuerCertificate: () => undefined,
+    infoAccess: cert => infoAccess(cert)?.map(altText).join('\n'),
+    validFrom: cert => timeText(cert.from), validTo: cert => timeText(cert.to),
+    validFromDate: cert => new Date(cert.from), validToDate: cert => new Date(cert.to),
+    fingerprint: cert => fingerprint(cert, 'sha1'), fingerprint256: cert => fingerprint(cert, 'sha256'), fingerprint512: cert => fingerprint(cert, 'sha512'),
+    keyUsage: cert => { const value = extension(cert, '2.5.29.37'); return value && nodes(der(value)[1]).map(({ value }) => oidText(value)); },
+    serialNumber: cert => trim(cert.serial).toString('hex').toUpperCase(),
+    signatureAlgorithm: cert => signatureIds[cert.algorithm]?.[0], signatureAlgorithmOid: cert => cert.algorithm,
+    raw: cert => cert.copy ??= Buffer.from(cert.raw), publicKey: certKey,
+    ca: cert => { const value = extension(cert, '2.5.29.19'); return !!value && nodes(der(value)[1])[0]?.tag === 1 && nodes(der(value)[1])[0].value[0] !== 0; },
+  };
+  const hostMatch = (pattern, host) => {
+    pattern = pattern.toLowerCase(); host = host.toLowerCase();
+    if (!pattern.startsWith('*.')) return pattern === host;
+    const dot = host.indexOf('.');
+    return dot > 0 && host.slice(dot) === pattern.slice(1) && pattern.split('.').length > 2;
+  };
+  class X509Certificate {
+    constructor(buffer) {
+      if (typeof buffer !== 'string' && !ArrayBuffer.isView(buffer)) throw typeError('buffer', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', buffer);
+      let bytes = Buffer.from(input(buffer));
+      const pem = /-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----([^]*?)-----END/.exec(bytes.toString('latin1'));
+      if (pem) bytes = Buffer.from(pem[1].replace(/\s+/g, ''), 'base64');
+      else if (bytes[0] !== 0x30) fail('ERR_OSSL_PEM_NO_START_LINE', 'error:0480006C:PEM routines::no start line');
+      certs.set(this, parseCert(Buffer.from(bytes)));
+    }
+    get version() { return Number(certOf(this).version[0]) + 1; }
+    get subjectName() { const cert = certOf(this); return { raw: Buffer.from(cert.subject.raw), rdns: rdnsOf(cert.subject) }; }
+    get issuerName() { const cert = certOf(this); return { raw: Buffer.from(cert.issuer.raw), rdns: rdnsOf(cert.issuer) }; }
+    get extensions() { return certOf(this).extensions.map(({ oid, critical, value }) => ({ oid, critical, value: Buffer.from(value) })); }
+    get tbs() { return Buffer.from(certOf(this).tbs.raw); }
+    get signature() { const cert = certOf(this); return { algorithm: { oid: cert.algorithm, parameters: cert.parameters && Buffer.from(cert.parameters) }, value: Buffer.from(cert.signature) }; }
+    checkHost(name, o) {
+      if (typeof name !== 'string') throw typeError('name', 'of type string', name);
+      const cert = certOf(this), dns = altNames(cert).filter(([kind]) => kind === 'DNS').map(([, text]) => text);
+      const names = dns.length && o?.subject !== 'always' ? dns : o?.subject === 'never' ? [] : rdnsOf(cert.subject).flat().filter(({ oid }) => oid === '2.5.4.3').map(({ value }) => value);
+      return names.find(pattern => typeof pattern === 'string' && (o?.wildcards === false ? pattern.toLowerCase() === name.toLowerCase() : hostMatch(pattern, name)));
+    }
+    checkEmail(email, o) {
+      if (typeof email !== 'string') throw typeError('email', 'of type string', email);
+      const cert = certOf(this), emails = altNames(cert).filter(([kind]) => kind === 'email').map(([, text]) => text);
+      const names = emails.length && o?.subject !== 'always' ? emails : o?.subject === 'never' ? [] : rdnsOf(cert.subject).flat().filter(({ oid }) => oid === '1.2.840.113549.1.9.1').map(({ value }) => value);
+      return names.some(value => typeof value === 'string' && value.toLowerCase() === email.toLowerCase()) ? email : undefined;
+    }
+    checkIP(ip) {
+      if (typeof ip !== 'string') throw typeError('ip', 'of type string', ip);
+      // The form of OpenSSL: IPv6 groups in upper-case hex without leading zeros.
+      const parse = text => !text.includes(':') ? (/^\d+\.\d+\.\d+\.\d+$/.test(text) ? text.split('.').map(Number).join('.') : null) : (() => { const [head, tail] = text.split('::'), part = value => value ? value.split(':').map(x => parseInt(x, 16).toString(16).toUpperCase()) : []; const a = part(head), b = part(tail); return tail === undefined ? a.join(':') : [...a, ...Array(8 - a.length - b.length).fill('0'), ...b].join(':'); })();
+      const wanted = parse(ip);
+      return wanted && altNames(certOf(this)).some(([kind, text]) => kind === 'IP Address' && text === wanted) ? ip : undefined;
+    }
+    checkIssued(other) { if (!certs.has(other)) throw typeError('otherCert', 'an instance of X509Certificate', other); return certOf(this).issuer.raw.equals(certOf(other).subject.raw); }
+    checkPrivateKey(key) {
+      if (!(key instanceof KeyObject) || key.type !== 'private') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a private key. Received ${inspect(key)}`, TypeError);
+      return encode(publicOf(keys.get(key)), 'spki').equals(certOf(this).key.raw);
+    }
+    verify(key) {
+      if (!(key instanceof KeyObject) || key.type !== 'public') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a public key. Received ${inspect(key)}`, TypeError);
+      const cert = certOf(this), [, hash] = signatureIds[cert.algorithm] ?? [];
+      try { return signature(hash ?? null, cert.tbs.raw, key, cert.signature); } catch { return false; }
+    }
+    toString() { return pemOf(certOf(this)); }
+    toJSON() { return pemOf(certOf(this)); }
+    toLegacyObject() {
+      const cert = certOf(this), key = keys.get(certKey(cert)), access = infoAccess(cert), get = name => certFields[name](cert);
+      const result = { subject: nameObject(cert.subject), issuer: nameObject(cert.issuer), subjectaltname: get('subjectAltName'), infoAccess: access && access.reduce((all, [kind, text]) => { (all[kind] ??= []).push(text); return all; }, { __proto__: null }), ca: get('ca') };
+      if (key.kind.startsWith('rsa')) Object.assign(result, { modulus: key.n.toString('hex').toUpperCase(), exponent: '0x' + bigOf(key.e).toString(16), pubkey: Buffer.from(cert.key.raw), bits: bits(key) });
+      else Object.assign(result, { pubkey: Buffer.from(key.x), bits: key.kind === 'ec' ? curves[key.curve][2] * 8 - (key.curve === 'P-521' ? 7 : 0) : undefined });
+      return Object.assign(result, { valid_from: get('validFrom'), valid_to: get('validTo'), fingerprint: get('fingerprint'), fingerprint256: get('fingerprint256'), fingerprint512: get('fingerprint512'), ext_key_usage: get('keyUsage'), serialNumber: get('serialNumber'), raw: Buffer.from(cert.raw), ...(key.kind === 'ec' ? { asn1Curve: curves[key.curve][1], nistCurve: key.curve } : {}) });
+    }
+    [Symbol.for('nodejs.util.inspect.custom')](depth, options, inspect) {
+      const cert = certOf(this), names = ['subject', 'subjectAltName', 'issuer', 'infoAccess', 'validFrom', 'validTo', 'validFromDate', 'validToDate', 'fingerprint', 'fingerprint256', 'fingerprint512', 'keyUsage', 'serialNumber', 'signatureAlgorithm', 'signatureAlgorithmOid'];
+      return `X509Certificate ${inspect(Object.fromEntries(names.map(name => [name, certFields[name](cert)])), { ...options, depth })}`;
+    }
+  }
+  for (const name in certFields) Object.defineProperty(X509Certificate.prototype, name, { get() { return certFields[name](certOf(this)); }, configurable: true });
   // As in Node.js, these classes also work without `new`.
-  const callable = Class => new Proxy(Class, { apply: (target, self, args) => new target(...args) });
+  const callable = Class => { const proxy = new Proxy(Class, { apply: (target, self, args) => new target(...args) }); Class.prototype.constructor = proxy; return proxy; };
   const crypto = {
     webcrypto, subtle: webcrypto.subtle, getRandomValues: array => webcrypto.getRandomValues(array),
     Hash: callable(Hash), Hmac: callable(Hmac), Cipheriv: callable(Cipheriv), Decipheriv: callable(Decipheriv), getCipherInfo,
@@ -1047,8 +1193,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     setEngine: (id, flags) => { if (typeof id !== 'string') throw typeError('id', 'of type string', id); if (flags !== undefined) int32(flags, 'flags', -2147483648); fail('ERR_CRYPTO_ENGINE_UNKNOWN', `Engine "${id}" was not found`); },
     secureHeapUsed: () => ({ total: 0, used: 0, utilization: NaN, min: 2 }),
     getCurves: () => ['prime256v1', 'secp384r1', 'secp521r1'],
-    KeyObject, Sign: callable(Sign), Verify: callable(Verify), ECDH,
-    createECDH: curve => new ECDH(curve),
+    KeyObject, Sign: callable(Sign), Verify: callable(Verify), ECDH: callable(ECDH),
+    createECDH: curve => new ECDH(curve), X509Certificate,
     DiffieHellman: callable(DiffieHellman), DiffieHellmanGroup: callable(DiffieHellmanGroup),
     createDiffieHellman: (...args) => new DiffieHellman(...args),
     getDiffieHellman: name => new DiffieHellmanGroup(name), createDiffieHellmanGroup: name => new DiffieHellmanGroup(name),
@@ -1067,7 +1213,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
       later(callback, () => isPrime(bytes));
     },
-    diffieHellman: (o, callback) => callback ? later(callback, () => diffieHellman(o)) : diffieHellman(o),
+    diffieHellman: (o, callback) => { if (callback === undefined) return diffieHellman(o); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); later(callback, () => diffieHellman(o)); },
     publicEncrypt: rsaCipher(false, false), privateDecrypt: rsaCipher(true, true), privateEncrypt: rsaCipher(false, true), publicDecrypt: rsaCipher(true, false),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
     createPublicKey: value => wrap(load(value, 'public')),

@@ -14,12 +14,7 @@ fail test-crypto-cipherbase-options-fast-path.js
 fail test-crypto-cipheriv-cbc-cts.js
 fail test-crypto-cipheriv-decipheriv.js
 fail test-crypto-classes.js
-fail test-crypto-dh-constructor.js
-fail test-crypto-dh-curves.js
-fail test-crypto-dh-group-setters.js
-fail test-crypto-dh-modp2.js
 fail test-crypto-dh-stateless.js
-fail test-crypto-dh.js
 fail test-crypto-digest-cache-fips.js
 fail test-crypto-domain.js
 fail test-crypto-domains.js
@@ -30,7 +25,6 @@ fail test-crypto-getcipherinfo.js
 fail test-crypto-job-error-parity.js
 fail test-crypto-jwk-raw-validation.js
 fail test-crypto-kem-shared-key.js
-fail test-crypto-key-encoding-provider-cipher.js
 fail test-crypto-key-objects-ec-jwk-private.js
 fail test-crypto-key-objects-messageport.js
 fail test-crypto-key-objects-raw.js
@@ -56,10 +50,8 @@ fail test-crypto-negative-zero.js
 fail test-crypto-no-algorithm.js
 fail test-crypto-oneshot-hash-xof.js
 fail test-crypto-openssl-error-queue.js
-fail test-crypto-padding.js
 fail test-crypto-pkcs12.js
 fail test-crypto-provider-cache-snapshot.js
-fail test-crypto-publicDecrypt-fails-first-time.js
 fail test-crypto-random-cache-snapshot.js
 fail test-crypto-randomfill-properties.js
 fail test-crypto-raw-key-type-validation.js
@@ -68,12 +60,9 @@ fail test-crypto-rsa-multiprime-jwk.js
 fail test-crypto-rsa-oaep-mgf1.js
 fail test-crypto-rsa-pkcs1-public-key.js
 fail test-crypto-sign-verify.js
-fail test-crypto-stream.js
 fail test-crypto-subtle-cross-realm.js
 fail test-crypto-verify-failure.js
 fail test-crypto-x509-chain-snapshot.js
-fail test-crypto-x509-hidden-slots.js
-fail test-crypto-x509-inspection.js
 fail test-crypto-x509-name-non-string.js
 fail test-crypto-x509-peer-chain.js
 fail test-crypto.js
