@@ -105,13 +105,18 @@ const options = { base: twDir, loadStylesheet, polyfills: tw.Polyfills.None }
 const tailwind = (await tw.compile(css, options)).build(list)
 const system = await tw.__unstable__loadDesignSystem(css, options)
 // `candidatesToCss` moves nested at-rules, so each class gets a build of its own.
-// The rules of `@source inline()` are in every build.
-const empty = (await tw.compile(css, options)).build([])
-const always = new Set(parse(empty).utilities)
+// The rules of `@source inline()` and the author CSS are in every build. Utilities without a layer are author CSS.
+const empty = parse((await tw.compile(css, options)).build([]))
+const [utilities, author] = [new Set(empty.utilities), new Set(empty.author)]
 const theirs = new Map()
 for (const name of list) {
   const text = (await tw.compile(css, options)).build([name])
-  if (text !== empty) theirs.set(name, parse(text).utilities.filter(line => !always.has(line)).join('\n'))
+  const parts = parse(text)
+  const own = [
+    ...parts.utilities.filter(line => !utilities.has(line)),
+    ...parts.author.filter(line => !author.has(line) && !line.startsWith('| :root,:host {')),
+  ]
+  if (own.length) theirs.set(name, own.join('\n'))
 }
 const order = system.getClassOrder([...theirs.keys()]).sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map(([name]) => name)
 
