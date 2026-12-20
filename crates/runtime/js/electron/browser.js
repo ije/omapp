@@ -53,7 +53,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     getOrCreateDevToolsTargetId() { return String(this.id); }
     sendToFrame(frameId, channel, ...args) { if ((Array.isArray(frameId) ? frameId[1] : frameId) === this.mainFrame.routingId) this.send(channel, ...args); }
     scrollToTop() { this.executeJavaScript('scrollTo(scrollX, 0)').catch(() => {}); }
-    scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, document._view.documentElement.scrollHeight)').catch(() => {}); }
+    // Both the page of omapp and the system web views clamp the position.
+    scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, Number.MAX_SAFE_INTEGER)').catch(() => {}); }
     centerSelection() { this.executeJavaScript("getSelection().rangeCount && getSelection().getRangeAt(0).startContainer.parentElement?.scrollIntoView({ block: 'center' })").catch(() => {}); }
     print() { throw new Error('webContents.print() is not supported'); }
     printToPDF() { return Promise.reject(new Error('webContents.printToPDF() is not supported')); }
@@ -166,8 +167,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #agent;
     getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); }
     setZoomLevel(level) { this.setZoomFactor(1.2 ** level); }
-    insertCSS(css) { const key = `omapp-css-${++nextRequest}`; return this.executeJavaScript(`document._view.head.append(Object.assign(document._view.createElement('style'),{id:${JSON.stringify(key)},textContent:${JSON.stringify(String(css))}}))`).then(() => key); }
-    removeInsertedCSS(key) { return this.executeJavaScript(`document._view.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
+    insertCSS(css) { const key = `omapp-css-${++nextRequest}`; return this.executeJavaScript(`document.head.append(Object.assign(document.createElement('style'),{id:${JSON.stringify(key)},textContent:${JSON.stringify(String(css))}}))`).then(() => key); }
+    removeInsertedCSS(key) { return this.executeJavaScript(`document.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
     postMessage() {}
     insertText(text) { return this.executeJavaScript(`Document.prototype.execCommand.call(document,'insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
     send() {}
@@ -232,7 +233,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       else if (event.type === 'dom-ready') {
         this.emit(event.type, eventOf());
         this.#frame?.emit('dom-ready');
-        this.executeJavaScript(`[...document._view.querySelectorAll('link[rel~="icon"]')].map(link => link.href)`).then(icons => { if (!this.#destroyed && icons?.length) this.emit('page-favicon-updated', eventOf(), icons); }, () => {});
+        this.executeJavaScript(`[...document.querySelectorAll('link[rel~="icon"]')].map(link => link.href)`).then(icons => { if (!this.#destroyed && icons?.length) this.emit('page-favicon-updated', eventOf(), icons); }, () => {});
       }
       else if (event.type === 'did-finish-load') this.emit(event.type, eventOf());
       else if (event.type === 'render-process-gone') this.emit(event.type, eventOf(), { reason: 'crashed', exitCode: 0 });
@@ -980,6 +981,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   // The accent color changes come with the theme events.
   if (__platformAvailable('systemPreferences.getAccentColor')) for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener']) systemPreferences[method] = function (...args) { if (args[0] === 'accent-color-changed') { theme(); observeTheme = true; } return EventEmitter.prototype[method].apply(this, args); };
   Object.defineProperty(systemPreferences, 'effectiveAppearance', { enumerable: true, get: () => native(__platformOperation('systemPreferences.effectiveAppearance')) });
+  let warnedTransparency = false;
+  Object.defineProperty(systemPreferences, 'accessibilityDisplayShouldReduceTransparency', { enumerable: true, get: () => { if (!warnedTransparency) { warnedTransparency = true; process.emitWarning("'systemPreferences.accessibilityDisplayShouldReduceTransparency' is deprecated and will be removed. Please use 'nativeTheme.prefersReducedTransparency' instead.", 'DeprecationWarning'); } return nativeTheme.prefersReducedTransparency; } });
   const notices = new Map();
   for (const [kind, center, subscribe, post] of [['', 'distributed', __platformOperation('systemPreferences.subscribeNotification'), __platformOperation('systemPreferences.postNotification')], ['Local', 'local', __platformOperation('systemPreferences.subscribeLocalNotification'), __platformOperation('systemPreferences.postLocalNotification')], ['Workspace', 'workspace', __platformOperation('systemPreferences.subscribeWorkspaceNotification'), __platformOperation('systemPreferences.postWorkspaceNotification')]]) Object.assign(systemPreferences, {
     [`subscribe${kind}Notification`](event, callback) {
