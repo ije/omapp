@@ -1127,11 +1127,11 @@ impl Config {
       let start = name.as_ptr() as usize - css.as_ptr() as usize;
       let read = css[..start - 5].ends_with("var(");
       let set = !read && css[start + name.len()..].starts_with(':');
-      match PROPERTY_NAMES.get(name) {
-        Some(&(group, how)) if (read && how != "set") || (set && how != "read") => {
+      if let Some(field) = PROPERTY_NAMES.get(name) {
+        let (group, how) = field.split_once('|').unwrap_or((field, ""));
+        if (read && how != "set") || (set && how != "read") {
           changed |= self.properties.insert(group);
         }
-        _ => {}
       }
     }
     changed

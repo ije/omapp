@@ -423,31 +423,27 @@ impl Config {
   // with the same key are one.
   pub(super) fn utility(&self, class: &str) -> Option<(Ordered, Vec<Ordered>)> {
     let builtin = self.builtin(class);
-    let mut bodies = self.custom(class);
+    let bodies = self.custom(class);
     if bodies.is_empty() {
       return builtin.map(|body| {
         let order = body.order();
         ((body, order), Vec::new())
       });
     }
-    bodies.splice(0..0, builtin);
-    let mut bodies: Vec<_> = bodies
-      .into_iter()
-      .map(|body| {
-        let order = body.order();
-        (body, order)
-      })
-      .collect();
-    bodies.sort_by(|a, b| a.1.cmp(&b.1));
-    bodies.dedup_by(|next, last| {
-      let same = next.1 == last.1;
-      if same {
-        last.0 = std::mem::take(&mut last.0).merge(std::mem::take(&mut next.0));
+    // A few bodies: insertion in order needs no sort code.
+    let mut sorted: Vec<Ordered> = Vec::with_capacity(bodies.len() + 1);
+    for body in builtin.into_iter().chain(bodies) {
+      let order = body.order();
+      match sorted.iter_mut().find(|(_, other)| *other == order) {
+        Some(same) => same.0 = std::mem::take(&mut same.0).merge(body),
+        None => {
+          let at = sorted.partition_point(|(_, other)| *other < order);
+          sorted.insert(at, (body, order));
+        }
       }
-      same
-    });
-    let first = bodies.remove(0);
-    Some((first, bodies))
+    }
+    let first = sorted.remove(0);
+    Some((first, sorted))
   }
 
   pub(super) fn builtin(&self, class: &str) -> Option<Body> {
