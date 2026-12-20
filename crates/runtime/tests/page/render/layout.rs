@@ -1097,9 +1097,9 @@ fn content_widths_of_columns_read_the_heights_that_their_items_resolve_against_l
 
 #[test]
 #[ignore = "requires the macOS window server"]
-fn content_widths_of_columns_measure_items_whose_columns_come_from_their_height_like_taffy() {
-  // A wrapping column flex and a column-flow grid make their columns from their height, which Taffy knows when it
-  // measures the item, so these items keep the column off the fast width. The grid numbers are from Chrome.
+fn content_widths_of_columns_measure_items_whose_columns_come_from_their_height_like_chrome() {
+  // A wrapping column flex and a column-flow grid make their columns from their height, which is known when the
+  // item is measured, so these items keep the column off the fast width. A flex column wraps at its max height.
   let item = "<div style='height:30px;width:50px;flex:none'></div>".repeat(4);
   let page = format!(
     "<body style='margin:8px'><style>.w{{width:300px;margin-bottom:4px;display:flow-root}}\
@@ -1122,6 +1122,8 @@ fn content_widths_of_columns_measure_items_whose_columns_come_from_their_height_
     &[("page.html", &page)],
   );
   let rects = rects(&text);
+  assert_eq!(rects["a"], "0,0,100,60", "{text}");
+  assert_eq!(rects["b"], "0,0,120,66", "{text}");
   assert_eq!(rects["c"], "0,0,100,60", "{text}");
 }
 

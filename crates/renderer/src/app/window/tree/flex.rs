@@ -52,6 +52,94 @@ impl LayoutTree<'_> {
     // item, whatever their flex bases and gaps, as each item can take a line of its own.
     let calc = |value, basis| crate::style::resolve_calc(value, basis);
     let style = self.slots[usize::from(node)].taffy();
+    // Like Chrome, a column that wraps and has no height wraps at its max height. Taffy wraps only at a definite
+    // height, so a column that reaches its max height lays out again with that height.
+    if (inputs.known_dimensions.height.is_none() || !inputs.known_dimensions_are_definite.height)
+      && style.flex_wrap != taffy::FlexWrap::NoWrap
+      && matches!(
+        style.flex_direction,
+        FlexDirection::Column | FlexDirection::ColumnReverse
+      )
+      && (style
+        .size
+        .height
+        .maybe_resolve(inputs.parent_size.height, calc))
+      .is_none()
+      && let Some(most) = (style.max_size.height)
+        .maybe_resolve(inputs.parent_size.height, calc)
+        .maybe_add(super::adjust(style, inputs.parent_size.width).height)
+    {
+      let edges = (style
+        .padding
+        .resolve_or_zero(inputs.parent_size.width, calc)
+        + style.border.resolve_or_zero(inputs.parent_size.width, calc))
+      .vertical_axis_sum();
+      let gap = (style.gap.height)
+        .maybe_resolve(inputs.parent_size.height, calc)
+        .unwrap_or(0.);
+      let probe = LayoutInput {
+        run_mode: RunMode::ComputeSize,
+        axis: taffy::RequestedAxis::Both,
+        ..inputs
+      };
+      let height = match inputs.known_dimensions.height {
+        Some(_) => None,
+        None => {
+          let start = self.hung.len();
+          let height = self.baseline_lines(node, probe, start).size.height;
+          self.hung.truncate(start);
+          Some(height)
+        }
+      };
+      // A known height came from such a layout, and its lines fit in it.
+      if height.is_none() {
+        inputs.known_dimensions_are_definite.height = true;
+      }
+      if let Some(height) = height
+        && height >= most - 0.5
+      {
+        // The column is as tall as its tallest line.
+        let room = most - edges;
+        let (mut line, mut tallest) = (None::<f32>, 0f32);
+        for at in 0..self.slots[usize::from(node)].children.len() {
+          let child = self.slots[usize::from(node)].children[at];
+          let own = self.slots[usize::from(child)].taffy();
+          if own.display == taffy::Display::None || own.position == taffy::Position::Absolute {
+            continue;
+          }
+          let margin = own.margin.resolve_or_zero(None, calc).vertical_axis_sum();
+          let size = match own.flex_basis.maybe_resolve(None, calc) {
+            Some(basis) => basis,
+            None => {
+              (self.compute_child_layout(
+                child,
+                super::grid::input(
+                  taffy::Size::NONE,
+                  taffy::Size::NONE,
+                  taffy::Size {
+                    width: taffy::AvailableSpace::MaxContent,
+                    height: taffy::AvailableSpace::MaxContent,
+                  },
+                  RunMode::ComputeSize,
+                  taffy::RequestedAxis::Vertical,
+                ),
+              ))
+              .size
+              .height
+            }
+          } + margin;
+          let next = line.map_or(size, |line| line + gap + size);
+          line = Some(match line.is_some() && next > room + 0.01 {
+            true => size,
+            false => next,
+          });
+          tallest = tallest.max(line.unwrap_or(0.));
+        }
+        inputs.known_dimensions.height = Some((tallest + edges).min(height));
+        inputs.known_dimensions_are_definite.height = true;
+      }
+    }
+    let style = self.slots[usize::from(node)].taffy();
     if inputs.run_mode == RunMode::ComputeSize
       && inputs.axis == taffy::RequestedAxis::Horizontal
       && inputs.known_dimensions.width.is_none()
