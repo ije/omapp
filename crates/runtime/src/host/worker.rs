@@ -49,12 +49,10 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api.terminator());
   let _clear = Clear(job.running.clone());
-  // A shared worker keeps its own `name` and `close()`.
-  // Workers of `node:worker_threads` have no `self`, and they keep the web storage of the main process, as in Node.js.
   let node = job.ends;
-  engine.eval(&format!("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', {}'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...('onconnect' in globalThis ? [] : ['name', 'close'])]) delete globalThis[name];{}", if node {""} else {"'localStorage', 'sessionStorage', "}, if node {""} else {"globalThis.self=globalThis;"}), "omapp:worker-scope")?;
+  engine.call("__omappWorkerScope", &[if node { "true" } else { "false" }])?;
   if node {
-    engine.eval(super::context::NODE_GLOBALS, "omapp:node-globals")?;
+    engine.call("__omappNodeGlobals", &[])?;
   }
   if job.native {
     engine.eval(

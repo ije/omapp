@@ -480,6 +480,12 @@
     };
   };
   const askMain = (...args) => call('dom.open', 'dialog', ...args);
+  // A worker has no window. A shared worker keeps its own `name` and `close()`. Workers of `node:worker_threads` have
+  // no `self`, and they keep the web storage of the main process, as in Node.js.
+  internal.__omappWorkerScope = node => {
+    for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...node ? [] : ['localStorage', 'sessionStorage'], ...'onconnect' in globalThis ? [] : ['name', 'close']]) delete globalThis[name];
+    if (!node) globalThis.self = globalThis;
+  };
   if (!nodeRole) {
     // As in browsers, a page can't block its thread. Its workers can.
     if (workers.api.isMainThread) Atomics.wait = () => { throw new TypeError('Atomics.wait cannot be called from the current thread.'); };
@@ -1917,6 +1923,13 @@
   builtins.module = Module;
   const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
+  // After all scripts, the main context and the workers of `node:worker_threads` get the global names of Node.js v26,
+  // enumerable only where Node.js has them enumerable. Internals stay as hidden names.
+  if (nodeRole) internal.__omappNodeGlobals = () => {
+    for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle']) delete globalThis[name];
+    const shown = new Set(['global', 'clearImmediate', 'setImmediate', 'clearInterval', 'clearTimeout', 'setInterval', 'setTimeout', 'queueMicrotask', 'structuredClone', 'atob', 'btoa', 'performance', 'fetch', 'crypto', 'navigator', 'sessionStorage']);
+    for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) });
+  };
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
   const main = role === 'main' ? { app, BaseWindow, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter,
     TouchBar: electron.TouchBar, ShareMenu: electron.ShareMenu, pushNotifications: electron.pushNotifications, inAppPurchase: electron.inAppPurchase, ServiceWorkerMain: electron.ServiceWorkerMain, sharedTexture: electron.sharedTexture,
