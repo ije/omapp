@@ -1911,7 +1911,37 @@ pub(crate) unsafe extern "C" fn digest(
 
 #[cfg(test)]
 mod tests {
-  use super::Codec;
+  use super::{Codec, Hasher};
+
+  #[test]
+  fn shake() {
+    let hex = |name: &str, data: &[u8], length: Option<usize>| {
+      let mut hasher = Hasher::new(name, None).unwrap();
+      for part in data.chunks(77) {
+        hasher.update(part);
+      }
+      let hasher = if let Some(length) = length {
+        hasher.length(length)
+      } else {
+        hasher
+      };
+      hasher
+        .digest()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+    };
+    assert_eq!(
+      hex("shake128", b"", None),
+      "7f9c2ba4e88f827d616045507605853e"
+    );
+    assert_eq!(
+      hex("shake256", b"", None),
+      "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"
+    );
+    assert!(hex("shake128", &[7; 300], Some(200)).ends_with("e833a49df8cb0c8deea41aa73d8ef5fb"));
+    assert!(hex("shake128", b"abc", Some(0)).is_empty());
+  }
 
   fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
