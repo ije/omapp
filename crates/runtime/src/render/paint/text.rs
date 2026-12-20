@@ -991,10 +991,27 @@ fn inline_box(
         point(ends(last.0)[1], last.1),
       )
     }
-    None => (
-      text_start(layout, text, rows, range.start, range.end)?,
-      text_position(layout, text, rows, range.end)?,
-    ),
+    None => {
+      // Like Chrome, spaces that hang at the end of a wrapped row are outside the box.
+      let kept = range.start
+        + text
+          .get(range.clone())
+          .map_or(0, |own| own.trim_end_matches(' ').len());
+      let end = match kept > range.start
+        && kept < range.end
+        && (text.get(range.end..).and_then(|rest| rest.chars().next()))
+          .and_then(|next| layout.point_at(range.end + next.len_utf8()))
+          .zip(layout.point_at(range.end))
+          .is_some_and(|(next, end)| next.y > end.y)
+      {
+        true => kept,
+        false => range.end,
+      };
+      (
+        text_start(layout, text, rows, range.start, range.end)?,
+        text_position(layout, text, rows, end)?,
+      )
+    }
   };
   let Some((face, units)) = style else {
     return Some((a, b, px(0.), layout.line_height()));
