@@ -1,0 +1,13 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.o{width:150px;height:60px;border:2px solid;padding:8px;margin:4px;display:inline-block;vertical-align:top}.out{height:6px;background:red;margin:1px}</style>
+<div class=o id=a style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">a long line of text that does not wrap and is cut</div>
+<div class=o id=b style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id=b1>a long line of text that does not wrap and is cut</span></div>
+<div class=o id=c style="overflow:auto;white-space:nowrap;text-overflow:ellipsis">a long line of text that does not wrap and is cut</div>
+<div id=res></div>
+<script>
+const add = (id, v) => { const d = document.createElement('div'); d.className = 'out'; d.id = id; d.style.width = v + 'px'; res.append(d) }
+for (const el of document.querySelectorAll('.o')) { add('sw-' + el.id, el.scrollWidth); add('sh-' + el.id, el.scrollHeight) }
+const r = document.createRange(); r.selectNodeContents(a); add('range-a', r.getBoundingClientRect().width)
+add('span-b1', b1.getBoundingClientRect().width)
+</script>

@@ -1,0 +1,10 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.f{display:flex;flex-direction:column;border:1px solid;width:180px;margin:3px;float:left}.f>*{background:#ddd;outline:1px solid #888}</style>
+<div class=f id=a style="height:120px"><div id=a1>head</div><div id=a2 style="flex:1">body grows</div><div id=a3>foot</div></div>
+<div class=f id=b style="height:120px"><div id=b1 style="flex:1;min-height:0;overflow:auto"><div style="height:200px">tall</div></div><div id=b2>foot</div></div>
+<div class=f id=c style="align-items:center"><div id=c1>center</div><div id=c2 style="align-self:stretch">stretch</div><div id=c3 style="width:50%">half</div></div>
+<div class=f id=d style="height:80px;justify-content:space-around"><div id=d1>a</div><div id=d2>b</div></div>
+<div class=f id=e style="max-height:60px"><div id=e1 style="flex:0 0 40px">40</div><div id=e2 style="flex:0 0 40px">40</div></div>
+<div class=f id=g><div id=g1 style="flex-basis:50px">basis 50</div><div id=g2 style="height:20px;flex-shrink:0">h20</div></div>
+<div class=f id=h style="height:60px"><div id=h1 style="flex:1"><div id=h2 style="height:100%;background:#aaa">pct of flexed</div></div></div>

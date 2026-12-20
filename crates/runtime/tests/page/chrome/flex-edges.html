@@ -1,0 +1,14 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.f{display:flex;width:380px;border:1px solid;margin-bottom:6px}.f>*{background:#ddd;outline:1px solid #888}</style>
+<div class=f id=a><div id=a1 style="flex:1">grow one</div><div id=a2 style="flex:2">grow two with more text</div><div id=a3 style="flex:none;width:60px">none</div></div>
+<div class=f id=b><div id=b1>averyveryverylongwordthatdoesnotbreakatall</div><div id=b2>short text that can wrap if needed here</div></div>
+<div class=f id=c><div id=c1 style="min-width:0;overflow:hidden;white-space:nowrap">averyveryverylongwordthatdoesnotbreakatallandmoretextmore</div><div id=c2 style="flex-shrink:0">keep</div></div>
+<div class=f id=d style="gap:10px 20px;flex-wrap:wrap"><div id=d1 style="width:150px">w150</div><div id=d2 style="width:150px">w150</div><div id=d3 style="width:150px">w150</div></div>
+<div class=f id=e><div id=e1 style="margin-left:auto">auto left</div><div id=e2 style="margin:0 auto">center</div></div>
+<div class=f id=g style="flex-direction:column;height:80px;flex-wrap:wrap;align-content:flex-start"><div id=g1 style="height:30px">c1</div><div id=g2 style="height:30px">c2</div><div id=g3 style="height:30px">c3</div></div>
+<div class=f id=h style="justify-content:space-between;align-items:center;height:40px"><span id=h1>a</span><span id=h2 style="font-size:20px">b</span><span id=h3>c</span></div>
+<div class=f id=i><div id=i1 style="flex:1 1 0%;padding:0 10px">basis zero pad</div><div id=i2 style="flex:1 1 auto;border-left:8px solid">basis auto with border</div></div>
+<div class=f id=j style="justify-content:space-evenly"><div id=j1 style="width:40px">x</div><div id=j2 style="width:40px">y</div></div>
+<div class=f id=k><div id=k1 style="flex:1;max-width:80px">max80</div><div id=k2 style="flex:1;min-width:250px">min250</div><div id=k3 style="flex:1">rest</div></div>
+<div class=f id=l style="flex-direction:row-reverse"><div id=l1>first</div><div id=l2>second</div><div id=l3 style="order:-1">ordered</div></div>

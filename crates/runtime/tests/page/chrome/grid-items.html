@@ -1,0 +1,12 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.g{display:grid;width:380px;border:1px solid;margin-bottom:5px}.g>*{background:#ddd;outline:1px solid #888}</style>
+<div class=g id=a style="grid-template-columns:repeat(3,1fr);grid-auto-flow:dense"><div id=a1 style="grid-column:span 2">wide</div><div id=a2 style="grid-column:span 2">wide2</div><div id=a3>small</div></div>
+<div class=g id=b style="grid-template-columns:auto 1fr;column-gap:8px"><label id=b1>Name</label><input id=b2><label id=b3>Longer label</label><input id=b4></div>
+<div class=g id=c style="grid-template-columns:100px 100px;justify-content:space-between;align-content:center;height:60px"><div id=c1>a</div><div id=c2>b</div></div>
+<div class=g id=d style="grid-template-rows:auto 1fr auto;height:90px"><div id=d1>top</div><div id=d2>mid</div><div id=d3>bot</div></div>
+<div class=g id=e style="grid-template-columns:repeat(2,minmax(0,1fr));gap:4px"><img id=e1 width=300 height=10 style="background:#999"><div id=e2>text</div></div>
+<div class=g id=f style="grid-template-columns:1fr auto"><div id=f1 style="grid-row:1/3">rows</div><div id=f2>r1</div><div id=f3>r2</div></div>
+<div class=g id=h style="grid:auto-flow / 1fr 1fr 1fr"><div id=h1 style="grid-column:-2/-1">last col</div><div id=h2>auto</div></div>
+<div class=g id=i style="grid-template-columns:[a] 50px [b] 1fr [c];"><div id=i1 style="grid-column:b/c">named</div><div id=i2 style="grid-column:a">a</div></div>
+<div class=g id=j style="grid-template-columns:1fr 1fr;align-items:baseline"><div id=j1 style="font-size:24px">big</div><div id=j2>small</div></div>

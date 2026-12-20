@@ -1,0 +1,15 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.fl{background:#ccc}</style>
+<div id=a style="width:380px">
+<div class=fl id=a1 style="float:left;width:100px;height:50px">left</div>
+<div class=fl id=a2 style="float:right;width:80px;height:30px">right</div>
+<p id=a3 style="margin:0">Text flows around both floats and continues below them when the floats end. More text to wrap the line many times here so it goes past the floats.</p>
+<div id=a4 style="overflow:hidden;background:#eee">bfc beside floats</div>
+<div id=a5 style="clear:both">cleared</div>
+<div class=fl id=a6 style="float:left;width:60px;height:20px">1</div><div class=fl id=a7 style="float:left;width:60px;height:40px">2</div><div class=fl id=a8 style="float:left;width:300px;height:20px">3 too wide</div>
+<div id=a9 style="clear:left"></div>
+<div id=b style="border:1px solid"><div class=fl id=b1 style="float:left;height:40px;width:40px"></div>short</div>
+<div id=c style="display:flow-root;border:1px solid"><div class=fl id=c1 style="float:right;height:40px;width:40px"></div>flow root grows</div>
+<span id=d class=fl style="float:left;margin:5px">span float</span><div id=d1 style="display:flex;background:#eee">flex beside float</div>
+</div>

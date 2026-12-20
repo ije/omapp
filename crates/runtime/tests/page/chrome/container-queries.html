@@ -1,0 +1,18 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>
+.c{container-type:inline-size;border:1px solid;margin-bottom:4px}
+.card{display:flex;flex-direction:column;gap:4px}
+.card>*{background:#ddd}
+@container (min-width:250px){.card{flex-direction:row}.card>.img{width:30%}}
+@container (min-width:350px){.card>.txt{font-size:18px}}
+.u{width:50cqw;height:10cqh;background:#aaa}
+.s{container-type:size;height:80px;width:200px;border:1px solid}
+@container side (max-width:150px){.side>*{display:block;width:100%}}
+</style>
+<div class=c id=a style="width:380px"><div class=card id=a0><div class=img id=a1>img</div><div class=txt id=a2>wide card text</div></div></div>
+<div class=c id=b style="width:280px"><div class=card id=b0><div class=img id=b1>img</div><div class=txt id=b2>mid card text</div></div></div>
+<div class=c id=c style="width:200px"><div class=card id=c0><div class=img id=c1>img</div><div class=txt id=c2>narrow card</div></div></div>
+<div class=s id=d><div class=u id=d1></div><div id=d2 style="width:20cqmin;height:20cqmax;background:#999"></div></div>
+<div id=e style="container:side / inline-size;width:120px" class=side><span id=e1>one</span><span id=e2>two</span></div>
+<div class=c id=f style="width:300px"><div id=f1 style="width:clamp(100px,50cqi,200px);background:#ccc">cqi clamp</div></div>

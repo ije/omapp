@@ -1,0 +1,14 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.b{border:1px solid;background:#eee;margin-bottom:4px}</style>
+<div style="width:380px">
+<div class=b id=a style="margin-inline-start:20px;padding-inline:10px 30px;padding-block:5px">ltr logical</div>
+<div class=b id=b dir=rtl style="margin-inline-start:20px;padding-inline:10px 30px;inline-size:200px">rtl logical</div>
+<div class=b id=c style="inline-size:150px;block-size:30px;margin-block:10px 2px">sizes</div>
+<div id=d style="position:relative;height:60px;border:1px solid"><div id=d1 style="position:absolute;inset-inline-end:10px;inset-block-start:5px">end</div><div id=d2 dir=rtl style="position:absolute;inset-inline:0 auto;bottom:0">rtl start</div></div>
+<div class=b id=e style="border-inline-start:8px solid;border-block-end:4px solid;min-inline-size:100px;max-inline-size:200px">borders logical with text that is long</div>
+<div id=f dir=rtl style="display:flex;gap:5px"><div class=b id=f1>one</div><div class=b id=f2 style="margin-inline-start:auto">two</div></div>
+<div id=g dir=rtl style="display:grid;grid-template-columns:50px 1fr"><div class=b id=g1>a</div><div class=b id=g2>b</div></div>
+<div id=h dir=rtl><span id=h1 style="float:inline-start;width:40px" class=b>fs</span><span id=h2 style="float:right;width:40px" class=b>fr</span>text</div>
+<div class=b id=i style="text-align:end;padding-inline-start:50%">end aligned</div>
+</div>

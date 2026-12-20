@@ -1,0 +1,25 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.o{width:150px;height:60px;overflow:auto;border:2px solid;padding:8px;margin:4px;display:inline-block;vertical-align:top}.out{height:6px;background:red;margin:1px}</style>
+<div class=o id=a><div style="width:300px;height:30px"></div></div>
+<div class=o id=b style="display:flex"><div style="flex:none;width:100px;margin-right:20px"></div><div style="flex:none;width:100px"></div></div>
+<div class=o id=c style="display:grid;grid-template-columns:200px 200px;gap:10px"><div>a</div><div>b</div></div>
+<div class=o id=d><div style="position:absolute;width:10px"></div><div style="position:relative;left:250px;width:10px;height:10px"></div></div>
+<div class=o id=e style="position:relative"><div style="position:absolute;top:100px;left:180px;width:20px;height:20px"></div></div>
+<div class=o id=f><p style="margin:0 0 40px">text with bottom margin</p><p style="margin:0">more</p><p style="margin:0">more</p></div>
+<div class=o id=g style="white-space:nowrap">a long line of text that does not wrap and scrolls</div>
+<div class=o id=h style="overflow:hidden"><div style="width:180px;height:100px;margin:5px"></div></div>
+<div id=res></div>
+<script>
+for (const el of document.querySelectorAll('.o')) {
+  const d = document.createElement('div')
+  d.className = 'out'
+  d.id = 'res-' + el.id
+  d.style.width = el.scrollWidth + 'px'
+  const e = document.createElement('div')
+  e.className = 'out'
+  e.id = 'resh-' + el.id
+  e.style.width = el.scrollHeight + 'px'
+  res.append(d, e)
+}
+</script>

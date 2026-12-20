@@ -1,3 +1,6 @@
+aspect-ratio.html 1
+ellipsis-geometry.html 1
+font-fallback-symbols.html 3
 incremental-boxes_that_read_no_block_width_keep_their_records_over_a_new_window_width/card.html 1
 incremental-font_loads_build_only_the_boxes_that_use_the_family/fresh.html 59
 incremental-turned_boxes_build_again_over_a_new_window_size/turn.html 6
@@ -18,4 +21,6 @@ paint-shapes_mask_boxes_offset_paths_and_clip_margins_draw_like_chrome/page.html
 paint-slotted_and_part_pseudo_elements_paint_and_query_inner_containers/parts.html 3
 scroll-drawable_elements_nest_scroll_and_go_to_workers_and_textures/page.html 5
 scroll-inline_pseudos_empty_boxes_grid_offsets_and_scroll_transforms_lay_out_like_chrome/page.html 1
+scroll-size-margins.html 1
+tables-auto.html 3
 text-form_controls_keep_their_rows_floats_and_lines_like_chrome/forms.html 1

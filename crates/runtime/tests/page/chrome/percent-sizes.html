@@ -1,0 +1,10 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>div div{background:#ccc;outline:1px solid #888}</style>
+<div id=a style="width:300px;height:100px;border:1px solid"><div id=a1 style="width:50%;height:50%"></div><div id=a2 style="width:25%;height:20%;padding:5%;margin:2%"></div></div>
+<div id=b style="width:300px;border:1px solid"><div id=b1 style="height:50%">auto parent: auto</div><div id=b2 style="width:120%">wider</div></div>
+<div id=c style="width:300px;height:60px;display:flex;border:1px solid"><div id=c1 style="width:30%"><div id=c2 style="height:50%">half of stretched</div></div></div>
+<div id=d style="width:300px;height:60px;display:grid;grid-template-columns:1fr 1fr;border:1px solid"><div id=d1><div id=d2 style="height:50%;width:50%">grid</div></div></div>
+<div id=e style="position:relative;width:300px;height:60px;padding:10px;border:1px solid"><div id=e1 style="position:absolute;width:50%;height:50%;top:0">abs pad box</div></div>
+<div id=f style="width:300px;border:1px solid"><div id=f1 style="max-width:50%;min-width:200px">min wins</div><div id=f2 style="width:50%;margin:0 auto">center</div></div>
+<table id=g style="width:300px"><tr><td id=g1><div id=g2 style="width:50%">in cell</div></td><td id=g3 style="width:60%">60</td></tr></table>

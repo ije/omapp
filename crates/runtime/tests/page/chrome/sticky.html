@@ -1,0 +1,9 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>.s{height:100px;overflow:auto;border:1px solid;width:360px;margin:4px}.big{height:300px}</style>
+<div class=s id=a><div id=a1 style="position:sticky;top:0;background:#ccc">sticky top</div><div class=big></div></div>
+<div class=s id=b style="display:flex;align-items:flex-start"><div id=b1 style="position:sticky;top:10px;width:80px;background:#ccc">sticky flex</div><div class=big style="width:50px"></div></div>
+<div class=s id=c style="display:grid;grid-template-columns:100px 1fr;align-items:start"><div id=c1 style="position:sticky;top:0;background:#ccc">sticky grid</div><div class=big></div></div>
+<div class=s id=d><table id=d0 style="border-collapse:collapse;width:100%"><thead><tr><th id=d1 style="position:sticky;top:0;background:#ccc">head</th></tr></thead><tbody><tr><td style="height:300px">x</td></tr></tbody></table></div>
+<div class=s id=e style="padding:10px"><div id=e1 style="position:sticky;bottom:0;margin-top:150px;background:#ccc">sticky bottom</div><div class=big></div></div>
+<script>for (const id of ['a','b','c','d','e']) document.getElementById(id).scrollTop = 50</script>

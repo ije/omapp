@@ -1,0 +1,15 @@
+<!doctype html>
+<body style="margin:0;font:14px Arial">
+<style>p{margin:10px 0;background:#ddd}</style>
+<div id=a style="background:#eee"><p id=a1 style="margin-top:20px">collapses through parent</p><p id=a2 style="margin-bottom:30px">last</p></div>
+<div id=b style="background:#eee;padding-top:1px"><p id=b1 style="margin-top:20px">no collapse with padding</p></div>
+<div id=c><p id=c1 style="margin-bottom:25px">sibling 25</p><p id=c2 style="margin-top:15px">sibling 15</p></div>
+<div id=d><p id=d1 style="margin-bottom:-10px">negative</p><p id=d2 style="margin-top:20px">plus</p></div>
+<div id=e><p id=e1>before empty</p><div id=e2 style="margin:30px 0"></div><p id=e3>after empty</p></div>
+<div id=f style="display:flow-root;background:#eee"><p id=f1 style="margin-top:20px">flow root</p></div>
+<div id=g><div id=g1 style="float:left;width:50px;height:20px;background:#aaa"></div><p id=g2 style="clear:left;margin-top:5px">cleared</p></div>
+<div id=h style="display:flex;flex-direction:column"><p id=h1>flex no collapse</p><p id=h2>flex two</p></div>
+<div id=i style="overflow:hidden;background:#eee"><p id=i1 style="margin-top:12px">overflow hidden</p></div>
+<div id=j style="min-height:40px;background:#eee"><p id=j1 style="margin-bottom:20px">min height parent</p></div>
+<div id=k style="height:40px;background:#eee"><p id=k1 style="margin-bottom:20px">fixed height parent</p></div>
+<div id=l>end</div>
