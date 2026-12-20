@@ -507,9 +507,8 @@ fn sockets_with_bytes_after_the_response_are_not_reused() {
 #[test]
 fn tls_servers_choose_contexts_by_name_and_clients_resume_sessions() {
   run(
-    &(format!(
-      "const cert=`{CERT}`,key=`{KEY}`,extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`;"
-    ) + r#"
+    &(format!("const cert=`{CERT}`,key=`{KEY}`,extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`;")
+      + r#"
         const {assert,tls}=__omapp,net=__omapp.module.createRequire()('net');
         const der=pem=>Buffer.from(pem.replace(/-----[^-]+-----|\s/g,''),'base64');
         const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)));

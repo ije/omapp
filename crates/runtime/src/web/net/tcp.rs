@@ -431,12 +431,9 @@ async fn run(
           if let Some(interval) = interval {
             keepalive = keepalive.with_interval(Duration::from_secs(interval));
           }
-          #[cfg(not(windows))]
           if let Some(count) = count {
             keepalive = keepalive.with_retries(count);
           }
-          #[cfg(windows)]
-          let _ = count;
           let _ = control.set_tcp_keepalive(&keepalive);
         }
       }
