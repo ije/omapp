@@ -88,7 +88,13 @@ globalThis.__omappServe = (call, each) => {
                   if (signal.signal.aborted) break;
                   if (!done && !(value instanceof Uint8Array)) throw new TypeError('Response chunks must be Uint8Array');
                   const chunk = done ? null : value;
-                  while (!signal.signal.aborted && !call('web.serve.write', event.server, event.id, chunk)) await new Promise(resolve => drains.set(key, resolve));
+                  // A write fails when the client has gone, before the poll reports it.
+                  while (!signal.signal.aborted) {
+                    let sent;
+                    try { sent = call('web.serve.write', event.server, event.id, chunk); } catch { signal.abort(new TypeError('Client disconnected')); break; }
+                    if (sent) break;
+                    await new Promise(resolve => drains.set(key, resolve));
+                  }
                   if (done) break;
                 }
               } catch (error) { await reader.cancel(error); throw error; }

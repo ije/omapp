@@ -7,7 +7,7 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
     try { serve(options); } catch (caught) { error = caught; }
     assert(error instanceof TypeError || error instanceof RangeError, 'Invalid options');
   }
-  let headCanceled = false, holdCanceled = false, holdAborted = false;
+  let headCanceled = false, holdCanceled = false, holdAborted = false, endlessCanceled = false, endlessAborted = false;
   const server = serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     assert(request instanceof Request, 'Request instance');
     const url = new URL(request.url);
@@ -26,6 +26,7 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
     }
     if (url.pathname === '/head') return new Response(new ReadableStream({ cancel() { headCanceled = true; } }), { headers: { 'content-length': '12' } });
     if (url.pathname === '/hold') { request.signal.addEventListener('abort', () => { holdAborted = true; }); return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1])); }, cancel() { holdCanceled = true; } })); }
+    if (url.pathname === '/endless') { request.signal.addEventListener('abort', () => { endlessAborted = true; }); return new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); }, cancel() { endlessCanceled = true; } })); }
     if (url.pathname === '/stream') return new Response(ReadableStream.from([new Uint8Array([0, 255]), new Uint8Array([1, 128])]));
     return new Response('hello world', {});
   } });
@@ -58,6 +59,11 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
     const hold = (await fetch(base + '/hold')).body.getReader(); await hold.read(); await hold.cancel();
     for (let i = 0; i < 400 && !(holdCanceled && holdAborted); i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert(holdCanceled && holdAborted, 'Client disconnect cancels streamed responses');
+    const gone = new AbortController(), endless = (await fetch(base + '/endless', { signal: gone.signal })).body.getReader();
+    for (let size = 0; size < 1 << 20;) size += (await endless.read()).value.length;
+    gone.abort();
+    for (let i = 0; i < 400 && !(endlessCanceled && endlessAborted); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert(endlessCanceled && endlessAborted, 'Client disconnect during writes aborts the request');
     for (const path of ['/throw', '/reject', '/invalid', '/used']) {
       const response = await fetch(base + path);
       assert(response.status === 500 && await response.text() === 'Internal Server Error', path + ' returns 500');
