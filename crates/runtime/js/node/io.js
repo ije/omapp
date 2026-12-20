@@ -759,6 +759,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (verify && sig.length !== k) return false;
     // `saltLength` -1 is the digest length, and -2 the longest salt for a signature and any salt for a verification.
     // An rsa-pss key signs only with PSS, with the digest and the shortest salt of its parameters.
+    if (kind === 'rsa-pss' && opts.padding !== undefined && opts.padding !== 6) fail('ERR_OSSL_ILLEGAL_OR_UNSUPPORTED_PADDING_MODE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
     if (kind === 'rsa-pss' || (kind === 'rsa' && opts.padding === 6)) {
       const pss = value.pss, salt = opts.saltLength ?? (kind === 'rsa-pss' && !verify ? pss?.salt ?? -1 : -2);
       if (pss && pss.hash !== name) fail('ERR_OSSL_DIGEST_NOT_ALLOWED', 'error:1C8000AE:Provider routines::digest not allowed');
@@ -1151,7 +1152,29 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const args = [source(password, 'password'), source(salt, 'salt'), int32(iterations, 'iterations', 1), int32(length, 'keylen', 0)];
     try { return [...args, digest(name)]; } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError); }
   };
-  const fill = (target, offset = 0, size) => { const bytes = input(target, undefined, true); size ??= bytes.length - offset; for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size))); return target; };
+  // randomFill() reads the bytes, offset and size through the intrinsic getters, as Node.js does. Offset and size count elements.
+  const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get;
+  const viewGetters = [Object.getPrototypeOf(Uint8Array.prototype), DataView.prototype].map(proto => ['buffer', 'byteOffset', 'byteLength'].map(name => getter(proto, name)));
+  const bufferGetters = [ArrayBuffer, globalThis.SharedArrayBuffer].filter(Boolean).map(type => getter(type.prototype, 'byteLength'));
+  const fill = (target, offset, size) => {
+    let bytes, unit = 1;
+    if (ArrayBuffer.isView(target)) {
+      const typed = (() => { try { viewGetters[0][0].call(target); return true; } catch { return false; } })(), [buffer, start, length] = viewGetters[typed ? 0 : 1].map(get => get.call(target));
+      bytes = new Uint8Array(buffer, start, length); if (typed) unit = Object.getPrototypeOf(target).constructor.BYTES_PER_ELEMENT ?? 1;
+    } else if (bufferGetters.some(get => { try { get.call(target); return true; } catch { return false; } })) bytes = new Uint8Array(target);
+    else throw typeError('buf', 'an instance of ArrayBuffer or ArrayBufferView', target);
+    const range = (value, name, max) => {
+      if (typeof value !== 'number') throw typeError(name, 'of type number', value);
+      value *= unit;
+      if (!(value >= 0 && value <= max)) throw rangeError(name, `>= 0 && <= ${max}`, value);
+      return value;
+    };
+    offset = offset === undefined ? 0 : range(offset, 'offset', bytes.length);
+    size = size === undefined ? bytes.length - offset : range(size, 'size', 2147483647);
+    if (offset + size > bytes.length) throw rangeError('size + offset', `<= ${bytes.length}`, offset + size);
+    for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size)));
+    return target;
+  };
   // X.509 certificates. The text forms are the ones of OpenSSL.
   const nodes = bytes => { const list = []; for (let at = 0; at < bytes.length;) { const [tag, value, next] = der(bytes, at); list.push({ tag, value, raw: bytes.subarray(at, next) }); at = next; } return list; };
   const oidText = bytes => { const parts = bytes[0] < 80 ? [Math.floor(bytes[0] / 40), bytes[0] % 40] : [2, bytes[0] - 80]; for (let i = 1, value = 0; i < bytes.length; i++) { value = value * 128 + (bytes[i] & 127); if (!(bytes[i] & 128)) { parts.push(value); value = 0; } } return parts.join('.'); };
@@ -1283,6 +1306,19 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
   }
   for (const name in certFields) Object.defineProperty(X509Certificate.prototype, name, { get() { return certFields[name](certOf(this)); }, configurable: true });
+  const randomBytes = (size, callback) => {
+    if (typeof size !== 'number') throw typeError('size', 'of type number', size);
+    if (!(size >= 0 && size <= 2147483647)) throw rangeError('size', '>= 0 && <= 2147483647', size);
+    if (callback !== undefined && typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+    const result = fill(Buffer.allocUnsafe(size));
+    if (!callback) return result;
+    queueMicrotask(() => callback(null, result));
+  };
+  let randomWarned = false;
+  function deprecatedRandom(size, callback) {
+    if (!randomWarned) { randomWarned = true; globalThis.process?.emitWarning?.('crypto.pseudoRandomBytes is deprecated.', 'DeprecationWarning', 'DEP0115'); }
+    return randomBytes(size, callback);
+  }
   // SPKAC of Netscape: the public key and challenge, the signature algorithm and the signature. Bad input gives null.
   const spkac = value => {
     if (typeof value !== 'string' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) throw typeError('spkac', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', value);
@@ -1426,11 +1462,22 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       const hex = bytes.toString('hex');
       return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     },
-    randomFillSync: fill,
-    randomFill(target, offset, size, callback) { callback = [offset, size, callback].find(value => typeof value === 'function'); fill(target, typeof offset === 'number' ? offset : 0, typeof size === 'number' ? size : undefined); queueMicrotask(() => callback(null, target)); },
+    randomFillSync: fill, randomBytes,
+    randomFill(target, offset, size, callback) {
+      if (typeof offset === 'function') [offset, callback] = [undefined, offset];
+      else if (typeof size === 'function') [size, callback] = [undefined, size];
+      if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      fill(target, offset, size);
+      queueMicrotask(() => callback(null, target));
+    },
     randomInt(min, max, callback) {
-      if (typeof max !== 'number') { callback = max; max = min; min = 0; }
-      if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max <= min || max - min > 2 ** 48) throw Object.assign(new RangeError('The value of "max" is out of range. It must be greater than the value of "min" and the range must be at most 2 ** 48'), { code: 'ERR_OUT_OF_RANGE' });
+      const one = max === undefined || typeof max === 'function';
+      if (one) [min, max, callback] = [0, min, max];
+      if (callback !== undefined && typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      if (!Number.isSafeInteger(min)) throw typeError('min', 'a safe integer', min);
+      if (!Number.isSafeInteger(max)) throw typeError('max', 'a safe integer', max);
+      if (max <= min) throw rangeError('max', `greater than the value of "min" (${min})`, max);
+      if (max - min > 0xffffffffffff) throw rangeError(one ? 'max' : 'max - min', '<= 281474976710655', max - min);
       const range = max - min, limit = 2 ** 48 - 2 ** 48 % range, words = new Uint16Array(3);
       let value;
       do { webcrypto.getRandomValues(words); value = words[0] * 2 ** 32 + words[1] * 2 ** 16 + words[2]; } while (value >= limit);
@@ -1440,5 +1487,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   Object.defineProperty(crypto, 'fips', { get: crypto.getFips, set: crypto.setFips });
   crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = (type, o) => new Promise((resolve, reject) => crypto.generateKeyPair(type, o, (error, publicKey, privateKey) => error ? reject(error) : resolve({ publicKey, privateKey })));
+  // As in Node.js, the deprecated names are not enumerable.
+  for (const name of ['pseudoRandomBytes', 'prng', 'rng']) Object.defineProperty(crypto, name, { value: deprecatedRandom, writable: true, configurable: true });
   return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto, isKeyObject: value => keys.has(value) };
 };
