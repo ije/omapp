@@ -24,7 +24,7 @@ fn window_scroll_moves_the_page() {
     .set_offset(renderer::point(renderer::px(0.), renderer::px(-120.)));
   engine
     .eval(
-      "__omappLayout(); if (scrollY !== 120) throw Error(String(scrollY));",
+      "__omappLayout(); if (scrollY !== 120) throw Error(String(scrollY)); document.querySelector('main').append('x'); const pageY = new MouseEvent('click', {clientX: 3, clientY: 5}).pageY; if (pageY !== 125 || scrollY !== 120) throw Error('Event page offset ' + pageY);",
       "test",
     )
     .unwrap();

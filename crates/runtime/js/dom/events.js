@@ -99,10 +99,10 @@ class MouseEvent extends UIEvent {
     return this.clientY;
   }
   get pageX() {
-    return this.clientX + scrollX;
+    return this.clientX + pageScroll(4);
   }
   get pageY() {
-    return this.clientY + scrollY;
+    return this.clientY + pageScroll(5);
   }
   get offsetX() {
     const target = this.target,

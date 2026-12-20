@@ -69,9 +69,10 @@ const metric = (node, k) => {
   return i < 0 ? 0 : geometry[i + k];
 };
 // A box that was never scrolled reads 0 without a layout. A scroll offset doesn't need a layout of the boxes that
-// it or a transform moved, so while the page has no other change it comes from the mirror.
-const scrollOf = (node, k) => {
-  if (!observing && !geometry[0] && !changes()) {
+// it or a transform moved, so while the page has no other change it comes from the mirror. `loose` reads the
+// mirror also after other changes.
+const scrollOf = (node, k, loose = false) => {
+  if (!observing && !geometry[0] && (loose || !changes())) {
     if (scrollsRead !== geometry[2]) {
       host('dom.layout', false);
       if (scrollsRead === -1) microtask(() => (scrollsRead = -1));
@@ -84,6 +85,11 @@ const scrollOf = (node, k) => {
   if (rootElement(node)) node = document;
   else if ((pending() || geometry[3]) && !observing && !call('dom.scrolled', node._id)) return 0;
   return metric(node, k);
+};
+// As in Chrome, the page coordinates of an event take the scroll offset of the page without a layout.
+const pageScroll = k => {
+  const root = docView.documentElement;
+  return root ? scrollOf(root, k, true) : 0;
 };
 // As in Chrome, a scroll lays out a box that was no scroll box in the last layout, so it scrolls only if it can,
 // and its offset stays in its range.
