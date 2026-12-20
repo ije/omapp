@@ -119,6 +119,32 @@ fn structural_selectors() {
   );
 }
 
+// Run alone with `/usr/bin/time -l` to compare the instructions of dispatches.
+#[test]
+#[ignore = "release performance measurement"]
+fn event_dispatch() {
+  let html = format!("<div id='top'>{}</div>", "<div>".repeat(10));
+  println!(
+    "event_dispatch_100000_node_target_ms={}",
+    page(
+      &html,
+      r#"
+        let leaf = document.getElementById('top'), count = 0;
+        while (leaf.firstChild) leaf = leaf.firstChild;
+        for (let node = leaf; node; node = node.parentNode) node.addEventListener('x', () => count++);
+        const xhr = new XMLHttpRequest();
+        xhr.addEventListener('x', () => count++);
+        let t = performance.now();
+        for (let i = 0; i < 100000; i++) leaf.dispatchEvent(new Event('x', { bubbles: true }));
+        const node = performance.now() - t;
+        t = performance.now();
+        for (let i = 0; i < 100000; i++) xhr.dispatchEvent(new Event('x'));
+        [node.toFixed(1), (performance.now() - t).toFixed(1), count].join()
+    "#
+    )
+  );
+}
+
 #[test]
 #[ignore = "release performance measurement"]
 fn child_access() {

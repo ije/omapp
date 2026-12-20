@@ -38,7 +38,9 @@ let readyState = 'loading',
   wheeling = 0,
   iterating = false,
   native = 0,
-  hoverVersion = 0;
+  hoverVersion = 0,
+  // `window.event`, which a page can replace with its own value.
+  currentEvent;
 const selectionPending = new Set();
 const topLayer = [],
   dialogs = [],
@@ -255,6 +257,12 @@ const retarget = (node, against) => {
     node = root.host;
   return node;
 };
+// A target that is not a node sees a node of a shadow tree as its outermost host.
+internal.__omappRetarget = node => {
+  for (let root = real(node).getRootNode(); root instanceof ShadowRoot; root = real(node).getRootNode()) node = root.host;
+  return node;
+};
+const inShadow = node => real(node).getRootNode() instanceof ShadowRoot;
 const legacyTypes = {
   __proto__: null,
   animationend: 'webkitAnimationEnd',
@@ -281,15 +289,24 @@ const dispatch = (target, event, ancestors = path(target)) => {
         return value;
       })
     : null;
+  // As the standard says, listeners in shadow trees don't see the event in `window.event`.
+  const inTree = shadow ? ancestors.map(node => real(node).getRootNode?.() instanceof ShadowRoot) : null;
   const related = shadows && event.relatedTarget instanceof Node ? event.relatedTarget : null,
     relatedTargets = related && ancestors.map(node => retarget(related, node));
   if (related) {
-    if (relatedTargets[0] === target && target !== related) return true;
+    if (relatedTargets[0] === target && target !== related) {
+      if (inShadow(related)) event.relatedTarget = null;
+      return !event.defaultPrevented;
+    }
     const end = ancestors.findIndex(
       (node, index) => index && (targets?.[index] ?? target) === node && relatedTargets[index] === node
     );
     if (end > 0) ancestors.length = end;
   }
+  // As the standard says, the targets are reset after the dispatch when the last target or related target of the path
+  // is in a shadow tree.
+  const last = ancestors.length - 1,
+    clear = (shadow && inShadow(targets[last])) || (related && inShadow(relatedTargets[last]));
   Object.assign(state, { target, path: ancestors, dispatching: true, hidden: shadow ? hidden : null });
   const invoke = (index, capture) => {
     const node = ancestors[index],
@@ -305,8 +322,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
     state.currentTarget = node;
     state.target = targets?.[index] ?? target;
     state.eventPhase = state.target === node ? 2 : capture ? 1 : 3;
-    // As the standard says, listeners in shadow trees don't see the event in `window.event`.
-    if (shadow) globalThis.event = real(node).getRootNode?.() instanceof ShadowRoot ? undefined : event;
+    if (shadow) currentEvent = inTree[index] ? undefined : event;
     if (related) event.relatedTarget = relatedTargets[index];
     // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
     for (let i = 0, length = list.length; i < length && !state.immediate; i++) {
@@ -326,16 +342,17 @@ const dispatch = (target, event, ancestors = path(target)) => {
     if (type !== original) state.type = original;
   };
   const original = event.type,
-    outer = globalThis.event;
-  globalThis.event = event;
+    outer = currentEvent;
+  currentEvent = event;
   try {
     for (let index = ancestors.length; index-- && !state.stopped;) invoke(index, true);
     for (let index = 0; index < ancestors.length && !state.stopped; index++)
       if (event.bubbles || (targets?.[index] ?? target) === ancestors[index]) invoke(index, false);
   } finally {
-    globalThis.event = outer;
+    currentEvent = outer;
     Object.assign(state, {
-      target: shadow && real(target).getRootNode() instanceof ShadowRoot ? null : target,
+      // Else the target stays as the last listener saw it: the outermost host for an event from a shadow tree.
+      target: clear ? null : (targets?.[last] ?? target),
       currentTarget: null,
       eventPhase: 0,
       dispatching: false,
@@ -343,7 +360,14 @@ const dispatch = (target, event, ancestors = path(target)) => {
       immediate: false,
       passive: false
     });
-    if (related) event.relatedTarget = real(related).getRootNode() instanceof ShadowRoot ? null : related;
+    // The related target stays as the last invoked target saw it.
+    if (clear) {
+      if (event.relatedTarget !== undefined) event.relatedTarget = null;
+    } else if (related) {
+      let at = last;
+      if (!event.bubbles) while (at && (targets?.[at] ?? target) !== ancestors[at]) at--;
+      event.relatedTarget = relatedTargets[at];
+    }
   }
   return !event.defaultPrevented;
 };

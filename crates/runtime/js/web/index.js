@@ -114,13 +114,13 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       let path = null;
       for (let node = parents.get(this); node; node = parents.get(node)) (path ??= [this]).push(node);
       // As in browsers, a window has `event` during a dispatch.
-      const page = globalThis.document !== undefined, outer = page ? globalThis.event : undefined;
-      if (page) globalThis.event = event;
+      const swap = internal.__omappWindowEvent, outer = swap?.(event);
+      if (event.relatedTarget?.nodeType) event.relatedTarget = internal.__omappRetarget(event.relatedTarget);
       try {
         if (path) { state.path = path; for (let i = path.length - 1; i > 0 && !state.stopped; i--) invoke(path[i], 1); }
         if (!state.stopped) invoke(this, 2);
         if (path && state.bubbles) for (let i = 1; i < path.length && !state.stopped; i++) invoke(path[i], 3);
-      } finally { if (page) globalThis.event = outer; Object.assign(state, { currentTarget: null, eventPhase: 0, dispatching: false, stopped: false, immediate: false, passive: false }); }
+      } finally { swap?.(outer); Object.assign(state, { currentTarget: null, eventPhase: 0, dispatching: false, stopped: false, immediate: false, passive: false }); }
       return !event.defaultPrevented;
     }
   }
@@ -701,6 +701,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       const data = blobs.get(this); let offset = 0;
       return new ReadableStream({ type: 'bytes', pull(controller) { if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; } if (offset === data.length) controller.close(); } });
     }
+    textStream() { return this.stream().pipeThrough(new TextDecoderStream()); }
   }
   class File extends Blob {
     #name; #lastModified;
@@ -803,7 +804,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     async blob() { return adopt(await consume(this), this.headers.get('content-type') ?? ''); }
     async formData() {
       const type = this.headers.get('content-type') ?? '', result = new FormData();
-      if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(await this.text())) result.append(name, value); return result; }
+      if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(new TextDecoder('utf-8', { ignoreBOM: true }).decode(await this.arrayBuffer()))) result.append(name, value); return result; }
       const boundary = /^\s*multipart\/form-data\s*;(?:.*;)?\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type);
       if (!boundary) { await consume(this, undefined, false); throw new TypeError('The body is not form data'); }
       const data = await consume(this, undefined, false), decoder = new TextDecoder(), invalid = () => new TypeError('Invalid multipart/form-data body');
@@ -1143,12 +1144,12 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         }
         if (base64) { type = type.slice(0, -7); data = Uint8Array.fromBase64(raw ?? codec.decode(data, 1)); }
         if (!type) type = 'text/plain;charset=US-ASCII'; else if (type.startsWith(';')) type = 'text/plain' + type;
-        const response = new Response(data, { headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
+        const response = new Response(data, { statusText: 'OK', headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
         resolve(response); return;
       }
       if (protocol === 'blob:') {
         const blob = objectURLs.get(url); if (!blob || request.method !== 'GET') throw new TypeError('Invalid Blob URL request');
-        const response = new Response(blob, { headers: { 'content-type': blob.type, 'content-length': String(blob.size) } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
+        const response = new Response(blob, { statusText: 'OK', headers: { 'content-type': blob.type, 'content-length': String(blob.size) } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
         resolve(response); return;
       }
       if (!['http:', 'https:'].includes(protocol)) throw new TypeError('Fetch supports HTTP, HTTPS, Blob, and data URLs');

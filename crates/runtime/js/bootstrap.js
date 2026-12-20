@@ -487,11 +487,11 @@
     dialogWarned = true;
   };
   const dialogs = ask => {
-    if (workers.api.isMainThread) for (const kind of ['alert', 'confirm', 'prompt']) globalThis[kind] = (message = '', value = '') => {
+    if (workers.api.isMainThread) for (const kind of ['alert', 'confirm', 'prompt']) globalThis[kind] = Object.defineProperty((message = '', value = '') => {
       let result = null;
       try { result = ask(kind, String(message), String(value)); } catch (error) { dialogFailed(error); }
       return kind === 'alert' ? undefined : kind === 'confirm' ? result === true : result;
-    };
+    }, 'name', { value: kind });
   };
   const askMain = (...args) => call('dom.open', 'dialog', ...args);
   // A worker has no window. A shared worker keeps its own `name` and `close()`. Workers of `node:worker_threads` have

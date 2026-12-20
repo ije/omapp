@@ -320,8 +320,11 @@ const activateClick = (target, event, init = {}, native = false) => {
       if (kind === 'checkbox') {
         setChecked(activator, previous);
         activator.indeterminate = indeterminate;
-      } else if (previous) setChecked(previous, true);
-      else setChecked(activator, false);
+      } else {
+        if (previous) setChecked(previous, true);
+        // A radio that a listener made another type is no longer in the group of `previous`.
+        if (previous !== activator) setChecked(activator, false);
+      }
     } else if ((kind === 'checkbox' || previous !== activator) && activator.isConnected) {
       dispatch(activator, new Event('input', { bubbles: true, composed: true }));
       if (native) interacted(activator);

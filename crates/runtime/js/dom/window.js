@@ -954,6 +954,7 @@ Object.assign(globalThis, {
   FocusEvent,
   InputEvent,
   CompositionEvent,
+  TextEvent,
   CanvasRenderingContext2D,
   ImageData,
   DataTransfer,
@@ -1178,6 +1179,47 @@ for (const [name, Type] of Object.entries(globalThis))
       value: name === 'HTMLDocument' ? 'Document' : name
     });
 Object.defineProperty(globalThis, Symbol.toStringTag, { configurable: true, value: 'Window' });
+// The empty prototype of the window is `Window.prototype`, so `window instanceof Window` works as in browsers.
+{
+  const proto = Object.getPrototypeOf(globalThis);
+  function Window() {
+    throw new TypeError('Illegal constructor');
+  }
+  if (proto !== Object.prototype) {
+    Object.defineProperty(Window, 'prototype', { value: proto, writable: false });
+    Object.defineProperty(proto, 'constructor', { configurable: true, writable: true, value: Window });
+    Object.defineProperty(globalThis, 'Window', { configurable: true, writable: true, value: Window });
+  }
+}
+// The legacy members of the window, with the values of a Chrome window that is not a popup.
+class BarProp {
+  get visible() {
+    return true;
+  }
+}
+class External {
+  AddSearchProvider() {}
+  IsSearchProviderInstalled() {}
+}
+for (const [name, value] of Object.entries({
+  locationbar: new BarProp(),
+  menubar: new BarProp(),
+  personalbar: new BarProp(),
+  scrollbars: new BarProp(),
+  statusbar: new BarProp(),
+  toolbar: new BarProp(),
+  external: new External(),
+  status: '',
+  length: 0,
+  frameElement: null,
+  originAgentCluster: false,
+  clientInformation: navigator,
+  captureEvents() {},
+  releaseEvents() {}
+}))
+  if (!Object.hasOwn(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, enumerable: true, writable: true, value });
+Object.assign(globalThis, { BarProp, External });
 internal.__omappScript = node => {
   currentScript = node ?? null;
 };
@@ -1239,7 +1281,19 @@ internal.__omappPaintTiming = (first, contentful, ago) => {
   if (first) internal.__omappTiming('paint', 'first-paint', at);
   if (contentful) internal.__omappTiming('paint', 'first-contentful-paint', at);
 };
-globalThis.event = undefined;
+Object.defineProperty(globalThis, 'event', {
+  configurable: true,
+  enumerable: true,
+  get: () => currentEvent,
+  set(value) {
+    Object.defineProperty(globalThis, 'event', { value, writable: true, enumerable: true, configurable: true });
+  }
+});
+internal.__omappWindowEvent = value => {
+  const outer = currentEvent;
+  currentEvent = value;
+  return outer;
+};
 globalThis.postMessage ??= (message, options, transfer) => {
   const data = structuredClone(message, {
       transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)

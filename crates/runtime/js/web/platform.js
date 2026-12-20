@@ -104,8 +104,9 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     }
     return { idle, active, utilization: active / (idle + active) };
   };
-  class Performance { constructor() { throw new TypeError('Illegal constructor'); } }
-  globalThis.performance = Object.freeze(Object.setPrototypeOf({ timeOrigin: clock.origin, now: () => native() - base, toJSON() { return { timeOrigin: this.timeOrigin }; },
+  // As in browsers and Node.js, `performance` is an EventTarget.
+  class Performance extends EventTarget { constructor() { throw new TypeError('Illegal constructor'); } }
+  globalThis.performance = Object.freeze(Object.assign(Reflect.construct(EventTarget, [], Performance), { timeOrigin: clock.origin, now: () => native() - base, toJSON() { return { timeOrigin: this.timeOrigin }; },
     mark: (name, options) => record(new PerformanceMark(name, options)),
     measure(name, start, end) {
       let duration, detail = null;
@@ -120,7 +121,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     getEntriesByName: (name, type) => select(timeline, name, type).sort((a, b) => a.startTime - b.startTime),
     getEntriesByType: type => select(timeline, undefined, type).sort((a, b) => a.startTime - b.startTime),
     ...(node ? { timerify, eventLoopUtilization } : {}),
-  }, Performance.prototype));
+  }));
   Object.assign(globalThis, { Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, PerformanceResourceTiming, ...(page ? { PerformanceNavigationTiming, PerformancePaintTiming } : {}) });
   // `postTask()` and `yield()` run one task per turn of the event loop, the highest priority first. The
   // continuations of `yield()` go before the tasks of their priority, as in Chrome.

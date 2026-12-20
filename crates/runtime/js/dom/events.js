@@ -538,6 +538,19 @@ class DragEvent extends MouseEvent {
     this.dataTransfer = options.dataTransfer ?? null;
   }
 }
+// As in Chrome, only `document.createEvent('TextEvent')` makes one.
+class TextEvent extends UIEvent {
+  constructor(token) {
+    if (token !== keyFields) throw new TypeError("Failed to construct 'TextEvent': Illegal constructor");
+    super('');
+    this.data = '';
+  }
+  initTextEvent(type, bubbles, cancelable, view = null, data = '') {
+    if (eventState(this).dispatching) return;
+    this.initUIEvent(type, bubbles, cancelable, view);
+    this.data = String(data);
+  }
+}
 class CompositionEvent extends UIEvent {
   constructor(type, options) {
     options ??= {};
