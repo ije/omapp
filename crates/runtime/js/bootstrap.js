@@ -555,6 +555,9 @@
       if (!['follow', 'error'].includes(options.redirect ??= 'follow')) throw new TypeError(`Unsupported redirect mode: ${options.redirect}`);
       super(options.url ?? `${options.protocol ?? 'http:'}//${options.host ?? (options.hostname ?? 'localhost') + (options.port ? ':' + options.port : '')}${options.path ?? '/'}`, options);
       this.chunkedEncoding = false;
+      // As in Electron, the handlers of `protocol.handle()` answer unless the request bypasses them.
+      const bypassCustomProtocolHandlers = !!options.bypassCustomProtocolHandlers;
+      this._fetch = (url, init) => electronNet.fetch(url, { ...init, bypassCustomProtocolHandlers });
     }
     followRedirect() {}
     getUploadProgress() { const total = this._chunks.reduce((size, chunk) => size + chunk.length, 0); return { active: this.headersSent && !this.res, started: this.headersSent, current: this.res ? total : 0, total }; }
@@ -562,7 +565,7 @@
   const isOnline = () => !__platformAvailable('net.isOnline') || Object.values(node.os.networkInterfaces()).flat().some(item => !item.internal && !/^(169\.254\.|fe80:)/i.test(item.address));
   const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready);
   delete globalThis.__omappElectron;
-  const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
+  const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = !init?.bypassCustomProtocolHandlers && electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
   const ptyModule = once(() => pty = installPty(call, each));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
