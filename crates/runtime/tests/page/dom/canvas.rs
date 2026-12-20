@@ -892,6 +892,10 @@ fn canvas_styles_stay_live_and_check_their_values_like_chrome() {
         const tiled = mk(), pattern = tiled.createPattern(tile.canvas, 'repeat');
         tiled.fillStyle = pattern; pattern.setTransform(new DOMMatrix().translate(1, 0)); tiled.fillRect(0, 0, 4, 4);
         same([px(later), px(saved), px(tiled), px(tiled, 1, 0)], ['255,0,0,255', '0,255,0,255', '0,0,0,0', '255,0,0,255'], 'live gradients and patterns');
+        const quiet = mk(), steady = quiet.createLinearGradient(0, 0, 4, 0);
+        quiet.fillStyle = steady; quiet.strokeStyle = steady; quiet.save(); quiet.fillStyle = 'blue';
+        const before = quiet._size; quiet.restore(); quiet.fillRect(0, 0, 1, 1);
+        same(quiet._size - before, 6, 'unchanged gradient sends nothing on restore');
         const c = mk(); c.textBaseline = 'bogus'; c.imageSmoothingQuality = 'bogus'; c.lang = 5;
         same([c.textBaseline, c.imageSmoothingQuality, c.lang], ['alphabetic', 'low', '5'], 'enums');
         const sizes = [new ImageData(1.5, 2), new ImageData('3', 2), c.createImageData(-3, 2), c.createImageData(3.7, 2)].map(d => [d.width, d.height]);

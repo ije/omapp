@@ -140,6 +140,7 @@ class CanvasRenderingContext2D extends CanvasPath {
     if (!this._alpha) this._op(45);
   }
   _op(code, ...args) {
+    if (this._styles !== styleChanges) this._restyle();
     const size = this._size;
     if (size + args.length >= this._ops.length) {
       const grown = new Float64Array(this._ops.length * 2 + args.length);
@@ -213,16 +214,22 @@ class CanvasRenderingContext2D extends CanvasPath {
   }
   restore() {
     if (this._stack.length) {
-      const state = (this._state = this._stack.pop());
       this._op(1);
-      // A gradient or pattern can change after a save, and draws with its current stops and transform.
-      if (typeof state.fillStyle === 'object') this._paint('fillStyle', 4, state.fillStyle);
-      if (typeof state.strokeStyle === 'object') this._paint('strokeStyle', 5, state.strokeStyle);
+      this._state = this._stack.pop();
+      this._restyle();
     }
+  }
+  // As in Chrome, a context draws with the current stops and transform of its gradient or pattern.
+  _restyle() {
+    this._styles = styleChanges;
+    const { fillStyle, strokeStyle, fillVersion, strokeVersion } = this._state;
+    if (typeof fillStyle === 'object' && fillVersion !== fillStyle._version) this._paint('fillStyle', 4, fillStyle);
+    if (typeof strokeStyle === 'object' && strokeVersion !== strokeStyle._version)
+      this._paint('strokeStyle', 5, strokeStyle);
   }
   _paint(name, code, value) {
     this._state[name] = value;
-    (value._users ??= new Set()).add(this);
+    this._state[code === 4 ? 'fillVersion' : 'strokeVersion'] = value._version;
     const image = value._image;
     image?._context?._flush?.();
     const text = value._spec(image === this.canvas ? -1 : image?._id);
@@ -921,15 +928,8 @@ for (const name of ['imageSmoothingQuality', 'lang'])
       if (name === 'lang' || /^(low|medium|high)$/.test(value)) this._state[name] = value;
     }
   });
-// As in Chrome, a context draws with the current stops and transform of its gradient or pattern.
-const restyle = style => {
-  for (const context of style._users ?? []) {
-    const state = context._state;
-    if (state.fillStyle === style) context._paint('fillStyle', 4, style);
-    if (state.strokeStyle === style) context._paint('strokeStyle', 5, style);
-    if (state.fillStyle !== style && state.strokeStyle !== style) style._users.delete(context);
-  }
-};
+// Counts the changes of all gradients and patterns, so that a context checks its styles only after one.
+let styleChanges = 0;
 class CanvasGradient {
   constructor(shape) {
     this._shape = shape.map(Number);
@@ -943,7 +943,7 @@ class CanvasGradient {
     if (parsed === null) throw new DOMException(`'${color}' is not a valid color`, 'SyntaxError');
     this._stops.push([offset, parsed]);
     this._text = undefined;
-    restyle(this);
+    this._version = ++styleChanges;
   }
   _spec() {
     return (this._text ??= 'gradient:' + JSON.stringify([this._shape, this._stops.toSorted((a, b) => a[0] - b[0])]));
@@ -957,7 +957,7 @@ class CanvasPattern {
     matrix = DOMMatrix.fromMatrix(matrix);
     if ([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)) {
       this._matrix = matrix;
-      restyle(this);
+      this._version = ++styleChanges;
     }
   }
   _spec(id) {
