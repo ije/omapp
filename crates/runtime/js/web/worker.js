@@ -383,14 +383,15 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     _started = false;
     _pending = [];
     postMessage(value, options) {
+      const list = Array.isArray(options) ? options : options?.transfer;
+      if (list && Array.from(list).includes(this)) throw new DOMException('A MessagePort cannot transfer itself', 'DataCloneError');
       // A port that went to the main process sends over the IPC bridge.
       if (this._remote) return void (this._closed || this._remote.post(value, options));
-      if (this._closed) return;
-      if (this._inbox) return void call('web.worker.channel.post', subscriber, this._outbox, ...message(value, options));
-      const target = this._peer;
-      if (target._closed) return;
-      const transfer = transfers(options), data = clone(value, transfer), ports = portsOf;
+      if (this._inbox && !this._closed) return void call('web.worker.channel.post', subscriber, this._outbox, ...message(value, options));
+      // As in browsers, a closed port still clones the message and moves what it transfers.
+      const target = this._peer, transfer = transfers(options), data = clone(value, transfer), ports = portsOf;
       for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
+      if (this._closed || !target || target._closed) return;
       target._pending.push(new Queued(data, ports));
       if (target._started) target._deliver();
     }

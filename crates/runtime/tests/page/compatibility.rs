@@ -2573,6 +2573,9 @@ fn structured_clone_follows_chrome() {
         const echo=new Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m));`,{{eval:true}});
         const dropped=()=>{{throw Error('removed once listener ran')}};echo.once('message',dropped);echo.off('message',dropped);assert.strictEqual(echo.listenerCount('message'),0);
         const back=await new Promise(resolve=>{{echo.once('message',resolve);echo.postMessage(cloneCases());}});
+        const {{port1,port2}}=new MessageChannel(),moved=new ArrayBuffer(4);port2.close();
+        assert.throws(()=>port1.postMessage(1,[port1]),{{name:'DataCloneError'}});assert.throws(()=>port1.postMessage(()=>1),{{name:'DataCloneError'}});
+        port1.postMessage(moved,[moved]);assert.strictEqual(moved.detached,true);
         assert.strictEqual(cloneCheck(back),cloneExpected);await echo.terminate();
         for(const value of [()=>1,Symbol('s'),{{f(){{}}}},new WeakMap(),Promise.resolve()])assert.throws(()=>structuredClone(value),{{name:'DataCloneError',message:'An object could not be cloned.'}});
         const detached=new ArrayBuffer(4);detached.transfer();
