@@ -92,7 +92,6 @@ dom/events/EventListener-handleEvent-cross-realm.html 0/5
 dom/events/EventListener-incumbent-global-1.sub.html 0/1
 dom/events/EventListener-incumbent-global-2.sub.html 0/1
 dom/events/EventListener-invoke-legacy.html 0/6 error
-dom/events/EventTarget-dispatchEvent.html 23/25
 dom/events/click-on-absolute-pseudo.html 0/1
 dom/events/event-global-extra.window.js 1/6 error
 dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html 0/1
@@ -145,7 +144,6 @@ dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-div.html 
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-document.html 0/0 error
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-root.html 0/0 error
 dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-window.html 0/0 error
-dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html 8/12
 dom/events/pointer-event-document-move.html 0/1
 dom/events/relatedTarget.window.js 4/6
 dom/events/scrolling/iframe-chains.html 0/1
@@ -462,7 +460,7 @@ html/dom/elements/global-attributes/the-lang-attribute-009.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-010.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-011.html 0/1
 html/dom/elements/images/bypass-cache-revalidation.html 0/1 error
-html/dom/elements/the-innertext-and-outertext-properties/getter.html 267/276
+html/dom/elements/the-innertext-and-outertext-properties/getter.html 269/276
 html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 124/126
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 42/43
 html/dom/historical.html 12/13
@@ -577,7 +575,7 @@ streams/transferable/worker.html 0/3
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
 url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
-url/idlharness.any.js 67/77
+url/idlharness.any.js 73/77
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
 url/urlsearchparams-constructor.any.js 31/32
