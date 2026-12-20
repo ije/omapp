@@ -379,7 +379,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const marks = /[!'()~]/g, markCodes = { '!': '%21', "'": '%27', '(': '%28', ')': '%29', '~': '%7E' };
   const form = text => { let out = encodeURIComponent(text); if (out.includes('%20')) out = out.replaceAll('%20', '+'); marks.lastIndex = 0; return marks.test(out) ? out.replace(marks, c => markCodes[c]) : out; };
   class URLSearchParams {
-    constructor(input) {
+    constructor(input = undefined) {
       const list = [];
       if ((typeof input === 'object' && input !== null) || typeof input === 'function') {
         const method = input[Symbol.iterator];
@@ -404,10 +404,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     get size() { return own(this).list.length; }
     append(name, value) { const state = need(this, 2, arguments.length); state.list.push([usv(name), usv(value)]); state.update?.(); }
-    delete(name, value) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); state.list = state.list.filter(pair => pair[0] !== name || (value !== undefined && pair[1] !== value)); state.update?.(); }
+    delete(name, value = undefined) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); state.list = state.list.filter(pair => pair[0] !== name || (value !== undefined && pair[1] !== value)); state.update?.(); }
     get(name) { const state = need(this, 1, arguments.length); name = usv(name); return state.list.find(pair => pair[0] === name)?.[1] ?? null; }
     getAll(name) { const state = need(this, 1, arguments.length); name = usv(name); return state.list.filter(pair => pair[0] === name).map(pair => pair[1]); }
-    has(name, value) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); return state.list.some(pair => pair[0] === name && (value === undefined || pair[1] === value)); }
+    has(name, value = undefined) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); return state.list.some(pair => pair[0] === name && (value === undefined || pair[1] === value)); }
     set(name, value) {
       const state = need(this, 2, arguments.length); name = usv(name); value = usv(value); const index = state.list.findIndex(pair => pair[0] === name);
       if (index < 0) state.list.push([name, value]);
@@ -418,7 +418,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     entries() { return iterate(this, 'entries'); }
     keys() { return iterate(this, 'keys'); }
     values() { return iterate(this, 'values'); }
-    forEach(fn, thisArg) {
+    forEach(fn, thisArg = undefined) {
       own(this);
       if (typeof fn !== 'function') fail('ERR_INVALID_ARG_TYPE', 'The "callback" argument must be of type function');
       for (let i = 0; i < params.get(this).list.length; i++) { const [key, value] = params.get(this).list[i]; fn.call(thisArg, value, key, this); }
@@ -447,7 +447,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const urlState = (self, receiver) => { const state = urls.get(self); if (!state) throw new TypeError(receiver ? 'Receiver must be an instance of class URL' : 'Cannot read private member #context from an object whose class did not declare it'); return state; };
   const urlArg = length => { if (!length) fail('ERR_MISSING_ARGS', 'The "url" argument must be specified'); };
   class URL {
-    constructor(input, base) { urlArg(arguments.length); urls.set(this, { data: parseURL(usv(input), base === undefined ? null : usv(base)), searchParams: null }); }
+    constructor(input, base = undefined) { urlArg(arguments.length); urls.set(this, { data: parseURL(usv(input), base === undefined ? null : usv(base)), searchParams: null }); }
     get origin() {
       const at = urlState(this).data, protocol = parts.protocol(at);
       if (special.has(protocol)) return `${protocol}//${parts.host(at)}`;
@@ -470,8 +470,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       for (const key of ['href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'searchParams', 'hash']) fields[key] = this[key];
       return `${this.constructor.name} ${inspect(fields, options)}`;
     }
-    static canParse(input, base) { urlArg(arguments.length); try { parseURL(usv(input), base === undefined ? null : usv(base)); return true; } catch { return false; } }
-    static parse(input, base) { urlArg(arguments.length); try { return new URL(input, base); } catch { return null; } }
+    static canParse(input, base = undefined) { urlArg(arguments.length); try { parseURL(usv(input), base === undefined ? null : usv(base)); return true; } catch { return false; } }
+    static parse(input, base = undefined) { urlArg(arguments.length); try { return new URL(input, base); } catch { return null; } }
   }
   for (const key of ['href', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) Object.defineProperty(URL.prototype, key, {
     enumerable: true, configurable: true,
