@@ -6,6 +6,34 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   let nextRequest = 0;
   // Electron's warning for a deprecated name: once, and not with `process.noDeprecation`.
   const deprecate = (name, next) => { let warned = false; return () => { if (!warned && !process.noDeprecation) { warned = true; console.warn(`(electron) '${name}' is deprecated and will be removed. Please use '${next}' instead.`); } }; };
+  // Runs in the page: omapp pages have their own reference to the document, and system web views only `document`.
+  const finder = (text, active, matchCase) => {
+    const ranges = [], needle = matchCase ? text : text.toLowerCase(), doc = document._view ?? document, walker = doc.createTreeWalker(doc.body ?? document, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      if (!node.parentElement?.getClientRects().length) continue;
+      const data = matchCase ? node.data : node.data.toLowerCase();
+      for (let at = data.indexOf(needle); at >= 0; at = data.indexOf(needle, at + needle.length)) { const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length); ranges.push(range); }
+    }
+    // An older system web view may have no highlights: it still counts the matches.
+    const marks = typeof Highlight === 'function' && CSS.highlights, fresh = !!marks && !marks.has('omapp-find');
+    if (marks) marks.set('omapp-find', new Highlight(...ranges));
+    if (!ranges.length) { if (marks) marks.delete('omapp-find-active'); return { fresh, matches: 0, activeMatchOrdinal: 0, selectionArea: { x: 0, y: 0, width: 0, height: 0 } }; }
+    const index = ((active - 1) % ranges.length + ranges.length) % ranges.length, range = ranges[index];
+    if (marks) marks.set('omapp-find-active', Object.assign(new Highlight(range), { priority: 1 }));
+    range.startContainer.parentElement.scrollIntoView({ block: 'nearest' });
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { fresh, matches: ranges.length, activeMatchOrdinal: index + 1, selectionArea: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) } };
+  };
+  const stopFind = action => {
+    const marks = typeof Highlight === 'function' && CSS.highlights, range = marks && marks.get('omapp-find-active')?.values().next().value;
+    if (marks) { marks.delete('omapp-find'); marks.delete('omapp-find-active'); }
+    if (action === 'clearSelection') return getSelection().removeAllRanges();
+    if (!range) return;
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    if (action === 'activateSelection') range.startContainer.parentElement?.closest('a[href],button,input,select,textarea,[tabindex]')?.focus();
+  };
+  let nextFind = 0;
   class Contents extends EventEmitter {
     get ipc() { return this._ipc ??= newIpc(); }
     isLoadingMainFrame() { return this.isLoading(); }
@@ -62,6 +90,27 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     takeHeapSnapshot() { return Promise.reject(new Error('webContents.takeHeapSnapshot() is not supported')); }
     beginFrameSubscription() { throw new Error('webContents.beginFrameSubscription() is not supported. Use capturePage()'); }
     getPrintersAsync() { return Promise.resolve([]); }
+    // As in Chrome, all matches get a yellow highlight and the active match an orange one, and the selection doesn't change.
+    findInPage(text, { forward = true, findNext = false, matchCase = false } = {}) {
+      const id = nextFind++, last = this._found;
+      text = String(text);
+      if (!text) throw new Error('Expected a non-empty text');
+      const active = findNext && last?.text === text ? last.active + (forward ? 1 : -1) : 1;
+      const found = this._found = { text, active };
+      this.executeJavaScript(`(${finder})(${JSON.stringify(text)},${active},${!!matchCase})`).then(({ fresh, ...result }) => {
+        if (this._found === found) found.active = result.activeMatchOrdinal;
+        if (fresh) this._findStyle('::highlight(omapp-find){background-color:#ff0}::highlight(omapp-find-active){background-color:#ff9632}');
+        this.emit('found-in-page', eventOf(), { requestId: id, ...result, finalUpdate: true });
+      }, () => {});
+      return id;
+    }
+    stopFindInPage(action) {
+      if (!['clearSelection', 'keepSelection', 'activateSelection'].includes(action)) throw new TypeError(`Invalid action: ${action}`);
+      this._found = null;
+      this.executeJavaScript(`(${stopFind})(${JSON.stringify(action)})`).catch(() => {});
+    }
+    // A sheet outside the DOM tree of the page.
+    _findStyle(css) { this.executeJavaScript(`{const sheet=globalThis[Symbol.for('omapp.find')]??=new CSSStyleSheet();sheet.replaceSync(${JSON.stringify(css)});if(!document.adoptedStyleSheets.includes(sheet))document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet]}`).catch(() => {}); }
     // These do nothing: they are for offscreen pages, devtools, media and device emulation of Chromium.
     startPainting() {} stopPainting() {} invalidate() {} endFrameSubscription() {} enableDeviceEmulation() {} disableDeviceEmulation() {}
     setImageAnimationPolicy() {} adjustSelection() {} showDefinitionForSelection() {} copyVideoFrameAt() {} saveVideoFrameAs() {} forcefullyCrashRenderer() {}
@@ -194,6 +243,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       for (const [id, request] of pending) if (request.view === this.id) { pending.delete(id); request.reject(new Error('Browser is destroyed')); }
       this.emit('destroyed');
     }
+    // Electron keeps this undocumented method, and apps still call it.
+    destroy() { this.close(); }
     _event(event) {
       if (event.url !== undefined && /^did-/.test(event.type)) this.#url = event.url;
       if (event.title !== undefined) this.#title = event.title;

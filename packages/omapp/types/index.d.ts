@@ -965,6 +965,9 @@ export declare class WebContents extends EventEmitter<WebContentsEvents> {
   /** Opens only bundled pages and local files. Open other URLs with `shell.openExternal()`. */
   setWindowOpenHandler(handler: ((details: HandlerDetails) => WindowOpenHandlerResponse) | null): void
   replaceMisspelling(text: string): void
+  /** Finds text in the text nodes that show, and highlights the matches. A `WebContentsView` page needs the CSS Custom Highlight API to show them. */
+  findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
+  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
   /** For a `WebContentsView`, main downloads the file without the cookies of the page. */
   downloadURL(url: string): void
   insertText(text: string): Promise<void>
@@ -1076,8 +1079,6 @@ export interface BrowserWindowWebContents extends WebContents {
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
   /** Sends ports to the preload, where they arrive in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
-  findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
-  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
 
 /** The web contents of a `WebContentsView`. `send()` does nothing, as the page has no preload. */

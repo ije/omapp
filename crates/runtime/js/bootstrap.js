@@ -766,33 +766,7 @@
   let ready = false, nextWindow = 0, resolveReady;
   const readyPromise = new Promise(resolve => { resolveReady = resolve; });
   const windows = new Map(), captures = new Map(), states = new WeakMap(), pages = new WeakMap();
-  let nextCapture = 0, nextLoad = 0, nextCSS = 0, nextFind = 0;
-  const finder = (text, active, matchCase) => {
-    const ranges = [], needle = matchCase ? text : text.toLowerCase(), doc = document._view, walker = doc.createTreeWalker(doc.body ?? document, NodeFilter.SHOW_TEXT);
-    for (let node; (node = walker.nextNode());) {
-      if (!node.parentElement?.getClientRects().length) continue;
-      const data = matchCase ? node.data : node.data.toLowerCase();
-      for (let at = data.indexOf(needle); at >= 0; at = data.indexOf(needle, at + needle.length)) { const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length); ranges.push(range); }
-    }
-    const fresh = !CSS.highlights.has('omapp-find');
-    CSS.highlights.set('omapp-find', new Highlight(...ranges));
-    if (!ranges.length) { CSS.highlights.delete('omapp-find-active'); return { fresh, matches: 0, activeMatchOrdinal: 0, selectionArea: { x: 0, y: 0, width: 0, height: 0 } }; }
-    const index = ((active - 1) % ranges.length + ranges.length) % ranges.length, range = ranges[index];
-    CSS.highlights.set('omapp-find-active', Object.assign(new Highlight(range), { priority: 1 }));
-    range.startContainer.parentElement.scrollIntoView({ block: 'nearest' });
-    const { x, y, width, height } = range.getBoundingClientRect();
-    return { fresh, matches: ranges.length, activeMatchOrdinal: index + 1, selectionArea: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) } };
-  };
-  const stopFind = action => {
-    const range = CSS.highlights.get('omapp-find-active')?.values().next().value;
-    CSS.highlights.delete('omapp-find');
-    CSS.highlights.delete('omapp-find-active');
-    if (action === 'clearSelection') return getSelection().removeAllRanges();
-    if (!range) return;
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    if (action === 'activateSelection') range.startContainer.parentElement?.closest('a[href],button,input,select,textarea,[tabindex]')?.focus();
-  };
+  let nextCapture = 0, nextLoad = 0, nextCSS = 0;
   const destroyed = () => Error('Object has been destroyed');
   const state = win => { if (win.isDestroyed()) throw destroyed(); return states.get(win); };
   const loadError = (code, description, url) => Object.assign(new Error(`${description} (${code}) loading '${url}'`), { code: description, errno: code, url });
@@ -963,6 +937,8 @@
     getOwnerBrowserWindow() { return BrowserWindow.fromWebContents(this); }
     getLastWebPreferences() { return { ...states.get(windows.get(this.#page().win)).preferences }; }
     close() { BrowserWindow.fromWebContents(this)?.close(); }
+    // Electron keeps this undocumented method, and apps still call it.
+    destroy() { BrowserWindow.fromWebContents(this)?.destroy(); }
     get hostWebContents() { return null; }
     get devToolsWebContents() { return null; }
     get debugger() { return this.#debugger ??= Object.assign(new events.EventEmitter(), { attach() { throw new Error('Chrome DevTools Protocol is not supported'); }, detach() {}, isAttached: () => false, sendCommand: () => Promise.reject(new Error('Chrome DevTools Protocol is not supported')) }); }
@@ -982,27 +958,7 @@
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
     downloadURL(url) { const { win } = this.#page(); saveDownload(this, windows.get(win), String(url), '', '', null); }
     sendInputEvent({ type, x, y, button, clickCount, keyCode, modifiers = [], deltaX, deltaY, isAutoRepeat }) { call('window', 'sendInput', this.#page().win, { type: String(type), x, y, button, clickCount, keyCode: keyCode === undefined ? undefined : String(keyCode), modifiers: [...modifiers].map(name => String(name).toLowerCase()), deltaX, deltaY, isAutoRepeat }); }
-    // As in Chrome, all matches get a yellow highlight and the active match an orange one, and the selection doesn't change.
-    findInPage(text, { forward = true, findNext = false, matchCase = false } = {}) {
-      const page = this.#page(), id = nextFind++, last = page.find;
-      if (!String(text)) throw new Error('Expected a non-empty text');
-      const active = findNext && last?.text === String(text) ? last.active + (forward ? 1 : -1) : 1;
-      page.find = { text: String(text), active };
-      this.executeJavaScript(`(${finder})(${JSON.stringify(String(text))},${active},${!!matchCase})`).then(({ fresh, ...result }) => {
-        if (page.find?.text === String(text)) page.find.active = result.activeMatchOrdinal;
-        if (fresh) {
-          call('window', 'removeInsertedCSS', page.win, 'omapp-find');
-          call('window', 'insertCSS', page.win, 'omapp-find', '::highlight(omapp-find){background-color:#ff0}::highlight(omapp-find-active){background-color:#ff9632}', true);
-        }
-        this.emit('found-in-page', event(), { requestId: id, ...result, finalUpdate: true });
-      }, () => {});
-      return id;
-    }
-    stopFindInPage(action) {
-      if (!['clearSelection', 'keepSelection', 'activateSelection'].includes(action)) throw new TypeError(`Invalid action: ${action}`);
-      this.#page().find = null;
-      this.executeJavaScript(`(${stopFind})(${JSON.stringify(action)})`).catch(() => {});
-    }
+    _findStyle(css) { const { win } = this.#page(); call('window', 'removeInsertedCSS', win, 'omapp-find'); call('window', 'insertCSS', win, 'omapp-find', css, true); }
     insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
     removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); return Promise.resolve(); }
     setWindowOpenHandler(handler) { if (handler !== null && typeof handler !== 'function') throw new TypeError('Expected a window open handler'); this.#page().open = handler; }

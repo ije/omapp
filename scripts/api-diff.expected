@@ -9,7 +9,6 @@ electron TouchBar kMaxEventTargetListenersWarned
 electron TouchBar usingDomains
 electron WebContents# attachToIframe
 electron WebContents# clone
-electron WebContents# destroy
 electron WebContents# detachFromOuterFrame
 electron WebContents# setEmbedder
 electron exports BrowserView
@@ -857,13 +856,11 @@ types WebContents clone
 types WebContents copy
 types WebContents cut
 types WebContents delete
-types WebContents findInPage
 types WebContents paste
 types WebContents pasteAndMatchStyle
 types WebContents redo
 types WebContents replace
 types WebContents selectAll
-types WebContents stopFindInPage
 types WebContents undo
 types WebContents unselect
 types WebFrameMain fromFrameToken
