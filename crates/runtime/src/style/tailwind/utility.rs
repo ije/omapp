@@ -3,8 +3,8 @@ use crate::style::tailwind::tables::{
   BACKDROP, Bare, EDGES, FILTER, MASK, ROOT, SHADOW, Spec, TEXT, TRANSFORM, Typed, find,
 };
 use crate::style::tailwind::value::{
-  arbitrary, call, calls, decode, direction, infer, integer, math, named_value, nest, quarter,
-  shadow_color, split, statements, valid, with_alpha, zero,
+  arbitrary, call, calls, dead, decode, direction, infer, integer, math, named_value, nest,
+  quarter, shadow_color, split, statements, valid, with_alpha, zero,
 };
 
 pub(super) type Branch = (Vec<String>, Vec<String>);
@@ -40,17 +40,10 @@ impl Config {
       Some(utility) => (utility, true),
       None => (utility, important),
     };
-    let body = self.utility(utility)?;
+    let (first, rest) = self.utility(utility)?;
     let (branches, mut ranks, content) = self.branches(&parts, base, 0)?;
     ranks.sort_unstable_by(|a, b| b.cmp(a));
     ranks.dedup();
-    let (properties, count) = body.order();
-    let sort = Sort {
-      variants: ranks,
-      properties,
-      count,
-      name: class.to_owned(),
-    };
     let suffix = if important { " !important" } else { "" };
     let pairs = |pairs: &Pairs| -> Option<Pairs> {
       pairs
@@ -65,33 +58,87 @@ impl Config {
         })
         .collect()
     };
-    let mut rules = Vec::new();
     let content_pair = || ("content".to_owned(), "var(--tw-content)".to_owned());
-    let joined = content == branches && !body.declarations.is_empty();
-    if !joined {
-      for (at, selectors) in &content {
-        rules.push((at.clone(), selectors.join(","), vec![content_pair()]));
-      }
-    }
-    for (at, selectors) in &branches {
-      if !body.declarations.is_empty() {
-        let mut declarations = pairs(&body.declarations)?;
-        if joined && !declarations.iter().any(|(key, _)| key == "content") {
-          declarations.insert(0, content_pair());
-        }
-        rules.push((at.clone(), selectors.join(","), declarations));
-      }
-      for (nested, template, values) in &body.nested {
-        let mut at = at.clone();
-        at.extend(nested.iter().cloned());
-        let list: Vec<_> = selectors
-          .iter()
-          .map(|selector| nest(template, selector))
+    // Tailwind keeps the rules inside `before:` and `after:` and below declarations nested, and checks only the others.
+    let check = !parts.is_empty() && content.is_empty() && base != "&";
+    let dead_branch = |(_, list): &Branch| list.iter().any(|selector| dead(selector));
+    let (mut dropped, kept): (_, Vec<Branch>);
+    let alive = match check && branches.iter().any(dead_branch) {
+      true => {
+        dropped = true;
+        kept = (branches.iter())
+          .map(|(at, list)| {
+            let list = list.iter().filter(|selector| !dead(selector));
+            (at.clone(), list.cloned().collect::<Vec<_>>())
+          })
+          .filter(|(_, list)| !list.is_empty())
           .collect();
-        rules.push((at, list.join(","), pairs(values)?));
+        &kept
+      }
+      false => {
+        dropped = false;
+        &branches
+      }
+    };
+    // Like Tailwind, the core utility and the custom ones of a class sort apart.
+    let (mut compiled, last) = (None::<Compiled>, rest.len());
+    for (index, (body, (properties, count))) in std::iter::once(first).chain(rest).enumerate() {
+      let mut rules = Vec::new();
+      let joined = content == branches && !body.declarations.is_empty();
+      if !joined {
+        for (at, selectors) in &content {
+          rules.push((at.clone(), selectors.join(","), vec![content_pair()]));
+        }
+      }
+      for (at, selectors) in alive {
+        if !body.declarations.is_empty() {
+          let mut declarations = pairs(&body.declarations)?;
+          if joined && !declarations.iter().any(|(key, _)| key == "content") {
+            declarations.insert(0, content_pair());
+          }
+          rules.push((at.clone(), selectors.join(","), declarations));
+        }
+        for (nested, template, values) in &body.nested {
+          let mut at = at.clone();
+          at.extend(nested.iter().cloned());
+          let mut list: Vec<_> = selectors
+            .iter()
+            .map(|selector| nest(template, selector))
+            .collect();
+          if check && body.declarations.is_empty() {
+            let count = list.len();
+            list.retain(|selector| !dead(selector));
+            dropped |= list.len() < count;
+            if list.is_empty() {
+              continue;
+            }
+          }
+          rules.push((at, list.join(","), pairs(values)?));
+        }
+      }
+      if !rules.is_empty() || !dropped {
+        let sort = Sort {
+          variants: match index == last {
+            true => std::mem::take(&mut ranks),
+            false => ranks.clone(),
+          },
+          properties,
+          count,
+          name: class.to_owned(),
+        };
+        match &mut compiled {
+          Some(compiled) => compiled.more.push((sort, rules)),
+          None => {
+            compiled = Some(Compiled {
+              sort,
+              rules,
+              more: Vec::new(),
+            })
+          }
+        }
       }
     }
-    Some(Compiled { sort, rules })
+    compiled
   }
 
   // The at-rules and selectors of `base` behind a chain of variants, their ranks, and the pseudo-elements
@@ -269,14 +316,14 @@ impl Config {
           for class in classes.split_ascii_whitespace() {
             let outer = self.cut.replace(false);
             match self.compile(class, "&", false) {
-              Some(class) => compiled.push(class),
+              Some(class) => compiled.extend(class.parts()),
               None if self.limited.get() => {}
               None => self.unapplied(class, self.cut.get()),
             }
             self.cut.set(outer || self.cut.get());
           }
-          compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
-          for (at, selector, pairs) in compiled.into_iter().flat_map(|c| c.rules) {
+          compiled.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+          for (at, selector, pairs) in compiled.into_iter().flat_map(|(_, rules)| rules) {
             self.spend(weigh(&pairs) + selector.len())?;
             size += weigh(&pairs) + selector.len();
             body.push(at, selector, pairs);
@@ -372,16 +419,35 @@ impl Config {
     }
   }
 
-  pub(super) fn utility(&self, class: &str) -> Option<Body> {
+  // The bodies of a class with their sort keys: the built-in one and the custom ones, in sort order. Bodies
+  // with the same key are one.
+  pub(super) fn utility(&self, class: &str) -> Option<(Ordered, Vec<Ordered>)> {
     let builtin = self.builtin(class);
-    // Like Tailwind, a custom utility with the name of a built-in one adds to it, in sort order.
     let mut bodies = self.custom(class);
     if bodies.is_empty() {
-      return builtin;
+      return builtin.map(|body| {
+        let order = body.order();
+        ((body, order), Vec::new())
+      });
     }
     bodies.splice(0..0, builtin);
-    bodies.sort_by_cached_key(Body::order);
-    bodies.into_iter().reduce(Body::merge)
+    let mut bodies: Vec<_> = bodies
+      .into_iter()
+      .map(|body| {
+        let order = body.order();
+        (body, order)
+      })
+      .collect();
+    bodies.sort_by(|a, b| a.1.cmp(&b.1));
+    bodies.dedup_by(|next, last| {
+      let same = next.1 == last.1;
+      if same {
+        last.0 = std::mem::take(&mut last.0).merge(std::mem::take(&mut next.0));
+      }
+      same
+    });
+    let first = bodies.remove(0);
+    Some((first, bodies))
   }
 
   pub(super) fn builtin(&self, class: &str) -> Option<Body> {

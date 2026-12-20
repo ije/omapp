@@ -26,6 +26,10 @@ type Pairs = Vec<(String, String)>;
 type Nested = (Vec<String>, String, Pairs);
 type Applied = Rc<[Rc<Rule>]>;
 
+// The properties of a body and its count of declarations, more first.
+type Order = (Vec<u16>, Reverse<usize>);
+type Ordered = (Body, Order);
+
 #[derive(Clone, Default)]
 struct Body {
   declarations: Pairs,
@@ -96,7 +100,7 @@ impl Body {
   }
 
   // Tailwind's sort key of a rule: the order of its properties, then more declarations first.
-  fn order(&self) -> (Vec<u16>, Reverse<usize>) {
+  fn order(&self) -> Order {
     let mut properties = BTreeSet::new();
     let mut count = usize::from(self.sort.is_some());
     for (key, _) in self
@@ -183,9 +187,17 @@ impl Ord for Sort {
   }
 }
 
+// The rules of a class. The core utility and the custom ones of a class are parts that sort apart.
 struct Compiled {
   sort: Sort,
   rules: Vec<Nested>,
+  more: Vec<(Sort, Vec<Nested>)>,
+}
+
+impl Compiled {
+  fn parts(self) -> impl Iterator<Item = (Sort, Vec<Nested>)> {
+    std::iter::once((self.sort, self.rules)).chain(self.more)
+  }
 }
 
 pub(crate) struct Update<'a> {
@@ -638,10 +650,12 @@ impl Config {
           if id != usize::MAX && self.holders.last() != Some(&id) {
             self.holders.push(id);
           }
-          let css = css(&compiled.rules);
-          used.push_str(&css);
-          let rules = Stylesheet::parse(&css).0.into_iter();
-          fresh.push((compiled.sort, rules.map(Rc::unwrap_or_clone).collect()));
+          for (sort, rules) in compiled.parts() {
+            let css = css(&rules);
+            used.push_str(&css);
+            let rules = Stylesheet::parse(&css).0.into_iter();
+            fresh.push((sort, rules.map(Rc::unwrap_or_clone).collect()));
+          }
         }
       }
     }
@@ -1226,13 +1240,13 @@ impl Config {
               let outer = self.cut.replace(false);
               self.limited.set(false);
               match self.compile(class, base, false) {
-                Some(class) => compiled.push(class),
+                Some(class) => compiled.extend(class.parts()),
                 None => self.unapplied(class, self.cut.get()),
               }
               self.cut.set(outer || self.cut.get());
             }
-            compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
-            for (at, selector, pairs) in compiled.into_iter().flat_map(|c| c.rules) {
+            compiled.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            for (at, selector, pairs) in compiled.into_iter().flat_map(|(_, rules)| rules) {
               if at.is_empty() && selector == base {
                 for (name, value) in pairs {
                   used.push_str(&value);

@@ -847,6 +847,114 @@ pub(super) fn with_alpha(color: &str, alpha: &str) -> String {
   format!("color-mix(in oklab, {color} {alpha}, transparent)")
 }
 
+// Tailwind drops a selector with a pseudo-element before a combinator, and a selector with `:is()` or
+// `:where()` of only such selectors.
+pub(super) fn dead(list: &str) -> bool {
+  let bytes = list.as_bytes();
+  // Only `::` and `:after`, `:before` and `:first-…` can start a pseudo-element.
+  if !memchr::memchr_iter(b':', bytes).any(|at| {
+    (at == 0 || bytes[at - 1] != b'\\')
+      && matches!(
+        bytes.get(at + 1),
+        Some(b':' | b'a' | b'b' | b'f' | b'A' | b'B' | b'F')
+      )
+  }) {
+    return false;
+  }
+  split(list, ',').into_iter().all(|complex| {
+    let complex = complex.trim();
+    let bytes = complex.as_bytes();
+    let close = |mut at: usize| {
+      let mut depth = 0;
+      while at < bytes.len() {
+        match bytes[at] {
+          b'\\' => at += 1,
+          b'(' | b'[' => depth += 1,
+          b')' | b']' if depth == 1 => return at + 1,
+          b')' | b']' => depth -= 1,
+          _ => {}
+        }
+        at += 1;
+      }
+      bytes.len()
+    };
+    let (mut at, mut pseudo) = (0, false);
+    while at < bytes.len() {
+      match bytes[at] {
+        b'\\' => at += 1,
+        b'[' | b'(' => {
+          at = close(at);
+          continue;
+        }
+        b' ' | b'>' | b'+' | b'~' if pseudo => return true,
+        b':' => {
+          let double = bytes.get(at + 1) == Some(&b':');
+          let start = at + 1 + usize::from(double);
+          let end = bytes[start..]
+            .iter()
+            .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+            .map_or(bytes.len(), |end| start + end);
+          let name = complex[start..end].to_ascii_lowercase();
+          pseudo |= match double {
+            true => name.starts_with('-') || PSEUDO_ELEMENTS.contains(&name.as_str()),
+            false => matches!(
+              name.as_str(),
+              "before" | "after" | "first-line" | "first-letter"
+            ),
+          };
+          at = end;
+          if bytes.get(end) == Some(&b'(') {
+            at = close(end);
+            if !double && matches!(name.as_str(), "is" | "where") && dead(&complex[end + 1..at - 1])
+            {
+              return true;
+            }
+          }
+          continue;
+        }
+        _ => {}
+      }
+      at += 1;
+    }
+    false
+  })
+}
+
+const PSEUDO_ELEMENTS: &[&str] = &[
+  "after",
+  "backdrop",
+  "before",
+  "checkmark",
+  "column",
+  "cue",
+  "cue-region",
+  "details-content",
+  "file-selector-button",
+  "first-letter",
+  "first-line",
+  "grammar-error",
+  "highlight",
+  "marker",
+  "part",
+  "picker",
+  "picker-icon",
+  "placeholder",
+  "scroll-button",
+  "scroll-marker",
+  "scroll-marker-group",
+  "search-text",
+  "selection",
+  "slotted",
+  "spelling-error",
+  "target-text",
+  "view-transition",
+  "view-transition-group",
+  "view-transition-group-children",
+  "view-transition-image-pair",
+  "view-transition-new",
+  "view-transition-old",
+];
+
 // Puts a selector in the place of `&`. Like CSS nesting, a selector with combinators stays one part behind
 // another one.
 pub(super) fn nest(template: &str, selector: &str) -> String {

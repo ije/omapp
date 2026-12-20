@@ -41,7 +41,22 @@ fn generated(author: &str, classes: &[&str]) -> Vec<String> {
     .map(|class| {
       config
         .compile(class, &super::value::escape(class), false)
-        .map(|compiled| super::css(&compiled.rules))
+        .map(|compiled| {
+          // Like Tailwind, rules in a row with the same selector are one.
+          let mut rules: Vec<super::Nested> = Vec::new();
+          for rule in compiled.parts().flat_map(|(_, rules)| rules) {
+            match rules.last_mut() {
+              Some(last) if last.0 == rule.0 && last.1 == rule.1 => {
+                last
+                  .2
+                  .retain(|(key, _)| rule.2.iter().all(|(name, _)| name != key));
+                last.2.extend(rule.2);
+              }
+              _ => rules.push(rule),
+            }
+          }
+          super::css(&rules)
+        })
         .unwrap_or_default()
     })
     .collect()
@@ -85,15 +100,19 @@ fn dump() {
   compiler.update(&mut sheets, &Document::parse(""), &Default::default());
   let config = compiler.0.last().unwrap();
   let start = std::time::Instant::now();
-  let mut compiled: Vec<_> = list
+  let compiled: Vec<_> = list
     .lines()
     .filter_map(|class| config.compile(class, &super::value::escape(class), config.important))
     .collect();
   println!("{} classes in {:?}", compiled.len(), start.elapsed());
-  compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
-  let classes: Vec<_> = compiled
+  let mut parts: Vec<_> = compiled
+    .into_iter()
+    .flat_map(super::Compiled::parts)
+    .collect();
+  parts.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+  let classes: Vec<_> = parts
     .iter()
-    .map(|compiled| [compiled.sort.name.clone(), super::css(&compiled.rules)])
+    .map(|(sort, rules)| [sort.name.clone(), super::css(rules)])
     .collect();
   let names = list.lines().collect::<Vec<_>>().join(" ");
   let names = names.replace('&', "&amp;").replace('"', "&quot;");
@@ -446,6 +465,75 @@ fn old_start_and_end_fractions_have_no_spaces() {
         "inset-s-1/2",
         ".inset-s-1\\/2{inset-inline-start:calc(1 / 2 * 100%);}",
       ),
+    ],
+  );
+}
+
+#[test]
+fn core_and_custom_rules_of_a_class_sort_apart() {
+  let mut compiler = super::Compiler::default();
+  let mut sheets = vec![Rc::new(super::Stylesheet::parse(
+    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';
+      @utility delay-* { animation-delay: calc(--value(integer) * 1ms); animation-delay: --value([*]); }",
+  ))];
+  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
+  let config = compiler.0.last().unwrap();
+  let mut parts: Vec<_> = ["delay-150", "delay-(--d)", "delay-75"]
+    .iter()
+    .flat_map(|class| {
+      config
+        .compile(class, &super::value::escape(class), false)
+        .unwrap()
+        .parts()
+    })
+    .collect();
+  parts.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+  let css: Vec<_> = parts.iter().map(|(_, rules)| super::css(rules)).collect();
+  // From Tailwind 4.3.5.
+  assert_eq!(
+    css,
+    [
+      ".delay-\\(--d\\){transition-delay:var(--d);}",
+      ".delay-75{transition-delay:75ms;}",
+      ".delay-150{transition-delay:150ms;}",
+      ".delay-\\(--d\\){animation-delay:var(--d);}",
+      ".delay-75{animation-delay:calc(75 * 1ms);}",
+      ".delay-150{animation-delay:calc(150 * 1ms);}",
+    ]
+  );
+}
+
+#[test]
+fn pseudo_elements_before_combinators_make_no_rule() {
+  // From Tailwind 4.3.5.
+  let none = [
+    "first-line:space-x-1",
+    "file:divide-x-reverse",
+    "placeholder:space-x-8!",
+    "backdrop:*:p-1",
+    "first-line:[&_p]:p-1",
+    "[&::-webkit-x>p]:p-1",
+    "[&:first-line>p]:p-1",
+    "[&::part(x)_p]:p-1",
+    "first-line:sm:space-x-1",
+  ];
+  assert_generated("", &none.map(|class| (class, "")));
+  assert_generated(
+    "@utility x{color:red;& p{color:blue}}",
+    &[
+      (
+        "[&::foo>p]:p-1",
+        ".\\[\\&\\:\\:foo\\>p\\]\\:p-1::foo>p{padding:var(--spacing);}",
+      ),
+      (
+        "[:is(&::before)_p]:p-1",
+        ":is(.\\[\\:is\\(\\&\\:\\:before\\)_p\\]\\:p-1::before) p{padding:var(--spacing);}",
+      ),
+      (
+        "first-line:x",
+        ".first-line\\:x::first-line{color:red;}.first-line\\:x::first-line p{color:blue;}",
+      ),
+      ("marker:space-x-1", ""),
     ],
   );
 }
