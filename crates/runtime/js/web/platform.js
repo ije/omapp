@@ -188,9 +188,9 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   };
   globalThis.btoa = function btoa(value) {
     if (!arguments.length) throw new TypeError('Binary data is required');
-    const text = String(value);
-    if (/[^\x00-\xff]/.test(text)) throw new DOMException('Expected a binary string', 'InvalidCharacterError');
-    return codec.encode(text, 1).toBase64();
+    const text = codec.btoa(String(value));
+    if (text === undefined) throw new DOMException('Expected a binary string', 'InvalidCharacterError');
+    return text;
   };
   const codecs = new FinalizationRegistry(id => { try { call('web.platform.compression.close', id); } catch {} });
   const transform = (format, decompress) => {

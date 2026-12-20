@@ -538,6 +538,34 @@ unsafe extern "C" fn compare(
   })
 }
 
+// The Base64 text of a binary string, or undefined when a character is above U+00FF.
+unsafe extern "C" fn btoa(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  use base64::{Engine as _, engine::general_purpose::STANDARD};
+  native(ctx, count, args, exception, |api, arg| {
+    let narrow;
+    let bytes = match api.chars(ctx, arg(0)).context("Expected a string")? {
+      Chars::Latin1(text) => text,
+      Chars::Utf16(units) => {
+        if units.iter().any(|&unit| unit > 0xFF) {
+          return Ok(unsafe { (api.undefined)(ctx) });
+        }
+        narrow = units.iter().map(|&unit| unit as u8).collect::<Vec<_>>();
+        &narrow
+      }
+    };
+    let mut out = vec![0; bytes.len().div_ceil(3) * 4];
+    STANDARD.encode_slice(bytes, &mut out)?;
+    api.latin1(ctx, &out)
+  })
+}
+
 thread_local! {
     static ENTROPY: std::cell::RefCell<(Vec<u8>, usize)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
 }
@@ -673,6 +701,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("valid", valid),
       ("indexOf", index_of),
       ("compare", compare),
+      ("btoa", btoa),
       ("random", random),
       ("equal", equal),
       ("drain", drain),
