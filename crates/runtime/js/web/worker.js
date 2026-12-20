@@ -269,8 +269,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     addEventListener(type, listener, options) { super.addEventListener(type, listener, options); if (type === 'message' && listener && !options?.signal?.aborted) this._messageListeners.add(listener); }
     removeEventListener(type, listener, options) { super.removeEventListener(type, listener, options); if (type === 'message') this._messageListeners.delete(listener); }
     on(type, listener) { const list = this._listeners.get(type) ?? []; list.push(listener); this._listeners.set(type, list); return this; }
-    once(type, listener) { const once = (...args) => { this.off(type, once); listener(...args); }; return this.on(type, once); }
-    off(type, listener) { this._listeners.set(type, (this._listeners.get(type) ?? []).filter(fn => fn !== listener)); return this; }
+    once(type, listener) { const once = (...args) => { this.off(type, once); listener(...args); }; once.listener = listener; return this.on(type, once); }
+    // As in Node.js, this removes the last match only, and a listener of once() by its own function too.
+    off(type, listener) { const list = this._listeners.get(type), index = list?.findLastIndex(fn => fn === listener || fn.listener === listener) ?? -1; if (index >= 0) list.splice(index, 1); return this; }
     addListener(type, listener) { return this.on(type, listener); }
     removeListener(type, listener) { return this.off(type, listener); }
     removeAllListeners(type) { if (type === undefined) this._listeners.clear(); else this._listeners.delete(type); return this; }

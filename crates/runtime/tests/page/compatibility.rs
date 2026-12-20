@@ -2571,6 +2571,7 @@ fn structured_clone_follows_chrome() {
         const {{assert,worker_threads:{{Worker}}}}=__omapp;
         assert.strictEqual(cloneCheck(structuredClone(cloneCases())),cloneExpected);
         const echo=new Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m));`,{{eval:true}});
+        const dropped=()=>{{throw Error('removed once listener ran')}};echo.once('message',dropped);echo.off('message',dropped);assert.strictEqual(echo.listenerCount('message'),0);
         const back=await new Promise(resolve=>{{echo.once('message',resolve);echo.postMessage(cloneCases());}});
         assert.strictEqual(cloneCheck(back),cloneExpected);await echo.terminate();
         for(const value of [()=>1,Symbol('s'),{{f(){{}}}},new WeakMap(),Promise.resolve()])assert.throws(()=>structuredClone(value),{{name:'DataCloneError',message:'An object could not be cloned.'}});
