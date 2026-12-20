@@ -1468,6 +1468,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     else if (!keys.length) throw Object.assign(new TypeError(`The argument 'error' may not be an empty object. Received ${inspect(expected)}`), { code: 'ERR_INVALID_ARG_VALUE' });
     for (const name of keys) { const want = expected[name], got = error?.[name]; if (want instanceof RegExp && typeof got === 'string' ? !want.test(got) : !object || !(name in error) || !deepEqual(got, want, true)) fail(error, expected, message, operator, differ(`Expected values to be strictly deep-equal (property ${name}):`, got, want)); }
   };
+  // As in Node.js, rejects() and doesNotReject() take a promise, or a function that returns one.
+  const promised = input => {
+    const value = typeof input === 'function' ? input() : input;
+    if (value instanceof Promise || (value !== null && typeof value === 'object' && typeof value.then === 'function' && typeof value.catch === 'function')) return value;
+    throw typeof input === 'function' ? error(TypeError, 'ERR_INVALID_RETURN_VALUE', `Expected instance of Promise to be returned from the "promiseFn" function but got ${received(value)}.`) : typeError('promiseFn', 'of type function or an instance of Promise', input);
+  };
   // As in Node.js, an error that does not match `expected` goes to the caller.
   const unwanted = (error, expected, message, operator, kind) => {
     if (typeof expected === 'string') { message = expected; expected = undefined; }
@@ -1491,9 +1497,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     match(value, regexp, message) { if (typeof value !== 'string' || !regexp.test(value)) fail(value, regexp, message, 'match', `The input did not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     doesNotMatch(value, regexp, message) { if (typeof value !== 'string' || regexp.test(value)) fail(value, regexp, message, 'doesNotMatch', `The input was expected to not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     throws(fn, expected, message) { if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn); if (typeof expected === 'string') { message = expected; expected = undefined; } try { fn(); } catch (error) { matches(error, expected, message, 'throws'); return; } fail(undefined, expected, message, 'throws', `Missing expected exception${expected?.name ? ` (${expected.name})` : ''}.`, false); },
-    async rejects(input, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { await (typeof input === 'function' ? input() : input); } catch (error) { matches(error, expected, message, 'rejects'); return; } fail(undefined, expected, message, 'rejects', `Missing expected rejection${expected?.name ? ` (${expected.name})` : ''}.`, false); },
+    async rejects(input, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } const promise = promised(input); try { await promise; } catch (error) { matches(error, expected, message, 'rejects'); return; } fail(undefined, expected, message, 'rejects', `Missing expected rejection${expected?.name ? ` (${expected.name})` : ''}.`, false); },
     doesNotThrow(fn, expected, message) { if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn); try { fn(); } catch (error) { unwanted(error, expected, message, 'doesNotThrow', 'exception'); } },
-    async doesNotReject(input, expected, message) { try { await (typeof input === 'function' ? input() : input); } catch (error) { unwanted(error, expected, message, 'doesNotReject', 'rejection'); } },
+    async doesNotReject(input, expected, message) { const promise = promised(input); try { await promise; } catch (error) { unwanted(error, expected, message, 'doesNotReject', 'rejection'); } },
     ifError(value) { if (value !== null && value !== undefined) throw value instanceof Error ? value : new AssertionError({ message: `ifError got unwanted exception: ${inspect(value)}`, actual: value, expected: null, operator: 'ifError' }); },
   });
   const strict = (value, message) => assert.ok(value, message);

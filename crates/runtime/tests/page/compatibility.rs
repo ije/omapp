@@ -1563,6 +1563,7 @@ fn node_core_modules() {
         assert.throws(()=>assert.deepStrictEqual({a:1},{a:'1'}),{code:'ERR_ASSERTION'});
         await assert.rejects(Promise.reject(new TypeError('x')),TypeError);
         const typeError=()=>{throw new TypeError('abc');};for(const expected of [new TypeError('abd'),new RangeError('abc'),{name:'TypeError',foo:undefined}])assert.throws(()=>assert.throws(typeError,expected),{code:'ERR_ASSERTION'});
+        await assert.rejects(assert.rejects(()=>5),{code:'ERR_INVALID_RETURN_VALUE',message:'Expected instance of Promise to be returned from the "promiseFn" function but got type number (5).'});await assert.rejects(assert.doesNotReject(5),{code:'ERR_INVALID_ARG_TYPE'});
         assert.throws(typeError,new TypeError('abc'));assert.throws(()=>assert.throws(typeError,{}),{code:'ERR_INVALID_ARG_VALUE'});assert.throws(()=>assert.throws('fn'),{code:'ERR_INVALID_ARG_TYPE'});
         assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},RangeError),TypeError);assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},()=>false),TypeError);
         assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},TypeError,'m'),{code:'ERR_ASSERTION',message:'Got unwanted exception: m\nActual message: "x"'});await assert.rejects(assert.doesNotReject(Promise.reject(new TypeError('x')),RangeError),TypeError);
