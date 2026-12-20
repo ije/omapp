@@ -1038,7 +1038,7 @@ class HTMLSelectElement extends HTMLElement {
     return selectedness(this, true).findIndex(option => option._current);
   }
   set selectedIndex(value) {
-    value = Number(value);
+    value |= 0;
     const list = options(this);
     this._none = list[value] ? null : list;
     for (const [index, option] of list.entries()) option._selected = index === value;

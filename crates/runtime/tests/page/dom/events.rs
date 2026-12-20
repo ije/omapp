@@ -1211,6 +1211,7 @@ fn form_values_steps_and_checks_like_chrome() {
         check('values like chrome', () => (input('email', { multiple: '', value: ' a@b.c , d@e.f ' }).value === 'a@b.c,d@e.f') && input('number', { value: '1e400' }).value === '');
         check('a file input takes only an empty value', () => { try { input('file').value = 'x'; } catch (e) { return e.name === 'InvalidStateError'; } });
         check('requestSubmit checks the type first', () => { try { $('f').requestSubmit(document.createElement('div')); } catch (e) { return e instanceof TypeError; } });
+        check('selectedIndex is a long', () => { const s = $('f').s; s.selectedIndex = 1.7; return s.selectedIndex === 1; });
         "#,
   );
 }
