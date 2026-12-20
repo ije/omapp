@@ -139,6 +139,131 @@ impl LayoutTree<'_> {
         inputs.known_dimensions_are_definite.height = true;
       }
     }
+    // Like Chrome, a column that doesn't wrap and has no height is as tall as the hypothetical heights of its items,
+    // so a flex basis of `0%` or `0px` leaves the `height` of an item out. Taffy takes their max-content
+    // contributions. This covers items with a length or percent flex basis.
+    let style = self.slots[usize::from(node)].taffy();
+    let percent =
+      |size: taffy::Dimension| !size.is_auto() && size.maybe_resolve(None, calc).is_none();
+    if inputs.known_dimensions.height.is_none()
+      && style.flex_wrap == taffy::FlexWrap::NoWrap
+      && matches!(
+        style.flex_direction,
+        FlexDirection::Column | FlexDirection::ColumnReverse
+      )
+      && style
+        .size
+        .height
+        .maybe_resolve(inputs.parent_size.height, calc)
+        .is_none()
+      && let Some(width) = inputs.known_dimensions.width
+      && self.slots[usize::from(node)].children.iter().any(|&child| {
+        let own = self.slots[usize::from(child)].taffy();
+        own.position != taffy::Position::Absolute
+          && own.display != taffy::Display::None
+          && !own.flex_basis.is_auto()
+      })
+      && self.slots[usize::from(node)].children.iter().all(|&child| {
+        let own = self.slots[usize::from(child)].taffy();
+        let stretch = matches!(
+          own.align_self.unwrap_or(style.align_items).keyword,
+          AlignItemsKeyword::Normal | AlignItemsKeyword::Stretch
+        );
+        own.position == taffy::Position::Absolute
+          || own.display == taffy::Display::None
+          || !own.flex_basis.is_auto()
+            && !own.flex_basis.is_content()
+            && !own.flex_basis.is_sizing_keyword()
+            && ![
+              own.size.height,
+              own.min_size.height.into(),
+              own.max_size.height.into(),
+            ]
+            .into_iter()
+            .any(percent)
+            && (stretch || own.size.width.maybe_resolve(None, calc).is_some())
+      })
+    {
+      let sides = |style: &taffy::Style, basis: Option<f32>| -> taffy::Size<f32> {
+        (style.padding.resolve_or_zero(basis, calc) + style.border.resolve_or_zero(basis, calc))
+          .sum_axes()
+      };
+      let edges = sides(style, inputs.parent_size.width);
+      let inner = (width - edges.width).max(0.);
+      let gap = (style.gap.height)
+        .maybe_resolve(Some(inner), calc)
+        .unwrap_or(0.);
+      let adjust = super::adjust(style, inputs.parent_size.width).height;
+      let [least, most] = [style.min_size.height, style.max_size.height].map(|size| {
+        size
+          .maybe_resolve(inputs.parent_size.height, calc)
+          .maybe_add(adjust)
+      });
+      let (mut sum, mut count) = (0f32, 0);
+      for at in 0..self.slots[usize::from(node)].children.len() {
+        let child = self.slots[usize::from(node)].children[at];
+        let own = self.slots[usize::from(child)].taffy();
+        if own.position == taffy::Position::Absolute || own.display == taffy::Display::None {
+          continue;
+        }
+        let margin = own.margin.resolve_or_zero(Some(inner), calc);
+        let size = super::adjust(own, Some(inner));
+        let floor = sides(own, Some(inner)).height;
+        let item = (own.size.width.maybe_resolve(Some(inner), calc))
+          .map_or(inner - margin.horizontal_axis_sum(), |item| {
+            item + size.width
+          })
+          .max(0.);
+        let [basis, height, least, most] = [
+          own.flex_basis,
+          own.size.height,
+          own.min_size.height.into(),
+          own.max_size.height.into(),
+        ]
+        .map(|value: taffy::Dimension| value.maybe_resolve(None, calc).maybe_add(size.height));
+        let scroll = own.overflow.y.is_scroll_container();
+        let mut probe = super::grid::input(
+          taffy::Size {
+            width: Some(item),
+            height: None,
+          },
+          taffy::Size {
+            width: Some(inner),
+            height: None,
+          },
+          taffy::Size {
+            width: taffy::AvailableSpace::Definite(item),
+            height: taffy::AvailableSpace::MaxContent,
+          },
+          RunMode::ComputeSize,
+          taffy::RequestedAxis::Vertical,
+        );
+        probe.sizing_mode = taffy::SizingMode::ContentSize;
+        let mut content = None;
+        let mut measure = |tree: &mut Self| {
+          *content.get_or_insert_with(|| tree.compute_child_layout(child, probe).size.height)
+        };
+        let basis = match basis {
+          Some(basis) => basis,
+          None => measure(self),
+        };
+        let least = match least {
+          Some(least) => least,
+          None if scroll => 0.,
+          None => {
+            let content = measure(self);
+            height.map_or(content, |height| content.min(height))
+          }
+        };
+        sum += basis.maybe_min(most).max(least).max(floor) + margin.vertical_axis_sum();
+        count += 1;
+      }
+      let height = (sum + gap * (count - 1) as f32 + edges.height)
+        .maybe_clamp(least, most)
+        .max(edges.height);
+      inputs.known_dimensions.height = Some(height);
+      inputs.known_dimensions_are_definite.height = false;
+    }
     let style = self.slots[usize::from(node)].taffy();
     if inputs.run_mode == RunMode::ComputeSize
       && inputs.axis == taffy::RequestedAxis::Horizontal

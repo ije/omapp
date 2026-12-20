@@ -5986,3 +5986,41 @@ fn floats_offsets_and_column_sets_follow_chrome() {
   assert_eq!(rects["c"], "-20,0,300,10", "{text}");
   assert_eq!(part("e", 2), "450", "{text}");
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn columns_without_a_height_take_the_flex_bases_of_their_items_like_chrome() {
+  // Tailwind `flex-col` with `flex-1 h-8`: a basis of 0% or 0px leaves the height of the item out of the column.
+  let page = "<body style='margin:0;font:16px/20px Helvetica'><style>.w{width:100px;margin-bottom:4px}\
+    .c{display:flex;flex-direction:column;gap:8px}</style>\
+    <div class=w><div class=c id=a><div id=a1 style='flex:1 1 0%;height:32px'></div><div style='flex:1 1 0%;height:32px'></div></div></div>\
+    <div class=w><div class=c id=b><div id=b1 style='flex:1 1 0px;height:32px'>text</div><div style='flex:1 1 0px'></div></div></div>\
+    <div class=w><div class=c id=c><div id=c1 style='flex:1 1 0%;height:32px'>text</div><div id=c2 style='flex:1 1 0%;min-height:10px'></div></div></div>\
+    <div class=w><div class=c id=d style='min-height:100px'><div id=d1 style='flex:1 1 0%;height:32px'></div><div style='flex:1 1 0%'></div></div></div>\
+    <div class=w><div class=c id=e><div id=e1 style='flex:1 1 auto;height:32px'></div></div></div>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,100,8"),
+    ("a1", "0,0,100,0"),
+    ("b", "0,0,100,28"),
+    ("b1", "0,0,100,20"),
+    ("c", "0,0,100,38"),
+    ("c1", "0,0,100,20"),
+    ("c2", "0,28,100,10"),
+    ("d", "0,0,100,100"),
+    ("d1", "0,0,100,46"),
+    ("e1", "0,0,100,32"),
+  ] {
+    assert_eq!(rects[id], rect, "{id} {text}");
+  }
+}
