@@ -1122,6 +1122,8 @@
   internal.__omappWindowOpen = (id, args) => {
     const opener = windows.get(id), [kind, url, frameName, features, disposition] = args;
     if (!opener) return 'null';
+    // As in Chrome, with `disableDialogs` the dialogs return at once as dismissed.
+    if (kind === 'dialog' && states.get(opener)?.preferences.disableDialogs) return 'null';
     if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch (error) { dialogFailed(error); return 'null'; }
     // `close` of id 0 is `window.close()` of the page itself. It waits for a task, so the page gets its answer first.
     if (kind === 'close' && url === 0) { setTimeout(() => opener.isDestroyed() || opener.close()); return 'true'; }
@@ -1162,6 +1164,7 @@
   let titleBar;
   const windowOptions = new Set(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'x', 'y', 'useContentSize', 'center', 'resizable', 'movable', 'minimizable', 'maximizable', 'closable', 'alwaysOnTop', 'fullscreen', 'show', 'frame', 'transparent', 'hasShadow', 'focusable', 'modal', 'skipTaskbar', 'title', 'opacity', 'parent', 'vibrancy', 'visualEffectState', 'titleBarStyle', 'backgroundColor', 'trafficLightPosition']);
   const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners', 'fullscreenable', 'kiosk', 'hiddenInMissionControl']);
+  const unappliedPreferences = { additionalArguments: null, javascript: true, images: true, textAreasAreResizable: true, offscreen: false, navigateOnDragDrop: false, safeDialogs: false, enablePreferredSizeMode: false, imageAnimationPolicy: 'animate', defaultFontFamily: null, defaultFontSize: null, defaultMonospaceFontSize: null, minimumFontSize: null, enableBlinkFeatures: null, disableBlinkFeatures: null };
   const unsupportedViews = () => Error('BrowserView is not supported. Use WebContentsView');
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
   // A parent destroys or keeps its children natively, so they leave it before it closes.
@@ -1198,7 +1201,8 @@
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.production && !warned.has(key)) { warned.add(key); console.warn(text); } };
       for (const key in preferences) if (key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
-      for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
+      // These change pages in Chromium, so a value other than Electron's default logs a warning.
+      for (const key in unappliedPreferences) if (preferences[key] !== undefined && preferences[key] !== unappliedPreferences[key]) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
       if (/^app:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice('app:///'.length);
@@ -1232,6 +1236,7 @@
       if (kiosk) this.setKiosk(true);
       if (!page) return;
       if (preferences.accessibleTitle != null) this.accessibleTitle = preferences.accessibleTitle;
+      if (typeof preferences.zoomFactor === 'number' && preferences.zoomFactor > 0) this.webContents.setZoomFactor(preferences.zoomFactor);
       if (accessibility) call('window', 'accessibility', this.id, true);
       this.webContents._listen();
       app.emit('web-contents-created', event(), this.webContents);
