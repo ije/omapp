@@ -219,13 +219,12 @@ fn http_write_callbacks_wait_for_the_socket() {
       res.write(Buffer.from('two'), () => sent.push(2));
       await new Promise(resolve => setImmediate(resolve));
       assert.deepStrictEqual(sent, []);
-      const [head, first] = writes.pop();
-      assert.ok(head.endsWith('3\r\none\r\n'));
-      first();
-      assert.deepStrictEqual(sent, [1]);
-      const [tail, second] = writes.pop();
-      assert.strictEqual(tail, '\r\n');
-      second();
+      // Both writes of the tick leave as one chunk, and their callbacks wait for that socket write.
+      assert.strictEqual(writes.length, 1);
+      const [data, written] = writes.pop();
+      assert.ok(data.endsWith('6\r\nonetwo\r\n'));
+      written();
+      await new Promise(resolve => setImmediate(resolve));
       assert.deepStrictEqual(sent, [1, 2]);
     "#,
   );
@@ -1075,6 +1074,20 @@ fn http_exports_validate_headers_and_mask_websocket_frames() {
         const message=new http.OutgoingMessage(),error=new Error('x');let errors=0;message.on('error',()=>errors++);
         message.destroy(error);await new Promise(resolve=>message.on('close',resolve));
         assert.deepStrictEqual([message.errored,errors],[error,0]);
+    "#,
+  );
+}
+
+#[test]
+fn writes_of_one_tick_leave_as_one_chunk() {
+  run(
+    r#"
+        const {assert,http}=__omapp,net=__omapp.module.createRequire()('net');
+        const server=http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/plain'});res.write('a');res.write(Buffer.from('b'));res.end('c');});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const text=await new Promise(resolve=>{const socket=net.connect(server.address().port,'127.0.0.1',()=>socket.write('GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n'));let data='';socket.on('data',chunk=>data+=chunk);socket.on('close',()=>resolve(data));});
+        assert.ok(text.endsWith('\r\n\r\n3\r\nabc\r\n0\r\n\r\n'),text);
+        server.close();
     "#,
   );
 }

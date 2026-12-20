@@ -132,7 +132,10 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     // As in Node.js, destroy(error) sets `errored` but emits no 'error'.
     _destroy(error,done){this.socket?.destroy(error);done();}
     get errored(){return this._writableState.errored??undefined;}
-    get socket(){return this._socket;}set socket(socket){this._socket=socket;}
+    get socket(){return this._socket;}
+    // As in Node.js, the message buffers up to the high water mark of its socket.
+    set socket(socket){this._socket=socket;if(socket?.writableHighWaterMark)this._writableState.highWaterMark=socket.writableHighWaterMark;}
+    get outputSize(){return this.writableLength;}
     get headersSent(){return !!this._header;}
     get finished(){return this.writableEnded;}
     // As in Node.js, it stays true after end() and close.
@@ -203,7 +206,10 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       // A write in the same turn as end() also emits an error. Later writes only fail the callback.
       if(this.writableEnded){const error=fail(Error,'ERR_STREAM_WRITE_AFTER_END','write after end');const live=this._ending&&!this.destroyed;process.nextTick(()=>{callback?.(error);if(live)this.emit('error',error);});return false;}
       if(!this._header&&!this.destroyed)this._implicitHeader();
-      this._count(chunk,encoding,false);return super.write(chunk,encoding,callback);
+      this._count(chunk,encoding,false);
+      // As in Node.js, the writes of one tick leave as one chunk, with the head, in one socket write.
+      if(this.socket&&!this._writableState.corked&&!this.destroyed){this.cork();process.nextTick(()=>this.uncork());}
+      return super.write(chunk,encoding,callback);
     }
     end(chunk,encoding,callback){
       if(typeof chunk==='function'){callback=chunk;chunk=null;}else if(typeof encoding==='function'){callback=encoding;encoding=null;}
@@ -231,8 +237,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(chunked)head+=size.toString(16)+'\r\n';
       // The last chunk of end() goes out with the end of the body, as in Node.js.
       const tail=chunked?this._ending&&this.writableLength===chunk.length?(this._tailed=true,`\r\n0\r\n${this._trailer??''}\r\n`):'\r\n':'';
-      // A write callback can close the socket. Run it only after the last bytes have gone out.
-      const sent=size&&this._writableState.writecb?done:undefined;
+      // A write callback can close the socket, and 'finish' waits for the last chunk. Run them only after the bytes have gone out.
+      const sent=size&&(this._writableState.writecb||this._tailed)?done:undefined;
       socket.cork();
       if(typeof chunk==='string'&&(encoding==='latin1'||encoding==='utf8'&&!/[^\0-\x7f]/.test(head)))ready=socket.write(head+chunk+tail,encoding,sent);
       else{
@@ -241,6 +247,20 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
         if(tail)ready=socket.write(tail,'latin1',sent);
       }
       socket.uncork();
+      if(sent)return;
+      if(ready)done();else socket.once('drain',done);
+    }
+    _writev(chunks,done){
+      const socket=this.socket;
+      if(!socket){this._waiting=()=>this._writev(chunks,done);return;}
+      if(socket.destroyed)return;
+      const parts=this._hasBody?chunks.map(({chunk,encoding})=>typeof chunk==='string'?Buffer.from(chunk,encoding):chunk):[];
+      let size=0;for(const part of parts)size+=part.length;
+      const chunked=this.chunkedEncoding&&size>0;let head=this._sent?'':this._header;this._sent=true;
+      if(chunked)head+=size.toString(16)+'\r\n';
+      const tail=chunked?this._ending?(this._tailed=true,`\r\n0\r\n${this._trailer??''}\r\n`):'\r\n':'';
+      const sent=size&&(!this._writableState.allNoop||this._tailed)?done:undefined;
+      const ready=socket.write(Buffer.concat([Buffer.from(head,'latin1'),...parts,Buffer.from(tail,'latin1')]),undefined,sent);
       if(sent)return;
       if(ready)done();else socket.once('drain',done);
     }
@@ -720,6 +740,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     constructor(url,{method='GET',headers,redirect}){super({autoDestroy:false});Object.assign(this,{method:method.toUpperCase(),aborted:false,res:null,_url:url,_redirect:redirect,_chunks:[],_abort:new AbortController()});if(headers)for(const name of Object.keys(headers))this.setHeader(name,headers[name]);}
     _implicitHeader(){}
     _write(chunk,encoding,done){this._chunks.push(Buffer.from(chunk,encoding));done();}
+    _writev(chunks,done){for(const{chunk,encoding}of chunks)this._chunks.push(Buffer.from(chunk,encoding));done();}
     _final(done){
       this._header=true;
       const body=this._chunks.length&&this.method!=='GET'&&this.method!=='HEAD'?Buffer.concat(this._chunks):undefined;
