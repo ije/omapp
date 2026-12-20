@@ -52,11 +52,17 @@ const parse = text => {
   const parts = { theme: new Map(), property: new Map(), keyframes: new Map(), base: [], utilities: [], author: [] }
   const walk = (node, at, selector, part) => {
     let decls = []
+    // Next rules with the same selector and at-rules are one rule.
     const flush = () => {
-      if (decls.length && selector) (parts[part] ?? parts.author).push(`${at}| ${selector} {${decls.join(';')}}`)
+      const lines = parts[part] ?? parts.author
+      const head = `${at}| ${selector} {`
+      if (decls.length && selector && lines.at(-1)?.startsWith(head) && !lines.at(-1).slice(head.length).includes('{')) {
+        lines.push(`${lines.pop().slice(0, -1)};${decls.join(';')}}`)
+      } else if (decls.length && selector) lines.push(`${head}${decls.join(';')}}`)
       decls = []
     }
     for (const child of node.nodes ?? []) {
+      if (child.type === 'comment') continue
       if (child.type === 'decl') {
         decls.push(`${child.prop}:${value(child.value)}${child.important ? ' !important' : ''}`)
         continue
@@ -64,7 +70,7 @@ const parse = text => {
       flush()
       if (child.type === 'rule') {
         const own = child.selectors.map(selectorText)
-        const inner = selector ? own.map(s => (s.includes('&') ? s.replaceAll('&', selector.includes(',') ? `:is(${selector})` : selector) : `${selector} ${s}`)) : own
+        const inner = selector ? own.map(s => (s.includes('&') ? s.replaceAll('&', selector.includes(',') ? `:is(${selector})` : selector) : `${selector}${/^[>+~]/.test(s) ? '' : ' '}${s}`)) : own
         if (part === 'theme' && /^:root,:host$/.test(inner.join(','))) {
           for (const decl of child.nodes) if (decl.type === 'decl') parts.theme.set(decl.prop, value(decl.value))
         } else walk(child, at, inner.join(','), part)
@@ -99,11 +105,13 @@ const options = { base: twDir, loadStylesheet, polyfills: tw.Polyfills.None }
 const tailwind = (await tw.compile(css, options)).build(list)
 const system = await tw.__unstable__loadDesignSystem(css, options)
 // `candidatesToCss` moves nested at-rules, so each class gets a build of its own.
+// The rules of `@source inline()` are in every build.
 const empty = (await tw.compile(css, options)).build([])
+const always = new Set(parse(empty).utilities)
 const theirs = new Map()
 for (const name of list) {
   const text = (await tw.compile(css, options)).build([name])
-  if (text !== empty) theirs.set(name, parse(text).utilities.join('\n'))
+  if (text !== empty) theirs.set(name, parse(text).utilities.filter(line => !always.has(line)).join('\n'))
 }
 const order = system.getClassOrder([...theirs.keys()]).sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map(([name]) => name)
 
