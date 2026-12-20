@@ -181,8 +181,7 @@ fn sqlite_errors_match_node() {
         expect(() => db.exec('selec'), 'Error|ERR_SQLITE_ERROR|near "selec": syntax error|1|SQL logic error');
         insert.run('a');
         expect(() => insert.run('a'), 'Error|ERR_SQLITE_ERROR|UNIQUE constraint failed: t.name|2067|constraint failed');
-        expect(() => insert.run(undefined), 'TypeError|ERR_INVALID_ARG_TYPE|Provided value cannot be bound to SQLite parameter 1.||');
-        expect(() => insert.run(false), 'TypeError|ERR_INVALID_ARG_TYPE|Provided value cannot be bound to SQLite parameter 1.||');
+        expect(() => insert.run(Symbol()), 'TypeError|ERR_INVALID_ARG_TYPE|Provided value cannot be bound to SQLite parameter 1.||');
         expect(() => insert.run(1, 2), 'Error|ERR_SQLITE_ERROR|column index out of range|25|column index out of range');
         expect(() => db.prepare('SELECT :n').get({ x: 1 }), "Error|ERR_INVALID_STATE|Unknown named parameter 'x'||");
         expect(() => insert.run(2n ** 64n), 'TypeError|ERR_INVALID_ARG_VALUE|BigInt value is too large to bind.||');
