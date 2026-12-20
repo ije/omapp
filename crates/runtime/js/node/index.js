@@ -39,11 +39,14 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const width = size => size >= 1 && size <= 6 && Number.isInteger(size) ? size : bounds(size, 6, 'byteLength');
   const limit = (value, min, max, size) => { if (value > max || value < min) { const n = typeof min === 'bigint' ? 'n' : ''; throw rangeError('value', size <= 4 ? `>= ${min}${n} and <= ${max}${n}` : min == 0 ? `>= 0${n} and < 2${n} ** ${size * 8}${n}` : `>= -(2${n} ** ${size * 8 - 1}${n}) and < 2${n} ** ${size * 8 - 1}${n}`, value); } };
   const offsetOf = (value, name, max) => { if (value === undefined) return; value = Number.isInteger(value) ? value : +value >= Number.MIN_SAFE_INTEGER && +value <= Number.MAX_SAFE_INTEGER ? Math.floor(+value) : 0; if (value < 0 || value > max) throw rangeError(name, max === Infinity ? '>= 0' : `>= 0 && <= ${max}`, value); return value; };
-  const search = (buffer, value, offset, encoding, last) => {
-    if (typeof offset === 'string') { encoding = offset; offset = undefined; }
+  const search = (buffer, value, offset, end, encoding, last) => {
+    if (!ArrayBuffer.isView(buffer)) throw typeError('buffer', 'an instance of Buffer, TypedArray, or DataView', buffer);
+    if (typeof offset === 'string') { encoding = offset; offset = end = undefined; } else if (typeof end === 'string') { encoding = end; end = undefined; }
     offset = Math.trunc(Math.min(Math.max(offset, -0x80000000), 0x7fffffff));
     if (Number.isNaN(offset)) offset = last ? buffer.length : 0;
     if (offset < 0) offset += buffer.length;
+    // Matches end at `end` or before.
+    if (end !== undefined && !(end >= buffer.length)) buffer = buffer.subarray(0, Math.max(Math.trunc(end) || 0, 0));
     if (typeof value === 'number') return last ? (offset < 0 ? -1 : Uint8Array.prototype.lastIndexOf.call(buffer, value >>> 0 & 255, offset)) : Uint8Array.prototype.indexOf.call(buffer, value >>> 0 & 255, Math.max(offset, 0));
     let needle;
     if (typeof value === 'string') needle = encode(value, encodingOf(encoding));
@@ -200,9 +203,6 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       return this;
     }
     toJSON() { return { type: 'Buffer', data: Array.from(this) }; }
-    indexOf(value, offset, encoding) { return search(this, value, offset, encoding, false); }
-    lastIndexOf(value, offset, encoding) { return search(this, value, offset, encoding, true); }
-    includes(value, offset, encoding) { return search(this, value, offset, encoding, false) !== -1; }
     [inspect.custom]() { const max = inspectMax, more = this.length - max; return `<${this.constructor.name} ${this.subarray(0, max).toHex().replace(/(..)(?!$)/g, '$1 ')}${more > 0 ? ` ... ${more} more byte${more > 1 ? 's' : ''}` : ''}>`; }
   }
   function Buffer(value, encodingOrOffset, length) {
@@ -218,6 +218,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   // Access up to 32-bit integers directly: a DataView per call costs 5x more.
   const check = (buffer, offset, size) => { if (typeof offset !== 'number' || buffer[offset] === undefined || buffer[offset + size - 1] === undefined) at(buffer, offset, size); };
   Object.assign(Buffer.prototype, {
+    // Functions, not methods, as in Node.js: `new buffer.indexOf()` throws the error of a bad `this`.
+    indexOf: function indexOf(value, offset, end, encoding) { return search(this, value, offset, end, encoding, false); },
+    lastIndexOf: function lastIndexOf(value, offset, end, encoding) { return search(this, value, offset, end, encoding, true); },
+    includes: function includes(value, offset, end, encoding) { return search(this, value, offset, end, encoding, false) !== -1; },
     readUInt8(o = 0) { check(this, o, 1); return this[o]; },
     readInt8(o = 0) { check(this, o, 1); return this[o] << 24 >> 24; },
     readUInt16LE(o = 0) { check(this, o, 2); return this[o] | this[o + 1] << 8; },

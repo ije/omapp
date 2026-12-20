@@ -1,7 +1,6 @@
 # Tests of scripts/node-tests.mjs for Node.js v26.14.0 that fail now (fail <test>), and tests to skip by hand (skip <test> # reason).
 fail test-buffer-alloc.js
 fail test-buffer-constants.js
-fail test-buffer-indexof.js
 fail test-buffer-inspect.js
 fail test-buffer-pool-untransferable.js
 fail test-buffer-tostring-4gb.js
