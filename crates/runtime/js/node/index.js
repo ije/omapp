@@ -27,10 +27,13 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const decode = (data, encoding, start, end) => {
     if (encoding === 'hex' || encoding === 'base64' || encoding === 'base64url') {
       if (start || end < data.length) data = data.subarray(start, end);
-      return encoding === 'hex' ? data.toHex() : data.toBase64({ alphabet: encoding, omitPadding: encoding === 'base64url' });
+      return long(encoding === 'hex' ? data.toHex() : data.toBase64({ alphabet: encoding, omitPadding: encoding === 'base64url' }));
     }
-    return start === undefined ? codec.decode(data, decodeKinds[encoding]) : codec.decode(data, decodeKinds[encoding], false, false, start, end);
+    return long(start === undefined ? codec.decode(data, decodeKinds[encoding]) : codec.decode(data, decodeKinds[encoding], false, false, start, end));
   };
+  // JSC makes longer strings than V8, so the limit of Node.js is checked here.
+  const kStringMaxLength = 2 ** 29 - 24;
+  const long = text => { if (text.length > kStringMaxLength) throw error(Error, 'ERR_STRING_TOO_LONG', `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`); return text; };
   const bounds = (value, length, type) => { if (Math.floor(value) !== value) { if (typeof value !== 'number') throw typeError(type || 'offset', 'of type number', value); throw rangeError(type || 'offset', 'an integer', value); } if (length < 0) throw error(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', 'Attempt to access memory outside buffer bounds'); throw rangeError(type || 'offset', `>= ${type ? 1 : 0} and <= ${length}`, value); };
   const at = (buffer, offset, size) => { if (typeof offset !== 'number') throw typeError('offset', 'of type number', offset); if (buffer[offset] === undefined || buffer[offset + size - 1] === undefined) bounds(offset, buffer.length - size); return offset; };
   const width = size => size >= 1 && size <= 6 && Number.isInteger(size) ? size : bounds(size, 6, 'byteLength');
@@ -132,7 +135,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     static compare(a, b) { if (!isU8(a)) throw typeError('buf1', bufferTypes, a); if (!isU8(b)) throw typeError('buf2', bufferTypes, b); return compare(a, b); }
     toString(encoding, start, end) {
       // The length getter throws the TypeError of Node.js for an object that is not a typed array.
-      if (!arguments.length) try { return codec.decode(this, 0); } catch (error) { typedLength.call(this); throw error; }
+      if (!arguments.length) try { return long(codec.decode(this, 0)); } catch (error) { typedLength.call(this); throw error; }
       const length = this.length;
       if (start <= 0) start = 0; else if (start >= length) return ''; else start = Math.trunc(start) || 0;
       if (end === undefined || end > length) end = length; else end = Math.trunc(end) || 0;
@@ -291,7 +294,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   };
   const transcodeError = code => Object.assign(new Error(`Unable to transcode Buffer [${code}]`), { code, errno: code === 'U_ILLEGAL_ARGUMENT_ERROR' ? 1 : 10 });
   let inspectMax = 50;
-  const buffer = { Buffer, Blob, File, atob, btoa, kMaxLength, kStringMaxLength: 2 ** 30 - 25, constants: { MAX_LENGTH: kMaxLength, MAX_STRING_LENGTH: 2 ** 30 - 25 },
+  const buffer = { Buffer, Blob, File, atob, btoa, kMaxLength, kStringMaxLength, constants: { MAX_LENGTH: kMaxLength, MAX_STRING_LENGTH: kStringMaxLength },
     get INSPECT_MAX_BYTES() { return inspectMax; },
     set INSPECT_MAX_BYTES(value) { if (typeof value !== 'number') throw typeError('INSPECT_MAX_BYTES', 'of type number', value); if (!(value >= 0)) throw rangeError('INSPECT_MAX_BYTES', '>= 0', value); inspectMax = value; },
     isUtf8: value => validBytes(value, false),

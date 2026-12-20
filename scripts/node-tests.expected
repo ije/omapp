@@ -5,7 +5,6 @@ fail test-buffer-indexof.js
 fail test-buffer-inspect.js
 fail test-buffer-pool-untransferable.js
 fail test-buffer-tostring-4gb.js
-fail test-buffer-tostring-rangeerror.js
 fail test-crypto-argon2-unsupported.js
 fail test-crypto-async-sign-verify.js
 fail test-crypto-authenticated.js
@@ -169,7 +168,6 @@ fail test-stream-iter-readable-interop-disabled.js
 fail test-stream-pipeline-http2.js
 fail test-stream-pipeline.js
 fail test-stream-writable-samecb-singletick.js
-fail test-string-decoder.js
 fail test-timers-immediate-queue-throw.js
 fail test-timers-reset-process-domain-on-throw.js
 fail test-url-parse-invalid-input.js
