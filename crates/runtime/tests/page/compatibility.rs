@@ -2238,6 +2238,7 @@ fn node_fs_vectors_statfs_and_glob_match_node() {
         const a=Buffer.alloc(2),b=Buffer.alloc(4);assert.strictEqual(fs.readvSync(fd,[a,b],0),5);assert.deepStrictEqual([a.toString(),b.toString('latin1')],['ab','cde\0']);
         const [written]=await new Promise(resolve=>fs.writev(fd,[Buffer.from('XY')],1,(error,count,buffers)=>resolve([count,buffers])));assert.strictEqual(written,2);
         assert.strictEqual(await new Promise(resolve=>fs.readv(fd,[a],0,(error,count)=>resolve(count+a.toString()))),'2aX');
+        const promised=await __omapp.util.promisify(fs.readv)(fd,[Buffer.alloc(2)],0);assert.deepStrictEqual([promised.bytesRead,promised.buffers[0].toString(),(await __omapp.util.promisify(fs.writev)(fd,[Buffer.from('a')],0)).bytesWritten],[2,'aX',1]);
         fs.closeSync(fd);
         const handle=await fs.promises.open(path.join(root,'v.bin'),'r+');
         assert.strictEqual((await handle.writev([Buffer.from('12')],3)).bytesWritten,2);

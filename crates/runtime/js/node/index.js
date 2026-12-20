@@ -751,6 +751,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.writevSync = (fd, buffers, position) => { const data = Buffer.concat(vectors(buffers)); try { return sync('write', fd, data, offsetOrNull(position)); } catch (error) { throw failure(error, 'write', [fd]); } };
   files.readv = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; const list = vectors(buffers); asyncCall('read', fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)).then(data => process.nextTick(callback, null, scatter(list, bytes(data)), buffers), error => process.nextTick(callback, failure(error, 'read', [fd]))); };
   files.writev = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; asyncCall('write', fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)).then(written => process.nextTick(callback, null, written, buffers), error => process.nextTick(callback, failure(error, 'write', [fd]))); };
+  files.readv[Symbol.for('nodejs.util.promisify.custom')] = (...args) => new Promise((resolve, reject) => files.readv(...args, (error, bytesRead, buffers) => error ? reject(error) : resolve({ bytesRead, buffers })));
+  files.writev[Symbol.for('nodejs.util.promisify.custom')] = (...args) => new Promise((resolve, reject) => files.writev(...args, (error, bytesWritten, buffer) => error ? reject(error) : resolve({ bytesWritten, buffer })));
   class Glob {
     #pattern;
     #test;
