@@ -861,3 +861,64 @@ fn template_clones() {
   page(&html, &script);
   println!("template_ms={:.2}", started.elapsed().as_secs_f64() * 1000.);
 }
+// IDL_MODE picks a trial pass over the interfaces of the page: `globals` makes interface globals non-enumerable,
+// `members` makes prototype members enumerable, and `brands` makes prototype getters check `this`.
+#[test]
+#[ignore = "release performance measurement"]
+fn idl_shape() {
+  let mode = std::env::var("IDL_MODE").unwrap_or_default();
+  let pass = format!(
+    r#"(() => {{
+      const mode = '{mode}', names = Object.getOwnPropertyNames(globalThis);
+      let changed = 0;
+      for (const key of names) {{
+        const d = Object.getOwnPropertyDescriptor(globalThis, key), f = d.value;
+        if (typeof f !== 'function' || !/^[A-Z]/.test(key) || !f.prototype) continue;
+        if (mode === 'globals' && d.enumerable) {{ Object.defineProperty(globalThis, key, {{ enumerable: false }}); changed++; }}
+        if (mode === 'members' || mode === 'brands') for (const name of Object.getOwnPropertyNames(f.prototype)) {{
+          if (name === 'constructor') continue;
+          const m = Object.getOwnPropertyDescriptor(f.prototype, name);
+          if (!m.configurable) continue;
+          if (mode === 'members' && !m.enumerable) {{ Object.defineProperty(f.prototype, name, {{ enumerable: true }}); changed++; }}
+          if (mode === 'brands' && m.get) {{
+            const get = m.get;
+            Object.defineProperty(f.prototype, name, {{ get: {{ [name]() {{ if (!(this instanceof f)) throw new TypeError('Illegal invocation'); return get.call(this); }} }}[name] }});
+            changed++;
+          }}
+        }}
+      }}
+      return changed;
+    }})()"#
+  );
+  let started = Instant::now();
+  let mut changed = String::new();
+  for _ in 0..20 {
+    let engine = engine("<div id='box'><p>x</p></div>");
+    if !mode.is_empty() {
+      changed = engine.eval(&pass, "bench").unwrap();
+    }
+  }
+  let contexts = started.elapsed().as_secs_f64() * 1000.;
+  if std::env::var_os("IDL_READS").is_none() {
+    println!("idl_shape mode={mode} changed={changed} contexts_20_ms={contexts:.1}");
+    return;
+  }
+  let engine = engine("<div id='box'><p>x</p></div>");
+  if !mode.is_empty() {
+    engine.eval(&pass, "bench").unwrap();
+  }
+  let reads = engine
+    .eval(
+      r#"
+        const box = document.getElementById('box'), e = new Event('x');
+        let n = 0, t = performance.now();
+        for (let i = 0; i < 1000000; i++) n += box.firstChild.nodeType + e.bubbles + box.id.length;
+        (performance.now() - t).toFixed(1) + ',' + n
+      "#,
+      "bench",
+    )
+    .unwrap();
+  println!(
+    "idl_shape mode={mode} changed={changed} contexts_20_ms={contexts:.1} reads_1m_ms={reads}"
+  );
+}
