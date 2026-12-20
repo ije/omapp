@@ -137,6 +137,20 @@ fn known(name: &str, value: &str) -> Option<bool> {
     return Some(false);
   }
   let lower = value.to_ascii_lowercase();
+  // Like Chrome, `touch-action` takes at most one keyword of each axis, and `pinch-zoom` once.
+  if name == "touch-action" {
+    let count = |group: &[&str]| {
+      (lower.split_ascii_whitespace())
+        .filter(|word| group.contains(word))
+        .count()
+    };
+    if count(&["pan-x", "pan-left", "pan-right"]) > 1
+      || count(&["pan-y", "pan-up", "pan-down"]) > 1
+      || count(&["pinch-zoom"]) > 1
+    {
+      return Some(false);
+    }
+  }
   // What these take is checked by their parsers, unless it is a keyword or comes later.
   let shaped = matches!(name, "clip-path" | "offset-path");
   let own = shaped
