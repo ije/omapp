@@ -188,9 +188,10 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   };
   globalThis.btoa = function btoa(value) {
     if (!arguments.length) throw new TypeError('Binary data is required');
-    const text = codec.btoa(String(value));
-    if (text === undefined) throw new DOMException('Expected a binary string', 'InvalidCharacterError');
-    return text;
+    // One native call is faster for short text. The SIMD encoder of the engine wins above about 8000 characters.
+    const text = String(value), base64 = text.length < 8192 ? codec.btoa(text) : /[^\x00-\xff]/.test(text) ? undefined : codec.encode(text, 1).toBase64();
+    if (base64 === undefined) throw new DOMException('Expected a binary string', 'InvalidCharacterError');
+    return base64;
   };
   const codecs = new FinalizationRegistry(id => { try { call('web.platform.compression.close', id); } catch {} });
   const transform = (format, decompress) => {
