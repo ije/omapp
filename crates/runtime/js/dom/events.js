@@ -430,6 +430,11 @@ Object.defineProperty(FileList.prototype, Symbol.iterator, {
   writable: true,
   value: Array.prototype.values
 });
+// The format of a data item, as the HTML standard converts it.
+const dataFormat = type => {
+  type = String(type).toLowerCase();
+  return type === 'text' ? 'text/plain' : type === 'url' ? 'text/uri-list' : type;
+};
 const fileList = (files = []) => setFiles(new FileList(setFiles), files);
 class DataTransfer {
   get files() {
@@ -486,11 +491,11 @@ class DataTransfer {
   }
   // `_mode` of the data store of a drag: 'p' (protected) shows only the types, 'r' (read-only) the data too.
   getData(type) {
-    return this._mode === 'p' ? '' : (this._data.get(type === 'text' ? 'text/plain' : type) ?? '');
+    return this._mode === 'p' ? '' : (this._data.get(dataFormat(type)) ?? '');
   }
   setData(type, data) {
     if (this._mode) return;
-    type = type === 'text' ? 'text/plain' : type;
+    type = dataFormat(type);
     this._data.set(type, String(data));
     const item = {
       kind: 'string',
@@ -508,7 +513,7 @@ class DataTransfer {
       this._data.clear();
       this.items.splice(0, this.items.length, ...this.items.filter(item => item.kind === 'file'));
     } else {
-      type = type === 'text' ? 'text/plain' : type;
+      type = dataFormat(type);
       this._data.delete(type);
       const index = this.items.findIndex(item => item.type === type && item.kind === 'string');
       if (index >= 0) this.items.splice(index, 1);
