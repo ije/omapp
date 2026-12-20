@@ -538,7 +538,11 @@ fn aes(args: &Value) -> Result<Vec<u8>> {
     data.len().is_multiple_of(16) && !(pad && decrypt && data.is_empty()),
     "wrong final block length"
   );
-  os::cbc(&key, &iv, decrypt, &mut data)?;
+  if args[0] == "ecb" {
+    os::ecb(&key, decrypt, &mut data)?;
+  } else {
+    os::cbc(&key, &iv, decrypt, &mut data)?;
+  }
   if pad && decrypt {
     let count = usize::from(data[data.len() - 1]);
     ensure!(
@@ -681,6 +685,103 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       Ok(write(
         result.map_err(|_| anyhow::anyhow!("RSA-OAEP failed"))?,
       ))
+    }
+    // `args[0]` ^ `args[1]` mod the odd `args[2]`, for Diffie-Hellman.
+    "modpow" => {
+      use crypto_bigint::{
+        BoxedUint, NonZero, Odd, modular::BoxedMontyForm, modular::BoxedMontyParams,
+      };
+      // Empty numbers are 0.
+      let number = |value: &Value| -> Result<BoxedUint> {
+        let value = bytes(value)?;
+        Ok(BoxedUint::from_be_slice_vartime(if value.is_empty() {
+          &[0]
+        } else {
+          &value
+        }))
+      };
+      let modulus = number(&args[2])?;
+      let params = BoxedMontyParams::new_vartime(
+        Odd::new(modulus.clone())
+          .into_option()
+          .context("The modulus is even")?,
+      );
+      let base = number(&args[0])?.rem_vartime(
+        &NonZero::new(modulus)
+          .into_option()
+          .context("The modulus is zero")?,
+      );
+      let result = BoxedMontyForm::new(base, &params)
+        .pow(&number(&args[1])?)
+        .retrieve();
+      Ok(write(result.to_be_bytes_trimmed_vartime().to_vec()))
+    }
+    // A random prime of `args[0]` bits, safe when `args[1]` is set, or whether the number in `args[0]` is prime.
+    "prime" => {
+      let flavor = if args[1] == true {
+        crypto_primes::Flavor::Safe
+      } else {
+        crypto_primes::Flavor::Any
+      };
+      // As in OpenSSL, the two top bits are set.
+      if let Some(bits) = args[0].as_u64() {
+        let factory =
+          crypto_primes::hazmat::SmallFactorsSieveFactory::<crypto_bigint::BoxedUint>::new(
+            flavor,
+            u32::try_from(bits)?,
+            crypto_primes::hazmat::SetBits::TwoMsb,
+          )
+          .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let prime = crypto_primes::sieve_and_find(
+          &mut rsa::rand_core::UnwrapErr(Random),
+          factory,
+          |_, candidate| crypto_primes::is_prime(flavor, candidate),
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .context("No prime of this size")?;
+        return Ok(write(prime.to_be_bytes_trimmed_vartime().to_vec()));
+      }
+      let candidate = bytes(&args[0])?;
+      Ok(json!(
+        !candidate.is_empty()
+          && crypto_primes::is_prime(
+            flavor,
+            &crypto_bigint::BoxedUint::from_be_slice_vartime(&candidate)
+          )
+      ))
+    }
+    // CFB, CFB8 and OFB with AES blocks. The state is the 16-byte register and the 16-byte keystream block, and
+    // `args[3]` is the offset in the block. Returns the output and then the new state.
+    "aes.stream" => {
+      let key = bytes(&args[1])?;
+      let mut state: [u8; 32] = bytes(&args[2])?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid cipher state"))?;
+      let (mode, decrypt) = (args[0].as_str().unwrap_or(""), args[5] == true);
+      let mut at = args[3].as_u64().unwrap_or(0) as usize % 16;
+      let mut data = bytes(&args[4])?;
+      for byte in &mut data {
+        let (register, stream) = state.split_at_mut(16);
+        let input = *byte;
+        if mode == "cfb8" || at == 0 {
+          stream.copy_from_slice(register);
+          os::ecb(&key, false, stream)?;
+        }
+        *byte ^= stream[if mode == "cfb8" { 0 } else { at }];
+        let cipher = if decrypt { input } else { *byte };
+        match mode {
+          "cfb8" => {
+            register.rotate_left(1);
+            register[15] = cipher;
+          }
+          "cfb" => register[at] = cipher,
+          _ if at == 0 => register.copy_from_slice(stream),
+          _ => {}
+        }
+        at = (at + 1) % 16;
+      }
+      data.extend_from_slice(&state);
+      Ok(write(data))
     }
     // The raw RSA operation on a number of the modulus size: with the private key when `args[0]` is true.
     "rsa" => {

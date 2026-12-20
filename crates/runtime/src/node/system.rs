@@ -670,6 +670,7 @@ impl Codec {
 pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
   match op {
     "keygen" => crate::web::crypto::call("generate", args),
+    "prime" => crate::web::crypto::call("prime", args),
     "hkdf" => {
       let name = args[0].as_str().context("Expected digest")?;
       let length = args[4].as_u64().context("Expected key length")? as usize;

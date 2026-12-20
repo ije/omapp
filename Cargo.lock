@@ -3612,6 +3612,8 @@ dependencies = [
  "chacha20",
  "cpal",
  "crc32fast",
+ "crypto-bigint",
+ "crypto-primes",
  "cssparser",
  "flate2",
  "futures-util",

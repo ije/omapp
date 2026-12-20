@@ -12,6 +12,8 @@ base64.workspace = true
 bbtree.workspace = true
 bytes = "1.12.1"
 cpal.workspace = true
+crypto-bigint = { version = "0.7.12", default-features = false, features = ["alloc"] }
+crypto-primes = { version = "0.7.2", default-features = false, features = ["alloc"] }
 chacha20 = { version = "0.10.2", default-features = false, features = ["cipher"] }
 cssparser = "0.38.0"
 crc32fast = "1.5.5"

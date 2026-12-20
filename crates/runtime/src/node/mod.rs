@@ -893,8 +893,11 @@ impl State {
         }
         let expected = bytes(&args[1])?;
         use subtle::ConstantTimeEq;
+        // A short tag of `authTagLength` checks the start of the tag.
         anyhow::ensure!(
-          bool::from(tag.as_slice().ct_eq(expected)),
+          !expected.is_empty()
+            && expected.len() <= tag.len()
+            && bool::from(tag[..expected.len()].ct_eq(expected)),
           "Authentication failed"
         );
         Ok(Value::Null)

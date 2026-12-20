@@ -1788,7 +1788,7 @@
     return { Script, createScript: (code, options) => new Script(code, options), createContext, isContext, runInContext, runInNewContext, runInThisContext, compileFunction, constants: { USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('USE_MAIN_CONTEXT_DEFAULT_LOADER'), DONT_CONTEXTIFY: Symbol('DONT_CONTEXTIFY') } };
   });
   const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource, { get: codec.asyncContext, set: codec.setAsyncContext, track: () => { tracked = true; } }));
-  const crypto = once(() => ({ ...internal.__omappNodeCrypto, ...io().crypto }));
+  const crypto = once(() => { const api = Object.defineProperties({ ...internal.__omappNodeCrypto }, Object.getOwnPropertyDescriptors(io().crypto)); api.pseudoRandomBytes = api.prng = api.rng = api.randomBytes; return api; });
   const lazy = (target, key, get) => Object.defineProperty(target, key, { get, enumerable: true, configurable: true });
   // The keys keep their order, which `builtinModules` lists.
   const modules = {};
