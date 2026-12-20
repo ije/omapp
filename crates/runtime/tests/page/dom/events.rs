@@ -994,7 +994,9 @@ fn native_presses_follow_the_browser_event_sequence() {
         check('currentTarget cleared after dispatch', () => late === a && e.currentTarget === null && e.target === a && e.eventPhase === 0);
         const host = document.createElement('div'); document.body.append(host); const inner = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('span'));
         const shadowEvent = new Event('x', { bubbles: true, composed: true }); inner.dispatchEvent(shadowEvent);
-        check('shadow target cleared after dispatch', () => shadowEvent.target === null);
+        check('a composed event from a shadow tree keeps the host as its target', () => shadowEvent.target === host);
+        const local = new Event('y'); inner.dispatchEvent(local);
+        check('shadow target cleared after dispatch', () => local.target === null);
         "#,
   );
 }
@@ -2463,4 +2465,90 @@ fn observers_focus_clones_and_arguments_follow_the_standard() {
       "test",
     )
     .unwrap();
+}
+
+#[test]
+fn dispatch_resets_targets_and_follows_window_event_and_activation_rules() {
+  let (.., result) = offscreen_page(
+    r#"
+        const host = document.createElement('div'), shadow = host.attachShadow({ mode: 'closed' }), slot = shadow.appendChild(document.createElement('slot'));
+        let event = new FocusEvent('x', { relatedTarget: new XMLHttpRequest() });
+        slot.dispatchEvent(event);
+        same([event.target, event.relatedTarget], [null, null], 'targets reset after a dispatch in a shadow tree');
+        event = new FocusEvent('x', { relatedTarget: slot });
+        new XMLHttpRequest().dispatchEvent(event);
+        same(event.relatedTarget === host, true, 'a related target is retargeted for other targets');
+        event = new FocusEvent('x', { relatedTarget: shadow, cancelable: true });
+        event.preventDefault();
+        same([host.dispatchEvent(event), event.relatedTarget], [false, null], 'early return');
+        const inner = shadow.appendChild(document.createElement('p'));
+        event = new FocusEvent('x', { relatedTarget: inner });
+        document.body.addEventListener('x', () => document.body.append(inner), { once: true });
+        document.body.dispatchEvent(event);
+        same(event.relatedTarget === host, true, 'related target as seen at the last target');
+        inner.remove();
+        // A click that does not bubble activates only its target.
+        const box = document.body.appendChild(document.createElement('input'));
+        box.type = 'checkbox';
+        box.appendChild(new Text('x')).dispatchEvent(new MouseEvent('click'));
+        same(box.checked, false, 'no activation of a parent');
+        const one = document.body.appendChild(document.createElement('input')), two = document.body.appendChild(document.createElement('input'));
+        one.type = two.type = 'radio';
+        one.name = two.name = 'group';
+        two.checked = true;
+        one.onclick = e => { one.type = 'date'; e.preventDefault(); };
+        one.dispatchEvent(new MouseEvent('click', { cancelable: true }));
+        same([one.checked, two.checked], [false, true], 'a canceled click of a radio that changed its type');
+        // `window.event` is replaceable, and `performance` is an EventTarget.
+        let seen;
+        performance.addEventListener('x', e => seen = globalThis.event === e);
+        performance.dispatchEvent(new Event('x'));
+        same([seen, globalThis.event], [true, undefined], 'window.event for another target');
+        globalThis.event = 'mine';
+        document.body.addEventListener('y', () => seen = globalThis.event, { once: true });
+        document.body.dispatchEvent(new Event('y'));
+        same([seen, globalThis.event], ['mine', 'mine'], 'a replaced window.event');
+        same([window instanceof Window, window.constructor === Window], [true, true], 'Window');
+        same(new KeyboardEvent('keydown', { key: 'a', isTrusted: true, which: 3 }).which, 3, 'keyboard init with other members');
+        const text = document.createEvent('TextEvent');
+        text.initTextEvent('textInput', true, true, window, 'a');
+        same([text instanceof UIEvent, text.data], [true, 'a'], 'TextEvent');
+        same(typeof new Blob(['a']).textStream().getReader, 'function', 'Blob.textStream()');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn document_accessors_follow_the_html_standard() {
+  let (.., result) = offscreen_page(
+    r#"
+        document.cookie = '';
+        document.cookie = 'a=b';
+        document.cookie = 'c=\0';
+        same(document.cookie, 'a=b', 'empty cookies and control characters are ignored');
+        document.cookie = 'a=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        document.body.innerHTML = '<form id=f1></form><form id=f2></form><p name=n></p><svg><a href=x name=n></a></svg><img>';
+        document.body.append(document.createElementNS('http://www.w3.org/2000/svg', 'img'));
+        same([document.forms.item('f2').id, document.forms.item(-1)], ['f1', null], 'item() takes a number');
+        same([document.getElementsByName('n').length, document.links.length, document.images.length], [1, 0, 1], 'only HTML elements');
+        same([document.plugins === document.embeds, document.applets.length], [true, 0], 'plugins and applets');
+        const svg = document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg');
+        svg.title = 'a';
+        same([svg.title, svg.documentElement.firstChild.namespaceURI], ['a', 'http://www.w3.org/2000/svg'], 'SVG title');
+        const xml = document.implementation.createDocument(null, 'foo');
+        xml.title = 'a';
+        same(xml.title, '', 'no title in other XML documents');
+        const html = document.implementation.createHTMLDocument('');
+        html.head.remove();
+        html.querySelector('title')?.remove();
+        html.title = 'a';
+        same(html.title, '', 'no head, no title');
+        document.body.innerHTML = '<div><details><summary>a</summary>b</details></div><input dir=auto type=checkbox value="\u05D0">';
+        same(document.body.firstChild.innerText, 'a', 'closed details');
+        same(document.querySelector('input').matches(':dir(ltr)'), true, 'a checkbox is left-to-right');
+        document.body.textContent = '';
+        "#,
+  );
+  assert_eq!(result, "ok");
 }

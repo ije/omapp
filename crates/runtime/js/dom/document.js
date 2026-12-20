@@ -129,6 +129,7 @@ class Document extends Node {
       mouseevents: MouseEvent,
       keyboardevent: KeyboardEvent,
       compositionevent: CompositionEvent,
+      textevent: TextEvent,
       dragevent: DragEvent,
       messageevent: MessageEvent,
       storageevent: StorageEvent,
@@ -136,7 +137,7 @@ class Document extends Node {
       beforeunloadevent: BeforeUnloadEvent
     }[String(type).toLowerCase()];
     if (!Type) throw new DOMException('Unsupported event interface', 'NotSupportedError');
-    const event = new Type('');
+    const event = new Type(Type === TextEvent ? keyFields : '');
     eventState(event).uninitialized = true;
     return event;
   }
@@ -168,7 +169,7 @@ class Document extends Node {
       this,
       'name ' + name,
       NodeList,
-      () => all(this._m, rec => rec.attrs.get('name') === name),
+      () => all(this._m, rec => rec.attrs.get('name') === name && of(rec).namespaceURI === XHTML),
       { root: this._m, tags: ['*'], attrs: ['name'] },
       null
     );
@@ -277,7 +278,8 @@ class Document extends Node {
       else if (/^expires$/i.test(key) && !Number.isNaN(Date.parse(value))) expires = Date.parse(value);
     }
     if (age !== undefined) expires = Date.now() + age * 1000;
-    if (this !== document) return;
+    // As in Chrome, a cookie with no name and value, or with control characters, is ignored.
+    if (this !== document || (!name && !text) || /[\0-\x08\x0a-\x1f\x7f]/.test(pair)) return;
     cookies.delete(name);
     try {
       call('web.storage.local.cookie', name, expires > Date.now() ? text : null, expires);
@@ -311,28 +313,30 @@ class Document extends Node {
     return windowHidden;
   }
   get title() {
-    return (
-      (rare.title &&
-        find(this._m, rec => rec.tag === 'title' && !(of(rec) instanceof SVGElement))?.textContent) ||
-      ''
-    )
-      .replace(/[\t\n\f\r ]+/g, ' ')
-      .replace(/^ | $/g, '');
+    const root = this._m.kids.find(rec => rec.tag[0] !== '#');
+    // As the standard says, an SVG document takes the text of the first `<title>` child of its root.
+    const title =
+      root?.tag === 'svg' && of(root).namespaceURI === SVG
+        ? of(root.kids.find(rec => rec.tag === 'title' && of(rec).namespaceURI === SVG))
+        : rare.title && find(this._m, rec => rec.tag === 'title' && of(rec).namespaceURI === XHTML);
+    return (title?.textContent ?? '').replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
   }
   set title(value) {
-    let title = rare.title
-      ? find(this._m, rec => rec.tag === 'title' && !(of(rec) instanceof SVGElement))
-      : null;
-    if (!title) {
-      const self = real(this);
-      let head = self.head;
-      if (!head) {
-        head = self.createElement('head');
-        (self.documentElement ?? this).prepend(head);
+    const self = real(this),
+      root = self.documentElement;
+    let title;
+    if (root?.localName === 'svg' && root.namespaceURI === SVG) {
+      title = [...root.children].find(node => node.localName === 'title' && node.namespaceURI === SVG);
+      if (!title) root.prepend((title = self.createElementNS(SVG, 'title')));
+    } else if (root?.namespaceURI === XHTML) {
+      title = rare.title ? find(this._m, rec => rec.tag === 'title' && of(rec).namespaceURI === XHTML) : null;
+      if (!title) {
+        // Without a title and a head, nothing changes.
+        const head = self.head;
+        if (!head) return;
+        head.append((title = self.createElement('title')));
       }
-      title = self.createElement('title');
-      head.append(title);
-    }
+    } else return;
     title.textContent = String(value);
   }
   getSelection() {
@@ -491,19 +495,35 @@ for (const [name, selector, tags, attrs] of [
   ['links', 'a[href], area[href]', ['a', 'area'], ['href']],
   ['scripts', 'script', ['script']],
   ['anchors', 'a[name]', ['a'], ['name']],
-  ['embeds', 'embed', ['embed']],
-  ['plugins', 'embed', ['embed']]
+  ['embeds', 'embed', ['embed']]
 ])
   Object.defineProperty(Document.prototype, name, {
     configurable: true,
     get() {
-      return live(this, name, HTMLCollection, () => real(this).querySelectorAll(selector), {
-        root: this._m,
-        tags,
-        attrs
-      });
+      // Only HTML elements, so an SVG `<a>` or a foreign `<img>` is not in them.
+      return live(
+        this,
+        name,
+        HTMLCollection,
+        () => [...real(this).querySelectorAll(selector)].filter(node => node.namespaceURI === XHTML),
+        { root: this._m, tags, attrs }
+      );
     }
   });
+Object.defineProperties(Document.prototype, {
+  plugins: {
+    configurable: true,
+    get() {
+      return this.embeds;
+    }
+  },
+  applets: {
+    configurable: true,
+    get() {
+      return (this._applets ??= listOf(HTMLCollection, []));
+    }
+  }
+});
 class ParentNode {
   get children() {
     return (this._elements ??=
