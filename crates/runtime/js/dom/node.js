@@ -225,7 +225,7 @@ class Node {
       parented = !!kid.up;
     let removal = null,
       focused = false;
-    if (parented && active && !moving)
+    if (parented && active)
       for (let up = active._m; up && !focused; up = up.up ?? up.host) focused = up === kid;
     if (kid.up && ((observers.size && !quiet) || shadows || anchors.size || iterators.size)) {
       const from = of(kid.up);
@@ -297,7 +297,9 @@ class Node {
       if (this._shadow) signal(this, child);
       slotsIn(real(this).getRootNode(), kid, true);
     }
-    if (parented) forgetRemoved(undefined, undefined, focused);
+    if (parented) forgetRemoved(undefined, undefined, focused && !moving);
+    // A move keeps the focus, but its ancestors change.
+    if (moving && focused && active) call('dom.focus', path(active).map(node => node._id), ring, !windowFocused);
     if (removal) change(removal);
     if (observed)
       change({
@@ -436,6 +438,7 @@ class Node {
           ? new XMLDocument(this._xml)
           : new Document();
       copy._declaration = this._declaration;
+      copy._url = this._url;
       if (deep)
         for (const kid of this._m.kids.map(of))
           copy.append(
@@ -458,7 +461,7 @@ class Node {
                 ? docView.createDocumentFragment()
                 : this.nodeType === 10
                   ? wrap(create('#doctype', own(this._m)))
-                  : this.namespaceURI === XHTML
+                  : this.namespaceURI === XHTML && !this.prefix
                     ? wrap(create(this.localName))
                     : docView.createElementNS(this.namespaceURI, this._m.tag);
     if (this.nodeType === 1) {
@@ -610,20 +613,29 @@ class Node {
         a = stack.pop();
       if (a.tag !== b.tag || a.kids.length !== b.kids.length) return false;
       if (!a.attrs) {
-        if (own(a) !== own(b)) return false;
+        // Processing instructions are comments with a wrapper that has their target.
+        if (own(a) !== own(b) || (a.tag === '#comment' && a.ref?.deref()?.target !== b.ref?.deref()?.target))
+          return false;
       } else {
-        // As in the standard, elements and their attributes also compare their namespaces and prefixes.
+        // As in the standard, elements compare their namespaces and prefixes, and attributes their namespaces and
+        // local names, but not their prefixes.
         const x = of(a),
-          y = of(b);
+          y = of(b),
+          key = (element, name) => {
+            const space = element._spaces?.get(name);
+            return space == null ? name : space + ' ' + name.slice(name.indexOf(':') + 1);
+          };
+        let values = null;
+        if (x._spaces || y._spaces) {
+          values = new Map();
+          for (let i = 0, list = b.attrs.list; i < list.length; i += 2) values.set(key(y, list[i]), list[i + 1]);
+        }
         if (
           x.namespaceURI !== y.namespaceURI ||
           x.prefix !== y.prefix ||
           a.attrs.size !== b.attrs.size ||
           a.attrs.list.some(
-            (name, i) =>
-              !(i & 1) &&
-              (b.attrs.get(name) !== a.attrs.list[i + 1] ||
-                (x._spaces?.get(name) ?? null) !== (y._spaces?.get(name) ?? null))
+            (name, i) => !(i & 1) && (values ? values.get(key(x, name)) : b.attrs.get(name)) !== a.attrs.list[i + 1]
           )
         )
           return false;
@@ -932,7 +944,7 @@ class CharacterData extends Node {
 }
 class Text extends CharacterData {
   constructor(data = '', tag) {
-    super(tag ? data : create('#text', String(data)), '#text');
+    super(tag === '#text' && typeof data === 'number' ? data : create('#text', String(data)), '#text');
   }
   splitText(offset) {
     offset >>>= 0;
@@ -985,7 +997,7 @@ class CDATASection extends Text {
 }
 class Comment extends CharacterData {
   constructor(data = '', tag) {
-    super(tag ? data : create('#comment', String(data)), '#comment');
+    super(tag === '#comment' && typeof data === 'number' ? data : create('#comment', String(data)), '#comment');
   }
 }
 class ProcessingInstruction extends CharacterData {

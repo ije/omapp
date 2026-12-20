@@ -439,6 +439,11 @@ const viable = (node, nodes) => {
   return node;
 };
 const insertNodes = scoped((parent, nodes, before, replaced = null) => {
+  // As in the standard, more nodes insert as one fragment, so a document checks them all before it takes one.
+  if (parent.nodeType === 9 && nodes.length > 1) {
+    const kids = nodes.flatMap(node => (node.nodeType === 11 ? node._m.kids : [node._m]));
+    checkInsert(parent, { nodeType: 11, _m: { kids } }, (replaced ?? before)?._m ?? null, !!replaced);
+  }
   if (parent.nodeType === 9 && replaced && !nodes.includes(replaced)) {
     parent.removeChild(replaced);
     replaced = null;

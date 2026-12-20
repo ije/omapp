@@ -3,7 +3,7 @@ class List extends Array {
     return Array;
   }
   item(index) {
-    return this[index] ?? null;
+    return this[index >>> 0] ?? null;
   }
   toString() {
     return Object.prototype.toString.call(this);
@@ -580,7 +580,7 @@ class DOMTokenList {
     return tokens(rawList(this)).length;
   }
   item(index) {
-    return tokens(rawList(this))[index] ?? null;
+    return tokens(rawList(this))[index >>> 0] ?? null;
   }
   contains(value) {
     return tokens(rawList(this)).includes(String(value));

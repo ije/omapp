@@ -961,6 +961,7 @@ Object.assign(globalThis, {
   ClipboardEvent,
   DragEvent,
   StaticRange,
+  DOMImplementation,
   customElements,
   CustomElementRegistry,
   ShadowRoot,
@@ -1125,7 +1126,7 @@ if (internal.__omappDev) {
 Object.defineProperty(Node.prototype, 'baseURI', {
   configurable: true,
   get() {
-    return docView.baseURI;
+    return (this.ownerDocument ?? docView).baseURI;
   }
 });
 globalThis.Option = function Option(text = '', value, defaultSelected = false, selected = false) {

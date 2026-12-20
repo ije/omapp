@@ -367,21 +367,27 @@ const parseXML = (source, type) => {
 };
 class DOMParser {
   parseFromString(source, type) {
+    let doc;
     if (
       type === 'text/xml' ||
       type === 'application/xml' ||
       type === 'application/xhtml+xml' ||
       type === 'image/svg+xml'
     )
-      return parseXML(String(source), type);
-    if (type !== 'text/html') throw new TypeError(`'${type}' is not a supported type`);
-    const doc = wrap(create('#document'));
-    load(json(call('dom.html', doc._id, String(source))));
+      doc = parseXML(String(source), type);
+    else if (type !== 'text/html') throw new TypeError(`'${type}' is not a supported type`);
+    else {
+      doc = wrap(create('#document'));
+      load(json(call('dom.html', doc._id, String(source))));
+    }
+    // As in browsers, the document has the URL of the page.
+    doc._url = location.href;
     return doc;
   }
 }
 Document.parseHTMLUnsafe = html => {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc._url = undefined;
   attachDeclarative();
   return doc;
 };

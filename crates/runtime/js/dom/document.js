@@ -112,40 +112,7 @@ class Document extends Node {
     return range;
   }
   get implementation() {
-    return (this._implementation ??= {
-      createDocumentType: (name, publicId, systemId) => {
-        name = String(name);
-        if (/[\0\t\n\f\r >]/.test(name))
-          throw new DOMException('Invalid doctype name', 'InvalidCharacterError');
-        publicId = String(publicId);
-        systemId = String(systemId);
-        return owned(
-          this,
-          wrap(create('#doctype', publicId || systemId ? [name, publicId, systemId].join('\0') : name))
-        );
-      },
-      createHTMLDocument: title => {
-        const doc = new DOMParser().parseFromString(
-          '<!doctype html><html><head></head><body></body></html>',
-          'text/html'
-        );
-        if (title !== undefined) doc.title = title;
-        return doc;
-      },
-      createDocument: (namespace, name, doctype) => {
-        const doc = new XMLDocument(
-          namespace === XHTML
-            ? 'application/xhtml+xml'
-            : namespace === SVG
-              ? 'image/svg+xml'
-              : 'application/xml'
-        );
-        if (doctype) doc.append(doctype);
-        if (name) doc.append(doc.createElementNS(namespace, name));
-        return doc;
-      },
-      hasFeature: () => true
-    });
+    return (this._implementation ??= new DOMImplementation(this, implementationKey));
   }
   createEvent(type) {
     const Type = {
@@ -184,6 +151,7 @@ class Document extends Node {
       return node;
     }
     if (node.nodeType === 9) throw new DOMException('A document cannot be adopted', 'NotSupportedError');
+    if (node instanceof ShadowRoot) throw new DOMException('A shadow root cannot be adopted', 'HierarchyRequestError');
     node.remove();
     node._owner = this === document ? undefined : this;
     return node;
@@ -235,7 +203,7 @@ class Document extends Node {
     return this === document ? globalThis : null;
   }
   get baseURI() {
-    const href = location.href;
+    const href = this === document ? location.href : (this._url ?? 'about:blank');
     if (!rare.base) return href;
     if (this._baseAt !== version || this._baseFrom !== href) {
       const base = find(this._m, rec => rec.tag === 'base' && rec.attrs.has('href'));
@@ -250,7 +218,7 @@ class Document extends Node {
     return this._base;
   }
   get URL() {
-    return this === document ? location.href : 'about:blank';
+    return this === document ? location.href : (this._url ?? 'about:blank');
   }
   get documentURI() {
     return real(this).URL;
@@ -442,6 +410,49 @@ const nameStart =
     `^[${nameStart}][${nameStart}\\-.0-9\\xB7\\u0300-\\u036F\\u203F\\u2040]*$`,
     'u'
   );
+const implementationKey = Symbol();
+class DOMImplementation {
+  constructor(doc, key) {
+    if (key !== implementationKey) throw new TypeError('Illegal constructor');
+    this._doc = doc;
+  }
+  createDocumentType(name, publicId, systemId) {
+    if (arguments.length < 3) throw new TypeError('createDocumentType() needs 3 arguments');
+    name = String(name);
+    if (/[\0\t\n\f\r >]/.test(name)) throw new DOMException('Invalid doctype name', 'InvalidCharacterError');
+    publicId = String(publicId);
+    systemId = String(systemId);
+    return owned(
+      this._doc,
+      wrap(create('#doctype', publicId || systemId ? [name, publicId, systemId].join('\0') : name))
+    );
+  }
+  createHTMLDocument(title) {
+    const doc = new DOMParser().parseFromString('<!doctype html><html><head></head><body></body></html>', 'text/html');
+    doc._url = undefined;
+    if (title !== undefined) {
+      const element = doc.createElement('title');
+      element.append(doc.createTextNode(String(title)));
+      doc.head.append(element);
+    }
+    return doc;
+  }
+  createDocument(namespace, name, doctype = null) {
+    if (arguments.length < 2) throw new TypeError('createDocument() needs 2 arguments');
+    if (doctype !== null && !(doctype instanceof DocumentType)) throw new TypeError('Expected a DocumentType');
+    name = name === null ? '' : String(name);
+    const doc = new XMLDocument(
+      namespace === XHTML ? 'application/xhtml+xml' : namespace === SVG ? 'image/svg+xml' : 'application/xml'
+    );
+    const element = name ? doc.createElementNS(namespace, name) : null;
+    if (doctype) doc.append(doctype);
+    if (element) doc.append(element);
+    return doc;
+  }
+  hasFeature() {
+    return true;
+  }
+}
 class XMLDocument extends Document {
   constructor(type = 'application/xml') {
     super();

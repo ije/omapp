@@ -58,6 +58,7 @@ class Range {
     return this._sc === this._ec && this._so === this._eo;
   }
   get commonAncestorContainer() {
+    if (this._sc === this._ec) return this._sc;
     const ends = new Set();
     for (let rec = this._ec._m; rec; rec = rec.up) ends.add(rec);
     for (let rec = this._sc._m; rec; rec = rec.up) if (ends.has(rec)) return of(rec);
@@ -119,6 +120,7 @@ class Range {
     return range;
   }
   toString() {
+    if (this.collapsed) return '';
     if (this._sc === this._ec && this._sc.nodeType === 3) return this._sc.data.slice(this._so, this._eo);
     return rangeNodes(this)
       .map(([id, start, end]) => own(records[id]).slice(start, end))
@@ -380,6 +382,7 @@ for (const [name, value] of Object.entries({
 }
 class StaticRange {
   constructor({ startContainer, startOffset, endContainer, endOffset }) {
+    if (startOffset === undefined || endOffset === undefined) throw new TypeError('Expected the offsets');
     for (const node of [startContainer, endContainer]) {
       if (!(node instanceof Node)) throw new TypeError('Expected a Node');
       if (node.nodeType === 2 || node.nodeType === 10)

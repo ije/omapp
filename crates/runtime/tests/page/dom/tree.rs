@@ -1336,3 +1336,46 @@ fn replace_child_with_itself_removes_and_inserts_it_like_chrome() {
         "#,
   );
 }
+
+#[test]
+fn dom_core_edges_like_chrome() {
+  checked_page(
+    "<html><body><section id=s></section><section id=t><button id=b>x</button></section></body></html>",
+    r#"
+        check('text with two arguments', () => new Text('a', 'b').data === 'a' && new Comment('c', 'd').data === 'c');
+        check('implementation', () => document.implementation instanceof DOMImplementation && document.implementation === document.implementation);
+        let error = '';
+        try { new DOMImplementation(); } catch (e) { error = e.name; }
+        check('no constructor', () => error === 'TypeError');
+        const xml = document.implementation.createDocument(null, null);
+        check('createDocument without a root', () => xml.childNodes.length === 0 && document.implementation.createDocument(null, undefined).documentElement.localName === 'undefined');
+        const html = document.implementation.createHTMLDocument('');
+        check('empty title', () => html.title === '' && html.querySelector('title').childNodes.length === 1 && html.URL === 'about:blank' && html.baseURI === 'about:blank');
+        check('parsed documents have the page URL', () => new DOMParser().parseFromString('', 'text/html').URL === location.href);
+        error = '';
+        try { xml.append(xml.createElement('x'), xml.createElement('y')); } catch (e) { error = e.name; }
+        check('nodes check before they insert', () => error === 'HierarchyRequestError' && xml.childNodes.length === 0);
+        const a = document.createElement('x'), b = document.createElement('x');
+        a.setAttributeNS('urn:a', 'p:n', '1');
+        b.setAttributeNS('urn:a', 'q:n', '1');
+        check('attribute prefixes do not count', () => a.isEqualNode(b));
+        check('processing instruction targets count', () => !xml.createProcessingInstruction('a', 'x').isEqualNode(xml.createProcessingInstruction('b', 'x')));
+        check('prefixed HTML clone', () => document.createElementNS('http://www.w3.org/1999/xhtml', 'p:div').cloneNode().tagName === 'P:DIV');
+        check('NodeFilter constants', () => NodeFilter.SHOW_ENTITY_REFERENCE === 16 && NodeFilter.SHOW_NOTATION === 2048);
+        check('item converts its index', () => document.body.children.item('x') === document.body.children[0]);
+        const attr = document.createAttribute('a'), range = new Range();
+        range.selectNodeContents(attr);
+        check('attribute range', () => range.commonAncestorContainer === attr && range.toString() === '');
+        check('selector escapes', () => { const s = document.createElement('span'); s.id = 'eof\ufffd'; const t = document.createElement('span'); t.id = 'spaces'; document.body.append(s, t); return document.querySelector('#eof\\') === s && document.querySelector('#spac\\65\r\ns') === t; });
+        const doc = new DOMParser().parseFromString('<plist><dict><key>a</key></dict></plist>', 'application/xml');
+        check(':root in XML', () => doc.querySelector(':root > dict') !== null);
+        const root = document.getElementById('s').attachShadow({ mode: 'open' });
+        root.innerHTML = '<article></article>';
+        check(':host in a shadow root', () => root.querySelector(':host > article') === root.firstChild);
+        const button = document.getElementById('b');
+        button.focus();
+        document.getElementById('s').moveBefore(button, null);
+        check('move keeps :focus-within current', () => [...document.querySelectorAll(':focus-within')].map(e => e.id || e.localName).join() === 'html,body,s,b');
+        "#,
+  );
+}
