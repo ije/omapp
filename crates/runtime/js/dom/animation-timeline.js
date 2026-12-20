@@ -203,18 +203,28 @@ const scrollTimes = (timeline, start, end) => {
 const easings = new Map();
 const easingOf = value => {
   value = String(value).trim();
-  if (easings.has(value)) return value;
-  // `dom.supports` accepts a list for `animation-timing-function`, so commas outside functions must be
+  const known = easings.get(value);
+  if (known) return known;
+  // `dom.supports` accepts a list for `animation-timing-function` and the CSS-wide keywords, so they must be
   // rejected here.
   if (
     !value ||
     value.replace(/\([^)]*\)/g, '').includes(',') ||
+    /^(initial|inherit|unset|revert|revert-layer)$|var\(/i.test(value) ||
     !call('dom.supports', 'animation-timing-function', value)
   )
     throw new TypeError(`'${value}' is not a valid easing`);
   if (easings.size > 256) easings.clear();
-  easings.set(value, true);
-  return value;
+  // As in Chrome, the easing reads back in its canonical form.
+  const text = value
+    .toLowerCase()
+    .replace(/\s*([(),])\s*/g, '$1')
+    .replaceAll(',', ', ')
+    .replace(/^step-start$/, 'steps(1, start)')
+    .replace(/^step-end$/, 'steps(1)')
+    .replace(/^steps\((\d+), (jump-)?end\)$/, 'steps($1)');
+  easings.set(value, text);
+  return text;
 };
 const finite = value => {
   const number = Number(value);
@@ -316,6 +326,8 @@ const offsetOf = value => {
   if (value == null) return null;
   if (typeof value !== 'object' && typeof value !== 'string') return Number(value);
   let name, percent;
+  // As in Chrome, a number in a string is a number.
+  if (typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(value)) return Number(value);
   if (typeof value === 'string') {
     const match = /^\s*(?:([a-zA-Z-]+)\s+)?(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%\s*$/i.exec(value);
     if (!match) throw new TypeError('timeline offset must be of the form [timeline-range-name] <percentage>');
@@ -331,6 +343,17 @@ const offsetOf = value => {
   if (range < 0) throw new TypeError('timeline offset must be of the form [timeline-range-name] <percentage>');
   return { rangeName: name, offset: unitValue(percent, 'percent'), range: [range + 1, percent / 100] };
 };
+const compositeOf = value => {
+  value = value == null ? 'auto' : String(value);
+  if (!['replace', 'add', 'accumulate', 'auto'].includes(value))
+    throw new TypeError(`'${value}' is not a valid composite`);
+  return value;
+};
+// As in Chrome, names that are not properties are dropped, like the `computedOffset` of getKeyframes().
+const keyframeProperty = key => {
+  const name = styleName(key);
+  return !frameKeys.has(key) && (name.startsWith('--') || cssProperty(name)) ? name : null;
+};
 const keyframesOf = input => {
   if (input == null) return [];
   if (typeof input !== 'object') throw new TypeError('Keyframes must be an object or an array');
@@ -342,16 +365,16 @@ const keyframesOf = input => {
         offset: offsetOf(frame.offset),
         computed: null,
         easing: easingOf(frame.easing ?? 'linear'),
-        composite: frame.composite == null ? 'auto' : String(frame.composite),
+        composite: compositeOf(frame.composite),
         props: Object.keys(frame)
-          .filter(key => !frameKeys.has(key))
+          .filter(keyframeProperty)
           .map(key => [styleName(key), String(frame[key])])
       };
     });
   } else {
     const points = [];
     for (const key of Object.keys(input)) {
-      if (frameKeys.has(key)) continue;
+      if (!keyframeProperty(key)) continue;
       const values = Array.isArray(input[key]) ? input[key] : [input[key]];
       values.forEach((value, index) =>
         points.push([values.length === 1 ? 1 : index / (values.length - 1), styleName(key), String(value)])
@@ -377,7 +400,7 @@ const keyframesOf = input => {
       if (frames[index]) frames[index].offset = offset;
     });
     const eases = list(input.easing, easingOf),
-      composites = list(input.composite, String);
+      composites = list(input.composite, compositeOf);
     frames.forEach((frame, index) => {
       if (eases.length) frame.easing = eases[index % eases.length];
       if (composites.length) frame.composite = composites[index % composites.length];
@@ -394,7 +417,8 @@ const keyframesOf = input => {
   // their computed offset is null.
   const plain = frames.filter(frame => !frame.offset?.range);
   for (const frame of frames) if (frame.offset?.range) frame.computed = null;
-  const known = plain.map(frame => frame.offset ?? frame.computed);
+  // The even spacing of property-indexed values only groups them: the offsets are computed again.
+  const known = plain.map(frame => frame.offset);
   if (plain.length === 1) known[0] ??= 1;
   else if (plain.length) {
     known[0] ??= 0;
@@ -419,6 +443,15 @@ const camelName = name =>
     : name === 'float'
       ? 'cssFloat'
       : name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+// As in Chrome, the legacy single colon forms work, and a pseudo-element needs its colons.
+const pseudoOf = value => {
+  if (value == null) return null;
+  value = String(value);
+  if (/^:(before|after|first-line|first-letter)$/i.test(value)) value = ':' + value;
+  if (!/^::[a-z-]+(\(.*\))?$/i.test(value))
+    throw new DOMException(`'${value}' is not a valid pseudo-element`, 'SyntaxError');
+  return value.replace(/^::[a-z-]+/i, name => name.toLowerCase());
+};
 const effects = new WeakMap();
 let retimed, animationOrder, replaceable, filling;
 class AnimationEffect {
@@ -476,7 +509,7 @@ class KeyframeEffect extends AnimationEffect {
       throw new TypeError(`'${composite}' is not a valid composite`);
     effects.set(this, {
       target: target ?? null,
-      pseudo: settings.pseudoElement ?? null,
+      pseudo: pseudoOf(settings.pseudoElement),
       frames: keyframesOf(keyframes),
       timing: timingOf(settings, defaultTiming),
       composite,
@@ -497,7 +530,7 @@ class KeyframeEffect extends AnimationEffect {
   }
   set pseudoElement(value) {
     const effect = effects.get(this);
-    effect.pseudo = value == null ? null : String(value);
+    effect.pseudo = pseudoOf(value);
     if (effect.animation) retimed(effect.animation);
   }
   get composite() {

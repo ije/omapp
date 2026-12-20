@@ -388,7 +388,7 @@ class Animation extends EventTarget {
     if (this.#now() === null)
       throw new DOMException('The animation has no active timeline', 'InvalidStateError');
     const original = this.#pendingRate;
-    this.#pendingRate = -this.#effective();
+    this.#pendingRate = 0 - this.#effective();
     try {
       this.#play(true);
     } catch (error) {
@@ -397,7 +397,9 @@ class Animation extends EventTarget {
     }
   }
   persist() {
+    const removed = this.#replace === 'removed';
     this.#replace = 'persisted';
+    if (removed) this.#update(false, false);
   }
   commitStyles() {
     const effect = this.#effect && effects.get(this.#effect),
@@ -480,7 +482,8 @@ class Animation extends EventTarget {
   }
   #replaceOlder() {
     const target = effects.get(this.#effect)?.target,
-      covered = new Set();
+      covered = new Set(),
+      removed = [];
     if (!target) return;
     for (const animation of [...(liveTargets.get(target) ?? [])]
       .filter(replaceable)
@@ -490,9 +493,11 @@ class Animation extends EventTarget {
         animation.#replace = 'removed';
         animation.#live(false);
         animation.#sync();
-        animation.#fire('remove', animation.#now());
+        removed.push(animation);
       } else for (const name of names) covered.add(name);
     }
+    // The remove events go in composite order.
+    for (const animation of removed.reverse()) animation.#fire('remove', animation.#now());
   }
   #sync(force) {
     const effect = this.#effect && effects.get(this.#effect),
@@ -992,6 +997,16 @@ Object.defineProperties(Document.prototype, {
     configurable: true
   }
 });
+for (const Type of [
+  Animation,
+  AnimationEffect,
+  KeyframeEffect,
+  AnimationTimeline,
+  DocumentTimeline,
+  CSSAnimation,
+  CSSTransition
+])
+  Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name });
 Object.assign(globalThis, {
   Animation,
   AnimationEffect,

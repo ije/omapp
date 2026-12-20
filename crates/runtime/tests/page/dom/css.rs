@@ -1445,3 +1445,28 @@ fn local_pages_link_only_regular_files_in_their_folder() {
     "near.css:load:10px,../far.css:error:auto,link.css:error:auto,pipe.css:error:auto,file:///dev/zero:error:auto,missing.css:error:auto"
   );
 }
+
+#[test]
+fn keyframe_effects_read_their_inputs_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const el = document.body, offsets = keyframes => new KeyframeEffect(el, keyframes).getKeyframes().map(frame => frame.computedOffset);
+        same([offsets({ left: ['10px', '20px', '30px'], offset: 0.5 }), offsets({ left: ['1px', '2px', '3px', '4px'], offset: [0, null, null, 0.75] }), offsets([{ left: '1px', offset: '0.5' }])],
+          [[0.5, 0.75, 1], [0, 0.25, 0.5, 0.75], [0.5]], 'offsets');
+        const copy = new KeyframeEffect(el, new KeyframeEffect(el, [{ left: '1px', foo: 1 }, { left: '2px' }]).getKeyframes()).getKeyframes();
+        same(copy.map(frame => Object.keys(frame).sort().join()), ['composite,computedOffset,easing,left,offset', 'composite,computedOffset,easing,left,offset'], 'round trip');
+        same(['step-end', 'step-start', 'steps(2, end)', 'EASE-IN', 'cubic-bezier(0.1,0.2,0.3,0.4)'].map(easing => new KeyframeEffect(el, null, { easing }).getTiming().easing),
+          ['steps(1)', 'steps(1, start)', 'steps(2)', 'ease-in', 'cubic-bezier(0.1, 0.2, 0.3, 0.4)'], 'easings');
+        const error = fn => { try { fn(); return 'none'; } catch (e) { return e.name; } };
+        same([error(() => new KeyframeEffect(el, null, { easing: 'initial' })), error(() => new KeyframeEffect(el, null, { easing: 'var(--x)' })), error(() => new KeyframeEffect(el, [{ left: '1px', composite: 'bogus' }])), error(() => new KeyframeEffect(el, { left: ['1px'], composite: 'bogus' })), error(() => el.animate(null, { pseudoElement: 'before' })), error(() => el.animate(null, { pseudoElement: '' }))],
+          ['TypeError', 'TypeError', 'TypeError', 'TypeError', 'SyntaxError', 'SyntaxError'], 'errors');
+        same([el.animate(null, { pseudoElement: ':before' }).effect.pseudoElement, Object.prototype.toString.call(el.animate(null)), Object.prototype.toString.call(new KeyframeEffect(null, null))], ['::before', '[object Animation]', '[object KeyframeEffect]'], 'names');
+        const still = el.animate(null, 1000); still.playbackRate = 0; still.reverse(); same(Object.is(still.playbackRate, 0), true, 'reverse at rate 0');
+        const order = [], made = [['A', { opacity: [0, 1] }, 1], ['B', { left: ['0px', '1px'] }, 1], ['C', { opacity: [0, 1], left: ['0px', '1px'] }, 30]].map(([id, keyframes, duration]) => { const animation = el.animate(keyframes, { duration, fill: 'forwards' }); animation.onremove = () => order.push(id); return animation; });
+        await Promise.all(made.map(animation => animation.finished)); await new Promise(resolve => setTimeout(resolve, 50));
+        same(order.join(''), 'AB', 'remove order');
+        made[0].persist(); same([made[0].replaceState, el.getAnimations().includes(made[0])], ['persisted', true], 'persist after removal');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}
