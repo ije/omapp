@@ -472,7 +472,6 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     Object.defineProperty(type.prototype, Symbol.toStringTag, { value: tag, configurable: true });
   }
   Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, { value: URLSearchParams.prototype.entries, writable: true, configurable: true });
-  const uuid = new Uint8Array(16);
   // Crypto work that runs on the blocking pool. Its results come with a wake.
   const jobs = new Map();
   const later = (op, ...args) => new Promise((resolve, reject) => { jobs.set(call('web.crypto.async', op, ...args), { resolve, reject }); });
@@ -482,11 +481,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (array.byteLength > 65536) throw new DOMException('Random byte quota exceeded', 'QuotaExceededError');
       codec.random(array); return array;
     },
-    randomUUID() {
-      codec.random(uuid); uuid[6] = (uuid[6] & 15) | 64; uuid[8] = (uuid[8] & 63) | 128;
-      const hex = uuid.toHex();
-      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    },
+    randomUUID() { return codec.uuid(); },
     subtle: Object.freeze({
       async digest(algorithm, input) {
         const value = typeof algorithm === 'string' ? algorithm : algorithm?.name;

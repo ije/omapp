@@ -582,22 +582,52 @@ unsafe extern "C" fn random(
   native(ctx, count, args, exception, |api, arg| {
     let out = api.bytes(ctx, arg(0)).context("Expected a typed array")?;
     ensure!(out.len() <= 65536, "Random byte quota exceeded");
-    let failed = |error| anyhow::anyhow!("Random source failed: {error}");
-    if out.len() > 256 {
-      getrandom::fill(out).map_err(failed)?;
-    } else {
-      ENTROPY.with_borrow_mut(|(block, at)| -> Result<()> {
-        if *at + out.len() > block.len() {
-          block.resize(4096, 0);
-          getrandom::fill(block).map_err(failed)?;
-          *at = 0;
-        }
-        out.copy_from_slice(&block[*at..*at + out.len()]);
-        *at += out.len();
-        Ok(())
-      })?;
-    }
+    fill(out)?;
     Ok(unsafe { (api.undefined)(ctx) })
+  })
+}
+
+fn fill(out: &mut [u8]) -> Result<()> {
+  let failed = |error| anyhow::anyhow!("Random source failed: {error}");
+  if out.len() > 256 {
+    return getrandom::fill(out).map_err(failed);
+  }
+  ENTROPY.with_borrow_mut(|(block, at)| {
+    if *at + out.len() > block.len() {
+      block.resize(4096, 0);
+      getrandom::fill(block).map_err(failed)?;
+      *at = 0;
+    }
+    out.copy_from_slice(&block[*at..*at + out.len()]);
+    *at += out.len();
+    Ok(())
+  })
+}
+
+// A version 4 UUID as text.
+unsafe extern "C" fn uuid(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, _| {
+    let mut bytes = [0; 16];
+    fill(&mut bytes)?;
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    let (mut text, mut at) = ([b'-'; 36], 0);
+    for (index, byte) in bytes.into_iter().enumerate() {
+      if matches!(index, 4 | 6 | 8 | 10) {
+        at += 1;
+      }
+      text[at] = b"0123456789abcdef"[usize::from(byte >> 4)];
+      text[at + 1] = b"0123456789abcdef"[usize::from(byte & 15)];
+      at += 2;
+    }
+    api.latin1(ctx, &text)
   })
 }
 
@@ -703,6 +733,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("compare", compare),
       ("btoa", btoa),
       ("random", random),
+      ("uuid", uuid),
       ("equal", equal),
       ("drain", drain),
       ("asyncContext", async_context),
