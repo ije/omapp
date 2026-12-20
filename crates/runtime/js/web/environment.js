@@ -50,7 +50,7 @@ globalThis.__omappBrowserEnvironment = (call, each, eventState, page) => {
   });
   // Entries keep serialized state so each getState() gets a new copy, including after a document load.
   const { stringify, parse } = JSON;
-  const serialize = value => stringify(codec.encode(value));
+  const { serialize } = codec;
   const read = text => text == null ? undefined : codec.decode(parse(text));
   const records = new WeakMap(), pending = new Map();
   let current, entries, position, activation, transition = null, ongoing = null, group, classicState;

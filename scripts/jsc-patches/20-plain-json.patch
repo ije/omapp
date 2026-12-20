@@ -1,0 +1,117 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -43,6 +43,7 @@
+ #include "StackVisitor.h"
+ #include "StrongInlines.h"
+ #include "TopExceptionScope.h"
++#include "VMInlines.h"
+ #include "Watchdog.h"
+ #include <wtf/text/StringBuilder.h>
+ 
+@@ -202,6 +203,96 @@ JSGlobalContextRef JSGlobalContextCreate(JSClassRef globalObjectClass)
+     return JSGlobalContextCreateInGroup(nullptr, globalObjectClass);
+ }
+ 
++// Read only data slots. A failed attempt must leave all observable reads to the clone codec.
++JSC_DEFINE_HOST_FUNCTION(omappPlainJSON, (JSGlobalObject* global, CallFrame* frame))
++{
++    VM& vm = global->vm();
++    StringBuilder text(OverflowPolicy::RecordOverflow);
++    HashSet<JSObject*> seen;
++    auto append = [&](auto& self, JSValue value) -> bool {
++        if (value.isInt32())
++            text.append(value.asInt32());
++        else if (value.isDouble()) {
++            double number = value.asDouble();
++            if (!std::isfinite(number) || (!number && std::signbit(number)))
++                return false;
++            text.append(number);
++        } else if (value.isString()) {
++            auto string = asString(value)->tryGetValue();
++            if (string.data.isNull())
++                return false;
++            text.appendQuotedJSONString(string.data);
++        } else if (value.isBoolean())
++            text.append(value.isTrue() ? "true"_s : "false"_s);
++        else if (value.isNull())
++            text.append("null"_s);
++        else if (value.isObject()) {
++            auto* object = asObject(value);
++            auto* structure = object->structure();
++            if (!vm.isSafeToRecurseSoft() || !seen.add(object).isNewEntry)
++                return false;
++            if (object->type() == ArrayType) {
++                if (!global->isOriginalArrayStructure(structure))
++                    return false;
++                text.append('[');
++                unsigned length = uncheckedDowncast<JSArray>(object)->length();
++                for (unsigned i = 0; i < length; ++i) {
++                    if (i)
++                        text.append(',');
++                    JSValue element = object->tryGetIndexQuickly(i);
++                    if (!element || !self(self, element))
++                        return false;
++                }
++                text.append(']');
++            } else {
++                if (object->type() != FinalObjectType || structure->hasPolyProto()
++                    || !structure->canPerformFastPropertyEnumeration() || structure->hasNonReifiedStaticProperties())
++                    return false;
++                JSValue prototype = structure->storedPrototype();
++                if (!prototype.isNull() && prototype != global->objectPrototype())
++                    return false;
++                // Check sibling slots before descending into a large child of a mixed message.
++                Vector<std::pair<UniquedStringImpl*, JSValue>, 8> fields;
++                bool ok = true;
++                structure->forEachProperty(vm, [&](const auto& entry) {
++                    if (entry.attributes() & PropertyAttribute::DontEnum || entry.key()->isSymbol())
++                        return true;
++                    JSValue field = object->getDirect(entry.offset());
++                    if (field.isObject() && field.asCell()->type() != FinalObjectType && field.asCell()->type() != ArrayType) {
++                        ok = false;
++                        return false;
++                    }
++                    fields.append({ entry.key(), field });
++                    return true;
++                });
++                if (!ok)
++                    return false;
++                text.append('{');
++                bool first = true;
++                for (auto [key, field] : fields) {
++                    if (!first)
++                        text.append(',');
++                    first = false;
++                    text.appendQuotedJSONString(*key);
++                    text.append(':');
++                    if (!self(self, field))
++                        return false;
++                }
++                text.append('}');
++            }
++        } else
++            return false;
++        return !text.hasOverflowed();
++    };
++    text.append("{\"p\":"_s);
++    if (!append(append, frame->argument(0)))
++        return JSValue::encode(jsUndefined());
++    text.append('}');
++    if (text.hasOverflowed())
++        return JSValue::encode(jsUndefined());
++    return JSValue::encode(jsString(vm, text.toString()));
++}
++
+ JSGlobalContextRef JSGlobalContextCreateInGroup(JSContextGroupRef group, JSClassRef globalObjectClass)
+ {
+     JSC::initialize();
+@@ -212,6 +303,8 @@ JSGlobalContextRef JSGlobalContextCreateInGroup(JSContextGroupRef group, JSClass
+ 
+     if (!globalObjectClass) {
+         JSGlobalObject* globalObject = JSAPIGlobalObject::create(vm.get(), JSAPIGlobalObject::createStructure(vm.get(), jsNull()));
++        globalObject->putDirectNativeFunction(vm.get(), globalObject, Identifier::fromString(vm.get(), "__omappPlainJSON"_s),
++            1, omappPlainJSON, ImplementationVisibility::Public, NoIntrinsic, static_cast<unsigned>(PropertyAttribute::DontEnum));
+ #if ENABLE(REMOTE_INSPECTOR)
+         globalObject->setInspectable(JSRemoteInspectorGetInspectionEnabledByDefault());
+ #endif

@@ -746,6 +746,12 @@ fn clone_round_trips() {
   preload.eval(data, "bench").unwrap();
   preload
     .eval(
+      "globalThis.mixed={rows:data,selected:data[0],bytes:new Uint8Array([1,2,3])}",
+      "bench",
+    )
+    .unwrap();
+  preload
+    .eval(
       "__omapp.contextBridge.exposeInMainWorld('desktop',{echo:v=>v})",
       "bench",
     )
@@ -757,7 +763,11 @@ fn clone_round_trips() {
     main.eval("JSON.stringify(data).length", "bench").unwrap()
   );
   let wait = |round: &dyn Fn()| {
-    let mut rounds: Vec<f64> = (0..9)
+    // Plain messages no longer warm up the graph codec for the mixed case.
+    for _ in 0..6 {
+      round();
+    }
+    let mut rounds: Vec<f64> = (0..21)
       .map(|_| {
         let started = Instant::now();
         round();
@@ -765,7 +775,7 @@ fn clone_round_trips() {
       })
       .collect();
     rounds.sort_by(f64::total_cmp);
-    rounds[4]
+    rounds[10]
   };
   let invoke = |value: &str, count: usize| {
     wait(&|| {
@@ -777,6 +787,7 @@ fn clone_round_trips() {
     })
   };
   println!("ipc_invoke_1mb_ms={:.2}", invoke("data", 1));
+  println!("ipc_invoke_mixed_1mb_ms={:.2}", invoke("mixed", 1));
   println!("ipc_invoke_small_x1000_ms={:.2}", invoke("small", 1000));
   println!(
     "bridge_call_1mb_ms={:.2}",
@@ -802,6 +813,13 @@ fn clone_round_trips() {
     "structured_clone_1mb_ms={:.2}",
     median(&main, "structuredClone(data)")
   );
+  let post = wait(&|| {
+    preload
+      .eval("__omapp.ipcRenderer.postMessage('post',data)", "bench")
+      .unwrap();
+    main.tick().unwrap();
+  });
+  println!("ipc_post_1mb_ms={post:.2}");
   main.eval("echo.terminate()", "bench").unwrap();
 }
 

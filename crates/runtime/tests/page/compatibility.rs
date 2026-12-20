@@ -824,6 +824,26 @@ fn ipc_values_follow_structured_clone() {
         __omapp.ipcRenderer.invoke('echo', sent).then(v => {
             out = [v[0].length, 1 in v[0], v[1].length, 0 in v[1], v[2] instanceof TypeError, v[2].name, v[2].message, v[3] instanceof RangeError, Object.is(v[4], -0), v[5] instanceof Date && v[5].getTime(), v[6].get(1).a, v[7].has(3), v[8] instanceof Uint16Array && v[8][1], v[9] === undefined && 9 in v, typeof v[10], Number.isNaN(v[11]), v[12].nested.list[1]].join();
         }, error => { out = error.message; });
+        const rows = [{id: 1, value: 2n}, {id: 2, value: 3n}, {value: 4n, id: 3}];
+        rows.push({['__proto__']: rows[1], constructor: rows});
+        __omapp.ipcRenderer.invoke('echo', rows).then(copy => {
+          globalThis.records = copy[1].id === 2 && copy[1].value === 3n && copy[2].id === 3 &&
+            Object.keys(copy[2]).join() === 'value,id' && copy[3].__proto__ === copy[1] &&
+            Object.getPrototypeOf(copy[3]) === Object.prototype && copy[3].constructor === copy;
+        });
+        let reads = 0;
+        const first = { get id() { return ++reads; } };
+        __omapp.ipcRenderer.invoke('echo', first).then(v => globalThis.plainId = v.id);
+        const mixed = { rows: [first], selected: first, bytes: new Uint8Array([7]) };
+        const nested = [null, 0, -1, null, , { d: 1, t: 2, h: true }];
+        mixed.map = new Map([[first, mixed], [nested, first]]);
+        mixed.nested = nested;
+        __omapp.ipcRenderer.invoke('echo', mixed).then(v => {
+          globalThis.mixedOnce = v.rows[0].id === 2 && v.rows[0] === v.selected &&
+            v.map.get(v.selected) === v && v.bytes[0] === 7 && v.map.get(v.nested) === v.selected &&
+            v.nested[0] === null && v.nested[2] === -1 && !(4 in v.nested) && v.nested[5].h;
+        });
+        __omapp.assert.strictEqual(reads, 2);
     "#, "test").unwrap();
   for _ in 0..3 {
     main.tick().unwrap();
@@ -839,6 +859,38 @@ fn ipc_values_follow_structured_clone() {
     preload.tick().unwrap();
   }
   assert_eq!(preload.eval("full", "test").unwrap(), "true");
+  assert_eq!(preload.eval("records", "test").unwrap(), "true");
+  assert_eq!(
+    preload.eval("plainId === 1 && mixedOnce", "test").unwrap(),
+    "true"
+  );
+}
+
+#[test]
+fn ipc_post_clones_before_moving_ports() {
+  let (_host, main, preload) = contexts();
+  main
+    .eval(
+      "__omapp.ipcMain.on('post', (event, row) => log.push(row.id, event.ports.length))",
+      "test",
+    )
+    .unwrap();
+  preload
+    .eval(
+      r#"
+        const {assert, ipcRenderer} = __omapp, {port2} = new MessageChannel();
+        const post = (value, ports) => ipcRenderer.postMessage('post', value, ports);
+        assert.throws(() => post(() => {}, [port2]), /could not be cloned/);
+        assert.throws(() => post(0, [port2, port2]), /cannot be transferred/);
+        let reads = 0;
+        post({date: new Date(), get id() { return ++reads; }}, [port2]);
+        assert.strictEqual(reads, 1);
+      "#,
+      "test",
+    )
+    .unwrap();
+  main.tick().unwrap();
+  assert_eq!(main.eval("log.join()", "test").unwrap(), "1,1");
 }
 
 #[test]
@@ -2788,7 +2840,32 @@ fn structured_clone_follows_chrome() {
     r#"{CLONE_CASES}
         const {{assert,worker_threads:{{Worker}}}}=__omapp;
         assert.strictEqual(cloneCheck(structuredClone(cloneCases())),cloneExpected);
+        const row = {{['__proto__']: -0, count: 5n}}, rows = [row,,undefined,row];
+        row.parent = rows;
+        const copy = structuredClone(rows);
+        assert.ok(copy !== rows && copy[0] !== row && copy[0] === copy[3] && copy[0].parent === copy);
+        assert.ok(!(1 in copy) && 2 in copy && copy[2] === undefined && copy[0].count === 5n);
+        assert.ok(Object.is(copy[0].__proto__, -0) && Object.getPrototypeOf(copy[0]) === Object.prototype);
         const echo=new Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m));`,{{eval:true}});
+        let reads = 0;
+        const mixed = {{ get rows() {{ return [{{ id: ++reads }}]; }}, date: new Date(5) }};
+        const local = structuredClone(mixed);
+        assert.ok(reads === 1 && local.rows[0].id === 1 && local.date.getTime() === 5);
+        const remote = await new Promise(resolve => {{ echo.once('message', resolve); echo.postMessage(mixed); }});
+        assert.ok(reads === 2 && remote.rows[0].id === 2 && remote.date.getTime() === 5);
+        const prefix = {{ n: 1 }}, late = [prefix, null, {{ n: 2 }}];
+        Object.defineProperty(late, 1, {{ get() {{ prefix.n = 3; late[2].n = 4; return ++reads; }} }});
+        const ordered = await new Promise(resolve => {{ echo.once('message', resolve); echo.postMessage(late); }});
+        assert.ok(reads === 3 && ordered[0].n === 1 && ordered[1] === 3 && ordered[2].n === 4);
+        const data = {{ text: '\ud800\n"\u96ea', n: Number.MIN_VALUE, values: [null, false, 1.5] }};
+        Object.defineProperty(data, 'toJSON', {{ value() {{ throw Error('unexpected toJSON'); }} }});
+        const plain = structuredClone(data);
+        assert.ok(plain.text === data.text && plain.n === data.n && plain.values !== data.values && plain.values[2] === 1.5);
+        const shared = {{ x: 1 }}, aliases = structuredClone([shared, shared]);
+        assert.ok(aliases[0] !== shared && aliases[0] === aliases[1]);
+        const numbers = structuredClone([0, -0, NaN, Infinity, -Infinity, , undefined]);
+        assert.ok(Object.is(numbers[1], -0) && Number.isNaN(numbers[2]) && numbers[3] === Infinity &&
+          numbers[4] === -Infinity && !(5 in numbers) && 6 in numbers && numbers[6] === undefined);
         const dropped=()=>{{throw Error('removed once listener ran')}};echo.once('message',dropped);echo.off('message',dropped);assert.strictEqual(echo.listenerCount('message'),0);
         const back=await new Promise(resolve=>{{echo.once('message',resolve);echo.postMessage(cloneCases());}});
         const {{port1,port2}}=new MessageChannel(),moved=new ArrayBuffer(4);port2.close();

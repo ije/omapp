@@ -188,3 +188,9 @@ The links of a tree node are checked pointers. A watchdog timer of the run loop 
 | File | Place | Reason |
 |---|---|---|
 | `../WTF/wtf/RedBlackTree.h` | `RedBlackTree::remove` | Reset the links of the node that leaves the tree. |
+
+## 20-plain-json
+
+| File | Place | Reason |
+|---|---|---|
+| `API/JSContextRef.cpp` | `omappPlainJSON`, `JSGlobalContextCreateInGroup` | Write plain clone data as JSON from direct property slots and dense array elements. Return `undefined` without running user code when the clone needs the graph codec. The runtime saves the function and removes it from the global object at startup. |

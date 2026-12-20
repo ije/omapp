@@ -172,7 +172,9 @@ IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone,
 
 - A value crosses as JSON text, and each side parses it one time. Rust carries the text and never parses it.
 - A page and its preload share a thread and a VM, so their messages skip Rust: the receiver gets the same text string, which no context can change, and copies of the buffers.
-- Data that JSON keeps exact goes as plain JSON. Other values use a graph form that keeps types, shared objects, and cycles.
+- [JSC](../scripts/jsc-patches/20-plain-json.patch) writes plain data directly as JSON. It reads data slots without calling getters or `toJSON`. If a value needs a getter, has a repeated object, or would lose information in JSON, JSC discards the partial text. Only the JavaScript encoder calls getters, once per field.
+- The JavaScript encoder writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
+- A local `structuredClone()` parses plain JSON or reads the lists and nodes directly. The decoder also reads older graph formats in IndexedDB.
 - Binary buffers travel beside the text. A transferred `ArrayBuffer` moves to a worker without a copy, and a `SharedArrayBuffer` shares its memory.
 
 A `BroadcastChannel` and the `storage` event use subscriber lists for the whole process. A change sets a flag on each other subscriber and wakes its thread. Contexts without a subscription do not wake.

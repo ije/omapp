@@ -441,7 +441,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       const buffers = [];
       // As the standard says, the transaction is inactive while the getters of the value run.
       tx._state = 'inactive';
-      try { text = stringify(codec.encode(value, buffers)); } finally { tx._state = state; }
+      try { text = codec.serialize(value, buffers); } finally { tx._state = state; }
       // Key paths read a copy, so they run no getters and see no expando properties.
       const copy = path !== null || info.indexes.size ? codec.decode(parse(text), () => buffers.map(buffer => new Uint8Array(buffer.slice(0)))) : null;
       if (path !== null) {
@@ -463,7 +463,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
           if (path !== null) {
             inject(copy, path, generated);
             const list = [];
-            native('put', tx._id, info.id, encodeKey(generated), stringify(codec.encode(copy, list)), list.length ? join(list) : null, flags, ...this._entries(copy));
+            native('put', tx._id, info.id, encodeKey(generated), codec.serialize(copy, list), list.length ? join(list) : null, flags, ...this._entries(copy));
           } else native('put', tx._id, info.id, encodeKey(generated), text, data, flags, ...(copy ? this._entries(copy) : []));
         } catch (error) { native('generate', tx._id, info.id, generated); throw error; }
         tx._wrote++;

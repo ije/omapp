@@ -4,6 +4,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
+  const plainJSON = globalThis.__omappPlainJSON;
+  delete globalThis.__omappPlainJSON;
   delete globalThis.__omappCryptoCodec;
   if (!nativeAccess) delete globalThis.__omappBytes;
   const fresh = new WeakSet();
@@ -21,28 +23,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   // Values of the first format name subclasses too, like `Buffer`.
   const views = Object.assign(Object.create(null), { DataView, Buffer: Uint8Array });
   for (const name of ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']) if (globalThis[name]) views[name] = globalThis[name];
-  // True when a JSON round trip gives the same value as a structured clone: no shared objects and no types
-  // that JSON changes.
-  // The objects of `markAsUncloneable()` and `markAsUntransferable()` of `node:worker_threads`.
   let uncloneables = null, untransferables = null;
-  const plain = value => {
-    if (Object.prototype.toJSON !== undefined || Array.prototype.toJSON !== undefined) return false;
-    const seen = new Set();
-    const walk = value => {
-      if (value === null) return true;
-      const type = typeof value;
-      if (type === 'string' || type === 'boolean') return true;
-      if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0);
-      if (type !== 'object' || seen.has(value) || uncloneables?.has(value)) return false;
-      seen.add(value);
-      const proto = Object.getPrototypeOf(value);
-      if (Array.isArray(value)) { if (proto !== Array.prototype) return false; for (let i = 0; i < value.length; i++) if (!walk(value[i])) return false; return true; }
-      if (proto !== Object.prototype && proto !== null) return false;
-      const keys = Object.keys(value);
-      for (let i = 0; i < keys.length; i++) if (!walk(value[keys[i]])) return false;
-      return true;
-    };
-    return walk(value);
+  // Avoid inherited setters, including __proto__.
+  const put = (result, key, value) => {
+    if (key in result) Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true });
+    else result[key] = value;
   };
   // DOMMatrix, DOMPoint, DOMRect and DOMQuad clone as in Chrome, with their read-only kinds.
   const geometry = ['DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMRect', 'DOMRectReadOnly', 'DOMQuad'];
@@ -123,13 +108,52 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // `extend` gives the node of a value that only the context bridge can send, like a function, or undefined.
   // `local` is a clone in this thread: a transferred port goes in `buffers` as it is.
-  const graph = (value, buffers, transfer, extend, local) => {
-    const seen = new Map(), nodes = [], piped = [];
+  const encode = (value, buffers, transfer, extend, local) => {
+    const seen = new Map(), nodes = [], shapes = [], piped = [];
     // A transferred stream goes as a port of a new channel. The ends here pipe into it after the whole value.
     const pipe = (kind, stream) => {
       const { port1, port2 } = new MessageChannel();
       piped.push(kind, stream, port1);
       return local ? buffers.push(port2) - 1 : port2._wire();
+    };
+    // Within a run of plain data, null introduces an array length, a negative key-list
+    // number or another null for a literal null. Special values keep their graph tags.
+    let count = 0, names, shape;
+    const write = (data, value) => {
+      if (value === null) { data.push(null, null); return; }
+      const type = typeof value;
+      if (type === 'string' || type === 'boolean' || type === 'number' && (local || Number.isFinite(value) && !Object.is(value, -0))
+          || local && (type === 'undefined' || type === 'bigint')) {
+        data.push(value);
+        return;
+      }
+      if (type === 'object' && !seen.has(value) && !uncloneables?.has(value)) {
+        const proto = Object.getPrototypeOf(value);
+        if (proto === Object.prototype || proto === null || proto === Array.prototype && Array.isArray(value)) {
+          record(value, data);
+          return;
+        }
+      }
+      data.push(visit(value));
+    };
+    const record = (value, data = []) => {
+      // Negative numbers in seen refer to records in traversal order. Other numbers index nodes.
+      seen.set(value, -1 - count++);
+      if (Array.isArray(value)) {
+        const length = value.length;
+        data.push(null, length);
+        for (let i = 0; i < length; i++) {
+          if (Object.hasOwn(value, i)) write(data, value[i]); else data.push({ h: true });
+        }
+      } else {
+        const keys = Object.keys(value);
+        let same = names && keys.length === names.length;
+        for (let i = 0; same && i < keys.length; i++) same = keys[i] === names[i];
+        if (!same) { names = keys; shape = -shapes.push(keys); }
+        data.push(null, shape);
+        for (let i = 0; i < keys.length; i++) write(data, value[keys[i]]);
+      }
+      return data;
     };
     const visit = value => {
       const type = typeof value;
@@ -138,15 +162,18 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (type === 'undefined') return { u: true };
       if (type === 'bigint') return { b: String(value) };
       if (type === 'symbol' || type === 'function' && !extend) uncloneable();
-      if (seen.has(value)) return { r: seen.get(value) };
+      const ref = seen.get(value);
+      if (ref !== undefined) return ref < 0 ? { t: -1 - ref } : { r: ref };
       if (uncloneables?.has(value)) throw new DOMException('Cannot clone object of unsupported type.', 'DataCloneError');
+      const proto = Object.getPrototypeOf(value);
+      if (Array.isArray(value)) {
+        if (proto !== Array.prototype && !ordinary(value)) uncloneable();
+        return { d: record(value) };
+      }
+      if (proto === Object.prototype || proto === null) return { d: record(value) };
       const id = nodes.length; seen.set(value, id); nodes.push(null);
       let node, box;
-      const proto = Object.getPrototypeOf(value);
-      // Most values are plain objects and arrays, so they skip the type checks.
-      if (proto === Object.prototype || proto === null) node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
-      else if (Array.isArray(value)) { if (proto !== Array.prototype && !ordinary(value)) uncloneable(); const items = []; for (let i = 0; i < value.length; i++) items.push(i in value ? visit(value[i]) : { h: true }); node = ['array', items]; }
-      else if (extend && (node = extend(value)) !== undefined);
+      if (extend && (node = extend(value)) !== undefined);
       else if (type === 'function') uncloneable();
       else if (globalThis.CryptoKey && value instanceof CryptoKey) node = ['crypto', cryptoCodec.encode(value)];
       else if (internal.__omappKeyObjects?.is(value)) node = ['keyobject', internal.__omappKeyObjects.encode(value)];
@@ -174,20 +201,23 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         node = value instanceof ReadableStream ? ['stream', 'r', pipe('r', value)] : value instanceof WritableStream ? ['stream', 'w', pipe('w', value)] : ['stream', 't', pipe('r', value.readable), pipe('w', value.writable)];
       }
       else if ((box = geometryOf(value))) node = ['geometry', box[0], box[1].map(visit), box[2]];
-      else if (ordinary(value)) node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
+      else if (ordinary(value)) { nodes.pop(); return { d: record(value) }; }
       else uncloneable();
       nodes[id] = node; return { r: id };
     };
     const wire = { value: visit(value), nodes };
+    if (shapes.length) wire.shapes = shapes;
     for (let i = 0; i < piped.length; i += 3) {
       const stream = piped[i + 1], port = piped[i + 2];
       if (piped[i] === 'r') stream.pipeTo(crossWritable(port)).catch(noop); else crossReadable(port).pipeTo(stream).catch(noop);
     }
     if (transfer?.some(item => item instanceof MessagePort)) wire.ports = transfer.filter(item => item instanceof MessagePort).map(visit);
+    if (!nodes.length && (wire.value === null || typeof wire.value !== 'object')) return { p: wire.value };
     return wire;
   };
-  // the plain form holds the value itself, not a copy, so serialize the result at once.
-  const encode = (value, buffers, transfer, extend) => plain(value) && !transfer?.some(item => item instanceof MessagePort) ? { p: value } : graph(value, buffers, transfer, extend);
+  // JSC reads only data slots. Getters and special values go through encode once.
+  const plain = (value, transfer) => !uncloneables && !transfer?.length ? plainJSON?.(value) : undefined;
+  const serialize = (value, buffers, transfer, extend) => plain(value, transfer) ?? stringify(encode(value, buffers, transfer, extend));
   const failure = (name, message) => Object.assign(new (errors[name] ?? Error)(message), { name });
   // `revive` makes the value of a node that `extend` gave.
   // The ports of the last decoded message, for its `ports`.
@@ -196,11 +226,46 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     portsOf = [];
     if (!wire) return undefined;
     if (!wire.nodes) return wire.p;
-    const created = new Map();
+    const created = new Map(), records = [];
     let received;
     const portOf = item => typeof item === 'number' ? (received ??= buffers())[item]._moved() : MessagePort._remote(item);
     const visit = value => {
       if (value === null || typeof value !== 'object') return value;
+      if (value.d !== undefined) {
+        const data = value.d;
+        if (!Array.isArray(data)) throw cloneError();
+        let pos = 0;
+        const read = () => {
+          const item = data[pos++];
+          if (item !== null) return typeof item === 'object' ? visit(item) : item;
+          const tag = data[pos++];
+          if (tag === null) return null;
+          if (!Number.isInteger(tag)) throw cloneError();
+          if (tag >= 0) {
+            if (tag > data.length - pos) throw cloneError();
+            const result = new Array(tag);
+            records.push(result);
+            for (let i = 0; i < tag; i++) {
+              if (data[pos] !== null && typeof data[pos] === 'object' && data[pos].h) { pos++; continue; }
+              const child = read();
+              if (i in result) put(result, i, child); else result[i] = child;
+            }
+            return result;
+          }
+          const keys = wire.shapes?.[-tag - 1], result = {};
+          if (!Array.isArray(keys) || keys.length > data.length - pos) throw cloneError();
+          records.push(result);
+          for (let i = 0; i < keys.length; i++) put(result, keys[i], read());
+          return result;
+        };
+        const result = read();
+        if (pos !== data.length) throw cloneError();
+        return result;
+      }
+      if (value.t !== undefined) {
+        if (!Number.isInteger(value.t) || !Object.hasOwn(records, value.t)) throw cloneError();
+        return records[value.t];
+      }
       if (value.u) return undefined;
       if (value.b !== undefined) return BigInt(value.b);
       if (value.n !== undefined) return value.n === '-0' ? -0 : Number(value.n);
@@ -225,6 +290,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         case 'map': result = new Map(); break;
         case 'set': result = new Set(); break;
         case 'array': result = []; break;
+        case 'record':
         case 'object': result = {}; break;
         case 'dom': result = new DOMException(node[2], node[1]); break;
         // As in Chrome, an error without a stack gets none, not the frames of this decode.
@@ -240,10 +306,16 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         default: if (!revive) throw new DOMException('Invalid clone data', 'DataCloneError'); result = revive(node);
       }
       created.set(id, result);
+      // Older IndexedDB records store shared key lists or key/value pairs.
+      if (node[0] === 'record') {
+        const keys = typeof node[1] === 'number' ? wire.nodes[node[1]][1] : node[1];
+        if (!Array.isArray(keys) || keys.length !== node.length - 2) throw cloneError();
+        for (let i = 0; i < keys.length; i++) put(result, keys[i], visit(node[i + 2]));
+      }
       if (node[0] === 'map') for (const [k, v] of node[1]) result.set(visit(k), visit(v));
       if (node[0] === 'set') for (const v of node[1]) result.add(visit(v));
       if (node[0] === 'array') for (const v of node[1]) if (v !== null && typeof v === 'object' && v.h) result.length++; else result.push(visit(v));
-      if (node[0] === 'object') for (const [k, v] of node[1]) Object.defineProperty(result, k, { value: visit(v), enumerable: true, writable: true, configurable: true });
+      if (node[0] === 'object') for (const [k, v] of node[1]) put(result, k, visit(v));
       if (node[0] === 'error' && node.length > 4) Object.defineProperty(result, 'cause', { value: visit(node[4]), writable: true, configurable: true });
       return result;
     };
@@ -253,8 +325,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   const transfers = options => {
     const list = Array.isArray(options) ? options : options?.transfer;
-    if (list != null && (typeof list !== 'object' || typeof list[Symbol.iterator] !== 'function')) throw new TypeError('The transfer list cannot be converted to a sequence.');
-    const values = list == null ? [] : Array.from(list);
+    if (list == null) return [];
+    if (typeof list !== 'object' || typeof list[Symbol.iterator] !== 'function') throw new TypeError('The transfer list cannot be converted to a sequence.');
+    const values = Array.from(list);
     const stream = v => v instanceof ReadableStream || v instanceof WritableStream || v instanceof TransformStream;
     if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
     if (values.some(v => untransferables?.has(v))) throw new DOMException('Cannot transfer object of unsupported type.', 'DataCloneError');
@@ -268,7 +341,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   // change its buffers before the message leaves. A message with several readers ('many') moves no memory,
   // because each reader needs its own.
   const message = (value, options, mode) => {
-    const transfer = transfers(options), buffers = [], text = stringify(encode(value, buffers, transfer));
+    const transfer = transfers(options), buffers = [], text = serialize(value, buffers, transfer);
     const wire = [text, ...buffers.map(buffer => {
       if (shared(buffer) || wasm(buffer)) return take(buffer) ?? uncloneable();
       if (!fresh.has(buffer) && !transfer.includes(buffer)) return new Uint8Array(mode === 'wait' ? buffer.slice(0) : buffer);
@@ -280,8 +353,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // A clone in the same thread keeps shared memory, moves what the transfer list gives and copies other buffers.
   const clone = (value, transfer) => {
-    if (plain(value) && !transfer?.some(item => item instanceof MessagePort)) { portsOf = []; return value !== null && typeof value === 'object' ? parse(stringify(value)) : value; }
-    const buffers = [], wire = graph(value, buffers, transfer, undefined, true);
+    const text = plain(value, transfer);
+    if (text !== undefined) return decode(parse(text));
+    const buffers = [], wire = encode(value, buffers, transfer, undefined, true);
     return decode(wire, () => buffers.map(buffer => wasm(buffer) || buffer instanceof MessagePort ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
   };
   // A method has the name and the length of the standard function. An array is not an options object here.
@@ -291,7 +365,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return result;
   } }.structuredClone;
-  globalThis.__omappStorageClone = { encode, decode, clone };
+  globalThis.__omappStorageClone = { serialize, decode, clone };
   // The ports of the last clone, for the `ports` of a message event.
   internal.__omappClonedPorts = () => portsOf;
   class Endpoint extends EventTarget {
@@ -635,7 +709,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     // A worker of `node:worker_threads`, and its stdio.
     node: !!info.node,
     stdio: Object.defineProperty(stdio, 'stdin', { get: () => !!startData()[4] }),
-    codec: { encode, decode, files },
+    codec: { encode, serialize, decode, files },
     pending: () => {
       if (stdio.reading) return true;
       if (parentPort?._referenced && ((parentPort._listeners.get('message')?.length ?? 0) > 0 || parentPort._messageListeners.size > 0 || typeof parentPort.onmessage === 'function')) return true;
