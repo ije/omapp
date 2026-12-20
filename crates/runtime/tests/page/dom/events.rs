@@ -1190,6 +1190,17 @@ fn focus_follows_focusability_removal_and_shadow_roots() {
 }
 
 #[test]
+fn form_values_steps_and_checks_like_chrome() {
+  checked_page(
+    "<body><form id=f><select name=s><option value='' disabled selected>Pick</option><option>a</option></select><input name=t list=dl><div id=dl></div><datalist id=real><div><input id=barred required></div></datalist></form></body>",
+    r#"
+        const $ = id => document.getElementById(id), input = (type, attrs = {}) => { const node = Object.assign(document.createElement('input'), { type }); for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return node; };
+        check('disabled options are not sent', () => [...new FormData($('f')).keys()].join() === 't');
+        "#,
+  );
+}
+
+#[test]
 fn text_controls_commit_change_on_blur_and_enter_and_forms_submit() {
   checked_page(
     "<html><body><form id='f'><input id='i' name='q' value='start' required pattern='[a-z]+'><textarea id='t' name='t'>hello</textarea><input type='email' id='e' name='e'><button id='go'>Go</button><button id='clear' type='reset'>Reset</button></form><input id='other'></body></html>",

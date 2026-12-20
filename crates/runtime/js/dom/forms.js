@@ -1356,7 +1356,7 @@ class HTMLFormElement extends HTMLElement {
         continue;
       if (tag === 'select') {
         for (const option of selectedness(control, true))
-          if (option._current) data.append(name, option.value);
+          if (option._current && !disabled(option)) data.append(name, option.value);
       } else if (type === 'file')
         for (const file of control.files.length
           ? control.files
