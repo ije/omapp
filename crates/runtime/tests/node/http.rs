@@ -24,6 +24,16 @@ LHs+pMZ09Md+jxkRs1P9lOrFSJyhRANCAARHjFq9L2MZn4xtgTaB+160UtIH4gKp
 -----END PRIVATE KEY-----
 ";
 // A second self-signed certificate, trusted through NODE_EXTRA_CA_CERTS.
+// An X.509 v1 certificate for the key KEY.
+const V1_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBCjCBsQIJAL85nFgkaXuBMAkGByqGSM49BAEwDTELMAkGA1UEAwwCdjEwIBcN
+MjYxMjIwMDIwNzI3WhgPMjEyNjExMjYwMjA3MjdaMA0xCzAJBgNVBAMMAnYxMFkw
+EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAER4xavS9jGZ+MbYE2gftetFLSB+ICqfIn
+Uu0TeTfhD/C8530BdBkzXwLDsoSgUy8l8mIg1n/swvPz/eupiWcoczAJBgcqhkjO
+PQQBA0kAMEYCIQDyLo8iMH4nuHkrusWtl7d1sEGRXL5Yw3t1lN7g2DqrKQIhAOf1
+wHRgxuO9pYvPwHp8iIPNWP47Vl2RjKN/QRcWdJZ/
+-----END CERTIFICATE-----
+";
 const EXTRA_CERT: &str = "-----BEGIN CERTIFICATE-----
 MIIBRDCB66ADAgECAgkA5j4DMucB+SkwCgYIKoZIzj0EAwIwEDEOMAwGA1UEAwwF
 ZXh0cmEwIBcNMjYxMTI4MDQyODA0WhgPMjEyNjExMDQwNDI4MDRaMBAxDjAMBgNV
@@ -970,7 +980,7 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
 fn tls_and_https_servers_take_pem_keys() {
   run(
     &(format!(
-      "const cert=`{CERT}`,key=Buffer.from(`{KEY}`),extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`;"
+      "const cert=`{CERT}`,key=Buffer.from(`{KEY}`),extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`,v1=`{V1_CERT}`;"
     ) + r#"
         const {assert,https,tls}=__omapp,seen=[],client=[];
         const server=tls.createServer({key,cert,ALPNProtocols:['echo']},socket=>{seen.push(socket.encrypted,socket.alpnProtocol,socket.getProtocol());socket.on('data',data=>socket.end('echo:'+data));});
@@ -990,6 +1000,12 @@ fn tls_and_https_servers_take_pem_keys() {
         assert.strictEqual(await new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1'},()=>{resolve(socket.authorized);socket.destroy();}).on('error',reject);}),true);
         assert.deepStrictEqual([tls.getCACertificates('extra').length,tls.getCACertificates().length,Array.isArray(tls.rootCertificates)],[1,1,true]);
         server.close();
+        const old=tls.Server({key,cert:v1},socket=>socket.end('v1'));
+        await new Promise(resolve=>old.listen(0,'127.0.0.1',resolve));
+        assert.deepStrictEqual(await new Promise((resolve,reject)=>{const socket=tls.connect({port:old.address().port,host:'127.0.0.1',rejectUnauthorized:false},()=>socket.on('data',data=>resolve([socket.authorized,`${data}`]))).on('error',reject);}),[false,'v1']);
+        await assert.rejects(new Promise((resolve,reject)=>tls.connect({port:old.address().port,host:'127.0.0.1',ca:v1},resolve).on('error',reject)));
+        old.close();
+        assert.throws(()=>tls.createServer({key:extraKey,cert:v1}).listen(0));
         const web=https.createServer({key,cert},(req,res)=>res.end(`${req.socket.encrypted} ${req.url}`));
         await new Promise(resolve=>web.listen(0,'127.0.0.1',resolve));
         const body=await new Promise((resolve,reject)=>https.get({host:'127.0.0.1',port:web.address().port,path:'/a?b',ca:cert},res=>{let text='';res.on('data',chunk=>text+=chunk).on('end',()=>resolve(text));}).on('error',reject));

@@ -200,6 +200,46 @@ pub(crate) fn roots(node: bool) -> Arc<NativeRoots> {
     .clone()
 }
 
+// webpki cannot read X.509 v1 certificates, which Node.js accepts when `rejectUnauthorized` is false.
+// A client that checks the certificate fails on it first, so only the handshake signature and the key check of a server use this.
+// This gives the SubjectPublicKeyInfo of a v1 certificate: the field after the subject in tbsCertificate.
+pub(crate) fn version1<'a>(
+  cert: &'a rustls::pki_types::CertificateDer<'_>,
+) -> Option<rustls::pki_types::SubjectPublicKeyInfoDer<'a>> {
+  if !matches!(
+    webpki::EndEntityCert::try_from(cert),
+    Err(webpki::Error::UnsupportedCertVersion)
+  ) {
+    return None;
+  }
+  // One DER item: (whole item, content, rest).
+  let item = |data: &'a [u8]| -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
+    let first = *data.get(1)?;
+    let (size, head) = match first {
+      0..=0x7f => (first as usize, 2),
+      0x81..=0x84 => {
+        let count = (first & 0x7f) as usize;
+        let size = data
+          .get(2..2 + count)?
+          .iter()
+          .fold(0, |n, b| n << 8 | *b as usize);
+        (size, 2 + count)
+      }
+      _ => return None,
+    };
+    let end = head.checked_add(size)?;
+    Some((data.get(..end)?, data.get(head..end)?, data.get(end..)?))
+  };
+  let mut rest = item(item(cert)?.1)?.1;
+  if rest.first() == Some(&0xa0) {
+    rest = item(rest)?.2;
+  }
+  // serialNumber, signature, issuer, validity and subject
+  for _ in 0..5 {
+    rest = item(rest)?.2;
+  }
+  Some(item(rest)?.0.into())
+}
 // A TLS server configuration from a PEM certificate chain and key, and the ALPN protocols.
 pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::ServerConfig>> {
   use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -209,12 +249,21 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
   let key = options["key"]
     .as_str()
     .context("A TLS server needs a key")?;
+  let certified = rustls::sign::CertifiedKey::new(
+    CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
+    rustls::crypto::ring::default_provider()
+      .key_provider
+      .load_private_key(PrivateKeyDer::from_pem_slice(key.as_bytes())?)?,
+  );
+  if let Err(error) = certified.keys_match() {
+    let spki = certified.end_entity_cert().ok().and_then(version1);
+    if spki.is_none() || spki != certified.key.public_key() {
+      return Err(error.into());
+    }
+  }
   let mut config = rustls::ServerConfig::builder()
     .with_no_client_auth()
-    .with_single_cert(
-      CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
-      PrivateKeyDer::from_pem_slice(key.as_bytes())?,
-    )?;
+    .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
   config.alpn_protocols = options["alpn"]
     .as_array()
     .into_iter()

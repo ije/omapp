@@ -136,7 +136,32 @@ impl ServerCertVerifier for Checked {
     cert: &CertificateDer<'_>,
     dss: &rustls::DigitallySignedStruct,
   ) -> Result<HandshakeSignatureValid, rustls::Error> {
-    self.verifier.verify_tls12_signature(message, cert, dss)
+    let result = self.verifier.verify_tls12_signature(message, cert, dss);
+    let key = result
+      .is_err()
+      .then(|| crate::web::version1(cert))
+      .flatten();
+    let key = key
+      .as_ref()
+      .and_then(|key| webpki::RawPublicKeyEntity::try_from(key).ok());
+    match (&result, key) {
+      (Err(_), Some(key)) => rustls::crypto::ring::default_provider()
+        .signature_verification_algorithms
+        .mapping
+        .iter()
+        .filter(|(scheme, _)| *scheme == dss.scheme)
+        .flat_map(|(_, algs)| algs.iter())
+        .find(|alg| {
+          key
+            .verify_signature(**alg, message, dss.signature())
+            .is_ok()
+        })
+        .map(|_| HandshakeSignatureValid::assertion())
+        .ok_or(rustls::Error::InvalidCertificate(
+          CertificateError::BadSignature,
+        )),
+      _ => result,
+    }
   }
   fn verify_tls13_signature(
     &self,
@@ -144,7 +169,22 @@ impl ServerCertVerifier for Checked {
     cert: &CertificateDer<'_>,
     dss: &rustls::DigitallySignedStruct,
   ) -> Result<HandshakeSignatureValid, rustls::Error> {
-    self.verifier.verify_tls13_signature(message, cert, dss)
+    let result = self.verifier.verify_tls13_signature(message, cert, dss);
+    match (
+      &result,
+      result
+        .is_err()
+        .then(|| crate::web::version1(cert))
+        .flatten(),
+    ) {
+      (Err(_), Some(key)) => rustls::crypto::verify_tls13_signature_with_raw_key(
+        message,
+        &key,
+        dss,
+        &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+      ),
+      _ => result,
+    }
   }
   fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
     self.verifier.supported_verify_schemes()

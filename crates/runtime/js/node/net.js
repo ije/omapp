@@ -531,7 +531,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     return dns.length || cert.subject?.CN ? `Host: ${hostname}. is not in the cert's altnames: ${names.join(', ') || 'DNS:' + cert.subject.CN}` : 'Cert does not contain a DNS name';
   };
   const tls = {
-    TLSSocket, Server: TLSServer,
+    TLSSocket, Server: callable(TLSServer),
     connect(...args) {
       const callback = typeof args.at(-1) === 'function' ? args.pop() : undefined, options = { ...args.slice(1).find(value => value !== null && typeof value === 'object'), ...normalize(args)[0] };
       const socket = new TLSSocket(options.socket, options);
