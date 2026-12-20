@@ -1270,6 +1270,20 @@ fn text_fields_limit_typing_to_maxlength_and_one_line() {
 }
 
 #[test]
+fn style_values_cannot_add_declarations() {
+  checked_page(
+    "<body><div id=d></div></body>",
+    r#"
+        const style = document.getElementById('d').style, set = (name, value) => { style.cssText = ''; style.setProperty(name, value); return style.cssText; };
+        check('a semicolon', () => (style.color = 'red; background: blue', style.cssText === '') && set('color', 'red;background:blue') === '');
+        check('a priority in the value', () => set('margin', '1px !important') === '' && set('--x', 'a !important') === '');
+        check('custom properties', () => set('--x', 'a; color: red') === '' && set('--x', 'a)') === '' && set('--x', 'f(a;b)') === '--x: f(a;b);' && set('--x', '"a;b"') === '--x: "a;b";' && set('--x', 'a /* ; */ b') === '--x: a /* ; */ b;');
+        check('nested semicolons', () => set('background-image', 'url("data:image/png;base64,AAAA")') !== '' && set('content', '";"') === 'content: ";";');
+        "#,
+  );
+}
+
+#[test]
 fn text_controls_commit_change_on_blur_and_enter_and_forms_submit() {
   checked_page(
     "<html><body><form id='f'><input id='i' name='q' value='start' required pattern='[a-z]+'><textarea id='t' name='t'>hello</textarea><input type='email' id='e' name='e'><button id='go'>Go</button><button id='clear' type='reset'>Reset</button></form><input id='other'></body></html>",

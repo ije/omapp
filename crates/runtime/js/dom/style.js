@@ -448,6 +448,21 @@ class CSSStyleDeclaration {
       return;
     }
     if (priority && priority !== 'important') return;
+    // Like Chrome, a value with `;`, `!` or a closing bracket outside strings, brackets and comments is not valid,
+    // so it cannot add other declarations.
+    if (/[;!)\]}]/.test(value)) {
+      let depth = 0;
+      for (let i = 0; i < value.length; i++) {
+        const c = value[i];
+        if (c === '\\') i++;
+        else if (c === '"' || c === "'") {
+          while (++i < value.length && value[i] !== c) if (value[i] === '\\') i++;
+        } else if (c === '/' && value[i + 1] === '*') {
+          if (!(i = value.indexOf('*/', i + 2) + 1)) break;
+        } else if ('([{'.includes(c)) depth++;
+        else if (')]}'.includes(c) ? !depth-- : !depth && (c === ';' || c === '!')) return;
+      }
+    }
     const added =
       owner.raw || name.startsWith('--')
         ? [[name, value, priority]]
