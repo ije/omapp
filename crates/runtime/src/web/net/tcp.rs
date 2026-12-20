@@ -32,10 +32,18 @@ enum Command {
   // Closes with a TCP RST.
   Reset,
   Tls(Box<Upgrade>),
+  // The configuration that `SNICallback` chose, or none for the one of the server.
+  Hello(Option<Arc<rustls::ServerConfig>>),
 }
 enum Upgrade {
-  Connect(Arc<ClientConfig>, ServerName<'static>, Arc<Checked>),
-  Accept(Arc<rustls::ServerConfig>),
+  Connect(
+    Arc<ClientConfig>,
+    ServerName<'static>,
+    Arc<Checked>,
+    Arc<Sessions>,
+  ),
+  // With `true`, JavaScript chooses the configuration for the server name of the client.
+  Accept(Arc<rustls::ServerConfig>, bool),
   // Gives the stream to a WebSocket.
   Take(tokio::sync::oneshot::Sender<Accepted>),
 }
@@ -44,6 +52,8 @@ struct Checked {
   native: bool,
   // A custom checkServerIdentity replaces the host name check, as in Node.js.
   hostname: bool,
+  // The server name for messages. rustls takes only valid DNS names, so another name goes out with no SNI.
+  host: String,
   reject: bool,
   // The Node.js code and message of the last failed check.
   failure: Mutex<Option<(&'static str, String)>>,
@@ -97,7 +107,7 @@ impl ServerCertVerifier for Checked {
           "ERR_TLS_CERT_ALTNAME_INVALID",
           format!(
             "Hostname/IP does not match certificate's altnames: {}",
-            altnames(server_name, presented)
+            altnames(&self.host, server_name, presented)
           ),
         )
       }
@@ -190,8 +200,99 @@ impl ServerCertVerifier for Checked {
     self.verifier.supported_verify_schemes()
   }
 }
+// The sessions of a TLS client. JavaScript gets the number of a connection for its sessions, and gives it back
+// in the `session` option. The sessions stay only in this process, so a session saved in a file does not resume.
+struct Sessions {
+  own: u64,
+  resume: Option<u64>,
+  // The sessions that JavaScript did not hear of yet.
+  fresh: AtomicUsize,
+  // rustls resumes a session only with the verifier and the client certificate of its connection.
+  kept: Kept,
+}
+type Kept = (Arc<Checked>, Arc<dyn rustls::client::ResolvesClientCert>);
+#[derive(Default)]
+struct Saved {
+  kept: Option<Kept>,
+  group: Option<rustls::NamedGroup>,
+  tls12: Option<rustls::client::Tls12ClientSessionValue>,
+  tls13: Vec<rustls::client::Tls13ClientSessionValue>,
+}
+// The sessions of the last 64 connections.
+static SAVED: Mutex<Vec<(u64, Saved)>> = Mutex::new(Vec::new());
+// Reads the sessions of a connection, or with `create`, makes them.
+fn saved<T>(id: u64, create: bool, f: impl FnOnce(&mut Saved) -> T) -> Option<T> {
+  let mut saved = SAVED.lock().unwrap();
+  let index = match saved.iter().position(|(key, _)| *key == id) {
+    Some(index) => index,
+    None if create => {
+      if saved.len() == 64 {
+        saved.remove(0);
+      }
+      saved.push((id, Saved::default()));
+      saved.len() - 1
+    }
+    None => return None,
+  };
+  Some(f(&mut saved[index].1))
+}
+impl Sessions {
+  fn add(&self, f: impl FnOnce(&mut Saved)) {
+    saved(self.own, true, |saved| {
+      saved.kept.get_or_insert_with(|| self.kept.clone());
+      f(saved)
+    });
+    self.fresh.fetch_add(1, Ordering::Relaxed);
+  }
+}
+impl std::fmt::Debug for Sessions {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Sessions")
+  }
+}
+impl rustls::client::ClientSessionStore for Sessions {
+  fn set_kx_hint(&self, _: ServerName<'static>, group: rustls::NamedGroup) {
+    saved(self.own, false, |saved| saved.group = Some(group));
+  }
+  fn kx_hint(&self, _: &ServerName<'_>) -> Option<rustls::NamedGroup> {
+    saved(self.resume?, false, |saved| saved.group).flatten()
+  }
+  fn set_tls12_session(
+    &self,
+    _: ServerName<'static>,
+    value: rustls::client::Tls12ClientSessionValue,
+  ) {
+    self.add(|saved| saved.tls12 = Some(value));
+  }
+  fn tls12_session(&self, _: &ServerName<'_>) -> Option<rustls::client::Tls12ClientSessionValue> {
+    saved(self.resume?, false, |saved| saved.tls12.clone()).flatten()
+  }
+  fn remove_tls12_session(&self, _: &ServerName<'static>) {
+    if let Some(id) = self.resume {
+      saved(id, false, |saved| saved.tls12 = None);
+    }
+  }
+  fn insert_tls13_ticket(
+    &self,
+    _: ServerName<'static>,
+    value: rustls::client::Tls13ClientSessionValue,
+  ) {
+    self.add(|saved| {
+      if saved.tls13.len() == 4 {
+        saved.tls13.remove(0);
+      }
+      saved.tls13.push(value);
+    });
+  }
+  fn take_tls13_ticket(
+    &self,
+    _: &ServerName<'static>,
+  ) -> Option<rustls::client::Tls13ClientSessionValue> {
+    saved(self.resume?, false, |saved| saved.tls13.pop()).flatten()
+  }
+}
 // The reason of ERR_TLS_CERT_ALTNAME_INVALID, as Node.js words it.
-fn altnames(server_name: &ServerName<'_>, presented: &[String]) -> String {
+fn altnames(host: &str, server_name: &ServerName<'_>, presented: &[String]) -> String {
   let presented = presented
     .iter()
     .map(|name| {
@@ -204,14 +305,8 @@ fn altnames(server_name: &ServerName<'_>, presented: &[String]) -> String {
     .collect::<Vec<_>>()
     .join(", ");
   match server_name {
-    ServerName::IpAddress(_) => format!(
-      "IP: {} is not in the cert's list: {presented}",
-      server_name.to_str()
-    ),
-    _ => format!(
-      "Host: {}. is not in the cert's altnames: {presented}",
-      server_name.to_str()
-    ),
+    ServerName::IpAddress(_) => format!("IP: {host} is not in the cert's list: {presented}"),
+    _ => format!("Host: {host}. is not in the cert's altnames: {presented}"),
   }
 }
 
@@ -307,7 +402,7 @@ async fn run(
   wake: &crate::jsc::Waker,
 ) -> Result<(), Failure> {
   let events = async |event: Payload| {
-    let sent = output.send(event).await.is_ok();
+    let sent = output.send(ordered(event)).await.is_ok();
     wake.wake();
     sent
   };
@@ -320,29 +415,89 @@ async fn run(
     Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
     control => Some(control.map_err(io("connect"))?),
   };
+  let options = |command: &Command| {
+    let Some(control) = &control else { return };
+    match *command {
+      Command::NoDelay(value) => {
+        let _ = control.set_tcp_nodelay(value);
+      }
+      Command::KeepAlive(value, delay, interval, count) => {
+        let _ = control.set_keepalive(value);
+        if value {
+          let mut keepalive = socket2::TcpKeepalive::new();
+          if delay > 0 {
+            keepalive = keepalive.with_time(Duration::from_secs(delay));
+          }
+          if let Some(interval) = interval {
+            keepalive = keepalive.with_interval(Duration::from_secs(interval));
+          }
+          #[cfg(not(windows))]
+          if let Some(count) = count {
+            keepalive = keepalive.with_retries(count);
+          }
+          #[cfg(windows)]
+          let _ = count;
+          let _ = control.set_tcp_keepalive(&keepalive);
+        }
+      }
+      Command::Tos(value) => {
+        #[cfg(not(windows))]
+        if let Ok(address) = control.local_addr()
+          && address.is_ipv6()
+        {
+          let _ = control.set_tclass_v6(value);
+          return;
+        }
+        let _ = control.set_tos_v4(value);
+      }
+      _ => {}
+    }
+  };
+  let mut sessions: Option<Arc<Sessions>> = None;
   loop {
     // A TLS server socket starts here, before it reads a byte.
     if let Some(upgrade) = pending.take() {
       let plain = stream;
       let (config, name, checked) = match *upgrade {
-        Upgrade::Connect(config, name, checked) => (config, name, checked),
+        Upgrade::Connect(config, name, checked, own) => {
+          sessions = Some(own);
+          (config, name, checked)
+        }
         Upgrade::Take(sender) => {
           let _ = sender.send(plain);
           return Ok(());
         }
-        Upgrade::Accept(config) => {
+        Upgrade::Accept(config, sni) => {
           if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
             return Ok(());
           }
-          let secure = tokio_rustls::TlsAcceptor::from(config)
-            .accept(plain)
-            .await
-            .map_err(|error| {
-              let details =
-                json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"});
-              (error, "tls", details)
-            })?;
-          let event = secure_event(secure.get_ref().1, None, Vec::new());
+          let failed = |error| {
+            let details = json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"});
+            (error, "tls", details)
+          };
+          let start =
+            tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), plain)
+              .await
+              .map_err(failed)?;
+          let name = start.client_hello().server_name().map(String::from);
+          let config = match name.clone().filter(|_| sni) {
+            Some(name) => {
+              if !events(json!({"kind":"hello","servername":name}).into()).await {
+                return Ok(());
+              }
+              loop {
+                match commands.recv().await {
+                  Some(Command::Hello(chosen)) => break chosen.unwrap_or(config),
+                  Some(command) => options(&command),
+                  None => return Ok(()),
+                }
+              }
+            }
+            None => config,
+          };
+          let secure = start.into_stream(config).await.map_err(failed)?;
+          let mut event = secure_event(secure.get_ref().1, None, &[]);
+          event.value["servername"] = name.into();
           if !events(event).await {
             return Ok(());
           }
@@ -387,13 +542,21 @@ async fn run(
         })?;
       let event = {
         let session = &secure.get_ref().1;
-        let cert = session
-          .peer_certificates()
-          .and_then(|certs| certs.first())
-          .map_or(Vec::new(), |cert| cert.to_vec());
         let error = checked.failure.lock().unwrap().take().map(|(code, _)| code);
-        secure_event(session, error, cert)
+        secure_event(
+          session,
+          error,
+          session.peer_certificates().unwrap_or_default(),
+        )
       };
+      let mut event = event;
+      if let Some(sessions) = &sessions {
+        // A TLS 1.2 session comes with the handshake.
+        for _ in 0..sessions.fresh.swap(0, Ordering::Relaxed) {
+          events(json!({"kind":"session","session":sessions.own}).into()).await;
+        }
+        event.value["session"] = sessions.own.into();
+      }
       if !events(event).await {
         return Ok(());
       }
@@ -434,12 +597,22 @@ async fn run(
             }
           }
           let ended = data.is_empty();
-          permit.send(if ended {
+          // A TLS 1.3 ticket comes with a read.
+          if let Some(sessions) = &sessions {
+            for _ in 0..sessions.fresh.swap(0, Ordering::Relaxed) {
+              let _ = output
+                .send(ordered(
+                  json!({"kind":"session","session":sessions.own}).into(),
+                ))
+                .await;
+            }
+          }
+          permit.send(ordered(if ended {
             json!({"kind":"end"}).into()
           } else {
             unread.0.fetch_add(data.len(), Ordering::Relaxed);
             Payload::with_bytes(json!({"kind":"data","size":data.len()}), "bytes", data)
-          });
+          }));
           wake.wake();
           if ended {
             return Ok(());
@@ -451,7 +624,7 @@ async fn run(
               return Err(io("read")(error));
             }
             if let Ok(permit) = output.reserve().await {
-              permit.send(json!({"kind":"end"}).into());
+              permit.send(ordered(json!({"kind":"end"}).into()));
               wake.wake();
             }
             return Ok(());
@@ -478,42 +651,8 @@ async fn run(
             events(json!({"kind":"finish"}).into()).await;
             break;
           }
-          Command::NoDelay(value) => {
-            let _ = control
-              .as_ref()
-              .map(|control| control.set_tcp_nodelay(value));
-          }
-          Command::KeepAlive(value, delay, interval, count) => {
-            let Some(control) = &control else { continue };
-            let _ = control.set_keepalive(value);
-            if value {
-              let mut keepalive = socket2::TcpKeepalive::new();
-              if delay > 0 {
-                keepalive = keepalive.with_time(Duration::from_secs(delay));
-              }
-              if let Some(interval) = interval {
-                keepalive = keepalive.with_interval(Duration::from_secs(interval));
-              }
-              #[cfg(not(windows))]
-              if let Some(count) = count {
-                keepalive = keepalive.with_retries(count);
-              }
-              #[cfg(windows)]
-              let _ = count;
-              let _ = control.set_tcp_keepalive(&keepalive);
-            }
-          }
-          Command::Tos(value) => {
-            let Some(control) = &control else { continue };
-            #[cfg(not(windows))]
-            if let Ok(address) = control.local_addr()
-              && address.is_ipv6()
-            {
-              let _ = control.set_tclass_v6(value);
-              continue;
-            }
-            let _ = control.set_tos_v4(value);
-          }
+          Command::NoDelay(_) | Command::KeepAlive(..) | Command::Tos(_) => options(&command),
+          Command::Hello(_) => {}
           Command::Reset => {
             let _ = control
               .as_ref()
@@ -538,7 +677,13 @@ async fn run(
 }
 
 // The `secure` event of a TLS socket, with the certificate of the peer.
-fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8>) -> Payload {
+// `sizes` has the length of each certificate of the chain, and `bytes` has them one after the other.
+fn secure_event(
+  session: &rustls::CommonState,
+  error: Option<&str>,
+  certs: &[CertificateDer<'_>],
+) -> Payload {
+  let cert = certs.first().map_or(&[][..], |cert| cert.as_ref());
   let modern = session.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
   let mut event = json!({
       "kind": "secure",
@@ -548,12 +693,13 @@ fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8
       "error": error,
       "resumed": session.handshake_kind() == Some(rustls::HandshakeKind::Resumed),
       "group": session.negotiated_key_exchange_group().map(|group| u16::from(group.name())),
+      "sizes": certs.iter().map(|cert| cert.len()).collect::<Vec<_>>(),
   });
   for (name, algorithm) in [
     ("fingerprint", &ring::digest::SHA1_FOR_LEGACY_USE_ONLY),
     ("fingerprint256", &ring::digest::SHA256),
   ] {
-    let digest = ring::digest::digest(algorithm, &cert);
+    let digest = ring::digest::digest(algorithm, cert);
     event[name] = digest
       .as_ref()
       .iter()
@@ -562,9 +708,16 @@ fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8
       .join(":")
       .into();
   }
-  Payload::with_bytes(event, "bytes", cert)
+  let bytes: Vec<u8> = certs.iter().flat_map(|cert| cert.iter().copied()).collect();
+  Payload::with_bytes(event, "bytes", bytes)
 }
 
+// Events of all sockets carry the order in which they happened, so a poll gives them in that order, as libuv does.
+static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn ordered(mut event: Payload) -> Payload {
+  event.value["order"] = ORDER.fetch_add(1, Ordering::Relaxed).into();
+  event
+}
 type Accepted = Box<dyn Transport>;
 // A stream that opens, and the fields that it adds to its `connect` event.
 type Opening =
@@ -598,7 +751,8 @@ enum Listener {
 struct Server {
   events: mpsc::Receiver<Accepted>,
   // A TLS server starts TLS on each connection that it accepts.
-  tls: Option<Arc<rustls::ServerConfig>>,
+  // The configuration, and whether JavaScript chooses one for each server name.
+  tls: Option<(Arc<rustls::ServerConfig>, bool)>,
   // `pauseOnConnect`: a socket reads nothing before JavaScript resumes it.
   paused: bool,
   listener: Arc<Mutex<Option<Listener>>>,
@@ -657,10 +811,10 @@ impl State {
       .await;
       let failed = result.is_err();
       if let Err(error) = result {
-        let _ = output.send(failure(error).into()).await;
+        let _ = output.send(ordered(failure(error).into())).await;
       }
       let _ = output
-        .send(json!({"kind":"close","hadError":failed}).into())
+        .send(ordered(json!({"kind":"close","hadError":failed}).into()))
         .await;
       wake.wake();
     }));
@@ -896,7 +1050,12 @@ impl State {
       "listen" => {
         let options = &args[0];
         let tls = (!options["tls"].is_null())
-          .then(|| crate::web::server_tls(&options["tls"]))
+          .then(|| {
+            anyhow::Ok((
+              crate::web::server_tls(&options["tls"])?,
+              options["tls"]["sni"] == true,
+            ))
+          })
           .transpose()?;
         let runtime = crate::web::network()?;
         let _guard = runtime.enter();
@@ -1132,7 +1291,7 @@ impl State {
         }
         Ok(Value::Null)
       }
-      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "tos" | "reset" | "tls" => {
+      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "tos" | "reset" | "tls" | "hello" => {
         let socket = self
           .connections
           .get(&args[0].as_u64().context("Expected socket ID")?)
@@ -1152,46 +1311,80 @@ impl State {
           }
           "noDelay" => Command::NoDelay(args[1] == true),
           "tos" => Command::Tos(args[1].as_u64().unwrap_or(0) as u32),
+          "hello" => Command::Hello(
+            (!args[1].is_null())
+              .then(|| crate::web::server_tls(&args[1]))
+              .transpose()?,
+          ),
           "tls" => {
             let options = &args[1];
-            let verifier: Arc<dyn ServerCertVerifier> = match options["ca"].as_str() {
-              Some(ca) => {
-                let mut roots = rustls::RootCertStore::empty();
-                for cert in CertificateDer::pem_slice_iter(ca.as_bytes()) {
-                  roots.add(cert?)?;
-                }
-                rustls::client::WebPkiServerVerifier::builder(Arc::new(roots)).build()?
-              }
-              None => crate::web::roots(true),
+            let host = options["servername"]
+              .as_str()
+              .context("Expected server name")?;
+            // As OpenSSL, any name is a server name. A name that is not a DNS name goes out with no SNI, and fails the host name check.
+            let (name, sni) = match ServerName::try_from(host.to_owned()) {
+              Ok(name) => (name, true),
+              Err(_) => (ServerName::try_from("invalid")?, false),
             };
-            let checked = Arc::new(Checked {
-              verifier,
-              native: options["ca"].is_null(),
-              hostname: options["check"] != true,
-              reject: options["reject"] != false,
-              failure: Mutex::default(),
-            });
-            let builder = ClientConfig::builder()
-              .dangerous()
-              .with_custom_certificate_verifier(checked.clone());
-            let mut config = match (options["cert"].as_str(), options["key"].as_str()) {
-              (Some(cert), Some(key)) => builder.with_client_auth_cert(
-                CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
-                PrivateKeyDer::from_pem_slice(key.as_bytes())?,
-              )?,
-              _ => builder.with_no_client_auth(),
+            let resume = options["session"].as_u64();
+            let kept = resume.and_then(|id| saved(id, false, |saved| saved.kept.clone()).flatten());
+            let (mut config, checked) = if let Some((checked, creds)) = kept {
+              let config = ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(checked.clone())
+                .with_client_cert_resolver(creds);
+              (config, checked)
+            } else {
+              let verifier: Arc<dyn ServerCertVerifier> = match options["ca"].as_str() {
+                Some(ca) => {
+                  let mut roots = rustls::RootCertStore::empty();
+                  // webpki cannot read some certificates, such as X.509 v1 ones, and the check of their servers fails.
+                  roots.add_parsable_certificates(
+                    CertificateDer::pem_slice_iter(ca.as_bytes()).collect::<Result<Vec<_>, _>>()?,
+                  );
+                  rustls::client::WebPkiServerVerifier::builder(Arc::new(roots)).build()?
+                }
+                None => crate::web::roots(true),
+              };
+              let checked = Arc::new(Checked {
+                verifier,
+                native: options["ca"].is_null(),
+                hostname: options["check"] != true,
+                host: host.into(),
+                reject: options["reject"] != false,
+                failure: Mutex::default(),
+              });
+              let builder = ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(checked.clone());
+              let config = match (options["cert"].as_str(), options["key"].as_str()) {
+                (Some(cert), Some(key)) => builder.with_client_auth_cert(
+                  CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
+                  PrivateKeyDer::from_pem_slice(key.as_bytes())?,
+                )?,
+                _ => builder.with_no_client_auth(),
+              };
+              (config, checked)
             };
             config.alpn_protocols = serde_json::from_value::<Vec<String>>(options["alpn"].clone())?
               .into_iter()
               .map(String::into_bytes)
               .collect();
-            let name = ServerName::try_from(
-              options["servername"]
-                .as_str()
-                .context("Expected server name")?
-                .to_owned(),
-            )?;
-            Command::Tls(Box::new(Upgrade::Connect(Arc::new(config), name, checked)))
+            config.enable_sni = sni;
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let sessions = Arc::new(Sessions {
+              own: NEXT.fetch_add(1, Ordering::Relaxed),
+              resume,
+              fresh: Default::default(),
+              kept: (checked.clone(), config.client_auth_cert_resolver.clone()),
+            });
+            config.resumption = rustls::client::Resumption::store(sessions.clone());
+            Command::Tls(Box::new(Upgrade::Connect(
+              Arc::new(config),
+              name,
+              checked,
+              sessions,
+            )))
           }
           _ => Command::KeepAlive(
             args[1] == true,
@@ -1213,9 +1406,9 @@ impl State {
           match webpki::EndEntityCert::try_from(&cert)?.verify_is_valid_for_subject_name(&name) {
             Ok(()) => Value::Null,
             Err(webpki::Error::CertNotValidForName(context)) => {
-              json!(altnames(&name, &context.presented))
+              json!(altnames(host, &name, &context.presented))
             }
-            Err(_) => json!(altnames(&name, &[])),
+            Err(_) => json!(altnames(host, &name, &[])),
           },
         )
       }
@@ -1224,7 +1417,7 @@ impl State {
         let tls = crate::web::server_tls(&args[1])?;
         // With no server, this only checks the certificate and key.
         if let Some(server) = args[0].as_u64().and_then(|id| self.servers.get_mut(&id)) {
-          server.tls = Some(tls);
+          server.tls = Some((tls, args[1]["sni"] == true));
         }
         Ok(Value::Null)
       }
@@ -1293,14 +1486,16 @@ impl State {
           let address = stream.address();
           let socket = self.spawn(
             Box::pin(async { Ok((stream, Value::Null)) }),
-            tls.map(|config| Box::new(Upgrade::Accept(config))),
+            tls.map(|(config, sni)| Box::new(Upgrade::Accept(config, sni))),
             paused,
           )?;
           events.push(json!({"server":server,"id":socket,"kind":"connection","address":address}));
         }
+        let accepted = events.len();
         self.connections.retain(|&id, socket| {
           crate::web::drain(&mut events, id, &mut socket.events, &["close"]).is_none()
         });
+        events[accepted..].sort_by_key(|event| event["order"].as_u64());
         Ok(json!(events))
       }
       _ => bail!("Unsupported TCP operation: {op}"),

@@ -505,6 +505,40 @@ fn sockets_with_bytes_after_the_response_are_not_reused() {
 }
 
 #[test]
+fn tls_servers_choose_contexts_by_name_and_clients_resume_sessions() {
+  run(
+    &(format!(
+      "const cert=`{CERT}`,key=`{KEY}`,extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`;"
+    ) + r#"
+        const {assert,tls}=__omapp,net=__omapp.module.createRequire()('net');
+        const der=pem=>Buffer.from(pem.replace(/-----[^-]+-----|\s/g,''),'base64');
+        const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)));
+        const get=(port,options)=>new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1',rejectUnauthorized:false,...options},()=>{let text='';socket.on('data',data=>text+=data).on('end',()=>resolve({socket,text}));}).on('error',reject);});
+        const server=tls.createServer({key,cert},socket=>socket.end(String(socket.servername)));
+        server.addContext('*.test',{key:extraKey,cert:extraCert});
+        const port=await listen(server);
+        const named=await get(port,{servername:'extra.test'}),plain=await get(port,{servername:'localhost'}),odd=await get(port,{servername:'not a name'});
+        assert.deepStrictEqual([named.text,named.socket.getPeerCertificate().raw.equals(der(extraCert)),named.socket._secure.chain.length],['extra.test',true,1]);
+        assert.deepStrictEqual([plain.text,plain.socket.getPeerCertificate().raw.equals(der(cert)),odd.text],['localhost',true,'false']);
+        let session;
+        const first=await new Promise(resolve=>{const socket=tls.connect({port,host:'127.0.0.1',rejectUnauthorized:false});socket.on('session',value=>session=value).resume().on('close',()=>resolve(socket));});
+        const second=await get(port,{session});
+        assert.deepStrictEqual([first.isSessionReused(),second.socket.isSessionReused()],[false,true]);
+        server.close();
+        const errors=[],picky=tls.createServer({key,cert,SNICallback:(name,callback)=>callback(new Error('no '+name))});
+        picky.on('tlsClientError',error=>errors.push(error.message));
+        await assert.rejects(get(await listen(picky),{servername:'x.test'}));
+        assert.deepStrictEqual(errors,['no x.test']);
+        picky.close();
+        const held=net.createServer(socket=>socket.pause());
+        const canceled=await new Promise(async resolve=>{const socket=net.connect(await listen(held),'127.0.0.1',()=>{socket.write(Buffer.alloc(64<<20),resolve);setTimeout(()=>socket.destroy(),50);});});
+        assert.strictEqual(canceled?.code,'ECANCELED');
+        held.close();
+    "#),
+  );
+}
+
+#[test]
 fn tls_calls_check_server_identity_and_net_honors_lookup() {
   let port = tls_server(CERT, KEY, None);
   run(
@@ -536,7 +570,8 @@ fn destroyed_sockets_settle_writes_in_flight_queued_and_end() {
       const results = [settle(socket, [Buffer.alloc(64 << 20)]), settle(socket, ['queued']), new Promise(resolve => socket.end(error => resolve(error?.code ?? null)))];
       await new Promise(resolve => setTimeout(resolve, 50));
       socket.destroy();
-      assert.deepStrictEqual(await Promise.all(results), [null, 'ERR_STREAM_DESTROYED', 'ERR_STREAM_DESTROYED']);
+      // As in Node.js, libuv cancels the write in flight, and the stream gives that error to the queued ones.
+      assert.deepStrictEqual(await Promise.all(results), ['ECANCELED', 'ECANCELED', 'ECANCELED']);
       const connecting = net.connect(server.address().port, '127.0.0.1');
       const waiting = [settle(connecting, ['first']), settle(connecting, ['second'])];
       connecting.destroy();

@@ -216,10 +216,11 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const pending = this._pending; this._pending = null; pending?.();
     }
     _destroy(error, callback) {
-      // As in Node.js, a write in flight completes and a write that waits for the connection fails. Then the stream fails the queued writes and end().
+      // As in Node.js, a write in flight is canceled and a write that waits for the connection fails. Then the stream fails the queued writes and end().
       const written = this._batch ?? this._written, waiting = this.connecting || this._held;
       this._batch = this._written = this._pending = this._held = this._queued = null;
-      if (written) queueMicrotask(() => written(waiting ? fail('ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established', Error) : null));
+      // As in libuv, a write that the system did not take yet is canceled.
+      if (written) queueMicrotask(() => written(waiting ? fail('ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established', Error) : Object.assign(new Error('write ECANCELED'), { errno: errno('ECANCELED'), code: 'ECANCELED', syscall: 'write' })));
       if (this._socket !== undefined) { call('web.tcp.destroy', this._socket); sockets.delete(this._socket); this._socket = undefined; }
       clearTimeout(this._timer); this._timer = null; this.connecting = false; this._handle = null;
       this._server?._clients.delete(this);
@@ -462,10 +463,11 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const settings = options.secureContext?.context ?? options;
       if (settings.pfx) throw unsupported('PFX certificates');
       if (options.isServer) {
+        if (options.SNICallback != null && typeof options.SNICallback !== 'function') throw argType('options.SNICallback', 'of type function', options.SNICallback);
         super(); Object.assign(this, { encrypted: true, authorized: false, authorizationError: null, alpnProtocol: false, _tlsServer: options.server ?? null, _check: null, _settings: {} });
       } else {
         super(options); this.encrypted = true; this.authorized = false; this.authorizationError = null; this.alpnProtocol = false; this.servername = options.servername || options.host || 'localhost';
-        this._settings = { servername: this.servername, ca: pem(settings.ca) ?? defaultCA, cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols), reject: !!(options.rejectUnauthorized ?? globalThis.process?.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0') };
+        this._settings = { servername: this.servername, ca: pem(settings.ca) ?? defaultCA, cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols), reject: !!(options.rejectUnauthorized ?? globalThis.process?.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0'), session: options.session && +/^omapp-session:(\d+):\d+$/.exec(Buffer.from(options.session).toString('latin1'))?.[1] || undefined };
         this._check = typeof options.checkServerIdentity === 'function' ? options.checkServerIdentity : null; this._settings.check = !!this._check;
       }
       // No application byte goes out before secureConnect is decided.
@@ -493,6 +495,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       return { name: protocol === 'TLSv1.3' ? standardName : standardName.slice(4).replace('_WITH_', '_').replace(/AES_(\d+)/, 'AES$1').replace('POLY1305_SHA256', 'POLY1305').replaceAll('_', '-'), standardName, version: protocol };
     }
     getPeerCertificate() { const { raw, fingerprint, fingerprint256 } = this._secure ?? {}; return raw ? { raw, fingerprint, fingerprint256 } : {}; }
+    // The session is a name for sessions that this process keeps.
+    getSession() { return this._session; }
     isSessionReused() { return !!this._secure?.resumed; }
     getEphemeralKeyInfo() { const [name, size] = groups[this._secure?.group] ?? []; return this._tlsServer || !name ? {} : { type: 'ECDH', name, size }; }
     // rustls never renegotiates.
@@ -509,7 +513,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       this.servername = this._settings.servername = name;
     }
   }
-  // A TLS server is a TCP server that wraps each connection. `SNICallback` and `requestCert` are not supported.
+  // A TLS server is a TCP server that wraps each connection. `requestCert` is not supported.
   class TLSServer extends Server {
     constructor(options, listener) {
       if (typeof options === 'function') { listener = options; options = {}; }
@@ -517,8 +521,10 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (options === null || typeof options !== 'object') throw argType('options', 'of type object', options);
       const settings = options.secureContext?.context ?? options;
       secure(settings, true);
+      if (options.SNICallback != null && typeof options.SNICallback !== 'function') throw argType('options.SNICallback', 'of type function', options.SNICallback);
       super(options);
-      this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols) };
+      this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols), sni: !!options.SNICallback };
+      this._contexts = []; this._sni = options.SNICallback;
       if (listener) this.on('secureConnection', listener);
       this.on('connection', socket => {
         const secure = new TLSSocket(socket, { ...options, isServer: true, server: this });
@@ -531,6 +537,22 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (options.pfx) throw unsupported('PFX certificates');
       this._tls = { ...this._tls, cert: pem(options.cert), key: pem(options.key) };
       if (this.listening) call('web.tcp.secure', this._server, this._tls);
+    }
+    addContext(hostname, context) {
+      if (!hostname) throw fail('ERR_TLS_REQUIRED_SERVER_NAME', '"servername" is required parameter for Server.addContext', Error);
+      const pattern = new RegExp(`^${String(hostname).replace(/([.^$+?\-\\[\]{}])/g, '\\$1').replaceAll('*', '[^.]*')}$`, 'i');
+      this._contexts.push([pattern, context instanceof SecureContext ? context : tls.createSecureContext(context)]);
+      if (!this._tls.sni) { this._tls.sni = true; if (this.listening) call('web.tcp.secure', this._server, this._tls); }
+    }
+    // The server name of a client, before the handshake goes on. As in Node.js, the last matching context of `addContext()` wins.
+    _hello(socket, name) {
+      const done = (error, context) => {
+        if (socket.destroyed) return;
+        if (error) { socket.destroy(error); return; }
+        const settings = context?.context ?? context;
+        try { call('web.tcp.hello', socket._socket, settings ? { cert: pem(settings.cert), key: pem(settings.key), alpn: this._tls.alpn, sni: true } : null); } catch (error) { socket.destroy(error); }
+      };
+      if (this._sni) this._sni(name, done); else done(null, this._contexts.findLast(([pattern]) => pattern.test(name))?.[1]);
     }
   }
   class SecureContext { constructor(options) { this.context = options; } }
@@ -633,7 +655,13 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         else if (event.kind === 'data') { if (socket._idleGuard) { socket.destroy(); return; } const data = Buffer.from(decode(event.bytes).buffer); socket._bytesRead += data.length; socket._unrefTimer(); if (socket._onread) { (socket._rest ??= []).push(data); call('web.tcp.taken', event.id, event.size); socket._feed(); } else if (socket.push(data)) call('web.tcp.taken', event.id, event.size); else if (!socket._paused) { socket._paused = true; call('web.tcp.pause', event.id, true); } }
         else if (event.kind === 'written') { socket._unrefTimer(); const callback = socket._written; socket._written = null; callback?.(); }
         else if (event.kind === 'tls') { const next = socket._upgrade; if (next) { sockets.set(event.id, next); Object.assign(next, { _address: event.address, connecting: false, _paused: socket._paused }); next._handle ??= new Handle(next); socket._socket = undefined; socket._paused = false; } }
-        else if (event.kind === 'secure') { socket.authorized = !event.error; socket.authorizationError = event.error ?? null; socket.alpnProtocol = event.alpn ?? false; socket._secure = { ...event, raw: Buffer.from(decode(event.bytes).buffer) };
+        else if (event.kind === 'hello') { socket.servername = event.servername; socket._tlsServer?._hello(socket, event.servername); }
+        else if (event.kind === 'session') { socket._session = Buffer.from(`omapp-session:${event.session}:${socket._sessions = (socket._sessions ?? 0) + 1}`); socket.emit('session', socket._session); }
+        else if (event.kind === 'secure') { socket.authorized = !event.error; socket.authorizationError = event.error ?? null; socket.alpnProtocol = event.alpn ?? false; let at = 0; const bytes = Buffer.from(decode(event.bytes).buffer), chain = event.sizes.map(size => bytes.subarray(at, at += size)); socket._secure = { ...event, raw: chain[0], chain };
+          // A server does not ask for the certificate of the client, so the client is not authorized, as in Node.js.
+          if (socket._tlsServer) Object.assign(socket, { servername: event.servername ?? false, authorized: false });
+          // In TLS 1.3, the session comes later, and the one of the handshake does not resume.
+          if (event.session) socket._session ??= Buffer.from(`omapp-session:${event.session}:0`);
           const mismatch = !event.error && socket._check?.(socket.servername, socket.getPeerCertificate());
           if (mismatch) { socket.authorized = false; socket.authorizationError = mismatch.code ?? mismatch.message; if (socket._settings.reject) { socket.destroy(mismatch); return; } }
           socket._verified = true; const held = socket._held; socket._held = null; held?.();

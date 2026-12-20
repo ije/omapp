@@ -243,9 +243,31 @@ pub(crate) fn version1<'a>(
 // A TLS server configuration from a PEM certificate chain and key, and the ALPN protocols.
 pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::ServerConfig>> {
   use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
-  let cert = options["cert"]
-    .as_str()
-    .context("A TLS server needs a certificate")?;
+  let alpn = options["alpn"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|name| Some(name.as_str()?.as_bytes().to_vec()))
+    .collect();
+  // A server with `SNICallback` may have no certificate of its own.
+  let Some(cert) = options["cert"].as_str() else {
+    ensure!(options["sni"] == true, "A TLS server needs a certificate");
+    #[derive(Debug)]
+    struct Nothing;
+    impl rustls::server::ResolvesServerCert for Nothing {
+      fn resolve(
+        &self,
+        _: rustls::server::ClientHello<'_>,
+      ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        None
+      }
+    }
+    let mut config = rustls::ServerConfig::builder()
+      .with_no_client_auth()
+      .with_cert_resolver(Arc::new(Nothing));
+    config.alpn_protocols = alpn;
+    return Ok(Arc::new(config));
+  };
   let key = options["key"]
     .as_str()
     .context("A TLS server needs a key")?;
@@ -272,12 +294,7 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
   let mut config = rustls::ServerConfig::builder()
     .with_no_client_auth()
     .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
-  config.alpn_protocols = options["alpn"]
-    .as_array()
-    .into_iter()
-    .flatten()
-    .filter_map(|name| Some(name.as_str()?.as_bytes().to_vec()))
-    .collect();
+  config.alpn_protocols = alpn;
   Ok(Arc::new(config))
 }
 
