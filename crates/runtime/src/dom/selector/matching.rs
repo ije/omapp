@@ -344,6 +344,27 @@ fn auto_rtl(doc: &Document, id: usize, memo: &mut SelectorCache) -> bool {
   memo.depend(id, 2);
   memo.depend(id, 3);
   let node = &doc.nodes[id];
+  // Only text-like inputs take their direction from their value; the others are left-to-right.
+  if node.tag == "input"
+    && [
+      "date",
+      "month",
+      "week",
+      "time",
+      "datetime-local",
+      "number",
+      "range",
+      "color",
+      "checkbox",
+      "radio",
+      "file",
+      "image",
+    ]
+    .iter()
+    .any(|kind| node.input_type().eq_ignore_ascii_case(kind))
+  {
+    return false;
+  }
   if let Some(value) = node.current_value() {
     return renderer::right_to_left(value) == Some(true);
   }
@@ -966,7 +987,12 @@ fn matches_with(
           if attribute == "dir" && value.is_none() && doc.nodes[ancestor].tag == "bdi" {
             break;
           }
-          current = doc.nodes[ancestor].parent;
+          // A shadow tree takes the language and direction of its host, and `contenteditable` doesn't cross it.
+          current = doc.nodes[ancestor].parent.or_else(|| {
+            (attribute != "contenteditable")
+              .then(|| memo.hosts.get(&ancestor).copied())
+              .flatten()
+          });
         }
         match name.as_str() {
           "lang" => value.is_some_and(|value| {

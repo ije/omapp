@@ -493,8 +493,22 @@ fn rendered_text(
       }
       _ => {}
     }
+    // SVG paint servers and resources draw no text of their own.
     if replaced
-      || matches!(current.tag.as_str(), "noscript" | "template")
+      || matches!(
+        current.tag.as_str(),
+        "noscript"
+          | "template"
+          | "defs"
+          | "stop"
+          | "linearGradient"
+          | "radialGradient"
+          | "pattern"
+          | "mask"
+          | "clipPath"
+          | "marker"
+          | "symbol"
+      )
       || crate::render::layout::cull::skipping(doc, &state.layout, computed, node, false)
     {
       continue;
@@ -508,13 +522,17 @@ fn rendered_text(
       }
       None => &current.children,
     };
-    // A select draws only its options.
+    // A select draws only its options, and a closed details only its summary.
     let select = current.tag == "select";
+    let closed = current.tag == "details" && !current.attrs.contains_key("open");
     pending.extend(
       children
         .iter()
         .rev()
-        .filter(|&&child| !select || doc.nodes[child].tag != "#text")
+        .filter(|&&child| {
+          let tag = &doc.nodes[child].tag;
+          (!select || tag != "#text") && (!closed || tag == "summary")
+        })
         .map(|&child| Step::Open(child, blockify)),
     );
   }
