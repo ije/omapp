@@ -2297,6 +2297,8 @@ fn node_fs_arguments_encodings_and_options_match_node() {
           fs.rmSync(path.join(to,'a','entry'));fs.writeFileSync(path.join(to,'a','entry'),'kept');fs.rmSync(path.join(from,'a','entry'));fs.symlinkSync(path.join(target,'dir'),path.join(from,'a','entry'));
           assert.throws(()=>fs.cpSync(from,to,{dereference:true,recursive:true}),{code:'ENOTDIR'});assert.strictEqual(fs.readFileSync(path.join(to,'a','entry'),'utf8'),'kept');
         }
+        fs.mkdirSync(path.join(root,'cf','bar'),{recursive:true});fs.mkdirSync(path.join(root,'ct'));fs.writeFileSync(path.join(root,'ct','bar'),'file');
+        const filter=name=>!name.includes('bar');fs.cpSync(path.join(root,'cf','bar'),path.join(root,'ct','bar'),{filter,recursive:true});await fs.promises.cp(path.join(root,'cf','bar'),path.join(root,'ct','bar'),{filter,recursive:true});
     "#
     .replace("ROOT", &root),
   );

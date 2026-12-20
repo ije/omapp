@@ -900,6 +900,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   };
   // Yields the file operations, so cpSync() and cp() share it. `peek` gives null for a missing file, `link` for a file that is not a link.
   const copy = function* (from, to, o, nested) {
+    // As in Node.js, the filter runs before any check, so a filtered entry can't fail.
+    if (o.filter && !(yield ['filter', from, to])) return;
     const source = yield [o.dereference ? 'stat' : 'lstat', from], target = yield ['peek', to, o.dereference];
     if (target) {
       if (target.ino && target.dev && target.ino === source.ino && target.dev === source.dev) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', 'src and dest cannot be the same', to);
@@ -916,7 +918,6 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         if (stats.ino === source.ino && stats.dev === source.dev) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', `cannot copy ${from} to a subdirectory of self ${to}`, to);
       }
     }
-    if (o.filter && !(yield ['filter', from, to])) return;
     if (!nested && !(yield ['peek', path.dirname(to), true])) yield ['mkdir', path.dirname(to), { recursive: true }];
     if (source.isDirectory()) {
       if (!o.recursive) throw cpError('ERR_FS_EISDIR', 'EISDIR', `${from} is a directory (not copied)`, from);
