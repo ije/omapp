@@ -353,7 +353,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       this.#iv = iv === null && mode === 'ecb' ? Buffer.alloc(0) : input(iv, undefined, true);
       if (mode === 'gcm' ? !this.#iv.length : this.#iv.length !== (mode === 'ecb' ? 0 : mode === 'chacha20-poly1305' ? 12 : 16)) throw Object.assign(new TypeError('Invalid initialization vector'), { code: 'ERR_CRYPTO_INVALID_IV' });
       const length = options?.authTagLength;
-      if (length !== undefined && !(Number.isInteger(length) && (mode === 'chacha20-poly1305' ? length >= 1 && length <= 16 : tagLengths(length)))) throw invalidTag(length);
+      if (length !== undefined && !(Number.isInteger(length) && (decrypt ? length === 16 : mode === 'chacha20-poly1305' ? length >= 1 && length <= 16 : tagLengths(length)))) throw invalidTag(length);
       this.#tagLength = length ?? 16;
       if (mode === 'ecb') this.#iv = Buffer.alloc(16);
       // CFB and OFB keep the register and the keystream block.
@@ -657,7 +657,10 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (!ArrayBuffer.isView(opts.key) && !(opts.key instanceof ArrayBuffer)) throw typeError(`${name}.key`, 'an instance of ArrayBuffer, Buffer, TypedArray, or DataView', opts.key);
       const kind = opts.asymmetricKeyType, bytes = Buffer.from(input(opts.key)), invalid = () => fail('ERR_INVALID_ARG_VALUE', 'Invalid key data', TypeError);
       if (typeof kind !== 'string') throw typeError(`${name}.asymmetricKeyType`, 'of type string', kind);
-      if (!['rsa', 'rsa-pss', 'dsa', 'ec', 'ed25519', 'ed448', 'x25519', 'x448', 'dh', 'ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87', 'ml-kem-512', 'ml-kem-768', 'ml-kem-1024'].includes(kind) && !kind.startsWith('slh-dsa-')) fail('ERR_INVALID_ARG_VALUE', `Invalid asymmetricKeyType: ${kind}`, TypeError);
+      if (want === 'private' && format === 'raw-seed') fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', 'The selected key encoding is incompatible with the key type');
+      if (!['rsa', 'rsa-pss', 'dsa', 'ec', 'ed25519', 'ed448', 'x25519', 'x448', 'dh', 'ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87', 'ml-kem-512', 'ml-kem-768', 'ml-kem-1024'].includes(kind) && !kind.startsWith('slh-dsa-')) fail('ERR_INVALID_ARG_VALUE', `Invalid asymmetricKeyType: ${kind.split('\0')[0]}`, TypeError);
+      // As with OpenSSL 3.0, which has no ML-DSA, ML-KEM or SLH-DSA.
+      if (kind.startsWith('ml-') || kind.startsWith('slh-')) fail('ERR_INVALID_ARG_VALUE', 'Unsupported key type', TypeError);
       if (want === 'private' && format === 'raw-public') fail('ERR_INVALID_ARG_VALUE', `The property '${name}.format' is invalid. Received 'raw-public'`, TypeError);
       if (format === 'raw-seed' || !['ec', 'ed25519', 'x25519'].includes(kind)) fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', 'The selected key encoding is incompatible with the key type');
       let curve = kind;

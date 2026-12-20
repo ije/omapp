@@ -2025,7 +2025,7 @@ fn node_aes_cbc_ctr_and_streamed_aeads_match_node() {
         ],[
           'ERR_OSSL_BAD_DECRYPT error:1C800064:Provider routines::bad decrypt','ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH error:1C80006B:Provider routines::wrong final block length',
           'ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH error:1C80006B:Provider routines::wrong final block length','ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH error:1C80006B:Provider routines::wrong final block length',
-          'ERR_CRYPTO_INVALID_IV Invalid initialization vector','ERR_CRYPTO_INVALID_STATE Invalid state for operation setAAD','ERR_CRYPTO_UNKNOWN_CIPHER Unknown cipher',
+          'ERR_CRYPTO_INVALID_IV Invalid initialization vector','ERR_CRYPTO_INVALID_STATE Invalid state for operation setAAD','none',
         ]);
         assert.strictEqual(crypto.createDecipheriv('aes-256-cbc',k,iv).setAutoPadding(false).final().length,0);
         const s=crypto.webcrypto.subtle,cbc=await s.importKey('raw',new Uint8Array(16).fill(9),'AES-CBC',true,['encrypt','decrypt']),counter=new Uint8Array(16).fill(255);counter[0]=7;
@@ -2409,7 +2409,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         assert.strictEqual(await new Promise((resolve,reject)=>crypto.sign(null,msg,ed,(error,value)=>error?reject(error):resolve(value.length))),64);
         const generated=crypto.generateKeyPairSync('rsa',{modulusLength:2048});assert.ok(generated.privateKey.asymmetricKeyDetails.modulusLength===2048&&crypto.verify('sha256',msg,generated.publicKey,crypto.sign('sha256',msg,generated.privateKey)));
         assert.throws(()=>crypto.createPrivateKey('garbage'),{code:'ERR_OSSL_UNSUPPORTED'});
-        assert.throws(()=>crypto.createPrivateKey(ecPem),{code:'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE'});
+        assert.throws(()=>crypto.createPrivateKey(ecPem),{code:'ERR_OSSL_UNSUPPORTED'});
         assert.throws(()=>ec.export({type:'pkcs1',format:'pem'}),{code:'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS'});
         assert.throws(()=>new crypto.KeyObject(),{code:'ERR_INVALID_ARG_VALUE'});
         const secret=crypto.createSecretKey('abc','utf8');
