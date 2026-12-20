@@ -432,6 +432,25 @@ fn nested_variants_are_bounded_and_follow_tailwind_rules() {
 }
 
 #[test]
+fn old_start_and_end_fractions_have_no_spaces() {
+  // From Tailwind 4.3.5.
+  assert_generated(
+    "",
+    &[
+      ("end-1/2", ".end-1\\/2{inset-inline-end:calc(1/2 * 100%);}"),
+      (
+        "-start-1/3",
+        ".-start-1\\/3{inset-inline-start:calc(calc(1/3 * 100%) * -1);}",
+      ),
+      (
+        "inset-s-1/2",
+        ".inset-s-1\\/2{inset-inline-start:calc(1 / 2 * 100%);}",
+      ),
+    ],
+  );
+}
+
+#[test]
 fn invalid_arbitrary_values_stay_out_of_the_sheet() {
   assert_generated(
     "",

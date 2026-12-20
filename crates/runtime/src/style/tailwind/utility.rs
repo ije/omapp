@@ -598,7 +598,12 @@ impl Config {
               if ratio && quarter(value) && quarter(modifier) {
                 Some(format!("{value}/{modifier}"))
               } else if spec.fraction && integer(value) && integer(modifier) {
-                Some(negate(format!("calc({value} / {modifier} * 100%)")))
+                // Like Tailwind, the old `start-*` and `end-*` have no spaces.
+                Some(match (&spec.bare, negative) {
+                  (Bare::Start, true) => format!("calc(calc({value}/{modifier} * 100%) * -1)"),
+                  (Bare::Start, false) => format!("calc({value}/{modifier} * 100%)"),
+                  _ => negate(format!("calc({value} / {modifier} * 100%)")),
+                })
               } else {
                 return None;
               }
