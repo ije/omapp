@@ -548,7 +548,7 @@
   const bytes = globalThis.__omappBytes;
   delete globalThis.__omappBytes;
   const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes, each));
-  const http = once(() => installHTTP(stream(), events.EventEmitter, netModule(), installHTTPS));
+  const http = once(() => installHTTP(stream(), events.EventEmitter, netModule(), installHTTPS, node));
   const clientRequest = once(() => class ClientRequest extends http().FetchRequest {
     constructor(options) {
       options = typeof options === 'string' ? { url: options } : { ...options };
