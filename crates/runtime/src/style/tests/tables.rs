@@ -26,6 +26,20 @@ fn collapsed_table_borders_straddle_grid_lines() {
 }
 
 #[test]
+fn border_spacing_adds_to_a_padding_of_zero_like_chrome() {
+  let doc = Document::parse(
+    "<table id=zero style='padding: 0; border-spacing: 4px 2px'><tr><td>a</td></tr></table>
+    <table id=own style='padding: 1px 0 0; border-spacing: 4px'><tr><td>a</td></tr></table>",
+  );
+  let computed = styles(&doc, 800., 600.);
+  let edges = |selector, props| {
+    Lengths::new(16., 800., 600.).edges(&typed(&computed[element(&doc, selector)]), props, 0.)
+  };
+  assert_eq!(edges("#zero", PADDING), [2., 4., 2., 4.]);
+  assert_eq!(edges("#own", PADDING), [5., 4., 4., 4.]);
+}
+
+#[test]
 fn collapsed_tables_take_outer_edges_by_position_and_stay_cached() {
   let doc = Document::parse(
     "<style>table{border-collapse:collapse;border:4px solid}td{border:2px solid}</style><table><tr><td id=a></td><td></td><td id=c></td></tr><tr><td></td><td id=m></td><td></td></tr><tr><td></td><td></td><td id=z></td></tr></table>",

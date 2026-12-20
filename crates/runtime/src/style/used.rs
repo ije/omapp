@@ -32,7 +32,11 @@ pub(crate) fn border_spacing(style: &mut Style) {
         (Prop::PADDING_BOTTOM, row),
         (Prop::PADDING_LEFT, column),
       ] {
-        let value = format!("calc({} + {gap})", style.get(prop).unwrap_or("0px"));
+        // A unitless 0 can't be a term of a sum.
+        let value = match style.get(prop) {
+          None | Some("0" | "0px") => gap.to_owned(),
+          Some(padding) => format!("calc({padding} + {gap})"),
+        };
         style.insert(prop, value);
       }
     }
