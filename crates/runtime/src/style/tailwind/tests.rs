@@ -139,25 +139,21 @@ fn dump() {
         .unwrap();
       }
     };
-    let own: String = (children.iter())
-      .filter(|child| matches!(child, Rule::Declarations(..)))
-      .map(Rule::source)
-      .collect();
     let close = "}".repeat(at.matches('{').count());
-    match rule {
-      _ if own.is_empty() => {}
-      Rule::Style(..) => write!(out, "{at}{head}{{{own}}}{close}").unwrap(),
-      _ => write!(out, "{at}{head}{{{parent}{{{own}}}}}{close}").unwrap(),
-    }
-    let (parent, at) = match rule {
+    let (parent, inner) = match rule {
       Rule::Style(..) => (head.as_str(), at.to_owned()),
       _ => (parent, format!("{at}{head}{{")),
     };
-    for child in children
-      .iter()
-      .filter(|child| !matches!(child, Rule::Declarations(..)))
-    {
-      flat(child, parent, &at, out);
+    for child in children {
+      match (child, rule) {
+        (Rule::Declarations(..), Rule::Style(..)) => {
+          write!(out, "{at}{head}{{{}}}{close}", child.source()).unwrap()
+        }
+        (Rule::Declarations(..), _) => {
+          write!(out, "{at}{head}{{{parent}{{{}}}}}{close}", child.source()).unwrap()
+        }
+        _ => flat(child, parent, &inner, out),
+      }
     }
   }
   let mut page = String::new();

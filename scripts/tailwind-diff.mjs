@@ -46,19 +46,52 @@ const inline = (file, seen = new Set()) => fs.readFileSync(file, 'utf8').replace
 const css = inline(path.resolve(cssFile))
 
 const value = text => text.replace(/\s+/g, ' ').replace(/\s*([,()])\s*/g, '$1').replace(/'/g, '"').replace(/(^|[^\w.])0\.(\d)/g, '$1.$2').trim()
-const selectorText = text => value(text).replace(/\s*([>+~])\s*/g, '$1')
+// A space after `)` is a combinator in selectors, and `*::marker` is `::marker`.
+const selectorText = text =>
+  text.replace(/\s+/g, ' ').replace(/\s*([,>+~])\s*/g, '$1').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/'/g, '"')
+    .replace(/(^|[\s>+~(,])\*(?=::)/g, '$1').trim()
+const selectors = selector => {
+  const out = ['']
+  let depth = 0
+  for (const char of selector) {
+    depth += char === '(' || char === '[' ? 1 : char === ')' || char === ']' ? -1 : 0
+    if (char === ',' && !depth) out.push('')
+    else out[out.length - 1] += char
+  }
+  return out.filter(Boolean)
+}
+// Tailwind writes `group-*` and `peer-*` as `:is(.group:hover .x)`, which is `.x:is(.group:hover *)`.
+const hoisted = selector => {
+  if (!selector.startsWith(':is(')) return selector
+  // The places of the top-level characters of `:is()`, and its end.
+  const tops = []
+  let i = 4
+  for (let depth = 0; i < selector.length; i++) {
+    if (selector[i] === '\\') i++
+    else if ('(['.includes(selector[i])) depth++
+    else if (selector[i] === ']' || (selector[i] === ')' && depth)) depth--
+    else if (selector[i] === ')') break
+    else if (!depth) tops.push(i)
+  }
+  const cut = tops.filter(at => ' ~+>'.includes(selector[at])).at(-1)
+  const right = selector.slice(cut + 1, i)
+  if (!cut || tops.some(at => selector[at] === ',') || !/^[.:]/.test(right)) return selector
+  return `${hoisted(right)}:is(${selector.slice(4, cut + 1)}*)${selector.slice(i + 1)}`
+}
 // Flattens nested rules into `at-rules | selector { declarations }` lines, and sorts the parts of the header.
 const parse = text => {
   const parts = { theme: new Map(), property: new Map(), keyframes: new Map(), base: [], utilities: [], author: [] }
   const walk = (node, at, selector, part) => {
     let decls = []
-    // Next rules with the same selector and at-rules are one rule.
+    // A selector list is a rule for each selector, and a rule joins the one before with the same selector and at-rules.
     const flush = () => {
       const lines = parts[part] ?? parts.author
-      const head = `${at}| ${selector} {`
-      if (decls.length && selector && lines.at(-1)?.startsWith(head) && !lines.at(-1).slice(head.length).includes('{')) {
-        lines.push(`${lines.pop().slice(0, -1)};${decls.join(';')}}`)
-      } else if (decls.length && selector) lines.push(`${head}${decls.join(';')}}`)
+      for (const one of decls.length ? selectors(selector).map(hoisted) : []) {
+        const head = `${at}| ${one} {`
+        if (lines.at(-1)?.startsWith(head) && !lines.at(-1).slice(head.length).includes('{')) {
+          lines.push(`${lines.pop().slice(0, -1)};${decls.join(';')}}`)
+        } else lines.push(`${head}${decls.join(';')}}`)
+      }
       decls = []
     }
     for (const child of node.nodes ?? []) {
