@@ -722,7 +722,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.mkstempSync = (prefix, o) => tempFile(prefix, o, (name, encode, fail) => { for (;;) { const file = name(); try { return { path: encode(file), fd: files.openSync(file, 'wx', 0o600) }; } catch (error) { if (error.code !== 'EEXIST') fail(error); } } });
   files.promises.mkstemp = (prefix, o) => tempFile(prefix, o, async (name, encode, fail) => { for (;;) { const file = name(); try { return { __proto__: null, path: encode(file), handle: await files.promises.open(file, 'wx', 0o600) }; } catch (error) { if (error.code !== 'EEXIST') fail(error); } } });
   files.mkstemp = (prefix, o, callback) => { if (typeof o === 'function') [o, callback] = [undefined, o]; if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); let result; try { result = files.mkstempSync(prefix, o); } catch (error) { return void process.nextTick(callback, error); } process.nextTick(callback, null, result); };
-  // As in Node.js, only macOS has lchmod(): O_SYMLINK opens the link itself.
+  // As in Node.js, only macOS has lchmod(): O_SYMLINK opens the link itself. Other platforms keep the names.
+  files.lchmodSync = files.lchmod = undefined;
+  files.promises.lchmod = async () => { throw Object.assign(new Error('The lchmod() method is not implemented'), { code: 'ERR_METHOD_NOT_IMPLEMENTED' }); };
   if (info.platform === 'darwin') {
     files.lchmodSync = (file, mode) => { const fd = files.openSync(file, S.O_WRONLY | S.O_SYMLINK); try { files.fchmodSync(fd, mode); } finally { files.closeSync(fd); } };
     files.lchmod = (file, mode, callback) => { if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); try { files.lchmodSync(file, mode); } catch (error) { return void process.nextTick(callback, error); } process.nextTick(callback, null); };
