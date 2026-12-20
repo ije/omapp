@@ -955,6 +955,11 @@ Object.assign(globalThis, {
   InputEvent,
   CompositionEvent,
   TextEvent,
+  Touch,
+  TouchList,
+  TouchEvent,
+  DeviceMotionEvent,
+  DeviceOrientationEvent,
   CanvasRenderingContext2D,
   ImageData,
   DataTransfer,
@@ -1140,7 +1145,7 @@ globalThis.Option = function Option(text = '', value, defaultSelected = false, s
 };
 const handler = (target, name) => internal.__omappHandlers(target, [name]);
 const globalHandlers =
-  'abort auxclick beforeinput beforematch beforetoggle blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata input invalid keydown keypress keyup load loadeddata loadedmetadata loadstart mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup paste pause play playing progress ratechange reset resize scroll scrollend scrollsnapchange scrollsnapchanging securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle volumechange waiting wheel animationstart animationiteration animationend animationcancel transitionrun transitionstart transitionend transitioncancel webkitAnimationStart webkitAnimationIteration webkitAnimationEnd webkitTransitionEnd gotpointercapture lostpointercapture pointerdown pointermove pointerrawupdate pointerup pointercancel pointerover pointerout pointerenter pointerleave'.split(
+  'abort auxclick beforeinput beforematch beforetoggle blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata input invalid keydown keypress keyup load loadeddata loadedmetadata loadstart mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup paste pause play playing progress ratechange reset resize scroll scrollend scrollsnapchange scrollsnapchanging securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle volumechange waiting wheel mousewheel animationstart animationiteration animationend animationcancel transitionrun transitionstart transitionend transitioncancel webkitAnimationStart webkitAnimationIteration webkitAnimationEnd webkitTransitionEnd gotpointercapture lostpointercapture pointerdown pointermove pointerrawupdate pointerup pointercancel pointerover pointerout pointerenter pointerleave'.split(
     ' '
   );
 for (const name of globalHandlers)
@@ -1168,7 +1173,7 @@ for (const [name, Type] of Object.entries(globalThis))
     (Type.prototype instanceof Node ||
       Type === Event ||
       Type.prototype instanceof Event ||
-      /^(HTML|SVG|DOM|Node|Text|Comment|Attr|Range|Selection|Tree|Mutation|Resize|Intersection|Validity|Static|XML|CSS|ShadowRoot|Custom|Image|Canvas|Font|Media|Data|Clipboard|Drag|Composition|Input|Focus|Keyboard|Mouse|Pointer|Wheel|UI|Toggle|Command|Submit|Offscreen|Screen|ElementImage|FileList|Highlight)/.test(
+      /^(HTML|SVG|DOM|Node|Text|Comment|Attr|Range|Selection|Tree|Mutation|Resize|Intersection|Validity|Static|XML|CSS|ShadowRoot|Custom|Image|Canvas|Font|Media|Data|Clipboard|Drag|Composition|Input|Focus|Keyboard|Mouse|Pointer|Wheel|UI|Toggle|Command|Submit|Offscreen|Screen|ElementImage|FileList|Highlight|Touch)/.test(
         name
       ) ||
       (Type.name === name && /^[A-Z]/.test(name))) &&
@@ -1220,6 +1225,7 @@ for (const [name, value] of Object.entries({
   if (!Object.hasOwn(globalThis, name))
     Object.defineProperty(globalThis, name, { configurable: true, enumerable: true, writable: true, value });
 Object.assign(globalThis, { BarProp, External });
+Object.defineProperty(globalThis, 'webkitURL', { value: URL, writable: true, configurable: true });
 internal.__omappScript = node => {
   currentScript = node ?? null;
 };

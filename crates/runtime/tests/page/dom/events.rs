@@ -2514,6 +2514,17 @@ fn dispatch_resets_targets_and_follows_window_event_and_activation_rules() {
         text.initTextEvent('textInput', true, true, window, 'a');
         same([text instanceof UIEvent, text.data], [true, 'a'], 'TextEvent');
         same(typeof new Blob(['a']).textStream().getReader, 'function', 'Blob.textStream()');
+        const wheel = new WheelEvent('wheel', { deltaY: 100 });
+        same([wheel.wheelDeltaY, wheel.wheelDelta, new WheelEvent('wheel', { wheelDeltaY: 120 }).wheelDelta], [-100, -100, 120], 'legacy wheel deltas');
+        const legacy = [];
+        document.body.addEventListener('mousewheel', e => legacy.push(e.type), { once: true });
+        document.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+        __omappDispatch('wheel', [document.body._id], { clientX: 1, clientY: 1, deltaY: 30 });
+        same(legacy, ['mousewheel'], 'only a trusted wheel event reaches mousewheel listeners');
+        const touch = new Touch({ identifier: 1, target: document.body, clientX: 5 }), touches = new TouchEvent('touchstart', { touches: [touch] }).touches;
+        same([touches.item(0) === touch, String(touches), touch.pageX, 'ontouchstart' in window], [true, '[object TouchList]', 5, false], 'Touch and TouchEvent without touch handlers');
+        same([new DeviceOrientationEvent('x', { alpha: 3 }).beta, new DeviceMotionEvent('x').acceleration, document.createEvent('DeviceMotionEvent').interval], [null, null, 0], 'device events');
+        same([webkitURL === URL, Object.keys(window).includes('webkitURL'), URL.length, URLSearchParams.length, URLSearchParams.prototype.delete.length], [true, false, 1, 0, 1], 'URL lengths and webkitURL');
         "#,
   );
   assert_eq!(result, "ok");
@@ -2523,6 +2534,10 @@ fn dispatch_resets_targets_and_follows_window_event_and_activation_rules() {
 fn document_accessors_follow_the_html_standard() {
   let (.., result) = offscreen_page(
     r#"
+        const list = document.body.appendChild(document.createElement('div'));
+        list.innerHTML = '<table>  <tr><td>a</td>  <td>b</td></tr>  </table><div style="visibility:hidden"><p><span style="visibility:visible">c</span></p>\n<div style="visibility:visible">d</div></div>';
+        same(list.innerText, 'a\tb\nc\nd', 'innerText skips table spaces and the line breaks of hidden boxes');
+        list.remove();
         document.cookie = '';
         document.cookie = 'a=b';
         document.cookie = 'c=\0';

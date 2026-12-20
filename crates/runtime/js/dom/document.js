@@ -130,6 +130,8 @@ class Document extends Node {
       keyboardevent: KeyboardEvent,
       compositionevent: CompositionEvent,
       textevent: TextEvent,
+      devicemotionevent: DeviceMotionEvent,
+      deviceorientationevent: DeviceOrientationEvent,
       dragevent: DragEvent,
       messageevent: MessageEvent,
       storageevent: StorageEvent,

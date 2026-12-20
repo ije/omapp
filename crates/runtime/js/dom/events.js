@@ -181,6 +181,17 @@ class WheelEvent extends MouseEvent {
     this.deltaY = +(options.deltaY ?? 0);
     this.deltaZ = +(options.deltaZ ?? 0);
     this.deltaMode = options.deltaMode >>> 0;
+    if (options.wheelDeltaX || options.wheelDeltaY) Object.assign(eventState(this), { wheelX: options.wheelDeltaX | 0, wheelY: options.wheelDeltaY | 0 });
+  }
+  // The legacy deltas of Chrome, with the other sign.
+  get wheelDeltaX() {
+    return eventState(this).wheelX || -this.deltaX | 0;
+  }
+  get wheelDeltaY() {
+    return eventState(this).wheelY || -this.deltaY | 0;
+  }
+  get wheelDelta() {
+    return this.wheelDeltaY || this.wheelDeltaX;
   }
 }
 for (const [name, value] of Object.entries({ DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 })) {
@@ -536,6 +547,44 @@ class DragEvent extends MouseEvent {
     options ??= {};
     super(type, options);
     this.dataTransfer = options.dataTransfer ?? null;
+  }
+}
+class Touch {
+  constructor(init) {
+    if (init?.identifier === undefined || init.target == null) throw new TypeError("Failed to construct 'Touch': identifier and target are required");
+    const { clientX = 0, clientY = 0 } = init;
+    Object.assign(this, { identifier: init.identifier | 0, target: init.target, screenX: init.screenX ?? 0, screenY: init.screenY ?? 0, clientX, clientY, pageX: init.pageX ?? clientX + scrollX, pageY: init.pageY ?? clientY + scrollY, radiusX: init.radiusX ?? 0, radiusY: init.radiusY ?? 0, rotationAngle: init.rotationAngle ?? 0, force: init.force ?? 0 });
+  }
+}
+class TouchList extends List {}
+class TouchEvent extends UIEvent {
+  constructor(type, options) {
+    options ??= {};
+    super(type, options);
+    for (const key of ['touches', 'targetTouches', 'changedTouches']) this[key] = listOf(TouchList, Array.from(options[key] ?? []));
+    for (const key of ['altKey', 'metaKey', 'ctrlKey', 'shiftKey']) this[key] = !!options[key];
+  }
+}
+// Pages get these, as in Chrome on a desktop, but no device sends them.
+class DeviceMotionEvent extends Event {
+  constructor(type, options) {
+    options ??= {};
+    super(type, options);
+    const vector = (value, keys) => (value ? Object.fromEntries(keys.map(key => [key, value[key] ?? null])) : null);
+    this.acceleration = vector(options.acceleration, ['x', 'y', 'z']);
+    this.accelerationIncludingGravity = vector(options.accelerationIncludingGravity, ['x', 'y', 'z']);
+    this.rotationRate = vector(options.rotationRate, ['alpha', 'beta', 'gamma']);
+    this.interval = options.interval ?? 0;
+  }
+}
+class DeviceOrientationEvent extends Event {
+  constructor(type, options) {
+    options ??= {};
+    super(type, options);
+    this.alpha = options.alpha ?? null;
+    this.beta = options.beta ?? null;
+    this.gamma = options.gamma ?? null;
+    this.absolute = !!options.absolute;
   }
 }
 // As in Chrome, only `document.createEvent('TextEvent')` makes one.

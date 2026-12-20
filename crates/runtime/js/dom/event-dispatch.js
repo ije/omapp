@@ -268,7 +268,8 @@ const legacyTypes = {
   animationend: 'webkitAnimationEnd',
   animationiteration: 'webkitAnimationIteration',
   animationstart: 'webkitAnimationStart',
-  transitionend: 'webkitTransitionEnd'
+  transitionend: 'webkitTransitionEnd',
+  wheel: 'mousewheel'
 };
 const dispatch = (target, event, ancestors = path(target)) => {
   const state = eventState(event);
