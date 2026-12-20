@@ -388,3 +388,54 @@ fn popovers_that_open_or_close_build_only_their_boxes_and_the_boxes_around_them(
     );
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn focus_fixup_blurs_elements_that_stop_being_focusable_like_chrome() {
+  let cases = [
+    "remove",
+    "disabled",
+    "hidden",
+    "display",
+    "parentDisplay",
+    "visibility",
+    "inert",
+    "dialog",
+    "details",
+    "fieldset",
+    "contentVisibility",
+    "move",
+  ];
+  let steps: String = cases
+    .iter()
+    .map(|name| {
+      format!(
+        "await run(\"setup('{name}')\");\n        await until('log.length');\n        await expect('{name}', \"[document.activeElement.localName, log.join()].join()\", 'body,blur:b,focusout:b');\n        "
+      )
+    })
+    .collect();
+  run_hidden(
+    &format!(
+      r#"{INPUT}
+        await load('fixup.html');
+        {steps}await run("setup('tabindex')");
+        await frames(100);
+        await expect('still focusable', "[document.activeElement.id, log.join()].join()", 'b,');
+        "#
+    ),
+    &[(
+      "fixup.html",
+      "<body style='margin:0'><script>globalThis.log = [];\
+             for (const type of ['blur', 'focusout']) addEventListener(type, event => log.push(type + ':' + event.target.id), true);\
+             const change = { remove: e => e.remove(), disabled: e => e.disabled = true, hidden: e => e.hidden = true,\
+               display: e => e.style.display = 'none', parentDisplay: e => e.parentNode.style.display = 'none',\
+               visibility: e => e.style.visibility = 'hidden', inert: e => e.parentNode.inert = true,\
+               dialog: e => e.closest('dialog').close(), details: e => e.closest('details').open = false,\
+               fieldset: e => e.closest('fieldset').disabled = true, contentVisibility: e => e.parentNode.style.contentVisibility = 'hidden',\
+               tabindex: e => e.removeAttribute('tabindex'),\
+               move: e => document.getElementById('h').moveBefore(e, null) };\
+             globalThis.setup = name => { document.body.innerHTML = '<dialog open><details open><summary>s</summary><fieldset><div><button tabindex=0 id=b>b</button></div></fieldset></details></dialog><div id=h hidden></div>';\
+               const e = document.getElementById('b'); e.focus(); log.length = 0; change[name](e); };</script></body>",
+    )],
+  );
+}

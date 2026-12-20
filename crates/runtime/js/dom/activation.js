@@ -126,9 +126,9 @@ const focusable = (node, press) => {
     tag = rec.tag;
   return (
     /^\s*[+-]?\d/.test(rec.attrs.get('tabindex') ?? '') ||
-    node.isContentEditable ||
     /^(select|textarea|button|iframe|dialog|terminal)$/.test(tag) ||
     (tag === 'input' && node.type !== 'hidden') ||
+    node.isContentEditable ||
     ((tag === 'a' || tag === 'area') && rec.attrs.has('href')) ||
     (tag === 'summary' && activation(node)) ||
     (!press && scroller(node))

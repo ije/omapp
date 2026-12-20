@@ -1,5 +1,8 @@
+// The focus fixup checks the focused element again only after a DOM change, or while its box is hidden or inert.
+let focusAt = -1;
 internal.__omappLayout = () => {
-  if (active) {
+  if (active && (focusAt !== version || marks[active._id] & 80)) {
+    focusAt = version;
     observing = true;
     const lost = !focusable(active);
     observing = false;
