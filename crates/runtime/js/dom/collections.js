@@ -541,6 +541,18 @@ const indexed = {
   has(list, key) {
     const i = tokenIndex(key);
     return i < 0 ? Reflect.has(list, key) : i < tokens(list).length;
+  },
+  // As in browsers, the own keys are the indexes, and the fields of the list stay hidden.
+  ownKeys(list) {
+    return tokens(list)
+      .map((_, i) => String(i))
+      .concat(Reflect.ownKeys(list).filter(key => typeof key !== 'string' || key[0] !== '_'));
+  },
+  getOwnPropertyDescriptor(list, key) {
+    const i = tokenIndex(key);
+    if (i < 0) return typeof key === 'string' && key[0] === '_' ? undefined : Reflect.getOwnPropertyDescriptor(list, key);
+    const value = tokens(list)[i];
+    return value === undefined ? undefined : { value, writable: false, enumerable: true, configurable: true };
   }
 };
 // Resolve the list once per method to avoid repeated proxy traps.
