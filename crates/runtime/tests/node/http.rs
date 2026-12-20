@@ -1074,6 +1074,9 @@ fn http_exports_validate_headers_and_mask_websocket_frames() {
         const message=new http.OutgoingMessage(),error=new Error('x');let errors=0;message.on('error',()=>errors++);
         message.destroy(error);await new Promise(resolve=>message.on('close',resolve));
         assert.deepStrictEqual([message.errored,errors],[error,0]);
+        const event=new http.CloseEvent('close',{code:1000});
+        assert.deepStrictEqual([event.code,Object.hasOwn(event,'code'),typeof Object.getOwnPropertyDescriptor(http.WebSocket.prototype,'readyState').get],[1000,false,'function']);
+        assert.strictEqual(new http.MessageEvent('message',{data:1}).data,1);
     "#,
   );
 }

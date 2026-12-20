@@ -916,8 +916,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   for (const key of ['status', 'statusText', 'headers', 'url', 'redirected', 'type']) Object.defineProperty(Response.prototype, key, { get() { return responses.get(this)[key]; }, enumerable: true });
+  // As in browsers, the members are read-only accessors of the prototype.
   class MessageEvent extends Event {
-    constructor(type, options) { options ??= {}; super(type, options); this.data = options.data ?? null; this.origin = options.origin ?? ''; this.ports = options.ports ?? []; this.source = options.source ?? null; this.lastEventId = options.lastEventId ?? ''; }
+    #data; #origin; #lastEventId; #source; #ports;
+    constructor(type, options) { options ??= {}; super(type, options); this.#data = options.data ?? null; this.#origin = options.origin ?? ''; this.#ports = options.ports ?? []; this.#source = options.source ?? null; this.#lastEventId = options.lastEventId ?? ''; }
+    get data() { return this.#data; } get origin() { return this.#origin; } get lastEventId() { return this.#lastEventId; } get source() { return this.#source; } get ports() { return this.#ports; }
+    initMessageEvent(type, bubbles = false, cancelable = false, data = null, origin = '', lastEventId = '', source = null, ports = []) {
+      this.initEvent(type, bubbles, cancelable); this.#data = data; this.#origin = origin; this.#lastEventId = lastEventId; this.#source = source; this.#ports = ports;
+    }
   }
   class CloseEvent extends Event {
     #code; #reason; #clean;
