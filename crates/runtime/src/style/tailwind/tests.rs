@@ -504,6 +504,24 @@ fn core_and_custom_rules_of_a_class_sort_apart() {
 }
 
 #[test]
+fn arbitrary_layer_variants_keep_the_layer() {
+  // From Tailwind 4.3.5.
+  assert_generated(
+    "",
+    &[
+      (
+        "[@layer_foo]:p-1",
+        "@layer foo{.\\[\\@layer_foo\\]\\:p-1{padding:var(--spacing);}}",
+      ),
+      (
+        "hover:[@layer_foo]:p-3",
+        "@media (hover: hover){@layer foo{.hover\\:\\[\\@layer_foo\\]\\:p-3:hover{padding:calc(var(--spacing) * 3);}}}",
+      ),
+    ],
+  );
+}
+
+#[test]
 fn pseudo_elements_before_combinators_make_no_rule() {
   // From Tailwind 4.3.5.
   let none = [
