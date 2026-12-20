@@ -390,6 +390,8 @@ globalThis.__omappInspect = (() => {
     if (kind === 'Date' && a.getTime() !== b.getTime()) return false;
     if (kind === 'RegExp' && (String(a) !== String(b) || a.lastIndex !== b.lastIndex)) return false;
     if (a instanceof Error && (a.message !== b.message || a.name !== b.name)) return false;
+    // As in Node.js, URLs compare their href, and the values of weak collections and promises can't be compared.
+    if (kind === 'URL' && a.href !== b.href || kind === 'WeakMap' || kind === 'WeakSet' || kind === 'Promise') return false;
     if (boxed.has(kind)) { const x = unbox(a), y = unbox(b); if (x?.[0] !== y?.[0] || !Object.is(x?.[1], y?.[1])) return false; }
     if (ArrayBuffer.isView(a) || kind === 'ArrayBuffer') {
       if (a.byteLength !== b.byteLength) return false;

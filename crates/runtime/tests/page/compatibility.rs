@@ -3084,6 +3084,7 @@ fn node_deep_equal_matches_each_object_of_sets_and_maps_once() {
         assert.throws(()=>assert.deepEqual(new Set([[{a:1}],[{a:1}]]),new Set([[{a:1}],[{a:2}]])));
         const p={},q={};p.p=p;q.p=q;assert.ok(same(p,q));
         assert.deepStrictEqual([same(new Error('a',{cause:1}),new Error('a',{cause:2})),same(new Error('a',{cause:1}),new Error('a')),same(new AggregateError([1],'a'),new AggregateError([2],'a')),same(new Error('a',{cause:{x:1}}),new Error('a',{cause:{x:1}}))],[false,false,false,true]);
+        assert.deepStrictEqual([same(new URL('http://a/'),new URL('http://b/')),same(new URL('http://a/'),new URL('http://a/')),same(new WeakMap(),new WeakMap()),same(Promise.resolve(),Promise.resolve())],[false,true,false,false]);
     "#,
   );
 }
