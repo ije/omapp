@@ -23,9 +23,7 @@ fail test-crypto-eddsa-variants.js
 fail test-crypto-encap-decap.js
 fail test-crypto-getcipherinfo.js
 fail test-crypto-job-error-parity.js
-fail test-crypto-jwk-raw-validation.js
 fail test-crypto-kem-shared-key.js
-fail test-crypto-key-objects-ec-jwk-private.js
 fail test-crypto-key-objects-messageport.js
 fail test-crypto-key-objects-raw.js
 fail test-crypto-key-objects.js
@@ -46,9 +44,7 @@ fail test-crypto-keyobject-brand-check.js
 fail test-crypto-keyobject-clone-transfer.js
 fail test-crypto-keyobject-hidden-slots.js
 fail test-crypto-mac-errors.js
-fail test-crypto-negative-zero.js
 fail test-crypto-no-algorithm.js
-fail test-crypto-oneshot-hash-xof.js
 fail test-crypto-openssl-error-queue.js
 fail test-crypto-pkcs12.js
 fail test-crypto-provider-cache-snapshot.js
@@ -57,7 +53,6 @@ fail test-crypto-randomfill-properties.js
 fail test-crypto-raw-key-type-validation.js
 fail test-crypto-rsa-dsa.js
 fail test-crypto-rsa-multiprime-jwk.js
-fail test-crypto-rsa-oaep-mgf1.js
 fail test-crypto-rsa-pkcs1-public-key.js
 fail test-crypto-sign-verify.js
 fail test-crypto-subtle-cross-realm.js

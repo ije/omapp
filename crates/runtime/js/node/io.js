@@ -276,7 +276,16 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     promises: { Interface: PromiseInterface, Readline, createInterface: (...args) => new PromiseInterface(...args) },
   };
 
-  const hashes = ['md5', 'ripemd160', 'sha1', 'sha224', 'sha256', 'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512', 'sha384', 'sha512', 'sha512-256'];
+  const hashes = ['md5', 'ripemd160', 'sha1', 'sha224', 'sha256', 'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512', 'sha384', 'sha512', 'sha512-256', 'shake128', 'shake256'];
+  let shakeWarned = false;
+  // The output length of a hash: any length for SHAKE, and only the digest size for other hashes.
+  const outputLength = (name, o, invalid) => {
+    const length = o?.outputLength;
+    if (length !== undefined) uint32(length, 'options.outputLength');
+    if (!name.startsWith('shake')) { if (length !== undefined && length !== output(codec.digest(name, new Uint8Array(0), null)).length) invalid(length); return undefined; }
+    if (length === undefined && !shakeWarned) { shakeWarned = true; globalThis.process?.emitWarning?.('Creating SHAKE128/256 digests without an explicit options.outputLength is deprecated.', 'DeprecationWarning', 'DEP0198'); }
+    return length ?? (name === 'shake128' ? 16 : 32);
+  };
   const digest = algorithm => {
     const lower = String(algorithm).toLowerCase().replace(/^rsa-/, ''), name = hashes.includes(lower) ? lower : lower === 'ripemd' || lower === 'rmd160' ? 'ripemd160' : lower.replace('-', '');
     if (!hashes.includes(name)) throw new Error('Digest method not supported');
@@ -285,10 +294,14 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} }), aeads = new FinalizationRegistry(id => { try { sync('aead.free', id); } catch {} });
   class Hash extends stream.Transform {
     #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false; #flushed = null;
-    constructor(algorithm, _options, secret = null, state) {
+    constructor(algorithm, options, secret = null, state) {
+      if (typeof algorithm !== 'string') throw typeError('algorithm', 'of type string', algorithm);
       super();
       this.#algorithm = digest(algorithm); this.#secret = secret;
-      if (state) { this.#chunks = [...state.chunks]; this.#size = state.size; if (state.id !== null) { this.#id = sync('hash.copy', state.id); handles.register(this, this.#id, this); } }
+      const length = secret ? undefined : outputLength(this.#algorithm, options, () => fail('ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH', 'error:030000B2:digital envelope routines::not XOF or invalid length'));
+      if (state) { this.#chunks = [...state.chunks]; this.#size = state.size; if (state.id !== null) { this.#id = sync('hash.copy', state.id, null, length); handles.register(this, this.#id, this); } }
+      // SHAKE always hashes natively, with its output length.
+      if (length !== undefined && this.#id === null) { this.#id = sync('hash.new', this.#algorithm, null, length); handles.register(this, this.#id, this); }
     }
     _transform(chunk, encoding, callback) { this.update(chunk, encoding); callback(); }
     // As in Node.js, one digest() after the stream end gives the digest again.
@@ -315,7 +328,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       else { if (data.length) sync('hash.update', this.#id, data); result = sync('hash.digest', this.#id); handles.unregister(this); }
       return encoded(output(result), encoding);
     }
-    copy() { if (this.#done || this.#secret) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' }); return new Hash(this.#algorithm, undefined, null, { chunks: this.#chunks, size: this.#size, id: this.#id }); }
+    copy(options) { if (this.#done || this.#secret) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' }); return new Hash(this.#algorithm, options, null, { chunks: this.#chunks, size: this.#size, id: this.#id }); }
   }
   const invalidTag = length => Object.assign(new TypeError(`Invalid authentication tag length: ${length}`), { code: 'ERR_CRYPTO_INVALID_AUTH_TAG' });
   const invalidState = name => Object.assign(new Error(`Invalid state for operation ${name}`), { code: 'ERR_CRYPTO_INVALID_STATE' });
@@ -499,14 +512,39 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (data.kind !== 'rsa') fail('ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.');
     return Object.fromEntries([['kty', 'RSA'], ...['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].filter(name => data[name]).map(name => [name, field(data[name])])]);
   };
-  const fromJwk = value => {
-    const kty = value?.kty, field = name => typeof value[name] === 'string' ? Buffer.from(value[name], 'base64url') : fail('ERR_CRYPTO_INVALID_JWK', `Invalid JWK ${kty} key`, TypeError);
-    const type = value?.d === undefined ? 'public' : 'private', size = curves[value?.crv]?.[2];
-    if (kty === 'oct') return { type: 'secret', key: field('k') };
-    if (kty === 'RSA') return type === 'private' ? { type, kind: 'rsa', ...Object.fromEntries(['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].map(name => [name, trim(field(name))])) } : { type, kind: 'rsa', n: trim(field('n')), e: trim(field('e')) };
-    if (kty === 'EC' && size) return point({ type, kind: 'ec', curve: value.crv, x: Buffer.concat([Buffer.of(4), pad(field('x'), size), pad(field('y'), size)]), ...(type === 'private' ? { d: pad(field('d'), size) } : {}) });
-    if (kty === 'OKP' && (value.crv === 'Ed25519' || value.crv === 'X25519')) { const x = field('x'), kind = value.crv.toLowerCase(); if (x.length !== 32 || (type === 'private' && field('d').length !== 32)) fail('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK OKP key', TypeError); return type === 'private' ? { type, kind, x, d: field('d') } : { type, kind, x }; }
-    fail('ERR_CRYPTO_INVALID_JWK', kty === 'EC' || kty === 'OKP' ? 'Unsupported JWK curve' : 'Invalid JWK key type', TypeError);
+  const fromJwk = (value, want) => {
+    const kty = value.kty, invalid = (message = `Invalid JWK ${kty} key`) => fail('ERR_CRYPTO_INVALID_JWK', message, TypeError);
+    const field = name => typeof value[name] === 'string' ? Buffer.from(value[name], 'base64url') : invalid();
+    if (typeof kty !== 'string') invalid('Invalid JWK format');
+    if (kty !== 'RSA' && kty !== 'EC' && kty !== 'OKP') invalid(`${kty} is not a supported JWK key type`);
+    const type = value.d === undefined ? 'public' : 'private';
+    if (want === 'private' && type === 'public') invalid('JWK does not contain private key material');
+    if (kty === 'RSA') {
+      if (type === 'public') return { type, kind: 'rsa', n: trim(field('n')), e: trim(field('e')) };
+      const data = { type, kind: 'rsa', ...Object.fromEntries(['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].map(name => [name, trim(field(name))])) };
+      if (bigOf(data.n) !== bigOf(data.p) * bigOf(data.q)) invalid();
+      return data;
+    }
+    // The public key must be valid and, for a private key, match the private key.
+    const derived = (curve, d) => { try { return output(call('web.crypto.generate', curve, d).public); } catch { invalid(); } };
+    if (kty === 'EC') {
+      // As in Node.js, coordinates may have fewer or more leading zeros.
+      const curve = curveOf(value.crv) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError), size = curves[curve][2];
+      const number = name => { const bytes = trim(field(name)); return bytes.length > size ? invalid() : pad(bytes, size); };
+      const point = Buffer.concat([Buffer.of(4), number('x'), number('y')]);
+      try { call('web.crypto.point', curve, point); } catch { invalid(); }
+      if (type === 'public') return { type, kind: 'ec', curve, x: point };
+      const d = number('d');
+      if (!derived(curve, d).equals(point)) invalid();
+      return { type, kind: 'ec', curve, x: point, d };
+    }
+    if (value.crv !== 'Ed25519' && value.crv !== 'X25519') invalid();
+    const x = field('x'), kind = value.crv.toLowerCase();
+    if (x.length !== 32) invalid();
+    if (type === 'public') return { type, kind, x };
+    const d = field('d');
+    if (d.length !== 32 || !derived(kind, d).equals(x)) invalid();
+    return { type, kind, x, d };
   };
   // Encrypted keys: PKCS #8 with PBES2, PBKDF2 and AES, and the PEM encryption of OpenSSL (DEK-Info) for PKCS #1 and SEC1.
   const prfIds = { '2a864886f70d0207': 'sha1', '2a864886f70d0208': 'sha224', '2a864886f70d0209': 'sha256', '2a864886f70d020a': 'sha384', '2a864886f70d020b': 'sha512' };
@@ -543,19 +581,22 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const keys = new WeakMap(), token = Symbol();
   class KeyObject {
     static from(key) {
-      const data = cryptoKey(key) ?? fail('ERR_INVALID_ARG_TYPE', `The "key" argument must be an instance of CryptoKey. Received ${inspect(key)}`, TypeError), { name, namedCurve } = data.algorithm;
+      if (!cryptoKey(key)) throw typeError('key', 'an instance of CryptoKey', key);
+      const data = cryptoKey(key), { name, namedCurve } = data.algorithm;
       const d = data.private && Buffer.from(data.private), x = data.public && Buffer.from(data.public);
       return wrap(data.type === 'secret' ? { type: 'secret', key: d } : name.startsWith('RSA') ? rsaKey(d ?? x, data.type) : namedCurve ? { type: data.type, kind: 'ec', curve: namedCurve, x, ...(d ? { d } : {}) } : { type: data.type, kind: name.toLowerCase(), x, ...(d ? { d } : {}) });
     }
-    constructor(type, data) { if (type !== token) fail('ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${typeof type === 'string' ? `'${type}'` : type}`, TypeError); keys.set(this, data); }
+    constructor(type, data) { if (type !== token && ['secret', 'public', 'private'].includes(type)) throw typeError('handle', 'of type object', data); if (type !== token) fail('ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${typeof type === 'string' ? `'${type}'` : type}`, TypeError); keys.set(this, data); }
+    get [Symbol.toStringTag]() { return 'KeyObject'; }
     get type() { return keys.get(this).type; }
     get asymmetricKeyType() { return keys.get(this).kind; }
     get symmetricKeySize() { return keys.get(this).key?.length; }
     get asymmetricKeyDetails() {
       const data = keys.get(this);
+      if (!data.kind) return undefined;
       if (data.kind === 'ec') return { namedCurve: curves[data.curve][1] };
       if (data.kind.startsWith('rsa')) return { modulusLength: data.n.length * 8 - Math.clz32(data.n[0]) + 24, publicExponent: BigInt('0x' + data.e.toString('hex')), ...(data.pss ? { hashAlgorithm: data.pss.hash, mgf1HashAlgorithm: data.pss.mgf1, saltLength: data.pss.salt } : {}) };
-      return data.kind && {};
+      return data.kind ? {} : undefined;
     }
     equals(other) {
       const a = keys.get(this), b = keys.get(other) ?? fail('ERR_INVALID_ARG_TYPE', 'The "otherKeyObject" argument must be an instance of KeyObject', TypeError);
@@ -563,24 +604,40 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     export(o) {
       const data = keys.get(this);
-      if (data.type === 'secret') return o?.format === 'jwk' ? jwk(data) : Buffer.from(data.key);
+      if (data.type === 'secret') { if (o?.format !== undefined && o.format !== 'buffer' && o.format !== 'jwk') fail('ERR_INVALID_ARG_VALUE', `The property 'options.format' must be one of: undefined, 'buffer', 'jwk'. Received ${inspect(o.format)}`, TypeError); return o?.format === 'jwk' ? jwk(data) : Buffer.from(data.key); }
       if (o === null || typeof o !== 'object') fail('ERR_INVALID_ARG_TYPE', `The "options" argument must be of type object. Received ${o === null ? 'null' : typeof o === 'undefined' ? 'undefined' : `type ${typeof o}`}`, TypeError);
-      if (o.format === 'jwk') return jwk(data);
-      if ((o.type === 'pkcs1' && data.kind !== 'rsa') || (o.type === 'sec1' && data.kind !== 'ec')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', `The selected key encoding ${o.type} can only be used for ${o.type === 'sec1' ? 'EC' : 'RSA'} keys.`);
-      if (!(data.type === 'public' ? ['spki', 'pkcs1'] : ['pkcs8', 'pkcs1', 'sec1']).includes(o.type)) fail('ERR_INVALID_ARG_VALUE', `The property 'options.type' is invalid. Received ${inspect(o.type)}`, TypeError);
-      if (o.format !== 'pem' && o.format !== 'der') fail('ERR_INVALID_ARG_VALUE', `The property 'options.format' is invalid. Received ${inspect(o.format)}`, TypeError);
-      const encrypted = data.type === 'private' && (o.cipher !== undefined || o.passphrase !== undefined);
-      if (encrypted) {
-        if (o.cipher === undefined) fail('ERR_INVALID_ARG_VALUE', `The property 'options.cipher' is required when a passphrase is specified. Received undefined`, TypeError);
-        if (typeof o.cipher !== 'string') fail('ERR_INVALID_ARG_VALUE', `The property 'options.cipher' is invalid. Received ${inspect(o.cipher)}`, TypeError);
-        if (o.passphrase === undefined) fail('ERR_INVALID_ARG_VALUE', `The property 'options.passphrase' is invalid. Received undefined`, TypeError);
-        if (o.format === 'der' && o.type !== 'pkcs8') fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', `The selected key encoding ${o.type} does not support encryption.`);
+      if (o.format === 'jwk') { keyEncoding(data, o, 'options'); return jwk(data); }
+      // The raw forms of EC, Ed25519 and X25519 keys.
+      if (o.format === (data.type === 'public' ? 'raw-public' : 'raw-private') || (data.type === 'private' && o.format === 'raw-seed')) {
+        if (o.format === 'raw-seed' || !['ec', 'ed25519', 'x25519'].includes(data.kind)) fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', 'The selected key encoding is incompatible with the key type');
+        if (data.type === 'private') return Buffer.from(data.kind === 'ec' ? pad(data.d, curves[data.curve][2]) : data.d);
+        if (data.kind !== 'ec') return Buffer.from(data.x);
+        if (o.type !== undefined && o.type !== 'compressed' && o.type !== 'uncompressed') fail('ERR_INVALID_ARG_VALUE', `The property 'options.type' must be one of: 'compressed', 'uncompressed'. Received ${inspect(o.type)}`, TypeError);
+        return Buffer.from(pointOut(data.x, o.type, curves[data.curve][2]));
       }
+      if (String(o.format).startsWith('raw-')) fail('ERR_INVALID_ARG_VALUE', `The property 'options.format' is invalid. Received ${inspect(o.format)}`, TypeError);
+      keyEncoding(data, o, 'options');
+      const encrypted = data.type === 'private' && o.cipher != null;
       let bytes = encode(data, o.type), headers = '', label = `${o.type === 'pkcs1' ? 'RSA ' : o.type === 'sec1' ? 'EC ' : ''}${data.type.toUpperCase()} KEY`;
       if (encrypted) { [bytes, headers] = encrypt(bytes, o.type, o); if (o.type === 'pkcs8') label = 'ENCRYPTED PRIVATE KEY'; }
       return o.format === 'der' ? bytes : `-----BEGIN ${label}-----\n${headers}${bytes.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END ${label}-----\n`;
     }
   }
+  // Checks the PEM, DER or JWK encoding of a key, in the order of Node.js.
+  const keyEncoding = (data, o, prefix) => {
+    const invalid = (name, value, reason = 'is invalid') => fail('ERR_INVALID_ARG_VALUE', `The property '${prefix}.${name}' ${reason}. Received ${inspect(value)}`, TypeError);
+    const incompatible = message => fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', `The selected key encoding ${message}.`);
+    if (o.format === 'jwk') { if (data.type === 'private' && (o.cipher != null || o.passphrase !== undefined)) incompatible('jwk does not support encryption'); return; }
+    if (o.format !== 'pem' && o.format !== 'der') invalid('format', o.format);
+    if ((o.type === 'pkcs1' && data.kind !== 'rsa') || (o.type === 'sec1' && data.kind !== 'ec')) incompatible(`${o.type} can only be used for ${o.type === 'sec1' ? 'EC' : 'RSA'} keys`);
+    if (!(data.type === 'public' ? ['spki', 'pkcs1'] : ['pkcs8', 'pkcs1', 'sec1']).includes(o.type)) invalid('type', o.type);
+    if (data.type !== 'private') return;
+    if (o.cipher != null) {
+      if (typeof o.cipher !== 'string') invalid('cipher', o.cipher);
+      if (o.format === 'der' && o.type !== 'pkcs8') incompatible(`${o.type} does not support encryption`);
+      if (typeof o.passphrase !== 'string' && !ArrayBuffer.isView(o.passphrase) && !(o.passphrase instanceof ArrayBuffer)) invalid('passphrase', o.passphrase);
+    } else if (o.passphrase !== undefined) invalid('cipher', o.cipher, 'is required when a passphrase is specified');
+  };
   const wrap = data => new (data.type === 'secret' ? SecretKeyObject : data.type === 'public' ? PublicKeyObject : PrivateKeyObject)(token, data);
   class SecretKeyObject extends KeyObject {}
   class PublicKeyObject extends KeyObject {}
@@ -593,8 +650,25 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     const opts = typeof value === 'string' || ArrayBuffer.isView(value) || value instanceof ArrayBuffer ? { key: value } : value ?? {}, format = opts.format ?? 'pem';
     let data;
-    if (format === 'jwk') data = fromJwk(opts.key);
-    else {
+    if (format === 'jwk') { if (typeof opts.key !== 'object' || opts.key === null) throw typeError(`${name}.key`, 'of type object', opts.key); data = fromJwk(opts.key, want); }
+    else if (format === 'raw-public' || format === 'raw-private' || format === 'raw-seed') {
+      if (!ArrayBuffer.isView(opts.key) && !(opts.key instanceof ArrayBuffer)) throw typeError(`${name}.key`, 'an instance of ArrayBuffer, Buffer, TypedArray, or DataView', opts.key);
+      const kind = opts.asymmetricKeyType, bytes = Buffer.from(input(opts.key)), invalid = () => fail('ERR_INVALID_ARG_VALUE', 'Invalid key data', TypeError);
+      if (typeof kind !== 'string') throw typeError(`${name}.asymmetricKeyType`, 'of type string', kind);
+      if (!['rsa', 'rsa-pss', 'dsa', 'ec', 'ed25519', 'ed448', 'x25519', 'x448', 'dh', 'ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87', 'ml-kem-512', 'ml-kem-768', 'ml-kem-1024'].includes(kind) && !kind.startsWith('slh-dsa-')) fail('ERR_INVALID_ARG_VALUE', `Invalid asymmetricKeyType: ${kind}`, TypeError);
+      if (want === 'private' && format === 'raw-public') fail('ERR_INVALID_ARG_VALUE', `The property '${name}.format' is invalid. Received 'raw-public'`, TypeError);
+      if (format === 'raw-seed' || !['ec', 'ed25519', 'x25519'].includes(kind)) fail('ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS', 'The selected key encoding is incompatible with the key type');
+      let curve = kind;
+      if (kind === 'ec') {
+        if (typeof opts.namedCurve !== 'string') throw typeError(`${name}.namedCurve`, 'of type string', opts.namedCurve);
+        curve = curveOf(opts.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError);
+      }
+      try {
+        if (format === 'raw-public') data = kind === 'ec' ? { type: 'public', kind, curve, x: output(call('web.crypto.point', curve, bytes)) } : bytes.length === 32 ? { type: 'public', kind, x: bytes } : invalid();
+        else if (bytes.length !== (kind === 'ec' ? curves[curve][2] : 32)) invalid();
+        else data = { type: 'private', kind, ...(kind === 'ec' ? { curve } : {}), d: bytes, x: output(call('web.crypto.generate', curve, bytes).public) };
+      } catch (error) { if (error.code) throw error; invalid(); }
+    } else {
       if (typeof opts.key !== 'string' && !ArrayBuffer.isView(opts.key) && !(opts.key instanceof ArrayBuffer)) fail('ERR_INVALID_ARG_TYPE', `The "${name}.key" property must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView.`, TypeError);
       let bytes = Buffer.from(input(opts.key, opts.encoding)), type = opts.type;
       // OpenSSL asks for a missing PEM passphrase, and Node.js cancels the prompt.
@@ -610,14 +684,16 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
           bytes = crypt(true, cipher, bytesToKey(password(), iv.subarray(0, 8), size), iv, bytes);
         }
       } else if (format !== 'der') fail('ERR_INVALID_ARG_VALUE', `The property '${name}.format' is invalid. Received ${inspect(format)}`, TypeError);
-      else if (type === 'pkcs1' && want === 'public') type = 'pkcs1-public';
+      else if (!(want === 'private' ? ['pkcs8', 'pkcs1', 'sec1'] : ['spki', 'pkcs1', 'pkcs8', 'sec1']).includes(type)) fail('ERR_INVALID_ARG_VALUE', `The property '${name}.type' is invalid. Received ${inspect(type)}`, TypeError);
+      else if (type === 'pkcs1') { try { if (items(der(bytes)[1]).length === 2) type = 'pkcs1-public'; } catch {} }
       else if (type === 'pkcs8' && bytes[0] === 0x30) { let first; try { first = items(der(bytes)[1])[0][0]; } catch {} if (first === 0x30) bytes = pbes2(bytes, password()); }
       try {
         if (type === 'x509') { const fields = items(der(der(bytes)[1])[1]); bytes = tlv(0x30, fields[fields[0][0] === 0xa0 ? 6 : 5][1]); type = 'spki'; }
         data = type === 'spki' ? spki(bytes) : type === 'pkcs8' ? pkcs8(bytes) : type === 'sec1' ? ecKey(bytes) : type === 'pkcs1' ? rsaKey(bytes, 'private') : type === 'pkcs1-public' ? rsaKey(bytes, 'public') : fail('ERR_INVALID_ARG_VALUE', `The property '${name}.type' is invalid. Received ${inspect(type)}`, TypeError);
       } catch (error) { if (error.code) throw error; unsupported(); }
     }
-    if (data.type === 'secret' || (want === 'private' && data.type === 'public')) fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want === 'public' ? 'private or public' : want}.`, TypeError);
+    if (data.type === 'secret') fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want === 'public' ? 'private or public' : want}.`, TypeError);
+    if (want === 'private' && data.type === 'public') unsupported();
     return want === 'public' ? publicOf(data) : data;
   };
   const secret = (value, encoding) => value instanceof KeyObject ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${value.type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
@@ -648,8 +724,13 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (!db || em[0] || !db.subarray(0, h).equals(lHash) || db[at] !== 1) fail('ERR_OSSL_RSA_OAEP_DECODING_ERROR', 'error:02000079:rsa routines::oaep decoding error');
     return Buffer.from(db.subarray(at + 1));
   };
-  const signature = (algorithm, data, key, signed) => {
-    const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private');
+  const signature = (algorithm, data, key, signed, label = 'key') => {
+    const bytesLike = value => typeof value === 'string' || ArrayBuffer.isView(value) || value instanceof ArrayBuffer;
+    if (!bytesLike(data)) throw typeError('data', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', data);
+    if (signed === undefined && !key) fail('ERR_CRYPTO_SIGN_KEY_REQUIRED', 'No key provided to sign');
+    if (signed !== undefined && !bytesLike(signed)) throw typeError('signature', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', signed);
+    const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private', label);
+    for (const option of ['padding', 'saltLength']) if (opts[option] !== undefined && opts[option] !== opts[option] >> 0) fail('ERR_INVALID_ARG_VALUE', `The property 'options.${option}' is invalid. Received ${inspect(opts[option])}`, TypeError);
     let name = 'sha256';
     if (algorithm != null) try { name = digest(String(algorithm).replace(/^ecdsa-with-/i, '')); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError); }
     const bytes = input(data, 'utf8'), sig = verify ? input(signed) : null;
@@ -667,6 +748,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     if (kind === 'x25519') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
     if (kind === 'ed25519') {
+      // Ed25519ctx needs OpenSSL 3.2, and omapp reports OpenSSL 3.0.
+      if (opts.context?.byteLength) fail(undefined, 'Context parameter is unsupported');
       const empty = new Uint8Array(0), args = [kind, verify ? empty : value.d, value.x, bytes, verify ? sig : empty, 'SHA-256', null];
       return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
     }
@@ -699,7 +782,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (db[at] !== 1 || (sLen >= 0 && db.length - at - 1 !== sLen)) return false;
       return hashOf(name, Buffer.concat([Buffer.alloc(8), hashed, db.subarray(at + 1)])).equals(H);
     }
-    if (opts.padding !== undefined && opts.padding !== 1) fail('ERR_INVALID_ARG_VALUE', `The property 'options.padding' is invalid. Received ${inspect(opts.padding)}`, TypeError);
+    if (opts.padding === 3) fail('ERR_OSSL_INVALID_PADDING_MODE', 'error:1C8000A8:Provider routines::invalid padding mode');
+    if (opts.padding !== undefined && opts.padding !== 1) fail('ERR_OSSL_ILLEGAL_OR_UNSUPPORTED_PADDING_MODE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
     // ring signs faster, but only with SHA-2 and from 2048 bits.
     if (signing[name] && name !== 'sha1' && k >= 256 && k <= 1024) {
       const empty = new Uint8Array(0), args = ['rsa', verify ? empty : rsaDer(value, 'private'), verify ? rsaDer(value, 'public') : empty, bytes, verify ? sig : empty, signing[name][0], null];
@@ -714,10 +798,14 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   let signed;
   class Signer extends stream.Writable {
     #algorithm; #chunks = [];
-    static { signed = (self, key, value) => signature(self.#algorithm, Buffer.concat(self.#chunks), key, value); }
-    constructor(algorithm, o) { super(o); this.#algorithm = algorithm; }
+    static { signed = (self, key, value) => signature(self.#algorithm, Buffer.concat(self.#chunks), key, value, value === undefined ? 'privateKey' : 'key'); }
+    constructor(algorithm, o) {
+      if (typeof algorithm !== 'string') throw typeError('algorithm', 'of type string', algorithm);
+      try { digest(algorithm.replace(/^ecdsa-with-/i, '')); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest', TypeError); }
+      super(o); this.#algorithm = algorithm;
+    }
     _write(chunk, encoding, callback) { this.update(chunk, encoding); callback(); }
-    update(data, encoding) { this.#chunks.push(Buffer.from(input(data, encoding))); return this; }
+    update(data, encoding) { if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw typeError('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data); this.#chunks.push(Buffer.from(input(data, encoding))); return this; }
   }
   class Hmac extends Hash { constructor(algorithm, secret, options) { super(digest(algorithm), options, key(secret)); } }
   class Cipheriv extends Cipher { constructor(algorithm, secret, iv, options) { super(false, algorithm, secret, iv, options); } }
@@ -742,13 +830,35 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   // The modulus length and public exponent of an RSA key, checked before the slow generation.
   const rsaArgs = (type, o) => {
     const { modulusLength, publicExponent = 0x10001, hashAlgorithm, mgf1HashAlgorithm, saltLength } = o, hash = hashAlgorithm ?? 'sha1';
-    if (!Number.isInteger(modulusLength) || modulusLength < 512) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
+    uint32(modulusLength, 'options.modulusLength');
+    uint32(publicExponent, 'options.publicExponent');
+    if (saltLength !== undefined) int32(saltLength, 'options.saltLength', 0);
+    if (modulusLength < 512) fail('ERR_OSSL_KEY_SIZE_TOO_SMALL', 'error:1C8000AB:Provider routines::key size too small');
+    if (!publicExponent) fail(undefined, 'Key generation job failed');
+    if (publicExponent < 3 || publicExponent % 2 === 0) fail('ERR_OSSL_RSA_PUB_EXPONENT_OUT_OF_RANGE', 'error:020000B2:rsa routines::pub exponent out of range');
     if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) for (const [key, value] of [['hashAlgorithm', hash], ['mgf1HashAlgorithm', mgf1HashAlgorithm ?? hash]]) if (!hashIds[value]) fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid ${key === 'hashAlgorithm' ? '' : 'MGF1 '}digest: ${value}`, TypeError);
     return [modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')];
   };
-  const generateKeyPairSync = (type, o = {}, parts) => {
+  // As in Node.js, these key types need options.
+  const keygenOptions = (type, o) => {
+    if (typeof type !== 'string') throw typeError('type', 'of type string', type);
+    if ((o !== undefined || ['rsa', 'rsa-pss', 'dsa', 'ec', 'dh'].includes(type)) && (typeof o !== 'object' || o === null)) throw typeError('options', 'of type object', o);
+    return o ?? {};
+  };
+  const generateKeyPairSync = (type, o, parts) => {
+    o = keygenOptions(type, o);
+    for (const [name, kind] of [['publicKeyEncoding', 'public'], ['privateKeyEncoding', 'private']]) {
+      const value = o[name];
+      if (value == null) continue;
+      if (typeof value !== 'object') fail('ERR_INVALID_ARG_VALUE', `The property 'options.${name}' is invalid. Received ${inspect(value)}`, TypeError);
+      if (!String(value.format).startsWith('raw-')) keyEncoding({ type: kind, kind: type }, value, `options.${name}`);
+    }
     let data;
     if (type === 'ec' || type === 'ed25519' || type === 'x25519') {
+      if (type === 'ec') {
+        if (typeof o.namedCurve !== 'string') throw typeError('options.namedCurve', 'of type string', o.namedCurve);
+        if (o.paramEncoding !== undefined && o.paramEncoding !== 'named' && o.paramEncoding !== 'explicit') fail('ERR_INVALID_ARG_VALUE', `The property 'options.paramEncoding' is invalid. Received ${inspect(o.paramEncoding)}`, TypeError);
+      }
       const curve = type === 'ec' ? curveOf(o.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError) : type, { private: d, public: x } = call('web.crypto.generate', curve);
       data = { type: 'private', kind: type, ...(type === 'ec' ? { curve } : {}), d: output(d), x: output(x) };
     } else if (type === 'rsa' || type === 'rsa-pss') {
@@ -931,8 +1041,10 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   // RSA encryption with OAEP (the default) or PKCS #1 v1.5, and the private key encryption of PKCS #1 v1.5 signatures.
   const rsaCipher = (decrypt, privateOp) => (key, data) => {
     const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(key instanceof KeyObject) ? key : {}, value = load(key, privateOp ? 'private' : 'public');
+    for (const name of ['oaepHash', 'mgf1Hash']) if (opts[name] !== undefined && typeof opts[name] !== 'string') throw typeError(`key.${name}`, 'of type string', opts[name]);
+    if (opts.oaepLabel !== undefined && typeof opts.oaepLabel !== 'string' && !ArrayBuffer.isView(opts.oaepLabel) && !(opts.oaepLabel instanceof ArrayBuffer)) throw typeError('key.oaepLabel', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', opts.oaepLabel);
     if (value.kind !== 'rsa') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
-    const padding = opts.padding ?? (decrypt === privateOp ? 4 : 1), bytes = Buffer.from(input(data)), k = Math.ceil(bits(value) / 8);
+    const padding = opts.padding ?? (decrypt === privateOp ? 4 : 1), bytes = Buffer.from(input(data, opts.encoding)), k = Math.ceil(bits(value) / 8);
     if (padding !== 1 && padding !== 3 && (padding !== 4 || decrypt !== privateOp)) fail('ERR_OSSL_RSA_UNKNOWN_PADDING_TYPE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
     if (padding === 3) {
       if (bytes.length !== k) fail(bytes.length > k ? 'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE' : 'ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE', `error:0200006${bytes.length > k ? 'E' : 'F'}:rsa routines::data too ${bytes.length > k ? 'large' : 'small'} for key size`);
@@ -989,12 +1101,6 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const scrypt = (password, salt, length, o) => {
     const args = [source(password, 'password'), source(salt, 'salt')];
     int32(length, 'keylen', 0);
-    const uint32 = (value, name) => {
-      if (typeof value !== 'number') throw typeError(name, 'of type number', value);
-      if (!Number.isInteger(value)) throw rangeError(name, 'an integer', value);
-      if (value < 0 || value > 4294967295) throw rangeError(name, '>= 0 && <= 4294967295', value);
-      return value;
-    };
     const option = (short, long, fallback) => {
       let value = o[short];
       const has = value !== undefined;
@@ -1026,6 +1132,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const scryptError = error => error.code ? error : Object.assign(error, { code: 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS' });
   const arrayBuffer = data => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
   const key = value => typeof value === 'string' ? Buffer.from(value) : secret(value);
+  const uint32 = (value, name) => {
+    if (typeof value !== 'number') throw typeError(name, 'of type number', value);
+    if (!Number.isInteger(value)) throw rangeError(name, 'an integer', value);
+    if (value < 0 || value > 4294967295) throw rangeError(name, '>= 0 && <= 4294967295', value);
+    return value;
+  };
   const int32 = (value, name, min) => {
     if (typeof value !== 'number') throw typeError(name, 'of type number', value);
     if (!Number.isInteger(value)) throw rangeError(name, 'an integer', value);
@@ -1170,20 +1282,32 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   }
   for (const name in certFields) Object.defineProperty(X509Certificate.prototype, name, { get() { return certFields[name](certOf(this)); }, configurable: true });
   // As in Node.js, these classes also work without `new`.
+  const deprecated = (Class, message, code) => {
+    let warned = false;
+    const warn = () => { if (!warned) { warned = true; globalThis.process?.emitWarning?.(message, 'DeprecationWarning', code); } };
+    const proxy = new Proxy(Class, { apply: (target, self, args) => (warn(), new target(...args)), construct: (target, args, next) => (warn(), Reflect.construct(target, args, next === proxy ? target : next)) });
+    return proxy;
+  };
   const callable = Class => { const proxy = new Proxy(Class, { apply: (target, self, args) => new target(...args) }); Class.prototype.constructor = proxy; return proxy; };
   const crypto = {
     webcrypto, subtle: webcrypto.subtle, getRandomValues: array => webcrypto.getRandomValues(array),
-    Hash: callable(Hash), Hmac: callable(Hmac), Cipheriv: callable(Cipheriv), Decipheriv: callable(Decipheriv), getCipherInfo,
+    Hash: deprecated(Hash, 'crypto.Hash constructor is deprecated.', 'DEP0179'), Hmac: deprecated(Hmac, 'crypto.Hmac constructor is deprecated.', 'DEP0181'), Cipheriv: callable(Cipheriv), Decipheriv: callable(Decipheriv), getCipherInfo,
     createHash: (algorithm, options) => new Hash(algorithm, options),
     createHmac: (algorithm, secret, options) => new Hmac(algorithm, secret, options),
-    hash: (algorithm, data, encoding = 'hex') => {
+    hash: (algorithm, data, options) => {
+      if (options !== undefined && typeof options !== 'string' && (typeof options !== 'object' || options === null)) throw typeError('options', 'of type object', options);
+      const encoding = (typeof options === 'string' ? options : options?.outputEncoding) ?? 'hex';
       if (typeof algorithm !== 'string') throw typeError('algorithm', 'of type string', algorithm);
       if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw typeError('input', 'of type string or an instance of Buffer, TypedArray, or DataView', data);
       if (encoding !== 'buffer') {
         if (typeof encoding !== 'string') throw typeError('outputEncoding', 'of type string', encoding);
         if (!Buffer.isEncoding(encoding)) fail('ERR_INVALID_ARG_VALUE', `The argument 'outputEncoding' is invalid. Received ${inspect(encoding)}`, TypeError);
       }
-      return encoded(output(codec.digest(digest(algorithm), input(data), null)), encoding);
+      const name = digest(algorithm), length = outputLength(name, typeof options === 'object' ? options : undefined, length => { throw new Error(`Output length ${length} is invalid for ${name}, which does not support XOF`); });
+      if (length === undefined) return encoded(output(codec.digest(name, input(data), null)), encoding);
+      const id = sync('hash.new', name, null, length);
+      sync('hash.update', id, input(data));
+      return encoded(output(sync('hash.digest', id)), encoding);
     },
     getHashes: () => [...hashes],
     getCiphers: () => [...ciphers.flatMap(([name, , , , alias]) => alias ? [name, alias] : [name]), 'aes128', 'aes192', 'aes256'].sort(),
@@ -1216,20 +1340,32 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     diffieHellman: (o, callback) => { if (callback === undefined) return diffieHellman(o); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); later(callback, () => diffieHellman(o)); },
     publicEncrypt: rsaCipher(false, false), privateDecrypt: rsaCipher(true, true), privateEncrypt: rsaCipher(false, true), publicDecrypt: rsaCipher(true, false),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
-    createPublicKey: value => wrap(load(value, 'public')),
-    createPrivateKey: value => wrap(load(value, 'private')),
+    createPublicKey: value => {
+      const object = value instanceof KeyObject ? value : value?.key instanceof KeyObject ? value.key : null;
+      if (object && object.type !== 'private') fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${object.type}, expected private.`, TypeError);
+      return wrap(load(value, 'public'));
+    },
+    createPrivateKey: value => {
+      const object = value instanceof KeyObject ? value : value?.key instanceof KeyObject ? value.key : null;
+      if (object) throw typeError('key', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, or URL', object);
+      return wrap(load(value, 'private'));
+    },
     createSign: (algorithm, o) => new Sign(algorithm, o),
     createVerify: (algorithm, o) => new Verify(algorithm, o),
     sign: (algorithm, data, key, callback) => callback ? later(callback, () => signature(algorithm, data, key)) : signature(algorithm, data, key),
     verify: (algorithm, data, key, value, callback) => callback ? later(callback, () => signature(algorithm, data, key, value)) : signature(algorithm, data, key, value),
     generateKeyPairSync,
     // As in Node.js, bad arguments throw at once. An RSA key comes from the blocking pool.
-    generateKeyPair: (type, o = {}, callback) => {
-      if (typeof o === 'function') [o, callback] = [{}, o];
+    generateKeyPair: (type, o, callback) => {
+      if (typeof o === 'function') [o, callback] = [undefined, o];
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      o = keygenOptions(type, o);
       const done = (error, pair) => globalThis.process.nextTick(() => error ? callback(error) : callback(null, pair.publicKey, pair.privateKey));
       if (type !== 'rsa' && type !== 'rsa-pss') return void done(null, generateKeyPairSync(type, o));
-      asyncCall('keygen', 'rsa', ...rsaArgs(type, o)).then(parts => { let pair; try { pair = generateKeyPairSync(type, o, parts); } catch (error) { return done(error); } done(null, pair); }, done);
+      // As in Node.js, OpenSSL errors go to the callback.
+      let args;
+      try { args = rsaArgs(type, o); } catch (error) { if (error.code && !error.code.startsWith('ERR_OSSL')) throw error; return void done(error); }
+      asyncCall('keygen', 'rsa', ...args).then(parts => { let pair; try { pair = generateKeyPairSync(type, o, parts); } catch (error) { return done(error); } done(null, pair); }, done);
     },
     generateKeySync,
     generateKey: (type, o, callback) => {

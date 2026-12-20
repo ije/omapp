@@ -833,6 +833,11 @@ impl State {
             .context("Hash is finalized")?
             .clone()
         };
+        // The output length of SHAKE.
+        let hasher = match args[2].as_u64() {
+          Some(length) => hasher.length(length as usize),
+          None => hasher,
+        };
         self.next += 1;
         self.hashers.insert(self.next, hasher);
         Ok(json!(self.next))

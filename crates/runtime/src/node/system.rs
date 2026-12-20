@@ -116,12 +116,83 @@ pub(crate) enum Hasher {
   Digest(ring::digest::Context),
   Hmac(ring::hmac::Context),
   Keyed(Box<Hasher>, Box<Hasher>),
+  Shake(Shake),
+}
+
+// SHAKE128 and SHAKE256: the Keccak sponge with the rate in bytes, the input that does not fill a block, and the
+// output length.
+#[derive(Clone)]
+pub(crate) struct Shake {
+  state: keccak::State1600,
+  rate: usize,
+  pending: Vec<u8>,
+  length: usize,
+}
+
+impl Shake {
+  fn new(rate: usize, length: usize) -> Self {
+    Self {
+      state: Default::default(),
+      rate,
+      pending: Vec::with_capacity(rate),
+      length,
+    }
+  }
+  fn absorb(state: &mut keccak::State1600, block: &[u8]) {
+    for (lane, bytes) in state.iter_mut().zip(block.chunks(8)) {
+      let mut word = [0; 8];
+      word[..bytes.len()].copy_from_slice(bytes);
+      *lane ^= u64::from_le_bytes(word);
+    }
+    keccak::Keccak::new().with_f1600(|f1600| f1600(state));
+  }
+  fn update(&mut self, mut data: &[u8]) {
+    if !self.pending.is_empty() {
+      let take = data.len().min(self.rate - self.pending.len());
+      self.pending.extend_from_slice(&data[..take]);
+      data = &data[take..];
+      if self.pending.len() < self.rate {
+        return;
+      }
+      Self::absorb(&mut self.state, &self.pending);
+      self.pending.clear();
+    }
+    let blocks = data.chunks_exact(self.rate);
+    self.pending.extend_from_slice(blocks.remainder());
+    for block in blocks {
+      Self::absorb(&mut self.state, block);
+    }
+  }
+  fn finish(mut self) -> Vec<u8> {
+    let mut block = std::mem::take(&mut self.pending);
+    block.push(0x1f);
+    block.resize(self.rate, 0);
+    block[self.rate - 1] |= 0x80;
+    Self::absorb(&mut self.state, &block);
+    let mut out = Vec::with_capacity(self.length + self.rate);
+    loop {
+      out.extend(
+        self.state[..self.rate / 8]
+          .iter()
+          .flat_map(|lane| lane.to_le_bytes()),
+      );
+      if out.len() >= self.length {
+        out.truncate(self.length);
+        return out;
+      }
+      keccak::Keccak::new().with_f1600(|f1600| f1600(&mut self.state));
+    }
+  }
 }
 
 impl Hasher {
   pub(crate) fn new(name: &str, key: Option<&[u8]>) -> Result<Self> {
     use sha2::Digest;
     if let Some(key) = key {
+      ensure!(
+        !name.starts_with("shake"),
+        "Digest method not supported: {name}"
+      );
       let algorithm = match name {
         "sha1" => ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
         "sha256" => ring::hmac::HMAC_SHA256,
@@ -163,6 +234,8 @@ impl Hasher {
       "sha3-384" => return Ok(Self::Other(Box::new(sha3::Sha3_384::new()))),
       "sha3-512" => return Ok(Self::Other(Box::new(sha3::Sha3_512::new()))),
       "ripemd160" => return Ok(Self::Other(Box::new(ripemd::Ripemd160::new()))),
+      "shake128" => return Ok(Self::Shake(Shake::new(168, 16))),
+      "shake256" => return Ok(Self::Shake(Shake::new(136, 32))),
       "sha1" => &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
       "sha256" => &ring::digest::SHA256,
       "sha384" => &ring::digest::SHA384,
@@ -178,7 +251,15 @@ impl Hasher {
       Self::Digest(context) => context.update(data),
       Self::Hmac(context) => context.update(data),
       Self::Keyed(inner, _) => inner.update(data),
+      Self::Shake(shake) => shake.update(data),
     }
+  }
+  // Sets the output length of SHAKE.
+  pub(crate) fn length(mut self, length: usize) -> Self {
+    if let Self::Shake(shake) = &mut self {
+      shake.length = length;
+    }
+    self
   }
   pub(crate) fn digest(self) -> Vec<u8> {
     match self {
@@ -189,6 +270,7 @@ impl Hasher {
         outer.update(&inner.digest());
         outer.digest()
       }
+      Self::Shake(shake) => shake.finish(),
     }
   }
 }

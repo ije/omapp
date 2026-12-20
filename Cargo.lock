@@ -3627,6 +3627,7 @@ dependencies = [
  "idna",
  "image",
  "image-webp",
+ "keccak",
  "kurbo",
  "libc",
  "libffi",
