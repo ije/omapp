@@ -481,6 +481,12 @@ fn mutation_records_and_live_ranges_follow_the_dom_standard() {
         lines.innerText = 'a\nb';
         const lineRecords = linesObserver.takeRecords();
         check('innerText is one record', () => lineRecords.length === 1 && lineRecords[0].removedNodes.length === 1 && lineRecords[0].addedNodes.length === 3);
+        const merged = document.createElement('p'), mergedObserver = new MutationObserver(() => {}), atEmpty = document.createRange();
+        merged.append('ab', 'c', '');
+        atEmpty.setStart(merged, 2);
+        mergedObserver.observe(merged, { characterData: true, subtree: true });
+        merged.normalize();
+        check('normalize only removes an empty text, like Chrome', () => merged.firstChild.data === 'abc' && mergedObserver.takeRecords().length === 1 && atEmpty.startContainer === merged && atEmpty.startOffset === 1);
         "#,
   );
   engine.tick().unwrap();

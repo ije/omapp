@@ -660,6 +660,11 @@ class Node {
       for (let next = child.nextSibling; next?.nodeType === 3; next = child.nextSibling) {
         const length = child.length,
           at = index(next._m);
+        // Like Chrome, an empty text node only goes away: no data record, and no range moves into the text before.
+        if (!next.length) {
+          next.remove();
+          continue;
+        }
         child.appendData(next.data);
         if (anchors.size) {
           each(next._m, range => shift(range, next._m, always, child, o => o + length));
