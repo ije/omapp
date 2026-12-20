@@ -4,7 +4,9 @@ use crate::dom::{Document, Walk};
 use crate::style::tailwind::tables::{
   BASE, DEFAULTS, KEYFRAMES, ORDER_INDEX, PROPERTY_NAMES, TEXT,
 };
-use crate::style::tailwind::value::{braces, calls, escape, escape_name, removes, split};
+use crate::style::tailwind::value::{
+  braces, calls, escape, escape_name, inline_theme, removes, split,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
   cmp::{Ordering, Reverse},
@@ -805,8 +807,8 @@ impl Config {
       for line in TEXT.properties.lines().skip(1) {
         let mut fields = line.split('|');
         let mut field = || fields.next().unwrap_or_default();
-        let (name, value, syntax) = (field(), field(), field());
-        if self.properties.contains(&name[5..]) && written.insert(name.to_owned()) {
+        let (name, value, syntax, group) = (field(), field(), field(), field());
+        if self.properties.contains(group) && written.insert(name.to_owned()) {
           let _ = write!(css, "@property {name}{{syntax:\"{syntax}\";inherits:false;");
           if value != "initial" {
             let _ = write!(css, "initial-value:{value}");
@@ -1106,9 +1108,16 @@ impl Config {
         changed |= self.animations(&rest[..rest.find([';', '}']).unwrap_or(rest.len())]);
       }
     }
+    // Like Tailwind, CSS that sets or reads a property registers its group.
     for name in names(css, "--tw-") {
-      if let Some(&name) = PROPERTY_NAMES.get(name) {
-        changed |= self.properties.insert(name);
+      let start = name.as_ptr() as usize - css.as_ptr() as usize;
+      let read = css[..start - 5].ends_with("var(");
+      let set = !read && css[start + name.len()..].starts_with(':');
+      match PROPERTY_NAMES.get(name) {
+        Some(&(group, how)) if (read && how != "set") || (set && how != "read") => {
+          changed |= self.properties.insert(group);
+        }
+        _ => {}
       }
     }
     changed
@@ -1281,7 +1290,7 @@ impl Config {
         Rule::Media(queries, children) if queries.iter().any(|query| calls(&query.source())) => {
           let text: Vec<_> = queries
             .iter()
-            .map(|query| self.functions(&query.source()))
+            .map(|query| self.functions(&inline_theme(&query.source())))
             .collect();
           let parsed = Stylesheet::parse(&format!("@media {}{{}}", text.join(",")));
           let queries = match parsed.0.first().map(|rule| &**rule) {
@@ -1295,7 +1304,7 @@ impl Config {
         }
         Rule::Container(name, _, query, children) if calls(&query.source()) => {
           let name = name.as_deref().unwrap_or_default();
-          let query = self.functions(&query.source());
+          let query = self.functions(&inline_theme(&query.source()));
           let parsed = Stylesheet::parse(&format!("@container {name} {query}{{}}"));
           let children = self
             .apply(children, parent, used)
@@ -1319,6 +1328,20 @@ impl Config {
         Rule::Layer(names, children) => self
           .apply(children, parent, used)
           .map(|children| vec![Rule::Layer(names.clone(), children)]),
+        Rule::Supports(condition, _, children) if calls(condition) => {
+          let condition = self.functions(&inline_theme(condition));
+          let children = self
+            .apply(children, parent, used)
+            .unwrap_or_else(|| children.clone());
+          let supported = match Stylesheet::parse(&format!("@supports {condition}{{}}"))
+            .0
+            .first()
+          {
+            Some(rule) => matches!(**rule, Rule::Supports(_, true, _)),
+            None => false,
+          };
+          Some(vec![Rule::Supports(condition, supported, children)])
+        }
         Rule::Supports(condition, supported, children) => self
           .apply(children, parent, used)
           .map(|children| vec![Rule::Supports(condition.clone(), *supported, children)]),

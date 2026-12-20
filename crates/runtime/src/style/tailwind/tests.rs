@@ -102,10 +102,70 @@ fn dump() {
   walk.update(&doc, &Default::default(), None);
   let mut sheets = vec![Rc::new(super::Stylesheet::parse(&author))];
   super::Compiler::default().update(&mut sheets, &doc, &walk);
-  let page: String = (sheets.iter().flat_map(|sheet| &sheet.0))
-    .filter(|rule| matches!(***rule, super::Rule::Layer(..)) || !super::configures(rule))
-    .map(|rule| rule.source())
-    .collect();
+  // Nested style rules keep their resolved selectors, or `&` for the parent, so they go out flat.
+  fn flat(rule: &super::Rule, parent: &str, at: &str, out: &mut String) {
+    use super::Rule;
+    let (head, children) = match rule {
+      Rule::Style(selectors, children) => {
+        let list: Vec<_> = selectors.iter().map(|selector| selector.source()).collect();
+        let outer = match parent.contains(',') {
+          true => format!(":is({parent})"),
+          false => parent.to_owned(),
+        };
+        let mut head = String::new();
+        for char in list.join(",").chars() {
+          match char == '&' && !parent.is_empty() && !head.ends_with('\\') {
+            true => head.push_str(&outer),
+            false => head.push(char),
+          }
+        }
+        (head, children)
+      }
+      Rule::Media(queries, children) => {
+        let list: Vec<_> = queries.iter().map(|query| query.source()).collect();
+        (format!("@media {}", list.join(",")), children)
+      }
+      Rule::Supports(condition, _, children) => (format!("@supports {condition}"), children),
+      Rule::Layer(names, children) if !children.is_empty() => {
+        (format!("@layer {}", names.join(",")), children)
+      }
+      _ => {
+        return write!(
+          out,
+          "{at}{}{}",
+          rule.source(),
+          "}".repeat(at.matches('{').count())
+        )
+        .unwrap();
+      }
+    };
+    let own: String = (children.iter())
+      .filter(|child| matches!(child, Rule::Declarations(..)))
+      .map(Rule::source)
+      .collect();
+    let close = "}".repeat(at.matches('{').count());
+    match rule {
+      _ if own.is_empty() => {}
+      Rule::Style(..) => write!(out, "{at}{head}{{{own}}}{close}").unwrap(),
+      _ => write!(out, "{at}{head}{{{parent}{{{own}}}}}{close}").unwrap(),
+    }
+    let (parent, at) = match rule {
+      Rule::Style(..) => (head.as_str(), at.to_owned()),
+      _ => (parent, format!("{at}{head}{{")),
+    };
+    for child in children
+      .iter()
+      .filter(|child| !matches!(child, Rule::Declarations(..)))
+    {
+      flat(child, parent, &at, out);
+    }
+  }
+  let mut page = String::new();
+  for rule in sheets.iter().flat_map(|sheet| &sheet.0) {
+    if matches!(**rule, super::Rule::Layer(..)) || !super::configures(rule) {
+      flat(rule, "", "", &mut page);
+    }
+  }
   let out = serde_json::json!({ "classes": classes, "css": page });
   std::fs::write(std::env::var("TW_OUT").unwrap(), out.to_string()).unwrap();
 }
@@ -2521,6 +2581,62 @@ fn applied_media_rules_stay_before_later_declarations() {
   assert_eq!(length(&b["padding-left"], 0., 16., 800., 600.), 32.);
   assert_eq!(&a["color"], "red");
   assert_ne!(b.get(Prop::COLOR), Some("red"));
+}
+
+#[test]
+fn theme_calls_in_queries_put_the_value() {
+  // From Tailwind 4.3.5: `--theme()` in a query is the value, because `var()` doesn't work there.
+  let css = super::page_css(
+    "@import 'tailwindcss/theme';@theme { --breakpoint-tablet: 50rem; --x: var(--y); }
+    @media (width >= --theme(--breakpoint-tablet)) { .a { color: red } }
+    @media (width >= --theme(--nope, 10px)) { .b { color: red } }
+    @media (width >= --theme(--x)) { .c { color: red } }
+    @container card (width >= --theme(--breakpoint-sm)) { .d { color: red } }
+    @supports (width: --theme(--breakpoint-tablet)) { .e { color: red } }
+    .f { @media (width >= --theme(--breakpoint-lg)) { color: red } }",
+    "",
+  );
+  for query in [
+    "@media (width >= 50rem){.a",
+    "@media (width >= 10px){.b",
+    "@media (width >= var(--y)){.c",
+    "@container card (width >= 40rem){.d",
+    "@supports (width: 50rem) {.e",
+    "@media (width >= 64rem){",
+  ] {
+    assert!(css.contains(query), "{query} in {css}");
+  }
+}
+
+#[test]
+fn classes_register_the_property_groups_of_tailwind() {
+  // From Tailwind 4.3.5.
+  let filter = "blur brightness contrast grayscale hue-rotate invert opacity saturate sepia drop-shadow \
+    drop-shadow-color drop-shadow-alpha drop-shadow-size";
+  let shadow = "shadow shadow-color shadow-alpha inset-shadow inset-shadow-color inset-shadow-alpha ring-color \
+    ring-shadow inset-ring-color inset-ring-shadow ring-inset ring-offset-width ring-offset-color ring-offset-shadow";
+  for (class, expected) in [
+    ("transition", ""),
+    ("text-sm", ""),
+    ("outline-none", ""),
+    ("content-none", ""),
+    ("ease-in", "ease"),
+    ("before:block", "content"),
+    ("text-shadow-lg", "text-shadow-color text-shadow-alpha"),
+    ("blur-sm", filter),
+    ("shadow-lg", shadow),
+  ] {
+    let css = super::page_css(
+      "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';",
+      class,
+    );
+    let names: Vec<_> = css
+      .split("@property --tw-")
+      .skip(1)
+      .map(|rule| &rule[..rule.find('{').unwrap()])
+      .collect();
+    assert_eq!(names.join(" "), expected, "{class}");
+  }
 }
 
 #[test]

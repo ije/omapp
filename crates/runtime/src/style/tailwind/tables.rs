@@ -40,10 +40,14 @@ pub(super) static DEFAULTS: LazyLock<FxHashMap<&str, &str>> = LazyLock::new(|| {
 pub(super) static ORDER_INDEX: LazyLock<FxHashMap<&str, u16>> =
   LazyLock::new(|| TEXT.order.split_ascii_whitespace().zip(0..).collect());
 
-// The names of the `--tw-` properties that the header can register, without `--tw-`.
-pub(super) static PROPERTY_NAMES: LazyLock<FxHashSet<&str>> = LazyLock::new(|| {
+// The `--tw-` properties that the header can register, without `--tw-`: their groups and how they register.
+pub(super) static PROPERTY_NAMES: LazyLock<FxHashMap<&str, (&str, &str)>> = LazyLock::new(|| {
   (TEXT.properties.lines().skip(1))
-    .filter_map(|line| line.split('|').next()?.strip_prefix("--tw-"))
+    .filter_map(|line| {
+      let fields: Vec<_> = line.split('|').collect();
+      let how = fields.get(4).copied().unwrap_or_default();
+      Some((fields[0].strip_prefix("--tw-")?, (*fields.get(3)?, how)))
+    })
     .collect()
 });
 

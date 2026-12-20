@@ -506,6 +506,23 @@ pub(super) fn call(text: &str, name: &str) -> Option<(usize, usize, usize)> {
   found.map(|(start, open)| (start, open, text.len()))
 }
 
+// At-rule queries get the values of `--theme()` calls, because `var()` doesn't work there.
+pub(super) fn inline_theme(query: &str) -> String {
+  let mut text = query.to_owned();
+  let mut end = text.len();
+  while let Some(start) = text[..end].rfind("--theme(") {
+    if let Some((_, open, close)) = call(&text[start..], "--theme") {
+      let name = split(&text[start + open..start + close], ',')[0];
+      let at = start + open + name.len();
+      if !name.trim_end().ends_with(" inline") {
+        text.insert_str(at, " inline");
+      }
+    }
+    end = start;
+  }
+  text
+}
+
 pub(super) fn calls(value: &str) -> bool {
   value.contains("theme(") || value.contains("--spacing(") || value.contains("--alpha(")
 }
