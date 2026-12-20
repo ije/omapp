@@ -1686,20 +1686,22 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       constructor(fd, options) {
         check(fd, fd === 0);
         super({ readableHighWaterMark: 0, ...options });
-        Object.assign(this, { pending: false, isRaw: false, isTTY: true });
+        Object.assign(this, { isRaw: false, isTTY: true });
         stdin(this);
       }
+      get pending() { return false; }
       setRawMode(flag) { flag = !!flag; sync('tty.raw', flag); this.isRaw = flag; return this; }
     }
     class WriteStream extends Socket {
       constructor(fd) {
         check(fd, fd === 1 || fd === 2);
         super({ readableHighWaterMark: 0 });
-        Object.assign(this, { pending: false, fd, _type: 'tty' });
+        Object.assign(this, { fd, _type: 'tty' });
         this._read = () => {};
         this._write = (data, _encoding, done) => { call('process.write', fd, data); done(); };
         resizable(this);
       }
+      get pending() { return false; }
     }
     Object.assign(WriteStream.prototype, {
       isTTY: true,
