@@ -670,6 +670,8 @@ class Element extends Node {
     root.slotAssignment = options.slotAssignment === 'manual' ? 'manual' : 'named';
     root.clonable = !!options.clonable;
     root.serializable = !!options.serializable;
+    const owner = this.ownerDocument;
+    if (owner !== document) root._owner = owner;
     this._shadow = root;
     root._m.host = this._m;
     this._m.shadow = root._m;

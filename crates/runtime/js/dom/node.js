@@ -21,7 +21,9 @@ class Node {
   get ownerDocument() {
     if (this.nodeType === 9) return null;
     const root = real(this).getRootNode();
-    return root.nodeType === 9 ? root : (root._owner ?? document);
+    return root.nodeType === 9
+      ? root
+      : (root._owner ?? (root._template ? inertDocument(root._template.ownerDocument) : document));
   }
   get parentNode() {
     return of(this._m.up);
@@ -561,8 +563,12 @@ class Node {
     }
     const Type = this.nodeType === 1 && definitionOf(cloned._m);
     if (Type) enqueue(cloned, Type);
-    const owner = this.ownerDocument;
-    if (owner !== document) cloned._owner = owner;
+    // A copy of template contents finds its inert document when it is read, as the contents do.
+    if (this._template && !this._owner) cloned._template = this._template;
+    else {
+      const owner = this.ownerDocument;
+      if (owner !== document) cloned._owner = owner;
+    }
     return cloned;
   }
   isSameNode(other) {

@@ -154,7 +154,7 @@ class Document extends Node {
     if (node.nodeType === 9) throw new DOMException('A document cannot be adopted', 'NotSupportedError');
     if (node instanceof ShadowRoot) throw new DOMException('A shadow root cannot be adopted', 'HierarchyRequestError');
     node.remove();
-    node._owner = this === document ? undefined : this;
+    node._owner = this === document && !node._template ? undefined : this;
     return node;
   }
   getElementById(id) {
@@ -463,6 +463,15 @@ class XMLDocument extends Document {
     return this.documentElement?.namespaceURI === XHTML ? super.body : null;
   }
 }
+// As in the HTML standard, template contents belong to an inert document of the template's document, which has no
+// window and is its own inert document.
+const inertDocument = doc => {
+  if (!doc._inert) {
+    const inert = doc._xml ? new XMLDocument(doc._xml) : new Document(create('#document'), '#document');
+    doc._inert = inert._inert = inert;
+  }
+  return doc._inert;
+};
 // Live XML documents. A wrapper keeps its root wrapper or `_owner` alive, so its document still counts.
 let xmlDocuments = 0;
 const xmlGone = new FinalizationRegistry(() => xmlDocuments--);

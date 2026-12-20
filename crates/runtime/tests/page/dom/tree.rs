@@ -1392,6 +1392,19 @@ fn dom_core_edges_like_chrome() {
         button.focus();
         document.getElementById('s').moveBefore(button, null);
         check('move keeps :focus-within current', () => [...document.querySelectorAll(':focus-within')].map(e => e.id || e.localName).join() === 'html,body,s,b');
+        const tree = document.createElement('div'), mid = tree.appendChild(document.createElement('div')), leaf = mid.appendChild(document.createElement('div'));
+        const observer = new MutationObserver(() => {});
+        observer.observe(tree, { childList: true, subtree: true });
+        observer.observe(mid, { attributes: true, subtree: true });
+        leaf.remove();
+        observer.observe(mid, { attributes: true, subtree: true });
+        leaf.append('x');
+        leaf.setAttribute('data-x', '');
+        check('observe() drops only the transient observers of its target', () => observer.takeRecords().map(r => r.type).join() === 'childList,childList');
+        const template = document.createElement('template'), content = template.content, inner = content.appendChild(document.createElement('template'));
+        check('template contents have an inert document', () => content.ownerDocument !== document && content.ownerDocument.defaultView === null && inner.content.ownerDocument === content.ownerDocument && content.cloneNode(true).ownerDocument === content.ownerDocument);
+        check('adopted template contents', () => document.adoptNode(content) === content && content.ownerDocument === document);
+        check('shadow roots belong to the document of the host', () => xml.createElementNS('http://www.w3.org/1999/xhtml', 'div').attachShadow({ mode: 'open' }).ownerDocument === xml);
         "#,
   );
 }

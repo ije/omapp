@@ -43,6 +43,13 @@ class IntersectionObserverEntry {
     this.intersectionRatio = ratio;
   }
 }
+const dropTransients = (observer, source) => {
+  for (const rec of transients) {
+    const list = rec.transient;
+    for (let i = list.length - 3; i >= 0; i -= 3)
+      if (list[i] === observer && (!source || list[i + 2] === source)) list.splice(i, 3);
+  }
+};
 class MutationObserver {
   constructor(callback) {
     if (typeof callback !== 'function') throw new TypeError('Expected a callback');
@@ -65,6 +72,8 @@ class MutationObserver {
       (!characterData && options.characterDataOldValue)
     )
       throw new TypeError('Old values and filters need their kind of record');
+    // A new observe() of a target drops the transient observers that came from it.
+    if (this.targets.has(target._m.ref)) dropTransients(this, target._m);
     watch(
       this,
       target,
@@ -84,10 +93,7 @@ class MutationObserver {
   }
   disconnect() {
     unwatchAll(this, observers);
-    for (const rec of transients) {
-      const at = rec.transient?.indexOf(this) ?? -1;
-      if (at >= 0) rec.transient.splice(at, 2);
-    }
+    dropTransients(this);
     this.records = [];
   }
   takeRecords() {

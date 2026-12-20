@@ -202,7 +202,6 @@ dom/nodes/Comment-constructor.html 15/16 error
 dom/nodes/DOMImplementation-createDocument-no-browsing-context.html 3/5
 dom/nodes/DOMImplementation-createHTMLDocument-with-saved-implementation.html 0/1
 dom/nodes/Document-URL.html 0/1 error
-dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.js 6/7
 dom/nodes/Document-base-url-not-live.window.js 0/2 error
 dom/nodes/Document-characterSet-normalization-1.html 0/315 error
 dom/nodes/Document-characterSet-normalization-2.html 0/339 error
@@ -242,7 +241,6 @@ dom/nodes/Element-tagName-adopt.html 0/1
 dom/nodes/Element-webkitMatchesSelector.html 0/1 error
 dom/nodes/MutationObserver-cross-realm-callback-report-exception.html 0/0 error
 dom/nodes/MutationObserver-document.html 1/4
-dom/nodes/MutationObserver-transient-registered-observers.window.js 15/17
 dom/nodes/Node-appendChild-cereactions-vs-script.window.js 0/1
 dom/nodes/Node-appendChild.html 8/11
 dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js 0/1
@@ -264,7 +262,6 @@ dom/nodes/ParentNode-querySelector-xml-capitalization.window.js 2/3
 dom/nodes/ParentNode-querySelectorAll-namespace.html 0/1
 dom/nodes/ParentNode-querySelectors-namespaces.html 0/1
 dom/nodes/Text-constructor.html 15/16 error
-dom/nodes/adoption.window.js 3/6
 dom/nodes/attach-shadow-realm-after-adoption.html 0/0 error
 dom/nodes/attr-identity-preserved-across-gc.html 2/3
 dom/nodes/attr-realm-preserved-across-adoption.html 0/1

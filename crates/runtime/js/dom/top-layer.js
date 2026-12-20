@@ -434,6 +434,7 @@ class HTMLTemplateElement extends HTMLElement {
   get content() {
     if (!this._content) {
       this._content = new DocumentFragment();
+      this._content._template = this;
       this._content.append(...this._m.kids.map(of));
     }
     return this._content;

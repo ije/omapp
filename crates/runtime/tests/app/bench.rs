@@ -778,3 +778,60 @@ fn clone_round_trips() {
   );
   main.eval("echo.terminate()", "bench").unwrap();
 }
+
+// Frames of a window with a focused element run the focus fixup. `CHANGE=1` changes another element in each frame.
+#[test]
+#[ignore = "release performance measurement"]
+fn focus_frames() {
+  let engine = engine("<body><input id=f><div id=d>x</div></body>");
+  if std::env::var("FOCUSED").is_ok() {
+    engine
+      .eval("document.getElementById('f').focus()", "bench")
+      .unwrap();
+  }
+  let change = if std::env::var("CHANGE").is_ok() {
+    "d.className = d.className ? '' : 'c'"
+  } else {
+    ""
+  };
+  engine
+    .eval(
+      "globalThis.d = document.getElementById('d'); d.offsetWidth",
+      "bench",
+    )
+    .unwrap();
+  let frames = std::env::var("FRAMES").map_or(4000, |n| n.parse().unwrap());
+  let started = Instant::now();
+  for _ in 0..frames {
+    engine.eval(change, "bench").unwrap();
+    engine.call("__omappLayout", &[]).unwrap();
+  }
+  println!(
+    "focus_frames_ms={:.2} active={}",
+    started.elapsed().as_secs_f64() * 1000.,
+    engine
+      .eval("document.activeElement.localName", "bench")
+      .unwrap()
+  );
+}
+
+// Parses and copies templates with templates in them. `MODE` is `parse`, `content`, `import` or `template`.
+#[test]
+#[ignore = "release performance measurement"]
+fn template_clones() {
+  let row = "<tr><td class=a>x</td><td><b>y</b><template><i>z</i></template></td></tr>";
+  let html = format!(
+    "<body><template id=t><table>{}</table></template><main></main></body>",
+    row.repeat(20)
+  );
+  let script = match std::env::var("MODE").as_deref() {
+    Ok("parse") => format!("const m = document.querySelector('main'); for (let i = 0; i < 2000; i++) m.innerHTML = '<template>{}</template><template>x</template>'; ''", row.repeat(5)),
+    Ok("content") => "const t = document.getElementById('t'); for (let i = 0; i < 2000; i++) t.content.cloneNode(true); ''".into(),
+    Ok("import") => "const t = document.getElementById('t'); for (let i = 0; i < 2000; i++) document.importNode(t.content, true); ''".into(),
+    Ok("template") => "const t = document.getElementById('t'); for (let i = 0; i < 2000; i++) t.cloneNode(true); ''".into(),
+    _ => "''".into(),
+  };
+  let started = Instant::now();
+  page(&html, &script);
+  println!("template_ms={:.2}", started.elapsed().as_secs_f64() * 1000.);
+}

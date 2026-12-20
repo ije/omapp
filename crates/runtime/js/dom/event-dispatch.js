@@ -114,7 +114,8 @@ const unwatchAll = (observer, set) => {
 };
 // Asks only the observers of the target and of its ancestors, so observers of other trees cost a change nothing.
 // `found` holds each observer that takes the record, followed by whether it takes the old value.
-// As in the standard, a removed node keeps the subtree observers of its old ancestors until the next delivery.
+// As in the standard, a removed node keeps the subtree observers of its old ancestors until the next delivery. A
+// transient list holds the observer, its options and the record of the target that it observes.
 const transients = [];
 const change = record => {
   if (!observers.size || quiet) return;
@@ -123,12 +124,14 @@ const change = record => {
     own = record.target._m,
     removed = record.removedNodes?.length ? record.removedNodes : null;
   let found = null;
-  const take = (observer, options, rec) => {
+  const take = (observer, options, rec, source = rec) => {
     if (removed && options?.subtree)
       for (const node of removed) {
         const list = node._m.transient;
         if (!list) transients.push(node._m);
-        if (!list?.includes(observer)) (node._m.transient ??= []).push(observer, options);
+        let i = 0;
+        while (list && i < list.length && (list[i] !== observer || list[i + 2] !== source)) i += 3;
+        if (!list || i === list.length) (node._m.transient ??= []).push(observer, options, source);
       }
     if (
       !options?.[type] ||
@@ -149,7 +152,7 @@ const change = record => {
     const set = rec.watched && rec.ref.deref()?._observers,
       list = rec.transient;
     if (set) for (const observer of set) take(observer, observer.targets.get(rec.ref), rec);
-    if (list) for (let i = 0; i < list.length; i += 2) take(list[i], list[i + 1], rec);
+    if (list) for (let i = 0; i < list.length; i += 3) take(list[i], list[i + 1], rec, list[i + 2]);
   }
   if (found)
     for (let i = 0; i < found.length; i += 2)

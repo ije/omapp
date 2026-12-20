@@ -384,7 +384,7 @@ const watched = (node, removing = false) => {
           if (options?.subtree ? removing || options.childList : rec === own && options?.childList) return true;
         }
       if (list)
-        for (let i = 1; i < list.length; i += 2)
+        for (let i = 1; i < list.length; i += 3)
           if (list[i].subtree ? removing || list[i].childList : rec === own && list[i].childList) return true;
     }
   return false;
