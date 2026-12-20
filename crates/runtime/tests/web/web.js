@@ -48,6 +48,7 @@ globalThis.testStep = 'start';
   await rejects(() => crypto.subtle.digest('MD5', new Uint8Array()), 'NotSupportedError');
   const fromHex = Uint8Array.fromHex, subtle = crypto.subtle;
   const password = await subtle.importKey('raw', encoder.encode('password'), 'pbkdf2', false, ['deriveBits', 'deriveKey']);
+  assert(password.usages.join() === 'deriveKey,deriveBits' && (await subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', true, ['unwrapKey', 'decrypt', 'encrypt'])).usages.join() === 'encrypt,decrypt,unwrapKey', 'usages in the standard order');
   assert(JSON.stringify(password.algorithm) === '{"name":"PBKDF2"}' && password.type === 'secret' && !password.extractable, 'PBKDF2 key');
   assert(hex(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-1', salt: encoder.encode('salt'), iterations: 2 }, password, 160)) === 'ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957', 'PBKDF2 RFC 6070');
   const derived = await subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: encoder.encode('salt'), iterations: 1000 }, password, { name: 'AES-GCM', length: 256 }, true, ['encrypt']);

@@ -49,7 +49,9 @@ globalThis.__omappCrypto = (call, decodeBytes, later, base) => {
     get usages() { return this.#usages ??= [...keys.get(this).usages]; }
   }
   Object.defineProperty(CryptoKey.prototype, Symbol.toStringTag, { value: 'CryptoKey', configurable: true });
-  const create = data => new CryptoKey(keys, data);
+  // Usages are in the order of the standard, as in Chrome and Node.js.
+  const order = ['encrypt', 'decrypt', 'sign', 'verify', 'deriveKey', 'deriveBits', 'wrapKey', 'unwrapKey'];
+  const create = data => { data.usages = order.filter(usage => data.usages.includes(usage)); return new CryptoKey(keys, data); };
   const access = (key, operation, algorithm) => {
     const data = keys.get(key);
     if (!data || data.algorithm.name !== name(algorithm) || !data.usages.includes(operation)) fail('Key does not permit this operation', 'InvalidAccessError');
