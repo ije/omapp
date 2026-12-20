@@ -647,7 +647,8 @@ impl App {
               libc::tcsetpgrp(0, libc::getpgrp());
             }
             libc::kill(libc::getpid(), libc::SIGTSTP);
-            if foreground {
+            // After `bg` the shell keeps the terminal.
+            if foreground && libc::tcgetpgrp(0) == libc::getpgrp() {
               libc::tcsetpgrp(0, pid as i32);
             }
             libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
