@@ -1056,8 +1056,8 @@ fn page_workers_from_strings_need_js_execute() {
 fn clone_text_from_a_page_reads_no_named_globals_and_odd_channels_act_as_before() {
   let (_host, main, preload) = contexts();
   preload.eval(r#"
-        globalThis.ran=[];for(const name of ['probeView','probeError'])Object.defineProperty(globalThis,name,{get(){ran.push(name);return Uint8Array}});
-        for(const node of [['view','probeView',{r:1},0,0],['error','probeError','m',null]])try{__omappBridgeReceive('renderer:1','release',0,null,JSON.stringify({value:{r:0},nodes:[node,['buffer','']]}))}catch{}
+        globalThis.ran=[];for(const name of ['probeView','probeError','probeGeometry'])Object.defineProperty(globalThis,name,{get(){ran.push(name);return Uint8Array}});
+        for(const node of [['view','probeView',{r:1},0,0],['error','probeError','m',null],['geometry','probeGeometry',[],null]])try{__omappBridgeReceive('renderer:1','release',0,null,JSON.stringify({value:{r:0},nodes:[node,['buffer','']]}))}catch{}
         globalThis.odd='pending';__omapp.ipcRenderer.send({},1);__omapp.ipcRenderer.invoke({}).then(()=>odd='resolved',e=>odd=e.message);
     "#, "test").unwrap();
   for _ in 0..3 {

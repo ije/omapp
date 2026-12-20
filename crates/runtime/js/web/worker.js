@@ -52,7 +52,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     return [name, name === 'DOMRect' ? [value.x, value.y, value.width, value.height] : [value.x, value.y, value.z, value.w]];
   };
   const geometryFrom = ([, name, values, flat]) => {
-    const Type = globalThis[name];
+    const Type = geometry.includes(name) && globalThis[name];
     if (!Type) throw new DOMException('Invalid clone data', 'DataCloneError');
     if (name[3] === 'M') return new Type(flat ? [0, 1, 4, 5, 12, 13].map(i => values[i]) : values);
     if (name !== 'DOMQuad') return new Type(...values);
