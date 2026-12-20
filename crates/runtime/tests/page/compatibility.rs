@@ -1222,6 +1222,17 @@ fn node_intervals_count_from_the_start_of_their_run() {
 }
 
 #[test]
+fn node_timer_promises_without_ref_let_a_worker_end() {
+  run(
+    r#"
+        const {assert,worker_threads:{Worker}}=__omapp;
+        const worker=new Worker(`const t=require('node:timers/promises');t.setTimeout(1e6,null,{ref:false});(async()=>{for await(const _ of t.setInterval(1e6,null,{ref:false}))break;})();`,{eval:true});
+        assert.strictEqual(await new Promise(resolve=>worker.once('exit',resolve)),0);
+    "#,
+  );
+}
+
+#[test]
 fn node_timeout_refresh_restarts_a_fired_timer() {
   run(
     r#"

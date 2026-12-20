@@ -1668,10 +1668,11 @@
   // As in Electron, an error of a listener goes to `uncaughtException` and the app goes on.
   internal.__omappEvent = (name, id, data) => { try { dispatch(name, id, data); } catch (error) { hooks.report(error); } settle(); };
   const abortError = signal => Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' });
-  const later = (schedule, cancel, value, { signal } = {}) => new Promise((resolve, reject) => {
+  const later = (schedule, cancel, value, { signal, ref = true } = {}) => new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError(signal));
     const abort = () => { cancel(handle); reject(abortError(signal)); };
     const handle = schedule(() => { signal?.removeEventListener('abort', abort); resolve(value); });
+    if (!ref) handle.unref();
     signal?.addEventListener('abort', abort, { once: true });
   });
   const illegal = Symbol();
@@ -1685,10 +1686,11 @@
   const timerModule = { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, promises: {
     setTimeout: (delay, value, options) => later(fn => setTimeout(fn, delay), clearTimeout, value, options),
     setImmediate: (value, options) => later(setImmediate, clearImmediate, value, options),
-    async *setInterval(delay = 1, value, { signal } = {}) {
+    async *setInterval(delay = 1, value, { signal, ref = true } = {}) {
       if (signal?.aborted) throw abortError(signal);
       let ticks = 0, wake = null;
       const abort = () => wake?.(), id = setInterval(() => { ticks++; wake?.(); }, delay);
+      if (!ref) id.unref();
       signal?.addEventListener('abort', abort, { once: true });
       try { for (;;) { if (!ticks) await new Promise(resolve => { wake = resolve; }); wake = null; if (signal?.aborted) throw abortError(signal); ticks--; yield value; } }
       finally { clearInterval(id); signal?.removeEventListener('abort', abort); }
