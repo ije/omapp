@@ -588,16 +588,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     constructor(type, data) { if (type !== token && ['secret', 'public', 'private'].includes(type)) throw typeError('handle', 'of type object', data); if (type !== token) fail('ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${typeof type === 'string' ? `'${type}'` : type}`, TypeError); keys.set(this, data); }
     get [Symbol.toStringTag]() { return 'KeyObject'; }
-    get type() { return keys.get(this).type; }
-    get asymmetricKeyType() { return keys.get(this).kind; }
-    get symmetricKeySize() { return keys.get(this).key?.length; }
-    get asymmetricKeyDetails() {
-      const data = keys.get(this);
-      if (!data.kind) return undefined;
-      if (data.kind === 'ec') return { namedCurve: curves[data.curve][1] };
-      if (data.kind.startsWith('rsa')) return { modulusLength: data.n.length * 8 - Math.clz32(data.n[0]) + 24, publicExponent: BigInt('0x' + data.e.toString('hex')), ...(data.pss ? { hashAlgorithm: data.pss.hash, mgf1HashAlgorithm: data.pss.mgf1, saltLength: data.pss.salt } : {}) };
-      return data.kind ? {} : undefined;
-    }
+    get type() { return slots(this).type; }
     equals(other) {
       const a = keys.get(this), b = keys.get(other) ?? fail('ERR_INVALID_ARG_TYPE', 'The "otherKeyObject" argument must be an instance of KeyObject', TypeError);
       return a.type === b.type && (a.type === 'secret' ? a.key.length === b.key.length && codec.equal(a.key, b.key) : encode(a, a.type === 'public' ? 'spki' : 'pkcs8').equals(encode(b, b.type === 'public' ? 'spki' : 'pkcs8')));
@@ -639,11 +630,22 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     } else if (o.passphrase !== undefined) invalid('cipher', o.cipher, 'is required when a passphrase is specified');
   };
   const wrap = data => new (data.type === 'secret' ? SecretKeyObject : data.type === 'public' ? PublicKeyObject : PrivateKeyObject)(token, data);
-  class SecretKeyObject extends KeyObject {}
-  class PublicKeyObject extends KeyObject {}
-  class PrivateKeyObject extends KeyObject {}
+  // As in Node.js, the getters check that `this` is a key of their kind.
+  const slots = (self, secret) => { const data = keys.get(self); return data && (secret === undefined || (data.type === 'secret') === secret) ? data : fail('ERR_INVALID_THIS', 'Value of "this" must be of type KeyObject', TypeError); };
+  class SecretKeyObject extends KeyObject { get symmetricKeySize() { return slots(this, true).key.length; } }
+  class AsymmetricKeyObject extends KeyObject {
+    get asymmetricKeyType() { return slots(this, false).kind; }
+    get asymmetricKeyDetails() {
+      const data = slots(this, false);
+      if (data.kind === 'ec') return { namedCurve: curves[data.curve][1] };
+      if (data.kind.startsWith('rsa')) return { modulusLength: data.n.length * 8 - Math.clz32(data.n[0]) + 24, publicExponent: BigInt('0x' + data.e.toString('hex')), ...(data.pss ? { hashAlgorithm: data.pss.hash, mgf1HashAlgorithm: data.pss.mgf1, saltLength: data.pss.salt } : {}) };
+      return {};
+    }
+  }
+  class PublicKeyObject extends AsymmetricKeyObject {}
+  class PrivateKeyObject extends AsymmetricKeyObject {}
   const load = (value, want, name = 'key') => {
-    if (value instanceof KeyObject || value?.key instanceof KeyObject) {
+    if (keys.has(value) || keys.has(value?.key)) {
       const data = keys.get(value.key ?? value);
       if (data.type === want || (want === 'public' && data.type === 'private')) return want === 'public' ? publicOf(data) : data;
       fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${data.type}, expected ${want === 'public' ? 'private or public' : want}.`, TypeError);
@@ -696,7 +698,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (want === 'private' && data.type === 'public') unsupported();
     return want === 'public' ? publicOf(data) : data;
   };
-  const secret = (value, encoding) => value instanceof KeyObject ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${value.type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
+  const secret = (value, encoding) => keys.has(value) ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${keys.get(value).type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
   const signing = { sha1: ['SHA-1', 20], sha256: ['SHA-256', 32], sha384: ['SHA-384', 48], sha512: ['SHA-512', 64] };
   // PKCS #1 padding over the raw RSA operation, for the digests, key sizes and options that the native code does not take.
   const bits = data => data.n.length * 8 - Math.clz32(data.n[0]) + 24;
@@ -1040,7 +1042,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   // RSA encryption with OAEP (the default) or PKCS #1 v1.5, and the private key encryption of PKCS #1 v1.5 signatures.
   const rsaCipher = (decrypt, privateOp) => (key, data) => {
-    const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(key instanceof KeyObject) ? key : {}, value = load(key, privateOp ? 'private' : 'public');
+    const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(keys.has(key)) ? key : {}, value = load(key, privateOp ? 'private' : 'public');
     for (const name of ['oaepHash', 'mgf1Hash']) if (opts[name] !== undefined && typeof opts[name] !== 'string') throw typeError(`key.${name}`, 'of type string', opts[name]);
     if (opts.oaepLabel !== undefined && typeof opts.oaepLabel !== 'string' && !ArrayBuffer.isView(opts.oaepLabel) && !(opts.oaepLabel instanceof ArrayBuffer)) throw typeError('key.oaepLabel', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', opts.oaepLabel);
     if (value.kind !== 'rsa') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
@@ -1085,7 +1087,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   // The checks and their order are the ones of Node.js.
   const hkdf = (name, ikm, salt, info, length) => {
     if (typeof name !== 'string') throw typeError('digest', 'of type string', name);
-    ikm = ikm instanceof KeyObject ? secret(ikm) : source(ikm, 'ikm', 'of type string or an instance of SecretKeyObject, ArrayBuffer, TypedArray, DataView, or Buffer');
+    ikm = keys.has(ikm) ? secret(ikm) : source(ikm, 'ikm', 'of type string or an instance of SecretKeyObject, ArrayBuffer, TypedArray, DataView, or Buffer');
     salt = source(salt, 'salt');
     info = source(info, 'info');
     if (typeof length !== 'number') throw typeError('length', 'of type number', length);
@@ -1258,11 +1260,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     checkIssued(other) { if (!certs.has(other)) throw typeError('otherCert', 'an instance of X509Certificate', other); return certOf(this).issuer.raw.equals(certOf(other).subject.raw); }
     checkPrivateKey(key) {
-      if (!(key instanceof KeyObject) || key.type !== 'private') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a private key. Received ${inspect(key)}`, TypeError);
+      if (keys.get(key)?.type !== 'private') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a private key. Received ${inspect(key)}`, TypeError);
       return encode(publicOf(keys.get(key)), 'spki').equals(certOf(this).key.raw);
     }
     verify(key) {
-      if (!(key instanceof KeyObject) || key.type !== 'public') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a public key. Received ${inspect(key)}`, TypeError);
+      if (keys.get(key)?.type !== 'public') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a public key. Received ${inspect(key)}`, TypeError);
       const cert = certOf(this), [, hash] = signatureIds[cert.algorithm] ?? [];
       try { return signature(hash ?? null, cert.tbs.raw, key, cert.signature); } catch { return false; }
     }
@@ -1281,6 +1283,24 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
   }
   for (const name in certFields) Object.defineProperty(X509Certificate.prototype, name, { get() { return certFields[name](certOf(this)); }, configurable: true });
+  // SPKAC of Netscape: the public key and challenge, the signature algorithm and the signature. Bad input gives null.
+  const spkac = value => {
+    if (typeof value !== 'string' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) throw typeError('spkac', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', value);
+    const bytes = Buffer.from(input(value));
+    if (bytes.length > 2147483647) throw rangeError('spkac.byteLength', '<= 2147483647', bytes.length);
+    try {
+      const [signed, algorithm, signature] = nodes(der(Buffer.from(bytes.toString('latin1').trim(), 'base64'))[1]), [key, challenge] = nodes(signed.value);
+      return { signed: signed.raw, key: certKey({ key }), challenge: challenge.value, algorithm: oidText(nodes(algorithm.value)[0].value), signature: signature.value.subarray(1) };
+    } catch { return null; }
+  };
+  const certificate = {
+    verifySpkac(value) { const data = spkac(value); try { return !!data && signature(signatureIds[data.algorithm]?.[1] ?? null, data.signed, data.key, data.signature); } catch { return false; } },
+    exportPublicKey(value) { const data = spkac(value); return data ? Buffer.from(data.key.export({ type: 'spki', format: 'pem' })) : ''; },
+    exportChallenge(value) { const data = spkac(value); return data ? Buffer.from(data.challenge) : ''; },
+  };
+  function Certificate() { if (!new.target) return new Certificate(); }
+  Object.assign(Certificate, certificate);
+  Object.assign(Certificate.prototype, certificate);
   // As in Node.js, these classes also work without `new`.
   const deprecated = (Class, message, code) => {
     let warned = false;
@@ -1318,7 +1338,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     secureHeapUsed: () => ({ total: 0, used: 0, utilization: NaN, min: 2 }),
     getCurves: () => ['prime256v1', 'secp384r1', 'secp521r1'],
     KeyObject, Sign: callable(Sign), Verify: callable(Verify), ECDH: callable(ECDH),
-    createECDH: curve => new ECDH(curve), X509Certificate,
+    createECDH: curve => new ECDH(curve), X509Certificate, Certificate,
     DiffieHellman: callable(DiffieHellman), DiffieHellmanGroup: callable(DiffieHellmanGroup),
     createDiffieHellman: (...args) => new DiffieHellman(...args),
     getDiffieHellman: name => new DiffieHellmanGroup(name), createDiffieHellmanGroup: name => new DiffieHellmanGroup(name),
@@ -1341,12 +1361,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     publicEncrypt: rsaCipher(false, false), privateDecrypt: rsaCipher(true, true), privateEncrypt: rsaCipher(false, true), publicDecrypt: rsaCipher(true, false),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
     createPublicKey: value => {
-      const object = value instanceof KeyObject ? value : value?.key instanceof KeyObject ? value.key : null;
-      if (object && object.type !== 'private') fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${object.type}, expected private.`, TypeError);
+      const object = keys.has(value) ? value : keys.has(value?.key) ? value.key : null;
+      if (object && keys.get(object).type !== 'private') fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${keys.get(object).type}, expected private.`, TypeError);
       return wrap(load(value, 'public'));
     },
     createPrivateKey: value => {
-      const object = value instanceof KeyObject ? value : value?.key instanceof KeyObject ? value.key : null;
+      const object = keys.has(value) ? value : keys.has(value?.key) ? value.key : null;
       if (object) throw typeError('key', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, or URL', object);
       return wrap(load(value, 'private'));
     },
@@ -1420,5 +1440,5 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   Object.defineProperty(crypto, 'fips', { get: crypto.getFips, set: crypto.setFips });
   crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = (type, o) => new Promise((resolve, reject) => crypto.generateKeyPair(type, o, (error, publicKey, privateKey) => error ? reject(error) : resolve({ publicKey, privateKey })));
-  return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto };
+  return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto, isKeyObject: value => keys.has(value) };
 };

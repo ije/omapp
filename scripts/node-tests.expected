@@ -9,7 +9,6 @@ fail test-buffer-tostring-rangeerror.js
 fail test-crypto-argon2-unsupported.js
 fail test-crypto-async-sign-verify.js
 fail test-crypto-authenticated.js
-fail test-crypto-certificate.js
 fail test-crypto-cipherbase-options-fast-path.js
 fail test-crypto-cipheriv-cbc-cts.js
 fail test-crypto-cipheriv-decipheriv.js
@@ -40,12 +39,10 @@ fail test-crypto-keygen-invalid-parameter-encoding-ec.js
 fail test-crypto-keygen-raw.js
 fail test-crypto-keygen-rsa-pss.js
 fail test-crypto-keygen.js
-fail test-crypto-keyobject-brand-check.js
 fail test-crypto-keyobject-clone-transfer.js
 fail test-crypto-keyobject-hidden-slots.js
 fail test-crypto-mac-errors.js
 fail test-crypto-no-algorithm.js
-fail test-crypto-openssl-error-queue.js
 fail test-crypto-pkcs12.js
 fail test-crypto-provider-cache-snapshot.js
 fail test-crypto-random-cache-snapshot.js
