@@ -1861,6 +1861,42 @@ fn sticky_boxes_stick_inside_the_padding_of_their_scroller_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn the_containing_block_stops_the_margin_box_of_sticky_boxes_like_chrome() {
+  // Numbers from Chrome on the same page, from the top of the body.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('sticky.html');
+            await run("a.scrollTop = 90; b.scrollTop = 120; e.scrollTop = 50");
+            await draw(2);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "sticky.html",
+      "<!doctype html><body class=w style='margin:0;font:14px Arial'><style>.s{height:100px;overflow:auto;\
+           border:1px solid;width:360px;margin:4px;padding:10px}.big{height:300px}</style><div class=s id=a>\
+           <div class=big style='height:50px'></div><div id=a1 style='position:sticky;top:0;margin-bottom:80px'>a</div>\
+           <div class=big style='height:60px'></div><div id=a2 style='position:sticky;top:5px;margin-top:-20px;\
+           margin-bottom:30px'>b</div><div class=big></div></div><div class=s id=b><div><div id=b1 \
+           style='position:sticky;top:0;margin:20px 0 40px'>c</div><div style='height:60px'></div></div>\
+           <div class=big></div></div><div class=s id=e><div id=e1 style='position:sticky;bottom:0;margin-top:150px'>d\
+           </div><div class=big></div></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a1", "15,11,360,16"),
+    ("a2", "15,107,360,16"),
+    ("b1", "15,97,360,16"),
+    ("e1", "15,363,360,16"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn sticky_boxes_take_the_percent_padding_of_their_scroller_from_its_containing_block_like_chrome() {
   let text = run_hidden(
     r#"

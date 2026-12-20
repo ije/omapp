@@ -1268,15 +1268,17 @@ impl Hooks for DomBox {
           height - top - bottom,
         ])
       }) {
-        // Warning: like Chrome, the containing block stops a sticky box but never pulls in one that is outside it.
+        // Warning: like Chrome, the containing block stops the margin box of a sticky box but never pulls in one
+        // that is outside it.
+        let [top, right, bottom, left] = self.margin.map(px);
         offset.x = offset
           .x
-          .min((px(x + width) - bounds.right()).max(px(0.)))
-          .max((px(x) - bounds.left()).min(px(0.)));
+          .min((px(x + width) - bounds.right() - right).max(px(0.)))
+          .max((px(x) - bounds.left() + left).min(px(0.)));
         offset.y = offset
           .y
-          .min((px(y + height) - bounds.bottom()).max(px(0.)))
-          .max((px(y) - bounds.top()).min(px(0.)));
+          .min((px(y + height) - bounds.bottom() - bottom).max(px(0.)))
+          .max((px(y) - bounds.top() + top).min(px(0.)));
       }
       bounds.origin += offset;
       let [top, right, bottom, left] = self.inset.map(|inset| inset.is_some());
