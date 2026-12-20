@@ -116,7 +116,8 @@
   }
   for (const name of consoleNames) Object.defineProperty(Console.prototype, name, { configurable: true, writable: true, value: { [name](...args) { return this[consoleState][name](...args); } }[name] });
   // Chrome and Node.js have these for the inspector. Without one they do nothing.
-  const profiler = { profile() {}, profileEnd() {}, timeStamp() {} }, logLine = (level, text) => call('log', text, level);
+  const profiler = { profile() {}, profileEnd() {}, timeStamp() {} }, logLine = (level, text) => workerLog ? workerLog(level, text) : call('log', text, level);
+  let workerLog = null;
   const clearConsole = role === 'main' ? () => { if (globalThis.process) clearTerminal(process.stdout)(); } : () => {};
   // As in Node.js and Chrome, apps and loggers can replace the methods.
   globalThis.console = Object.assign(makeConsole(logLine, clearConsole), profiler, { Console, context: () => Object.assign(makeConsole(logLine, clearConsole), profiler), createTask: () => ({ run: fn => fn() }) });
@@ -254,6 +255,8 @@
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
   const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
+  // As in Node.js, the console of a worker writes to its process.stdout and process.stderr, which go to the parent.
+  if (workers.node) workerLog = (level, text) => globalThis.process[level === 'warn' || level === 'error' ? 'stderr' : 'stdout'].write(text + '\n');
   delete globalThis.__omappWorkers;
   const indexedDBPoll = globalThis.__omappIndexedDB(call, task, pollWeb.eventState, pollWeb.parents);
   delete globalThis.__omappIndexedDB;
@@ -760,13 +763,25 @@
     // Writes stay synchronous so they keep their order with console output.
     writable.write = (data, encoding, callback) => { if (typeof encoding === 'function') { callback = encoding; encoding = undefined; } call('process.write', fd, typeof data === 'string' && !encoding ? data : Buffer.from(data, encoding)); if (callback) queueMicrotask(callback); return true; };
     if (!tty) Object.defineProperties(writable, { fd: { value: fd, enumerable: true }, isTTY: { value: undefined, enumerable: true } });
-    return writable;
+    // As in Node.js, pipes do not end stdout and stderr, and their file descriptors never close.
+    return Object.assign(writable, { _isStdio: true, destroySoon: writable.destroy, _destroy(error, callback) { callback(error); this._undestroy(); if (!this._writableState.emitClose) process.nextTick(() => this.emit('close')); } });
+  };
+  // The stdin of a worker gets what the parent writes to `worker.stdin`, and ends at once without that option.
+  const workerInput = () => {
+    const { stdio } = workers, input = new (stdio.types().ReadableWorkerStdio)();
+    // As in Node.js, a stdin that someone reads keeps the worker alive until it ends.
+    input._read = () => { stdio.reading = true; };
+    input.on('end', () => { stdio.reading = false; });
+    stdio.reader = bytes => input.push(bytes && Buffer.from(bytes));
+    for (const bytes of stdio.queue.splice(0)) stdio.reader(bytes);
+    if (!stdio.stdin) input.push(null);
+    return input;
   };
   const outputs = [];
   for (const [fd, name] of [[1, 'stdout'], [2, 'stderr']]) Object.defineProperty(process, name, { enumerable: true, configurable: true, get: () => outputs[fd] ??= output(fd), set: value => { outputs[fd] = value; } });
   const fs = node.fs;
   let stdin;
-  Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= node.tty.isatty(0) ? new node.tty.ReadStream(0) : Object.assign(childProcess().stdin(), { isTTY: undefined, setRawMode() { return this; } }); } });
+  Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= workers.node ? workerInput() : node.tty.isatty(0) ? new node.tty.ReadStream(0) : Object.assign(childProcess().stdin(), { isTTY: undefined, setRawMode() { return this; } }); } });
   const fileStream = (self, file, o, flags) => {
     const handle = typeof o.fd === 'object' && o.fd !== null ? o.fd : null;
     if (o.windowsHandle !== undefined) throw Object.assign(o.fd !== undefined ? new TypeError('Option "windowsHandle" cannot be used in combination with option "fd"') : new TypeError('The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js'), { code: o.fd !== undefined ? 'ERR_INCOMPATIBLE_OPTION_PAIR' : 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
@@ -774,6 +789,7 @@
     else if (handle === null && typeof file !== 'string' && !(file instanceof URL) && !ArrayBuffer.isView(file)) throw node.typeError('path', 'of type string or an instance of Buffer or URL', file);
     if (o.start !== undefined && o.end !== undefined && o.start > o.end) throw Object.assign(new RangeError(`The value of "start" is out of range. It must be <= "end" (here: ${o.end}). Received ${o.start}`), { code: 'ERR_OUT_OF_RANGE' });
     Object.assign(self, { path: file instanceof URL ? node.url.fileURLToPath(file) : file ?? undefined, fd: handle ? handle.fd : o.fd ?? null, flags: o.flags ?? flags, mode: o.mode ?? 0o666, start: o.start, autoClose: o.autoClose !== false, pos: o.start });
+    if (workers.node) { const { WritableWorkerStdio } = workers.stdio.types(); return new WritableWorkerStdio(bytes => bytes && workers.stdio.write(fd, bytes)); }
     self.opening = self.fd !== null ? Promise.resolve(self.fd) : new Promise((resolve, reject) => fs.open(self.path, self.flags, self.mode, (error, fd) => error ? reject(error) : resolve(fd)));
     if (self.fd === null) self.opening.then(fd => { self.fd = fd; self.emit('open', fd); self.emit('ready'); }, error => self.destroy(error));
     self._destroy = (error, done) => self.opening.then(fd => self.autoClose && new Promise(resolve => { self.fd = null; if (handle) handle.close().then(resolve, resolve); else fs.close(fd, resolve); }), () => {}).then(() => done(error));

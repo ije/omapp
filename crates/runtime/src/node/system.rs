@@ -1877,6 +1877,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         Ok(result?)
       }
     }
+    // As in Node.js, a terminal without a size has 0 columns and rows.
     "tty.size" => {
       #[cfg(unix)]
       unsafe {
@@ -1886,7 +1887,6 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           libc::TIOCGWINSZ,
           &mut size,
         ) == 0
-          && size.ws_col > 0
         {
           return Ok(json!([size.ws_col, size.ws_row]));
         }

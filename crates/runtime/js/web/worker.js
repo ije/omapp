@@ -327,6 +327,21 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       for (const listener of [...this._listeners.get(type) ?? []]) try { listener(value); } catch (error) { fail(error); }
     }
   }
+  // The stdio of `node:worker_threads` goes with the messages of the worker, as `{"s":fd}` and the bytes.
+  let stdioTypes;
+  const stdioOf = () => stdioTypes ??= (({ Readable, Writable }) => ({
+    ReadableWorkerStdio: class ReadableWorkerStdio extends Readable { _read() {} },
+    WritableWorkerStdio: class WritableWorkerStdio extends Writable {
+      constructor(send) { super(); this._send = send; }
+      _write(chunk, _encoding, callback) { this._send(new Uint8Array(chunk)); callback(); }
+      _final(callback) { this._send(null); callback(); }
+    },
+  }))(globalThis.__omapp.stream);
+  const stdio = {
+    queue: [], reader: null, types: stdioOf,
+    input(bytes) { if (this.reader) this.reader(bytes); else this.queue.push(bytes); },
+    write: (fd, bytes) => call('web.worker.post', 0, `{"s":${fd}}`, bytes),
+  };
   const info = call('web.worker.info'), sharedScope = typeof info.name === 'string', parentPort = info.main || sharedScope ? null : new Endpoint();
   // Decoded on first use: a KeyObject in the data needs node:crypto, which loads after this module.
   let started;
@@ -340,7 +355,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       globalThis.close = parentPort.close;
       internal.__omappHandlers(globalThis, ['message', 'messageerror']);
     }
-    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers), ports = portsOf; parentPort._emit('message', data, ports); if (!info.node) dispatchEvent(new MessageEvent('message', { data, ports })); };
+    internal.__omappWorkerReceive = (text, _, buffers) => {
+      const wire = parse(text);
+      if (wire?.s === 0) return stdio.input(wire.e ? null : buffers[0]);
+      const data = decode(wire, () => buffers), ports = portsOf;
+      parentPort._emit('message', data, ports);
+      if (!info.node) dispatchEvent(new MessageEvent('message', { data, ports }));
+    };
   }
   // Classic page workers run other scripts at once, in their global scope. A blob: URL must come from this worker.
   if (parentPort && !nativeAccess || sharedScope) globalThis.importScripts = (...urls) => {
@@ -374,7 +395,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const start = (text, bundled = false) => {
         if (this._closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this._id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name] : options.workerData));
+        this._id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : options.workerData));
         workers.set(this._id, this);
         for (const message of this._queue.splice(0)) call('web.worker.send', this._id, ...message);
       };
@@ -394,9 +415,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     }
     postMessage(value, options) {
       if (this._closed) return;
-      const wire = message(value, options, this._id === undefined && 'wait');
-      if (this._id === undefined) this._queue.push(wire); else call('web.worker.send', this._id, ...wire);
+      this._send(message(value, options, this._id === undefined && 'wait'));
     }
+    _send(wire) { if (this._id === undefined) this._queue.push(wire); else call('web.worker.send', this._id, ...wire); }
     // Messages that never leave give back the memory that they hold.
     _discard() { this._closed = true; for (const message of this._queue.splice(0)) for (const item of message) if (typeof item === 'number') take(item); }
     terminate() {
@@ -413,7 +434,15 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const { maxYoungGenerationSizeMb = -1, maxOldGenerationSizeMb = -1, codeRangeSizeMb = -1, stackSizeMb = 4 } = options.resourceLimits ?? {};
       super(source, options, true, { maxYoungGenerationSizeMb, maxOldGenerationSizeMb, codeRangeSizeMb, stackSizeMb });
       this._name = options.name ?? 'WorkerThread';
+      // As in Node.js, the output of the worker goes to the output of this thread unless the options keep it.
+      const { ReadableWorkerStdio, WritableWorkerStdio } = stdioOf(), process = globalThis.process;
+      this._stdio = [options.stdin ? new WritableWorkerStdio(bytes => this._closed || this._send(bytes ? ['{"s":0}', bytes] : ['{"s":0,"e":1}'])) : null, new ReadableWorkerStdio(), new ReadableWorkerStdio()];
+      if (!options.stdout) this._stdio[1].pipe(process.stdout);
+      if (!options.stderr) this._stdio[2].pipe(process.stderr);
     }
+    get stdin() { return this._stdio[0]; }
+    get stdout() { return this._stdio[1]; }
+    get stderr() { return this._stdio[2]; }
     get threadId() { return this._exitCode === undefined ? this._id ?? -1 : -1; }
     get threadName() { return this._name; }
     get resourceLimits() { return this._exitCode === undefined ? this._limits : {}; }
@@ -588,21 +617,27 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
           return;
         }
         const worker = workers.get(event.id); if (!worker) return;
-        if (event.kind === 'message') { const [wire, ...buffers] = event.data; worker._emit('message', decode(wire, () => buffers), portsOf); }
+        if (event.kind === 'message') { const [wire, ...buffers] = event.data; if (wire?.s) worker._stdio[wire.s].push(new Uint8Array(buffers[0])); else worker._emit('message', decode(wire, () => buffers), portsOf); }
         else if (event.kind === 'error') {
           // An error that ended the worker comes as the text `Name: message`.
           const [, name, text] = event.uncaught ? [] : /^(\w+): ([^]*)$/.exec(event.message) ?? [];
           worker._emit('error', Object.assign(name ? failure(name, text) : new Error(event.message), event.uncaught && { filename: event.filename, lineno: event.lineno, colno: event.colno }));
         }
         else if (event.kind === 'online') worker._emit('online');
-        else if (event.kind === 'exit') { workers.delete(event.id); worker._closed = true; worker._exitCode = event.code; worker._emit('exit', event.code); }
+        else if (event.kind === 'exit') {
+          workers.delete(event.id); worker._closed = true; worker._exitCode = event.code;
+          for (const output of worker._stdio?.slice(1) ?? []) if (!output.readableEnded) output.push(null);
+          worker._emit('exit', event.code);
+        }
       });
     },
     report,
-    // A worker of `node:worker_threads`.
+    // A worker of `node:worker_threads`, and its stdio.
     node: !!info.node,
+    stdio: Object.defineProperty(stdio, 'stdin', { get: () => !!startData()[4] }),
     codec: { encode, decode, files },
     pending: () => {
+      if (stdio.reading) return true;
       if (parentPort?._referenced && ((parentPort._listeners.get('message')?.length ?? 0) > 0 || parentPort._messageListeners.size > 0 || typeof parentPort.onmessage === 'function')) return true;
       for (const worker of workers.values()) if (worker._referenced) return true;
       for (const set of channels.values()) for (const channel of set) if (channel._referenced) return true;
