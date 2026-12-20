@@ -540,7 +540,10 @@ if (result !== 'true,0,rgb(0, 0, 0),rgb(1, 2, 3),true,a,2,3,true') throw Error(r
     let entry = dir.path().join("app.ts");
     fs::write(&entry, "import {app,BrowserWindow} from 'omapp';import sheet from './style.css' with {type:'css'};app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
     let error = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap_err();
-    assert!(format!("{error:#}").contains("only supported in pages"), "{error:#}");
+    assert!(
+      format!("{error:#}").contains("only supported in pages"),
+      "{error:#}"
+    );
     fs::write(&entry, "import {app,BrowserWindow} from 'omapp';app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(

@@ -861,6 +861,7 @@ fn template_clones() {
   page(&html, &script);
   println!("template_ms={:.2}", started.elapsed().as_secs_f64() * 1000.);
 }
+
 // IDL_MODE picks a trial pass over the interfaces of the page: `globals` makes interface globals non-enumerable,
 // `members` makes prototype members enumerable, and `brands` makes prototype getters check `this`.
 #[test]
