@@ -351,7 +351,6 @@ node http2.Http2ServerResponse# writeContinue
 node http2.Http2ServerResponse# writeEarlyHints
 node http2.Http2ServerResponse# writeHead
 node http2.Http2ServerResponse# writeInformation
-node https.Server# addContext
 node https.Server# getTicketKeys
 node https.Server# setTicketKeys
 node inspector DOMStorage
@@ -439,7 +438,6 @@ node stream/web.TextDecoderStream# readable
 node stream/web.TextDecoderStream# writable
 node stream/web.TextEncoderStream# readable
 node stream/web.TextEncoderStream# writable
-node tls.Server# addContext
 node tls.Server# getTicketKeys
 node tls.Server# setTicketKeys
 node tls.TLSSocket# enableTrace
@@ -448,7 +446,6 @@ node tls.TLSSocket# getCertificate
 node tls.TLSSocket# getFinished
 node tls.TLSSocket# getPeerFinished
 node tls.TLSSocket# getPeerX509Certificate
-node tls.TLSSocket# getSession
 node tls.TLSSocket# getSharedSigalgs
 node tls.TLSSocket# getTLSTicket
 node tls.TLSSocket# getX509Certificate
