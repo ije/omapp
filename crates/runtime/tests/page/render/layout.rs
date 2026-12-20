@@ -2054,6 +2054,41 @@ fn absolute_boxes_in_fieldsets_take_the_box_below_the_legend_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn fieldsets_are_at_least_as_wide_as_their_content_like_chrome() {
+  // Chrome gives fieldsets `min-inline-size: min-content`. Numbers from Chrome on the same page.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw(2);
+            console.log('MIN ' + await run("getComputedStyle(document.getElementById('a')).minWidth"));
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<!doctype html><body class=w style='margin:0;font:14px Arial'><div style='width:100px'><fieldset id=a>\
+           <legend>Legend</legend><div style='width:200px;height:10px'></div></fieldset></div>\
+           <div style='width:100px'><fieldset id=c style='min-width:0'><div style='width:200px;height:10px'></div>\
+           </fieldset></div><div style='width:100px'><fieldset id=d>averyveryverylongwordwithoutbreaks</fieldset>\
+           </div><div style='width:100px'><fieldset id=f style='width:50px'><div style='width:200px;height:10px'>\
+           </div></fieldset></div></body>",
+    )],
+  );
+  assert!(text.contains("MIN min-content"), "{text}");
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "2,0,225,41.65"),
+    ("c", "2,41.65,96,27.65"),
+    ("d", "2,69.3,255.33,33.65"),
+    ("f", "2,102.95,225,27.65"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn inline_block_fieldsets_far_below_the_window_keep_their_legend_on_the_border_like_chrome() {
   // Far boxes in the fieldset can become spacers in later frames, but the legend stays on the border. Numbers from
   // Chrome on the same page.

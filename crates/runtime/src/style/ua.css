@@ -64,7 +64,7 @@ thead,tbody,tfoot,table>tr{vertical-align:middle}
 tr{vertical-align:inherit}
 thead,tbody,tfoot,tr{border-color:inherit}
 td,th{vertical-align:inherit}
-fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px groove light-dark(#efefef,#6b6b6b)}
+fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px groove light-dark(#efefef,#6b6b6b);min-inline-size:min-content}
 legend{padding:0 2px}
 details>summary:first-of-type{display:list-item;list-style-type:disclosure-closed}
 details[open]>summary:first-of-type{list-style-type:disclosure-open}
