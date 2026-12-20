@@ -31,7 +31,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   }
   class PerformanceMark extends PerformanceEntry {
     #detail;
-    constructor(name, { startTime = performance.now(), detail = null } = {}) { if (!(startTime >= 0)) throw new TypeError(`${startTime} is not a valid startTime`); super(name, 'mark', +startTime, 0); this.#detail = detail; }
+    constructor(name, options) { const { startTime = performance.now(), detail = null } = options ?? {}; if (!(startTime >= 0)) throw new TypeError(`${startTime} is not a valid startTime`); super(name, 'mark', +startTime, 0); this.#detail = detail === null ? null : structuredClone(detail); }
     get detail() { return this.#detail; }
   }
   class PerformanceMeasure extends PerformanceEntry {
@@ -52,6 +52,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     static get supportedEntryTypes() { return [...types]; }
     constructor(callback) { if (typeof callback !== 'function') throw Object.assign(new TypeError('The "callback" argument must be of type function'), { code: 'ERR_INVALID_ARG_TYPE' }); this.#callback = callback; }
     observe({ entryTypes, type, buffered = false } = {}) {
+      if (entryTypes) this.#types.clear();
       for (const name of entryTypes ?? [type]) if (types.includes(name)) this.#types.add(name);
       observers.set(this, entry => { if (!this.#types.has(entry.entryType)) return; this.#queue.push(entry); this.#timer ??= setTimeout(() => { this.#timer = null; const list = this.takeRecords(); if (list.length) this.#callback(new PerformanceObserverEntryList(illegal, list), this); }, 0); });
       if (buffered && type) for (const entry of select(timeline, undefined, type)) observers.get(this)(entry);
@@ -111,7 +112,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       if (start !== null && typeof start === 'object') ({ start, end, duration, detail = null } = start);
       const to = end !== undefined ? at(end) : start !== undefined && duration !== undefined ? at(start) + duration : performance.now();
       const from = start !== undefined ? at(start) : duration !== undefined ? to - duration : 0;
-      return record(new PerformanceMeasure(illegal, name, from, to - from, detail));
+      return record(new PerformanceMeasure(illegal, name, from, to - from, detail === null ? null : structuredClone(detail)));
     },
     clearMarks: name => clear('mark', name), clearMeasures: name => clear('measure', name),
     clearResourceTimings() { clear('resource'); resources = 0; }, setResourceTimingBufferSize(size) { resourceLimit = size >>> 0; },

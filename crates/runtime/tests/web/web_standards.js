@@ -51,6 +51,10 @@ globalThis.testStep = 'base64';
   const started = performance.now(), epoch = performance.timeOrigin;
   await sleep(3);
   assert(performance.now() >= started + 1 && Math.abs(epoch + performance.now() - Date.now()) < 1000, 'monotonic performance clock');
+  const markDetail = { a: 1 }, mark = performance.mark('detail', { detail: markDetail }); markDetail.a = 2;
+  assert(mark.detail.a === 1 && performance.mark('plain', null).detail === null && performance.measure('measured', { detail: markDetail }).detail !== markDetail, 'performance detail copies');
+  const observed = await new Promise(resolve => { const observer = new PerformanceObserver(list => { observer.disconnect(); resolve(list.getEntries().map(entry => entry.entryType).join()); }); observer.observe({ entryTypes: ['mark'] }); observer.observe({ entryTypes: ['measure'] }); performance.mark('ignored'); performance.measure('seen'); });
+  assert(observed === 'measure', 'observe() with entryTypes replaces the types');
   if (!main) {
     const aborted = new AbortController(), wait = scheduler.wait(10000, { signal: aborted.signal });
     aborted.abort('canceled'); await rejects(() => wait);
