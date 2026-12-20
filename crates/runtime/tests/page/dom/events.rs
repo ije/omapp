@@ -1212,6 +1212,7 @@ fn form_values_steps_and_checks_like_chrome() {
         check('a file input takes only an empty value', () => { try { input('file').value = 'x'; } catch (e) { return e.name === 'InvalidStateError'; } });
         check('requestSubmit checks the type first', () => { try { $('f').requestSubmit(document.createElement('div')); } catch (e) { return e instanceof TypeError; } });
         check('selectedIndex is a long', () => { const s = $('f').s; s.selectedIndex = 1.7; return s.selectedIndex === 1; });
+        check('add() needs a reference in the select', () => { try { $('f').s.add(new Option('x'), $('dl')); } catch (e) { return e.name === 'NotFoundError' && $('f').s.length === 2; } });
         const text = input('text', { value: 'hello' }); document.body.append(text);
         text.setSelectionRange(1, 3, 'backward'); text.selectionStart = 2;
         check('selectionStart keeps the direction', () => text.selectionDirection === 'backward' && text.selectionEnd === 3 && (text.selectionEnd = 4, text.selectionDirection === 'backward'));

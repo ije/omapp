@@ -1071,6 +1071,8 @@ class HTMLSelectElement extends HTMLElement {
   }
   add(element, before = null) {
     const reference = typeof before === 'number' ? (options(this)[before] ?? null) : before;
+    if (reference && !this.contains(reference))
+      throw new DOMException('The node before which to add is not in the select', 'NotFoundError');
     if (reference) reference.parentNode.insertBefore(element, reference);
     else this.append(element);
   }
