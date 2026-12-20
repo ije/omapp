@@ -148,7 +148,7 @@ fn dom_matrix_math_keeps_nan_infinity_negative_zero_and_2d() {
         const m = new DOMMatrix(a); m.multiplySelf(m); same(bits(m), bits(mul(a, a)), 'self');
         same([new DOMMatrix().translate(1, 2, -0).is2D, new DOMMatrix().translate(1, 2, '0').is2D, String(new DOMMatrix().translate('3', '4')), new DOMMatrix().scale(2, 3, 1).is2D, new DOMMatrix().scale(2, 3, '1').is2D, new DOMMatrix().scale(2, 3, 2).is2D],
           [true, false, 'matrix(1, 0, 0, 1, 3, 4)', true, false, false], 'is2D');
-        same([new DOMMatrix().rotate(30).is2D, new DOMMatrix().rotateAxisAngle(1, 0, 0, 90).is2D, new DOMMatrix().skewX(10).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m33: 2 }).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m33: 2, is2D: true }).is2D, new DOMMatrix().translate(0, 0, 1).multiply(new DOMMatrix()).is2D],
+        same([new DOMMatrix().rotate(30).is2D, new DOMMatrix().rotateAxisAngle(1, 0, 0, 90).is2D, new DOMMatrix().skewX(10).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m33: 2 }).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m13: -0, is2D: true }).is2D, new DOMMatrix().translate(0, 0, 1).multiply(new DOMMatrix()).is2D],
           [true, false, true, false, true, false], 'is2D products');
         const round = m => String(m).replace(/-?\d+\.\d+(e-?\d+)?/g, v => +(+v).toFixed(6));
         same(round(new DOMMatrix('translate(10px, 20px) rotate(90deg) scale(2)')), round(new DOMMatrix().translate(10, 20).rotate(90).scale(2)), 'transform list');
@@ -163,6 +163,23 @@ fn dom_matrix_math_keeps_nan_infinity_negative_zero_and_2d() {
         same([quad.p3.x, quad.p3.y, quad.p1 instanceof DOMPoint, quad.p1 === quad.p1, bounds instanceof DOMRect, bounds.x, bounds.y, bounds.width, bounds.height], [4, 6, true, true, true, 1, 2, 3, 4], 'DOMQuad');
         const turned = new DOMQuad(...[quad.p1, quad.p2, quad.p3, quad.p4].map(p => p.matrixTransform(new DOMMatrix('rotate(90deg)'))));
         same([Math.round(turned.getBounds().x), Math.round(turned.getBounds().width), DOMQuad.fromQuad(quad).p4.y, JSON.stringify(quad.toJSON().p2)], [-6, 4, 6, '{"x":4,"y":2,"z":0,"w":1}'], 'DOMQuad transform');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn dom_matrices_invert_rotate_and_serialize_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const error = fn => { try { return String(fn()); } catch (e) { return e.name; } };
+        same([String(new DOMMatrix([2, 0, 0, 4, 10, 20]).inverse()), String(new DOMMatrix([2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]).inverse()), String(new DOMMatrix([1, 2, 3, 4, 5, 6]).multiply(new DOMMatrix([1, 2, 3, 4, 5, 6]).inverse()))],
+          ['matrix(0.5, 0, 0, 0.25, -5, -5)', 'matrix3d(0.5, 0, 0, 0, 0, 0.3333333333333333, 0, 0, 0, 0, 0.25, 0, -0.5, -0.6666666666666666, -0.75, 1)', 'matrix(1, 0, 0, 1, 0, 0)'], 'inverse');
+        same([90, 180, -90, 270, 45].map(a => String(new DOMMatrix().rotate(a))), ['matrix(0, 1, -1, 0, 0, 0)', 'matrix(-1, 0, 0, -1, 0, 0)', 'matrix(0, -1, 1, 0, 0, 0)', 'matrix(0, -1, 1, 0, 0, 0)', 'matrix(0.7071067811865476, 0.7071067811865476, -0.7071067811865476, 0.7071067811865476, 0, 0)'], 'exact rotations');
+        same([String(new DOMMatrix('translate(10px, 5px) rotate(90deg)')), String(new DOMMatrix().rotateFromVector(0, 1)), new DOMMatrix().rotateAxisAngle(1, 0, 0, 0).is2D, new DOMMatrix().rotate(0, 0, 30).is2D],
+          ['matrix(0, 1, -1, 0, 10, 5)', 'matrix(0, 1, -1, 0, 0, 0)', false, true], 'rotations');
+        same([error(() => new DOMMatrix([NaN, 0, 0, 1, 0, 0])), error(() => new DOMMatrix('matrix(1px, 0, 0, 1, 0, 0)')), error(() => new DOMMatrix('matrix()')), error(() => DOMMatrix.fromMatrix({ a: 1, m11: 2 })), error(() => DOMMatrix.fromMatrix({ is2D: true, m33: 2 })), String(DOMMatrix.fromMatrix({ a: 0, m11: -0 }))],
+          ['InvalidStateError', 'SyntaxError', 'SyntaxError', 'TypeError', 'TypeError', 'matrix(0, 0, 0, 1, 0, 0)'], 'errors');
     "#,
   );
   assert_eq!(result, "ok");

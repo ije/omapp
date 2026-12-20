@@ -28,9 +28,39 @@ const flat2D = m =>
   m[11] === 0 &&
   m[14] === 0 &&
   m[15] === 1;
+// As in Chrome, multiples of 45 degrees are exact, and the rest is reduced to 0 to 45 degrees first.
+const sinCos = degrees => {
+  if (!(Math.abs(degrees) < 9e7)) {
+    const r = (degrees % 360) * (Math.PI / 180);
+    return [Math.sin(r), Math.cos(r)];
+  }
+  const half = Math.SQRT1_2;
+  let octant = Math.trunc(degrees / 45);
+  if (octant === degrees / 45)
+    return [
+      [0, 1],
+      [half, half],
+      [1, 0],
+      [half, -half],
+      [0, -1],
+      [-half, -half],
+      [-1, 0],
+      [-half, half]
+    ][octant & 7];
+  if (degrees < 0) octant--;
+  degrees -= octant * 45;
+  if (octant & 1) degrees = 45 - degrees;
+  const r = degrees * (Math.PI / 180);
+  let s = Math.sin(r),
+    c = Math.cos(r);
+  if ((octant + 1) & 2) [s, c] = [c, s];
+  if (octant & 4) s = -s;
+  if ((octant + 2) & 4) c = -c;
+  return [s, c];
+};
 // A transform list as in CSS, through the parser of the CSS Typed OM. As in Chrome, relative lengths fail.
 const parseTransform = text => {
-  if (/^\s*(none)?\s*$/.test(text)) return new DOMMatrix();
+  if (text === '' || /^\s*none\s*$/i.test(text)) return new DOMMatrix();
   try {
     return typed().classes.CSSStyleValue.parse('transform', text).toMatrix();
   } catch {
@@ -49,6 +79,11 @@ class DOMMatrixReadOnly {
         return;
       }
       init = match[1].split(',');
+      if (
+        (init.length !== 6 && init.length !== 16) ||
+        !init.every(v => /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(v))
+      )
+        throw new DOMException(`Failed to parse '${match[0].trim()}'`, 'SyntaxError');
     }
     const v = init === undefined ? [1, 0, 0, 1, 0, 0] : Array.from(init, Number);
     if (v.length === 6) {
@@ -63,7 +98,15 @@ class DOMMatrixReadOnly {
     const read = init instanceof DOMMatrixReadOnly,
       m = read
         ? init._m
-        : matrixFields.map((name, i) => +(init[name] ?? init['abcdef'[plane.indexOf(i)]] ?? +(i % 5 === 0)));
+        : matrixFields.map((name, i) => {
+            const alias = 'abcdef'[plane.indexOf(i)],
+              value = init[name],
+              short = alias && init[alias];
+            if (value !== undefined && short !== undefined && +value !== +short && (+value === +value || +short === +short))
+              throw new TypeError('Property mismatch on matrix initialization');
+            return +(value ?? short ?? +(i % 5 === 0));
+          });
+    if (!read && init.is2D && !flat2D(m)) throw new TypeError('The is2D member is true but the matrix is 3D');
     return Object.assign(new this(m), { _2d: read ? init._2d : (init.is2D ?? flat2D(m)) });
   }
   static fromFloat32Array(array) {
@@ -105,6 +148,8 @@ class DOMMatrixReadOnly {
   }
   toString() {
     const m = this._m;
+    if (!m.every(Number.isFinite))
+      throw new DOMException('DOMMatrix cannot be serialized with NaN or Infinity values', 'InvalidStateError');
     return this._2d ? `matrix(${plane.map(i => m[i]).join(', ')})` : `matrix3d(${m.join(', ')})`;
   }
   toJSON() {
@@ -148,13 +193,20 @@ class DOMMatrix extends DOMMatrixReadOnly {
     return this.scaleSelf(scale, scale, scale, ox, oy, oz);
   }
   rotateAxisAngleSelf(x = 0, y = 0, z = 0, angle = 0) {
-    const length = Math.hypot(x, y, z);
-    if (!length) return this;
-    [x, y, z] = [x / length, y / length, z / length];
-    const r = (angle * Math.PI) / 180,
-      s = Math.sin(r),
-      c = Math.cos(r),
-      t = 1 - c;
+    [x, y, z, angle] = [+x, +y, +z, +angle];
+    if (x || y) this._2d = false;
+    const [s, c] = sinCos(angle),
+      square = x * x + y * y + z * z;
+    if ((s === 0 && c === 1) || !square) return this;
+    if (square !== 1) {
+      const k = 1 / Math.sqrt(square);
+      [x, y, z] = [x * k, y * k, z * k];
+    }
+    // The rotations about one axis are exact, as in Chrome.
+    if (z === 1) return this._mul([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], true);
+    if (y === 1) return this._mul([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1], false);
+    if (x === 1) return this._mul([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1], false);
+    const t = 1 - c;
     const m = [
       t * x * x + c,
       t * x * y + s * z,
@@ -173,16 +225,18 @@ class DOMMatrix extends DOMMatrixReadOnly {
       0,
       1
     ];
-    return this._mul(m, flat2D(m));
+    return this._mul(m, true);
   }
+  // As in Chrome, a zero angle does nothing.
   rotateSelf(x = 0, y, z) {
     if (y === undefined && z === undefined) [x, y, z] = [0, 0, x];
-    return this.rotateAxisAngleSelf(0, 0, 1, z ?? 0)
-      .rotateAxisAngleSelf(0, 1, 0, y ?? 0)
-      .rotateAxisAngleSelf(1, 0, 0, x);
+    if (+z) this.rotateAxisAngleSelf(0, 0, 1, z);
+    if (+y) this.rotateAxisAngleSelf(0, 1, 0, y);
+    if (+x) this.rotateAxisAngleSelf(1, 0, 0, x);
+    return this;
   }
   rotateFromVectorSelf(x = 0, y = 0) {
-    return this.rotateAxisAngleSelf(0, 0, 1, x || y ? (Math.atan2(y, x) * 180) / Math.PI : 0);
+    return this.rotateAxisAngleSelf(0, 0, 1, x || y ? Math.atan2(y, x) * (180 / Math.PI) : 0);
   }
   setMatrixValue(text) {
     const parsed = parseTransform(String(text));
@@ -191,10 +245,10 @@ class DOMMatrix extends DOMMatrixReadOnly {
     return this;
   }
   skewXSelf(angle = 0) {
-    return this.multiplySelf(new DOMMatrix([1, 0, Math.tan((angle * Math.PI) / 180), 1, 0, 0]));
+    return this.multiplySelf(new DOMMatrix([1, 0, Math.tan(angle * (Math.PI / 180)), 1, 0, 0]));
   }
   skewYSelf(angle = 0) {
-    return this.multiplySelf(new DOMMatrix([1, Math.tan((angle * Math.PI) / 180), 0, 1, 0, 0]));
+    return this.multiplySelf(new DOMMatrix([1, Math.tan(angle * (Math.PI / 180)), 0, 1, 0, 0]));
   }
   invertSelf() {
     const m = this._m,
@@ -211,8 +265,11 @@ class DOMMatrix extends DOMMatrixReadOnly {
         return this;
       }
       for (const array of [work, out])
-        for (let k = 0; k < 4; k++)
-          [array[k * 4 + col], array[k * 4 + pivot]] = [array[k * 4 + pivot] / value, array[k * 4 + col]];
+        for (let k = 0; k < 4; k++) {
+          const top = array[k * 4 + pivot];
+          array[k * 4 + pivot] = array[k * 4 + col];
+          array[k * 4 + col] = top / value;
+        }
       for (let row = 0; row < 4; row++) {
         const factor = work[col * 4 + row];
         if (row !== col && factor)
