@@ -1944,5 +1944,11 @@
   if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
   // An import of these fails at build time, but `require('electron')` reaches them only here.
   if (role === 'main') for (const name of ['BrowserView', 'webFrameMain', 'contentTracing', 'netLog']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
+  // An interface has its name as its tag, as in browsers. A clone finds platform objects by the tag.
+  const TypedArray = Object.getPrototypeOf(Uint8Array), untagged = new Set([Object, Function, Array, Number, Boolean, String, Date, RegExp, Error]);
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    const Type = Object.getOwnPropertyDescriptor(globalThis, name).value, proto = typeof Type === 'function' && Type.name === name && Type.prototype;
+    if (proto && !untagged.has(Type) && !(proto instanceof Error) && !(proto instanceof TypedArray) && typeof proto[Symbol.toStringTag] !== 'string') Object.defineProperty(proto, Symbol.toStringTag, { value: name, configurable: true });
+  }
   globalThis.__omapp = Object.freeze(omapp);
 })();

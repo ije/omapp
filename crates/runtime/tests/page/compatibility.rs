@@ -2653,6 +2653,16 @@ fn structured_clone_follows_chrome() {
         const detached=new ArrayBuffer(4);detached.transfer();
         assert.throws(()=>structuredClone(detached),{{name:'DataCloneError'}});assert.throws(()=>structuredClone(1,{{transfer:[detached]}}),{{name:'DataCloneError'}});
         const bare=new Error('x');delete bare.stack;assert.strictEqual(structuredClone(bare).stack,undefined);
+        assert.deepStrictEqual([structuredClone.name,structuredClone.length],['structuredClone',1]);assert.throws(()=>structuredClone(),TypeError);assert.throws(()=>structuredClone(1,{{transfer:5}}),TypeError);
+        const kept=new ArrayBuffer(4);structuredClone(1,[kept]);assert.strictEqual(kept.detached,false);
+        class Tagged{{x=1;get [Symbol.toStringTag](){{return 'Tagged'}}}}class Items extends Array{{}}
+        assert.deepStrictEqual([structuredClone(new Tagged()),structuredClone(Items.from([1]))],[{{x:1}},[1]]);
+        for(const value of [new Headers(),new AbortController(),new (class extends EventTarget{{}})(),new TextEncoder(),[][Symbol.iterator]()])assert.throws(()=>structuredClone(value),{{name:'DataCloneError'}});
+        assert.strictEqual(Object.prototype.toString.call(new Headers()),'[object Headers]');
+        const sized=new ArrayBuffer(4,{{maxByteLength:8}}),follows=new Uint16Array(sized,2),fixed=new Uint8Array(sized,0,4);follows[0]=7;
+        const [sizedCopy,followsCopy,fixedCopy]=structuredClone([sized,follows,fixed]);sizedCopy.resize(8);
+        assert.deepStrictEqual([sizedCopy.maxByteLength,followsCopy.length,followsCopy[0],fixedCopy.length,sized.byteLength,follows[0]],[8,3,7,4,4,7]);
+        const full=new ArrayBuffer(4,{{maxByteLength:4}}),end=new Uint8Array(full,2);end.set([5,6]);const endCopy=structuredClone(end);endCopy.buffer.resize(3);assert.deepStrictEqual([endCopy.length,[...end]],[1,[5,6]]);
     "#
   ));
 }

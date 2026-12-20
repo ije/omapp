@@ -939,7 +939,7 @@ Object.assign(globalThis, {
   Range,
   Selection,
   DOMRect,
-  DOMRectReadOnly: DOMRect,
+  DOMRectReadOnly,
   MutationObserver,
   MutationRecord,
   ResizeObserver,
@@ -1168,7 +1168,8 @@ for (const [name, Type] of Object.entries(globalThis))
       Type.prototype instanceof Event ||
       /^(HTML|SVG|DOM|Node|Text|Comment|Attr|Range|Selection|Tree|Mutation|Resize|Intersection|Validity|Static|XML|CSS|ShadowRoot|Custom|Image|Canvas|Font|Media|Data|Clipboard|Drag|Composition|Input|Focus|Keyboard|Mouse|Pointer|Wheel|UI|Toggle|Command|Submit|Offscreen|Screen|ElementImage|FileList|Highlight)/.test(
         name
-      )) &&
+      ) ||
+      (Type.name === name && /^[A-Z]/.test(name))) &&
     !Object.hasOwn(Type.prototype, Symbol.toStringTag)
   )
     Object.defineProperty(Type.prototype, Symbol.toStringTag, {

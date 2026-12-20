@@ -33,8 +33,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0);
       if (type !== 'object' || seen.has(value)) return false;
       seen.add(value);
-      if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) if (!walk(value[i])) return false; return true; }
       const proto = Object.getPrototypeOf(value);
+      if (Array.isArray(value)) { if (proto !== Array.prototype) return false; for (let i = 0; i < value.length; i++) if (!walk(value[i])) return false; return true; }
       if (proto !== Object.prototype && proto !== null) return false;
       const keys = Object.keys(value);
       for (let i = 0; i < keys.length; i++) if (!walk(value[keys[i]])) return false;
@@ -43,13 +43,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     return walk(value);
   };
   // DOMMatrix, DOMPoint, DOMRect and DOMQuad clone as in Chrome, with their read-only kinds.
-  const geometry = ['DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMRect', 'DOMQuad'];
+  const geometry = ['DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMRect', 'DOMRectReadOnly', 'DOMQuad'];
   const geometryOf = value => {
     const name = geometry.find(name => globalThis[name] && value instanceof globalThis[name]);
     if (!name) return null;
     if (name[3] === 'M') return [name, [...value.toFloat64Array()], value.is2D];
     if (name === 'DOMQuad') return [name, [value.p1, value.p2, value.p3, value.p4].flatMap(p => [p.x, p.y, p.z, p.w])];
-    return [name, name === 'DOMRect' ? [value.x, value.y, value.width, value.height] : [value.x, value.y, value.z, value.w]];
+    return [name, name[3] === 'R' ? [value.x, value.y, value.width, value.height] : [value.x, value.y, value.z, value.w]];
   };
   const geometryFrom = ([, name, values, flat]) => {
     const Type = geometry.includes(name) && globalThis[name];
@@ -98,6 +98,27 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       abort(reason) { try { postOrError(port, 'error', reason); } finally { port.close(); } },
     }, { highWaterMark: 1 });
   };
+  // The runtime and the engine give the classes of platform objects a tag that can't be written, and such objects
+  // can't be cloned. A class of the app has a getter or a writable tag, and its objects clone as plain objects.
+  const ordinary = value => {
+    for (let proto = Object.getPrototypeOf(value); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+      const tag = Object.getOwnPropertyDescriptor(proto, Symbol.toStringTag);
+      if (tag) return tag.get ? typeof globalThis[tag.get.call(value)] !== 'function' : tag.writable;
+    }
+    return true;
+  };
+  // A view without a fixed length follows the size of its resizable buffer. Only a change of the size shows it.
+  const tracks = view => {
+    const buffer = view.buffer, size = buffer.byteLength, length = view.byteLength, step = view.BYTES_PER_ELEMENT ?? 1;
+    if (!buffer.resizable || size - view.byteOffset - length >= step) return false;
+    if (size + step <= buffer.maxByteLength) { buffer.resize(size + step); const grown = view.byteLength !== length; buffer.resize(size); return grown; }
+    if (size < step) return true;
+    const tail = new Uint8Array(buffer.slice(size - step));
+    buffer.resize(size - step);
+    const cut = view.byteLength !== length;
+    buffer.resize(size); new Uint8Array(buffer).set(tail, size - step);
+    return cut;
+  };
   // `extend` gives the node of a value that only the context bridge can send, like a function, or undefined.
   // `local` is a clone in this thread: a transferred port goes in `buffers` as it is.
   const graph = (value, buffers, transfer, extend, local) => {
@@ -121,7 +142,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const proto = Object.getPrototypeOf(value);
       // Most values are plain objects and arrays, so they skip the type checks.
       if (proto === Object.prototype || proto === null) node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
-      else if (Array.isArray(value)) { const items = []; for (let i = 0; i < value.length; i++) items.push(i in value ? visit(value[i]) : { h: true }); node = ['array', items]; }
+      else if (Array.isArray(value)) { if (proto !== Array.prototype && !ordinary(value)) uncloneable(); const items = []; for (let i = 0; i < value.length; i++) items.push(i in value ? visit(value[i]) : { h: true }); node = ['array', items]; }
       else if (extend && (node = extend(value)) !== undefined);
       else if (type === 'function') uncloneable();
       else if (globalThis.CryptoKey && value instanceof CryptoKey) node = ['crypto', cryptoCodec.encode(value)];
@@ -129,10 +150,10 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else if (globalThis.ElementImage && value instanceof ElementImage) { const [size, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['element', size, visit(bytes.buffer)]; }
       else if (globalThis.OffscreenCanvas && value instanceof OffscreenCanvas) { if (!transfer?.includes(value)) throw new DOMException('An OffscreenCanvas must be transferred', 'DataCloneError'); node = ['offscreen', ...value._wire()]; }
       else if (value instanceof MessagePort) node = transfer?.includes(value) ? ['port', local ? buffers.push(value) - 1 : value._wire()] : uncloneable();
-      else if (value instanceof ArrayBuffer) node = value.detached ? detached() : ['buffer', buffers ? buffers.push(value) - 1 : new Uint8Array(value).toBase64()];
+      else if (value instanceof ArrayBuffer) node = value.detached ? detached() : ['buffer', buffers ? buffers.push(value) - 1 : new Uint8Array(value).toBase64(), ...value.resizable ? [value.maxByteLength] : []];
       else if (shared(value)) node = ['buffer', buffers ? buffers.push(value) - 1 : uncloneable()];
       else if (wasm(value)) node = ['wasm', buffers ? buffers.push(value) - 1 : uncloneable()];
-      else if (ArrayBuffer.isView(value)) node = ['view', typedName.call(value) ?? 'DataView', visit(value.buffer), value.byteOffset, value.byteLength];
+      else if (ArrayBuffer.isView(value)) node = ['view', typedName.call(value) ?? 'DataView', visit(value.buffer), value.byteOffset, tracks(value) ? null : value.byteLength];
       else if (value instanceof Date) node = ['date', visit(value.getTime())];
       else if (value instanceof RegExp) node = ['regexp', value.source, value.flags];
       else if (value instanceof Map) node = ['map', [...value].map(([k, v]) => [visit(k), visit(v)])];
@@ -143,13 +164,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else if ((box = boxes.find(Type => value instanceof Type))) node = ['boxed', visit(box.prototype.valueOf.call(value))];
       else if (value instanceof Blob) node = ['blob', value.type, visit(blobs.bytes(value)), value.name ?? null, value.lastModified ?? null, files.get(value) ?? null];
       else if (globalThis.ImageData && value instanceof ImageData) node = ['pixels', visit(value.data), value.width, value.height];
-      else if (globalThis.FileList && value instanceof FileList) node = ['array', Array.from(value, visit)];
+      else if (globalThis.FileList && value instanceof FileList) node = ['files', Array.from(value, visit)];
       else if (value instanceof ReadableStream || value instanceof WritableStream || value instanceof TransformStream) {
         if (!transfer?.includes(value)) uncloneable();
         node = value instanceof ReadableStream ? ['stream', 'r', pipe('r', value)] : value instanceof WritableStream ? ['stream', 'w', pipe('w', value)] : ['stream', 't', pipe('r', value.readable), pipe('w', value.writable)];
       }
       else if ((box = geometryOf(value))) node = ['geometry', box[0], box[1].map(visit), box[2]];
-      else if (Object.prototype.toString.call(value) === '[object Object]') node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
+      else if (ordinary(value)) node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
       else uncloneable();
       nodes[id] = node; return { r: id };
     };
@@ -187,11 +208,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         case 'bitmap': result = ImageBitmap._revive(node[1], node[2], new Uint8Array(visit(node[3]))); break;
         case 'offscreen': result = OffscreenCanvas._revive(node[1], node[2], node[3]); break;
         case 'element': result = ElementImage._revive(node[1], new Uint8Array(visit(node[2]))); break;
-        case 'buffer': result = typeof node[1] === 'number' ? (received ??= buffers())[node[1]].buffer : (typeof node[1] === 'string' ? decodeBytes(node[1]) : new Uint8Array(node[1])).buffer; break;
+        case 'buffer': result = typeof node[1] === 'number' ? (received ??= buffers())[node[1]].buffer : (typeof node[1] === 'string' ? decodeBytes(node[1]) : new Uint8Array(node[1])).buffer; if (node[2] != null && !result.resizable) { const bytes = new Uint8Array(result); result = new ArrayBuffer(bytes.length, { maxByteLength: node[2] }); new Uint8Array(result).set(bytes); } break;
         case 'view': {
           const buffer = visit(node[2]), Type = views[node[1]];
           if (!Type) throw new DOMException('Invalid clone data', 'DataCloneError');
-          result = Type === DataView ? new DataView(buffer, node[3], node[4]) : new Type(buffer, node[3], node[4] / Type.BYTES_PER_ELEMENT);
+          result = node[4] === null ? new Type(buffer, node[3]) : Type === DataView ? new DataView(buffer, node[3], node[4]) : new Type(buffer, node[3], node[4] / Type.BYTES_PER_ELEMENT);
           break;
         }
         case 'date': result = new Date(visit(node[1])); break;
@@ -206,6 +227,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         case 'boxed': result = Object(visit(node[1])); break;
         case 'wasm': result = (received ??= buffers())[node[1]]; break;
         case 'blob': result = node[3] === null ? new Blob([visit(node[2])], { type: node[1] }) : new File([visit(node[2])], node[3], { type: node[1], lastModified: node[4] }); if (node[5] != null) files.set(result, node[5]); break;
+        case 'files': result = node[1].map(visit); if (globalThis.FileList) result = FileList._revive(result); break;
         case 'pixels': result = new ImageData(visit(node[1]), node[2], node[3]); break;
         case 'geometry': result = geometryFrom([, node[1], node[2].map(visit), node[3]]); break;
         case 'port': result = portOf(node[1]); break;
@@ -225,7 +247,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     return value;
   };
   const transfers = options => {
-    const values = Array.from(Array.isArray(options) ? options : options?.transfer ?? []);
+    const list = Array.isArray(options) ? options : options?.transfer;
+    if (list != null && (typeof list !== 'object' || typeof list[Symbol.iterator] !== 'function')) throw new TypeError('The transfer list cannot be converted to a sequence.');
+    const values = list == null ? [] : Array.from(list);
     const stream = v => v instanceof ReadableStream || v instanceof WritableStream || v instanceof TransformStream;
     if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
     if (values.some(v => v instanceof ArrayBuffer && v.detached)) detached();
@@ -254,11 +278,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     const buffers = [], wire = graph(value, buffers, transfer, undefined, true);
     return decode(wire, () => buffers.map(buffer => wasm(buffer) || buffer instanceof MessagePort ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
   };
-  if (!globalThis.structuredClone) globalThis.structuredClone = (value, options) => {
-    const transfer = transfers(options), result = clone(value, transfer);
+  // A method has the name and the length of the standard function. An array is not an options object here.
+  if (!globalThis.structuredClone) globalThis.structuredClone = { structuredClone(value, options = undefined) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'structuredClone': 1 argument required, but only 0 present.");
+    const transfer = transfers({ transfer: options?.transfer }), result = clone(value, transfer);
     for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return result;
-  };
+  } }.structuredClone;
   globalThis.__omappStorageClone = { encode, decode, clone };
   // The ports of the last clone, for the `ports` of a message event.
   internal.__omappClonedPorts = () => portsOf;

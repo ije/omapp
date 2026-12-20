@@ -1234,7 +1234,7 @@ fn terminals_draw_their_grid_and_take_input() {
         await run('el.session = null');
         const empty = await colors(0);
         if (empty[0] || empty[3]) fail('element without a session: ' + empty);
-        await run('el.session = t');
+        await run('void (el.session = t)');
         if ((await colors(0))[0] !== fill[0]) fail('session again: ' + await colors(0));
         // The theme follows the palette properties and the colors of the element.
         const computed = await run("[getComputedStyle(el).getPropertyValue('-terminal-red'), getComputedStyle(el).getPropertyValue('-terminal-blue'), CSS.supports('-terminal-red', 'red'), CSS.supports('-terminal-red', '1px')].join()");

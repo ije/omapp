@@ -150,6 +150,13 @@ fn geometry_values_clone_like_chrome() {
         check('point and rect', () => p instanceof DOMPoint && p.x === 1 && Number.isNaN(p.z) && p.w === 4 && r instanceof DOMRect && r.right === 4);
         const q = structuredClone(new DOMQuad(new DOMPoint(1, 2), new DOMPoint(3, 4)));
         check('quad', () => q instanceof DOMQuad && q.p1.x === 1 && q.p2.y === 4 && q.p1 instanceof DOMPoint);
+        const fixed = structuredClone(new DOMRectReadOnly(1, 2, 3, 4));
+        check('read-only rect', () => fixed.constructor === DOMRectReadOnly && fixed.right === 4 && r instanceof DOMRectReadOnly);
+        const data = new DataTransfer();
+        data.items.add(new File(['x'], 'a.txt'));
+        const files = structuredClone(data.files);
+        check('file list', () => files instanceof FileList && files !== data.files && files.length === 1 && files.item(0).name === 'a.txt');
+        check('platform objects', () => [document.querySelectorAll('p'), document.body.children, new Headers(), location].every(value => { try { structuredClone(value); } catch (error) { return error.name === 'DataCloneError'; } }));
         "#,
   );
 }

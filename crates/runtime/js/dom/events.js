@@ -1,4 +1,4 @@
-class DOMRect {
+class DOMRectReadOnly {
   constructor(x = 0, y = 0, width = 0, height = 0) {
     this.x = x;
     this.y = y;
@@ -33,6 +33,7 @@ class DOMRect {
     return new this(r.x, r.y, r.width, r.height);
   }
 }
+class DOMRect extends DOMRectReadOnly {}
 class UIEvent extends Event {
   constructor(type, options) {
     options ??= {};
@@ -417,6 +418,9 @@ class FileList {
   }
   constructor(key) {
     if (key !== setFiles) throw new TypeError("Failed to construct 'FileList': Illegal constructor");
+  }
+  static _revive(files) {
+    return setFiles(new FileList(setFiles), files);
   }
   get length() {
     return this.#files.length;
