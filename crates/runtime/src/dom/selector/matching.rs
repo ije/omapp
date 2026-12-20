@@ -579,7 +579,9 @@ fn matches_with(
   let check = |s: &SimpleSelector, memo: &mut SelectorCache| match s {
     SimpleSelector::Tag(_) | SimpleSelector::Id(_) | SimpleSelector::Class(_) => true,
     SimpleSelector::Universal => true,
-    SimpleSelector::Root => node.tag == "html",
+    SimpleSelector::Root => node
+      .parent
+      .is_some_and(|parent| doc.nodes[parent].tag == "#document"),
     SimpleSelector::Owner(owner) => *owner == id || *owner == usize::MAX && node.tag == "html",
     SimpleSelector::Attribute(name, operator, value, flag) => node
       .attrs

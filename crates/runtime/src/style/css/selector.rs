@@ -133,6 +133,11 @@ pub(crate) fn identifier(source: &str) -> Option<(String, usize)> {
     !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii())
   });
   let raw = source.as_bytes();
+  // An escape at the end of the input is U+FFFD in a name.
+  let mut name = name;
+  if length == raw.len() && raw.iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1 {
+    name.push('\u{fffd}');
+  }
   let invalid = length == 0
     || raw[0].is_ascii_digit()
     || raw[0] == b'-' && (length == 1 || raw[1].is_ascii_digit());
@@ -715,6 +720,18 @@ impl Selector {
   }
 
   pub(crate) fn try_parse(source: &str) -> anyhow::Result<Vec<Self>> {
+    // The preprocessing of CSS input, which style sheets get from their tokenizer.
+    let source = if source.contains(['\0', '\r', '\x0c']) {
+      Cow::Owned(
+        source
+          .replace("\r\n", "\n")
+          .replace(['\r', '\x0c'], "\n")
+          .replace('\0', "\u{fffd}"),
+      )
+    } else {
+      Cow::Borrowed(source)
+    };
+    let source = source.as_ref();
     Self::list(source, None, true, true)
       .ok_or_else(|| anyhow::anyhow!("SyntaxError: '{source}' is not a valid selector"))
   }

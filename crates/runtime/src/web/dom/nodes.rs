@@ -23,6 +23,18 @@ fn parsed(state: &mut PageState, source: &Value) -> Result<Rc<[Selector]>> {
   Ok(parsed)
 }
 
+// A cache for queries from `id`. In a shadow tree, `:host` matches its host.
+fn cache(doc: &Document, state: &PageState, id: usize) -> SelectorCache {
+  let mut memo = SelectorCache::default();
+  let root = std::iter::successors(Some(id), |&at| doc.nodes[at].parent)
+    .last()
+    .unwrap_or(id);
+  if let Some(&host) = state.tree.hosts.get(&root) {
+    memo.set_hosts(&Rc::new([(root, host)].into_iter().collect()));
+  }
+  memo
+}
+
 fn tree(doc: &Document, root: usize, inclusive: bool) -> Value {
   let mut list = Vec::with_capacity(1024);
   let mut pending: Vec<_> = if inclusive {
@@ -394,9 +406,14 @@ pub(super) fn matches(
   doc: &mut Document,
   state: &mut PageState,
 ) -> Result<Value> {
-  Ok(json!(parsed(state, &args[1])?.iter().any(|s| {
-    SelectorCache::default().matches(s, doc, id, Some(id))
-  })))
+  let selectors = parsed(state, &args[1])?;
+  let mut memo = cache(doc, state, id);
+  Ok(json!(selectors.iter().any(|s| memo.matches(
+    s,
+    doc,
+    id,
+    Some(id)
+  ))))
 }
 
 pub(super) fn closest(
@@ -406,7 +423,7 @@ pub(super) fn closest(
   state: &mut PageState,
 ) -> Result<Value> {
   let selectors = parsed(state, &args[1])?;
-  let mut memo = SelectorCache::default();
+  let mut memo = cache(doc, state, id);
   let mut current = Some(id);
   while let Some(node) = current.filter(|&node| !doc.nodes[node].tag.starts_with('#')) {
     if selectors
@@ -430,7 +447,7 @@ pub(super) fn query_within(
   let first = args[2].as_bool().unwrap_or(false);
   let mut pending: Vec<_> = doc.nodes[id].children.iter().rev().copied().collect();
   let mut found = Vec::new();
-  let mut memo = SelectorCache::default();
+  let mut memo = cache(doc, state, id);
   while let Some(node) = pending.pop() {
     if selectors
       .iter()
