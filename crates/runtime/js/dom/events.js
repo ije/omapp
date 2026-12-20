@@ -77,7 +77,12 @@ class MouseEvent extends UIEvent {
   constructor(type, options) {
     options ??= {};
     super(type, options);
-    for (const key in mouseFields) this[key] = options[key] ?? mouseFields[key];
+    for (const key in mouseFields) {
+      const value = options[key],
+        base = mouseFields[key];
+      this[key] =
+        value === undefined ? base : typeof base === 'number' ? +value : typeof base === 'boolean' ? !!value : value;
+    }
     // Like Chrome, mouse events have whole coordinates, and their offsets are rounded from the exact point. Pointer events keep fractions.
     if (
       (!(this instanceof PointerEvent) || /^(click|auxclick|contextmenu)$/.test(type)) &&
@@ -171,10 +176,10 @@ class WheelEvent extends MouseEvent {
   constructor(type, options) {
     options ??= {};
     super(type, options);
-    this.deltaX = options.deltaX ?? 0;
-    this.deltaY = options.deltaY ?? 0;
-    this.deltaZ = options.deltaZ ?? 0;
-    this.deltaMode = options.deltaMode ?? 0;
+    this.deltaX = +(options.deltaX ?? 0);
+    this.deltaY = +(options.deltaY ?? 0);
+    this.deltaZ = +(options.deltaZ ?? 0);
+    this.deltaMode = options.deltaMode >>> 0;
   }
 }
 for (const [name, value] of Object.entries({ DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 })) {
@@ -280,29 +285,31 @@ class FormDataEvent extends Event {
 class BeforeUnloadEvent extends Event {
   returnValue = '';
 }
+const keyFields = {
+  key: '',
+  code: '',
+  location: 0,
+  keyCode: 0,
+  charCode: 0,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  repeat: false,
+  isComposing: false
+};
 class KeyboardEvent extends UIEvent {
   constructor(type, options) {
     options ??= {};
     super(type, options);
-    const { bubbles, cancelable, composed, which, view, detail, ...fields } = options;
-    Object.assign(
-      this,
-      {
-        key: '',
-        code: '',
-        location: 0,
-        keyCode: 0,
-        charCode: 0,
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        repeat: false,
-        isComposing: false
-      },
-      fields
-    );
-    if (which !== undefined) eventState(this).which = which;
+    // As for any init dictionary, only its own members count, converted to their types.
+    for (const key in keyFields) {
+      const value = options[key],
+        base = keyFields[key];
+      this[key] =
+        value === undefined ? base : typeof base === 'string' ? String(value) : typeof base === 'number' ? value >>> 0 : !!value;
+    }
+    if (options.which !== undefined) eventState(this).which = options.which;
   }
   get which() {
     return eventState(this).which ?? this.keyCode;
