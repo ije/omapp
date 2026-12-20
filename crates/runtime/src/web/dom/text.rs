@@ -409,6 +409,26 @@ fn rendered_text(
       {
         continue;
       }
+      // Spaces between the boxes of a table are not rendered.
+      if value
+        .chars()
+        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
+        && current.parent.is_some_and(|parent| {
+          matches!(
+            super::display(computed, parent).or(computed.values[parent].display()),
+            Some(
+              Display::Table
+                | Display::TableRow
+                | Display::TableRowGroup
+                | Display::TableHeaderGroup
+                | Display::TableFooterGroup
+                | Display::TableColumnGroup
+            )
+          )
+        })
+      {
+        continue;
+      }
       let white_space = parent.get(Prop::WHITE_SPACE).unwrap_or("normal");
       let keep = matches!(white_space, "pre" | "pre-wrap" | "break-spaces");
       let lines = white_space == "pre-line";
@@ -436,7 +456,12 @@ fn rendered_text(
       }
       continue;
     }
-    let required = if display == Display::Contents {
+    // As the standard says, a box that is not visible gives the text of its children, but no line breaks or tabs.
+    let hidden = node != root
+      && style
+        .get(Prop::VISIBILITY)
+        .is_some_and(|value| matches!(value, "hidden" | "collapse"));
+    let required = if display == Display::Contents || hidden {
       0
     } else if current.tag == "p" {
       2
@@ -460,6 +485,7 @@ fn rendered_text(
     }
     // An atom of a line keeps the space before it, and the space after it when text follows.
     let atom = node != root
+      && !hidden
       && required == 0
       && (replaced
         || matches!(
@@ -479,6 +505,7 @@ fn rendered_text(
       (rows, cells) = (false, false);
     }
     match display {
+      _ if hidden => {}
       Display::TableRow => {
         if rows && inside {
           push(&mut text, &mut breaks, &mut space, &mut start, '\n');
