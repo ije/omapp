@@ -344,22 +344,22 @@ class Element extends Node {
   }
   set innerText(value) {
     const parts = (value === null ? '' : String(value)).split(/\r\n|\r|\n/);
-    replaceAll(this, () => {
+    // As in the standard, one record has the removed and the added nodes.
+    replaceAll(this, removed => {
       release(this);
       detach(this._m);
       op(1, this._id, '');
+      removed();
+      quiet++;
+      try {
+        parts.forEach((part, index) => {
+          if (index) this.append(docView.createElement('br'));
+          if (part) this.append(part);
+        });
+      } finally {
+        quiet--;
+      }
     });
-    quiet++;
-    try {
-      parts.forEach((part, index) => {
-        if (index) this.append(docView.createElement('br'));
-        if (part) this.append(part);
-      });
-    } finally {
-      quiet--;
-    }
-    if (observers.size && this._m.kids.length)
-      change({ type: 'childList', target: this, addedNodes: listOf(NodeList, this._m.kids.map(of)) });
   }
   matches(selector) {
     return selectors('dom.matches', this._id, selector);

@@ -475,6 +475,12 @@ fn mutation_records_and_live_ranges_follow_the_dom_standard() {
         check('remove shifts back', () => parentRange.startOffset === 2 && parentRange.endOffset === 3);
         const inner = document.createRange(); inner.selectNodeContents(a); a.remove();
         check('removed container moves to the parent', () => inner.startContainer === p && inner.endContainer === p);
+        const lines = document.createElement('p'), linesObserver = new MutationObserver(() => {});
+        lines.textContent = 'old';
+        linesObserver.observe(lines, { childList: true });
+        lines.innerText = 'a\nb';
+        const lineRecords = linesObserver.takeRecords();
+        check('innerText is one record', () => lineRecords.length === 1 && lineRecords[0].removedNodes.length === 1 && lineRecords[0].addedNodes.length === 3);
         "#,
   );
   engine.tick().unwrap();
