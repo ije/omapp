@@ -451,7 +451,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     close(callback){clearInterval(this._check);this._check=null;this._closing=true;super.close(callback);this.closeIdleConnections();return this;}
     closeAllConnections(){for(const connection of this._active)connection.socket.destroy();}
     // A finished response can still be in the socket, so that socket ends after its writes.
-    closeIdleConnections(){for(const{_state,_buffer,_res,socket}of this._active)if(_state==='status'&&!_buffer&&!_res)if(socket.writableLength)socket.end();else socket.destroy();}
+    closeIdleConnections(){for(const{_state,_buffer,_res,socket}of this._active)if(_state==='status'&&!_buffer&&!_res)if(socket.writableLength)socket.end(()=>socket.destroy());else socket.destroy();}
     setTimeout(ms,callback){this.timeout=ms;if(callback)this.on('timeout',callback);return this;}
   };
   const Server=serverOf(net.api.Server),SecureServer=serverOf(net.tls.Server);
@@ -509,7 +509,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(free){
         while(free.length&&free[0].destroyed)free.shift();
         socket=this.scheduling==='fifo'?free.shift():free.pop();
-        while(socket?.readableLength){socket.destroy();socket=this.scheduling==='fifo'?free.shift():free.pop();}
+        // A socket that has data or that the peer has ended cannot take a request.
+        while(socket&&(socket.readableLength||socket._readableState.ended||!socket.writable)){socket.destroy();socket=this.scheduling==='fifo'?free.shift():free.pop();}
         if(!free.length)delete this.freeSockets[name];
       }
       if(socket){if(options.highWaterMark!=null)socket._writableState.highWaterMark=options.highWaterMark;this.reuseSocket(socket,req);setRequestSocket(this,req,socket);this.sockets[name].push(socket);}

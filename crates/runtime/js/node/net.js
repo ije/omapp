@@ -352,6 +352,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded) { socket._idle = true; socket.once('end', () => socket.destroy()); } else socket.destroy(); }
       }, event => (event.server !== undefined ? servers.get(event.server) : sockets.get(event.id))?._context);
     },
-    pending: () => { for (const value of sockets.values()) if (value._referenced && (!value._idle || value._written || value._finished || value.writableLength)) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
+    pending: () => {
+      // As in Node.js, a write or a shutdown in flight keeps the process alive also on an unreferenced socket.
+      for (const value of sockets.values()) if (value._written || value._finished || value._referenced && (!value._idle || value.writableLength)) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
   };
 };
