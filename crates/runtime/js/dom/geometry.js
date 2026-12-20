@@ -161,7 +161,7 @@ const extent = (node, axis) => {
     );
   }
   const end = seen[3 + axis];
-  return Math.round(Math.max(inner, end && end - box[2 + axis] + inner + box[5 + axis]) / z);
+  return Math.round(Math.max(inner, end && end - box[2 + axis] + inner) / z);
 };
 const offset = (node, axis) => {
   if (slot(node) < 0 || node === docView.body) return 0;

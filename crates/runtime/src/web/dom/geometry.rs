@@ -194,13 +194,29 @@ pub(super) fn overflow(
   };
   let own = crate::render::effects::establishes(&styles.values[id]);
   let mut pending: Vec<_> = (kids(id).iter())
-    .map(|&kid| (kid, own.absolute, own.fixed))
+    .map(|&kid| (kid, own.absolute, own.fixed, true))
     .collect();
+  // Like Chrome, a scroll container adds its end padding after the margin boxes of its children and its lines, but
+  // not after the boxes inside them. Other boxes add no padding.
+  let scroller = matches!(
+    styles.values[id].overflow()[axis],
+    Some(Overflow::Hidden | Overflow::Auto | Overflow::Scroll)
+  );
+  // The end side: right, or left for a right-to-left box, or bottom.
+  let side = [right.map_or(1, |_| 3), 2][axis];
+  let base = mirror.get(&id).map_or(viewport[0], |rect| rect[2]);
+  let padding = match scroller {
+    true => state
+      .units(&styles, id)
+      .edges(&styles.values[id], css::properties::PADDING, base)[side]
+      .max(0.),
+    false => 0.,
+  };
   // What the walk reads of a style: 1 absolute, 2 fixed, 4 hidden, 8 clips, 16 and 32 the containing blocks it makes,
   // and 64 inline, whose lines hold its text.
   let mut kinds = rustc_hash::FxHashMap::default();
-  let mut end = 0f32;
-  while let Some((kid, absolute, fixed)) = pending.pop() {
+  let (mut end, mut inflow) = (0f32, 0f32);
+  while let Some((kid, absolute, fixed, top)) = pending.pop() {
     let Some(style) = styles.values.get(kid) else {
       continue;
     };
@@ -242,11 +258,19 @@ pub(super) fn overflow(
     if let Some(&[x, y, width, height]) = mirror.get(&kid).filter(|_| mirror.shown(kid))
       && (width != 0. || height != 0.)
     {
-      end = end.max(
-        right.map_or([x, y][axis] + [width, height][axis] - start, |right| {
-          right - x
-        }),
-      );
+      let far = right.map_or([x, y][axis] + [width, height][axis] - start, |right| {
+        right - x
+      });
+      end = end.max(far);
+      if scroller && top && kind & 3 == 0 {
+        let margin = match text || kind & 64 != 0 {
+          true => 0.,
+          false => state
+            .units(&styles, kid)
+            .edges(style, css::properties::MARGIN, base)[side],
+        };
+        inflow = inflow.max(far + margin.max(0.));
+      }
       if kind & 8 != 0 {
         continue;
       }
@@ -257,9 +281,12 @@ pub(super) fn overflow(
       pending.extend(
         (kids(kid).iter())
           .filter(|&&next| !inline || !doc.nodes[next].tag.starts_with('#'))
-          .map(|&next| (next, absolute, fixed)),
+          .map(|&next| (next, absolute, fixed, false)),
       );
     }
+  }
+  if inflow > 0. {
+    end = end.max(inflow + padding);
   }
   Ok(json!(end))
 }

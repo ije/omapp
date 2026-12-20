@@ -31,8 +31,9 @@ struct ParagraphState {
   top: Pixels,
   wrap_width: Option<Pixels>,
   floats: Option<Rc<FloatBands>>,
-  // Where the ellipsis starts.
+  // Where the ellipsis starts, and the lines without it, where the text under the ellipsis has its place.
   cut: Option<usize>,
+  full: Option<Rc<[TextLine]>>,
   size: Size<Pixels>,
   baselines: [Pixels; 2],
   bounds: Option<Rect<Pixels>>,
@@ -422,6 +423,12 @@ impl TextState {
       kept[probe] = Some((size, baselines));
       probes.set(kept);
     }
+    // Like Chrome, text under an ellipsis still overflows its box.
+    let full = (truncated && style.line_clamp.is_none()).then(|| {
+      let mut kept = self.base.borrow_mut();
+      let (lines, [first, rest]) = kept.get_or_insert_with(base);
+      (lines.clone(), (*first).max(*rest).max(size.width))
+    });
     // taffy can take the final size from its cache, so a probe keeps the painted layout.
     if probe.is_none() || layout.0.borrow().is_none() {
       self.repaint.set(false);
@@ -440,7 +447,8 @@ impl TextState {
         size,
         baselines,
         bounds: None,
-        overflow: Cell::new(None),
+        overflow: Cell::new(full.as_ref().map(|(_, width)| *width)),
+        full: full.map(|(lines, _)| lines),
         reach: Cell::new(None),
       });
     }
@@ -606,13 +614,14 @@ impl Paragraph {
   pub fn point_at(&self, index: usize) -> Option<Point<Pixels>> {
     let inner = self.0.borrow();
     let inner = inner.as_ref()?;
-    // Like the text after it, the text under the ellipsis has no place.
-    if inner.cut.is_some_and(|cut| index > cut) {
-      return None;
-    }
+    // Like Chrome, the text under the ellipsis has the place it would have without it.
+    let lines = match inner.cut.is_some_and(|cut| index > cut) {
+      true => inner.full.as_ref()?,
+      false => &inner.lines,
+    };
     let mut origin = inner.bounds?.origin + Point::new(px(0.), inner.top);
     let mut start = 0;
-    for line in inner.lines.iter() {
+    for line in lines.iter() {
       let end = start + line.len();
       if index < start {
         break;
@@ -667,6 +676,7 @@ impl Paragraph {
       wrap_width: width,
       floats: None,
       cut: None,
+      full: None,
       size,
       baselines,
       bounds: None,
@@ -893,6 +903,7 @@ mod tests {
       wrap_width: None,
       floats: None,
       cut: None,
+      full: None,
       size: Size::default(),
       baselines: [px(0.); 2],
       bounds: None,

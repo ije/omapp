@@ -1756,19 +1756,30 @@ fn spacing(slot: &Slot) -> f32 {
   }
 }
 
-// The offset of a relatively positioned box, which moves it but not its place in a column flow.
-fn lift(slot: &Slot) -> f32 {
+// The offset of a relatively positioned box, in lengths.
+fn shift(slot: &Slot) -> Point<f32> {
   let style = slot.taffy();
   let length = |side: taffy::LengthPercentageAuto| {
     let raw = side.into_raw();
     (raw.tag() == taffy::CompactLength::LENGTH_TAG).then(|| raw.value())
   };
+  let side = |start, end| {
+    length(start)
+      .or_else(|| length(end).map(|end: f32| -end))
+      .unwrap_or(0.)
+  };
   match style.position {
-    taffy::Position::Relative => length(style.inset.top)
-      .or_else(|| length(style.inset.bottom).map(|bottom| -bottom))
-      .unwrap_or(0.),
-    _ => 0.,
+    taffy::Position::Relative => point(
+      side(style.inset.left, style.inset.right),
+      side(style.inset.top, style.inset.bottom),
+    ),
+    _ => Point::default(),
   }
+}
+
+// The offset of a relatively positioned box, which moves it but not its place in a column flow.
+fn lift(slot: &Slot) -> f32 {
+  shift(slot).y
 }
 
 // The room from the padding box of `parent` to the far padding edges of the block that contains its out-of-flow

@@ -676,8 +676,10 @@ impl Tree {
       self.slots[index as usize].cold_mut().far[nested as usize] = Some(corners);
       return placed(corners);
     }
-    // Without `nested`, only anonymous line boxes, which have no hooks, hold content of the scroll container.
-    let descend = nested || slot.hooks.is_none() && slot.style.inline != Inline::None;
+    // Without `nested`, only anonymous line boxes, which have no hooks, and the atoms in the lines of a paragraph
+    // hold content of the scroll container.
+    let descend =
+      nested || slot.measure.is_some() || slot.hooks.is_none() && slot.style.inline != Inline::None;
     if slot.measure.is_some() {
       let sides = slot.layout.padding + slot.layout.border;
       let text = slot
@@ -700,9 +702,15 @@ impl Tree {
     if descend {
       for child in 0..self.slots[index as usize].children.len() {
         let child = index_of(self.slots[index as usize].children[child]);
-        if self.slots[child as usize].style.escape & Escape::OUTLINE == 0 && !self.unscrolled(child)
-        {
-          let [child_near, child_far] = self.far(child, scale, nested);
+        let escape = self.slots[child as usize].style.escape;
+        if escape & Escape::OUTLINE == 0 && (nested || escape == 0) && !self.unscrolled(child) {
+          let [mut child_near, mut child_far] = self.far(child, scale, nested);
+          // The boxes in a line count with their margins, as the line box holds them.
+          if !nested {
+            let margin = self.slots[child as usize].layout.margin;
+            child_near -= point(margin.left.max(0.), margin.top.max(0.));
+            child_far += point(margin.right.max(0.), margin.bottom.max(0.));
+          }
           if child_near.x < child_far.x && child_near.y < child_far.y {
             (near, far) = (near.min(child_near), far.max(child_far));
           }
@@ -843,6 +851,9 @@ impl Tree {
       if child.style.escape == 0 {
         let [mut near, mut far] = self.far(id, scale, false);
         if near.x < far.x && near.y < far.y {
+          // Like Chrome, the margin box counts at its place before a relative offset.
+          let shift = shift(&self.slots[id as usize]);
+          (near, far) = (near - shift, far - shift);
           if !absolute {
             far.x += layout.margin.right.max(0.);
             far.y += layout.margin.bottom.max(0.);

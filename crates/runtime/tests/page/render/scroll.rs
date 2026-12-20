@@ -28,6 +28,39 @@ fn absolute_boxes_keep_their_static_place_in_the_line_and_out_of_the_scroll_rang
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn scroll_sizes_count_margins_padding_and_text_under_an_ellipsis_like_chrome() {
+  // A scroll container adds its end padding after the margin boxes of its children and lines, also with
+  // `overflow: hidden`, and other boxes add none. A relative box counts its margin box at its place before the
+  // offset, and text under an ellipsis overflows and keeps its place. Numbers from Chrome on the same page.
+  let text = run_hidden(
+    r#"
+        await load('page.html');
+        await draw(2);
+        console.log('SIZES ' + await run(`[...'abcdef'].map(id => { const el = document.getElementById(id); return [el.scrollWidth, el.scrollHeight].join() }).join(' ') + ' ' + [s, g1].map(el => el.getBoundingClientRect().width.toFixed(2)).join()`));
+        "#,
+    &[(
+      "page.html",
+      "<!doctype html><body style='margin:0;font:14px Arial'><style>.o{width:150px;height:60px;border:2px solid;\
+           padding:8px;margin:4px}.k{width:180px;height:100px;margin:5px}</style>\
+           <div class=o id=a style='overflow:hidden;white-space:nowrap;text-overflow:ellipsis'><span id=s>a long line \
+           of text that does not wrap and is cut</span></div><div class=o id=b style='overflow:hidden'><div class=k>\
+           </div></div><div class=o id=c><div class=k></div></div><div class=o id=d style='overflow:auto'><div class=k \
+           style='position:relative;left:10px'></div></div><div class=o id=e style='overflow:auto'><div class=k \
+           style='display:inline-block'></div></div><div class=o id=f style='overflow:auto;white-space:nowrap;\
+           text-overflow:ellipsis'>a long line of text that does not wrap and is cut</div>\
+           <div id=g style='width:30px;font:12px/14px Helvetica'><span id=g1>aaa </span><span>bbb</span></div></body>",
+    )],
+  );
+  let line = text.lines().find_map(|line| line.strip_prefix("SIZES "));
+  assert_eq!(
+    line,
+    Some("305,76 206,126 193,113 206,126 206,130 305,76 288.74,20.02"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn scroll_anchors_keep_the_content_in_view() {
   run_hidden(
     r#"
