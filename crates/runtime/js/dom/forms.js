@@ -27,9 +27,9 @@ const selectable = node =>
 const editable = node =>
   node instanceof HTMLTextAreaElement ||
   (node instanceof HTMLInputElement && /^(text|search|tel|url|email|password|number)$/.test(node.type));
-const sanitize = (type, value) =>
+const sanitize = (type, value, multiple) =>
   type === 'number'
-    ? /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/.test(value)
+    ? /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/.test(value) && Number.isFinite(+value)
       ? value
       : ''
     : type === 'color'
@@ -37,7 +37,15 @@ const sanitize = (type, value) =>
         ? value.toLowerCase()
         : '#000000'
       : /^(text|search|tel|password|url|email)$/.test(type)
-        ? ((value = value.replace(/[\r\n]/g, '')), type === 'url' || type === 'email' ? value.trim() : value)
+        ? ((value = value.replace(/[\r\n]/g, '')),
+          multiple && type === 'email'
+            ? value
+                .split(',')
+                .map(part => part.trim())
+                .join(',')
+            : type === 'url' || type === 'email'
+              ? value.trim()
+              : value)
         : /^(date|time|datetime-local|month|week)$/.test(type) && Number.isNaN(stepKinds[type][3](value))
           ? ''
           : type === 'datetime-local'
@@ -732,7 +740,7 @@ class HTMLInputElement extends HTMLElement {
             : ''
           : type === 'range'
             ? rangeValue(this, this._value ?? this.getAttribute('value'))
-            : (this._value ?? sanitize(type, this.getAttribute('value') ?? ''));
+            : (this._value ?? sanitize(type, this.getAttribute('value') ?? '', this.hasAttribute('multiple')));
   }
   set value(value) {
     value = String(value ?? '');
@@ -740,7 +748,7 @@ class HTMLInputElement extends HTMLElement {
       this.setAttribute('value', value);
     else if (this.type !== 'file' || !value) {
       if (!value && this._files) setFiles(this._files, []);
-      assign(this, sanitize(this.type, value));
+      assign(this, sanitize(this.type, value, this.hasAttribute('multiple')));
     }
   }
   get checked() {

@@ -1208,6 +1208,7 @@ fn form_values_steps_and_checks_like_chrome() {
         check('steps like chrome', () => [step('100', 'stepUp'), step('-3', 'stepDown'), step('13', 'stepUp'), step('9', 'stepUp', 3), step('5', 'stepUp', 0), step('', 'stepDown')].join() === '100,0,8,9,5,0');
         check('crossed limits do not step', () => (n.setAttribute('min', '11'), step('5', 'stepUp') === '5'));
         check('decimal steps', () => { const d = input('number', { step: '0.1' }); d.value = '0.3'; d.stepUp(); return d.value === '0.4'; });
+        check('values like chrome', () => (input('email', { multiple: '', value: ' a@b.c , d@e.f ' }).value === 'a@b.c,d@e.f') && input('number', { value: '1e400' }).value === '');
         "#,
   );
 }
