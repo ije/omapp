@@ -3,7 +3,8 @@
 //
 //   node scripts/tailwind-diff.mjs classes.txt app.css path/to/node_modules/tailwindcss
 //
-// `classes.txt` has one class on each line. Imports of other packages in `app.css`, like `tw-animate-css`, are
+// `classes.txt` has one class on each line, or is `all` for each class that Tailwind lists, and a modifier of
+// each class with modifiers. Imports of other packages in `app.css`, like `tw-animate-css`, are
 // put inline first. omapp's side comes from the ignored `dump` test of `style/tailwind/tests.rs`. The script
 // prints the differences of the utilities, their order, the theme variables, `@property`, keyframes, the base
 // styles and the author CSS (with `@apply`).
@@ -22,7 +23,6 @@ if (!twDir) {
 const require = createRequire(path.join(path.dirname(twDir), 'index.js'))
 const tw = require('tailwindcss')
 const postcss = require('postcss')
-const list = fs.readFileSync(listFile, 'utf8').split('\n').map(line => line.trim()).filter(Boolean)
 
 // Puts the imports of files and packages inline, but not the ones of Tailwind.
 const inline = (file, seen = new Set()) => fs.readFileSync(file, 'utf8').replace(/@import\s+(['"])([^'"]+)\1\s*;/g, (all, _, id) => {
@@ -135,8 +135,11 @@ const loadStylesheet = async id => {
 }
 // omapp has `color-mix()` and `@property`, so the fallbacks for old browsers are off.
 const options = { base: twDir, loadStylesheet, polyfills: tw.Polyfills.None }
-const tailwind = (await tw.compile(css, options)).build(list)
 const system = await tw.__unstable__loadDesignSystem(css, options)
+const list = listFile === 'all'
+  ? system.getClassList().flatMap(([name, { modifiers }]) => [name, ...modifiers.slice(modifiers.length >> 1, (modifiers.length >> 1) + 1).map(modifier => `${name}/${modifier}`)])
+  : fs.readFileSync(listFile, 'utf8').split('\n').map(line => line.trim()).filter(Boolean)
+const tailwind = (await tw.compile(css, options)).build(list)
 // `candidatesToCss` moves nested at-rules, so each class gets a build of its own.
 // The rules of `@source inline()` and the author CSS are in every build. Utilities without a layer are author CSS.
 const empty = parse((await tw.compile(css, options)).build([]))

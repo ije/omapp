@@ -85,10 +85,14 @@ jobs:
         run: |
           tw=$RUNNER_TEMP/tailwind
           npm install --prefix "$tw" --no-audit --no-fund "tailwindcss@$TAILWIND_VERSION" "postcss@$POSTCSS_VERSION"
-          # The classes and files of style::tailwind::tests::tw_animate_and_shadcn_files_work.
-          printf '%s\n' data-open:animate-in fade-in-0 zoom-in-95 duration-300 data-open:p-3 data-closed:animate-out fade-out-0 animate-accordion-down no-scrollbar shimmer > "$tw/classes.txt"
+          # The files of style::tailwind::tests::tw_animate_and_shadcn_files_work, with its classes first in the list.
           { echo "@import 'tailwindcss';"; cat crates/runtime/src/style/tailwind/fixtures/{tw-animate,shadcn}.css; } > "$tw/app.css"
-          node scripts/tailwind-diff.mjs "$tw/classes.txt" "$tw/app.css" "$tw/node_modules/tailwindcss" > "$tw/diff.txt"
+          echo "@import 'tailwindcss';" > "$tw/plain.css"
+          {
+            node scripts/tailwind-diff.mjs scripts/tailwind-diff-classes.txt "$tw/app.css" "$tw/node_modules/tailwindcss"
+            printf '\n# Each class of Tailwind\n'
+            node scripts/tailwind-diff.mjs all "$tw/plain.css" "$tw/node_modules/tailwindcss"
+          } > "$tw/diff.txt"
           diff -u scripts/tailwind-diff.expected "$tw/diff.txt"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

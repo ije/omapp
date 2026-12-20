@@ -1,8 +1,33 @@
 
+## Order (1)
+omapp puts delay-150 before delay-(--d)
+
+## @keyframes (- Tailwind, + omapp) (2)
+- ping: 75%,100% transform:scale(2);75%,100% opacity:0
++ ping: 75% transform:scale(2);75% opacity:0;100% transform:scale(2);100% opacity:0
+- bounce: 0%,100% transform:translateY(-25%);0%,100% animation-timing-function:cubic-bezier(.8,0,1,1);50% transform:none;50% animation-timing-function:cubic-bezier(0,0,.2,1)
++ bounce: 0% transform:translateY(-25%);0% animation-timing-function:cubic-bezier(.8,0,1,1);100% transform:translateY(-25%);100% animation-timing-function:cubic-bezier(.8,0,1,1);50% transform:none;50% animation-timing-function:cubic-bezier(0,0,.2,1)
+
 ## Base styles (- Tailwind, + omapp) (4)
 - | :-moz-focusring:where(:not(iframe)) {outline:auto}
 - | ::-webkit-search-decoration {-webkit-appearance:none}
 - | :-moz-ui-invalid {box-shadow:none}
 + | ::-webkit-search-decoration {appearance:none}
 
-4 differences
+7 differences
+
+# Each class of Tailwind
+
+## @keyframes (- Tailwind, + omapp) (2)
+- ping: 75%,100% transform:scale(2);75%,100% opacity:0
++ ping: 75% transform:scale(2);75% opacity:0;100% transform:scale(2);100% opacity:0
+- bounce: 0%,100% transform:translateY(-25%);0%,100% animation-timing-function:cubic-bezier(.8,0,1,1);50% transform:none;50% animation-timing-function:cubic-bezier(0,0,.2,1)
++ bounce: 0% transform:translateY(-25%);0% animation-timing-function:cubic-bezier(.8,0,1,1);100% transform:translateY(-25%);100% animation-timing-function:cubic-bezier(.8,0,1,1);50% transform:none;50% animation-timing-function:cubic-bezier(0,0,.2,1)
+
+## Base styles (- Tailwind, + omapp) (4)
+- | :-moz-focusring:where(:not(iframe)) {outline:auto}
+- | ::-webkit-search-decoration {-webkit-appearance:none}
+- | :-moz-ui-invalid {box-shadow:none}
++ | ::-webkit-search-decoration {appearance:none}
+
+6 differences
