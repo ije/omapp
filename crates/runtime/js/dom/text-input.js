@@ -126,6 +126,17 @@ internal.__omappInput = (
   // Like Chrome, a delete with nothing to delete fires no `input`.
   if ((explicit || lazy ? replaced().collapsed : start === end) && inputType.startsWith('delete'))
     return true;
+  // Like Chrome, a text input takes line breaks as spaces, and a field takes no more text than `maxlength`.
+  if (control && inputType.startsWith('insert')) {
+    const max = target.type === 'number' ? -1 : target.maxLength,
+      room = max - state.text.length + end - start;
+    if (target.localName === 'input') text = text.replace(/\r\n?|\n/g, ' ');
+    if (max >= 0 && !isComposing && text.length > room) {
+      text = text.slice(0, Math.max(0, room)).replace(/[\ud800-\udbff]$/, '');
+      if (!text) return true;
+    }
+    if (options.data !== null) options.data = text;
+  }
   if (control) {
     edited(target);
     setValue(target, state.text.slice(0, start) + text + state.text.slice(end));

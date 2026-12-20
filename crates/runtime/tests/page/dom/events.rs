@@ -1249,6 +1249,25 @@ fn enter_activates_input_buttons_like_chrome() {
 }
 
 #[test]
+fn text_fields_limit_typing_to_maxlength_and_one_line() {
+  checked_page(
+    "<body><input id=a maxlength=3><input id=b><textarea id=c maxlength=4></textarea></body>",
+    r#"
+        const $ = id => document.getElementById(id), log = [];
+        document.addEventListener('input', e => log.push(e.target.id + ':' + e.data));
+        $('a').focus(); __omappInput('ab'); __omappInput('cd'); __omappInput('e');
+        check('maxlength cuts typing: ' + log, () => $('a').value === 'abc' && log.splice(0).join() === 'a:ab,a:c');
+        $('a').select(); __omappInput('wxyz');
+        check('a selection makes room', () => $('a').value === 'wxy');
+        $('b').focus(); __omappInput('x\r\ny\nz');
+        check('line breaks become spaces in an input', () => $('b').value === 'x y z' && log.at(-1) === 'b:x y z');
+        $('c').focus(); __omappInput('ab\ncdef');
+        check('a textarea keeps line breaks within maxlength', () => $('c').value === 'ab\nc');
+        "#,
+  );
+}
+
+#[test]
 fn text_controls_commit_change_on_blur_and_enter_and_forms_submit() {
   checked_page(
     "<html><body><form id='f'><input id='i' name='q' value='start' required pattern='[a-z]+'><textarea id='t' name='t'>hello</textarea><input type='email' id='e' name='e'><button id='go'>Go</button><button id='clear' type='reset'>Reset</button></form><input id='other'></body></html>",
