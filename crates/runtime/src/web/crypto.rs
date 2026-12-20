@@ -850,6 +850,22 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           }
         });
       }
+      // ring takes no SHA-1 and no key under 2048 bits for PKCS #1 v1.5 signatures, and none under 2048 bits for
+      // SHA-384 checks. Chrome takes them.
+      let ring_key = (algorithm == "rsa" && op == "sign" && hash != "SHA-1")
+        .then(|| signature::RsaKeyPair::from_der(&secret).ok())
+        .flatten();
+      if algorithm == "rsa" && ring_key.is_none() {
+        let (key, private) = rsa_key(if op == "verify" { &public } else { &secret }, op == "sign")?;
+        return hash!(hash, H => {
+          use sha2::Digest;
+          let (digest, padding) = (H::digest(&data), rsa::Pkcs1v15Sign::new::<H>());
+          match private {
+            Some(private) => Ok(write(private.sign_with_rng(&mut Random, padding, &digest).map_err(|_| anyhow::anyhow!("Signing failed"))?)),
+            None => Ok(json!(key.verify(padding, &digest, &signature).is_ok())),
+          }
+        });
+      }
       if op == "verify" && algorithm != "HMAC" {
         let verification: &'static dyn signature::VerificationAlgorithm =
           match (algorithm, hash, p384) {
@@ -860,10 +876,6 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
             ("ec", "SHA-256", true) => &signature::ECDSA_P384_SHA256_ASN1,
             ("ec", "SHA-384", true) => &signature::ECDSA_P384_SHA384_ASN1,
             ("ed25519", ..) => &signature::ED25519,
-            ("rsa", "SHA-1", _) => &signature::RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY,
-            ("rsa", "SHA-256", _) => &signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
-            ("rsa", "SHA-384", _) => &signature::RSA_PKCS1_2048_8192_SHA384,
-            ("rsa", "SHA-512", _) => &signature::RSA_PKCS1_1024_8192_SHA512_FOR_LEGACY_USE_ONLY,
             ("rsa-pss", "SHA-256", _) => &signature::RSA_PSS_2048_8192_SHA256,
             ("rsa-pss", "SHA-384", _) => &signature::RSA_PSS_2048_8192_SHA384,
             ("rsa-pss", "SHA-512", _) => &signature::RSA_PSS_2048_8192_SHA512,
@@ -900,18 +912,14 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
             .map_err(|_| anyhow::anyhow!("Invalid Ed25519 key"))?;
           return Ok(write(key.sign(&data).as_ref().to_vec()));
         }
-        "rsa" | "rsa-pss" => {
-          let padding: &'static dyn signature::RsaEncoding = match (algorithm, hash) {
-            ("rsa", "SHA-256") => &signature::RSA_PKCS1_SHA256,
-            ("rsa", "SHA-384") => &signature::RSA_PKCS1_SHA384,
-            ("rsa", "SHA-512") => &signature::RSA_PKCS1_SHA512,
-            ("rsa-pss", "SHA-256") => &signature::RSA_PSS_SHA256,
-            ("rsa-pss", "SHA-384") => &signature::RSA_PSS_SHA384,
-            ("rsa-pss", "SHA-512") => &signature::RSA_PSS_SHA512,
-            _ => bail!("RSA signs with SHA-256, SHA-384 or SHA-512"),
+        "rsa" => {
+          let padding: &'static dyn signature::RsaEncoding = match hash {
+            "SHA-256" => &signature::RSA_PKCS1_SHA256,
+            "SHA-384" => &signature::RSA_PKCS1_SHA384,
+            "SHA-512" => &signature::RSA_PKCS1_SHA512,
+            _ => bail!("Unsupported digest algorithm"),
           };
-          let key = signature::RsaKeyPair::from_der(&secret)
-            .map_err(|error| anyhow::anyhow!("Invalid RSA key: {error}"))?;
+          let key = ring_key.context("Invalid RSA key")?;
           let mut output = vec![0; key.public().modulus_len()];
           key
             .sign(padding, &rng, &data, &mut output)

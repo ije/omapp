@@ -122,8 +122,10 @@ globalThis.testStep = 'start';
   const kw = await subtle.wrapKey('raw', plain, kek, 'AES-KW'), unwrapped = await subtle.unwrapKey('raw', kw, kek, 'AES-KW', 'AES-GCM', true, ['encrypt']);
   assert(hex(kw) === vectors.kw && hex(await subtle.exportKey('raw', unwrapped)) === '00112233445566778899aabbccddeeff' && (await subtle.exportKey('jwk', kek)).alg === 'A128KW', 'AES-KW RFC 3394');
   await rejects(() => subtle.unwrapKey('raw', new Uint8Array(kw).map((byte, i) => i ? byte : byte ^ 1), kek, 'AES-KW', 'AES-GCM', true, ['encrypt']), 'OperationError');
-  await rejects(() => subtle.encrypt('AES-KW', kek, new Uint8Array(16)), 'InvalidAccessError');
-  await rejects(() => subtle.sign('ECDSA', edSecret, seed), 'InvalidAccessError');
+  // As in Chrome, AES-KW has no encrypt(), and ECDSA needs a hash before the key is checked.
+  await rejects(() => subtle.encrypt('AES-KW', kek, new Uint8Array(16)), 'NotSupportedError');
+  await rejects(() => subtle.sign('ECDSA', edSecret, seed), 'TypeError');
+  await rejects(() => subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, edSecret, seed), 'InvalidAccessError');
   const wrapper = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['wrapKey', 'unwrapKey']), wrapping = { name: 'AES-GCM', iv: new Uint8Array(12) };
   for (const format of ['pkcs8', 'jwk']) {
     const unwrapped = await subtle.unwrapKey(format, await subtle.wrapKey(format, edSecret, wrapper, wrapping), wrapper, wrapping, 'Ed25519', true, ['sign']);

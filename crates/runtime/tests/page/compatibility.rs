@@ -1134,6 +1134,36 @@ fn page_websocket_follows_chrome_without_a_connection() {
 }
 
 #[test]
+fn page_streams_follow_chrome_for_their_shape() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let result = page
+    .eval(
+      r#"(() => {
+        const out = [], keys = Type => Object.keys(Type.prototype).join(' ');
+        out.push(Object.keys(globalThis).some(key => /^(Readable|Writable|Transform|Compression|Decompression)|Queuing/.test(key)), Object.getOwnPropertyDescriptor(globalThis, 'CompressionStream').writable);
+        out.push(keys(ReadableStream), keys(ReadableStreamDefaultReader), keys(WritableStreamDefaultWriter), keys(DecompressionStream), keys(CountQueuingStrategy));
+        out.push(Object.prototype.toString.call(new ReadableStream().values()));
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    "false,true,locked cancel getReader pipeThrough pipeTo tee values,read releaseLock closed cancel,closed desiredSize ready abort close releaseLock write,readable writable,highWaterMark size,[object ReadableStream AsyncIterator]"
+  );
+}
+
+#[test]
 fn page_workers_from_strings_need_js_execute() {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow_mut().update_app(|app| {
@@ -3369,5 +3399,217 @@ fn node_deep_equal_matches_each_object_of_sets_and_maps_once() {
         assert.deepStrictEqual([same(new Error('a',{cause:1}),new Error('a',{cause:2})),same(new Error('a',{cause:1}),new Error('a')),same(new AggregateError([1],'a'),new AggregateError([2],'a')),same(new Error('a',{cause:{x:1}}),new Error('a',{cause:{x:1}}))],[false,false,false,true]);
         assert.deepStrictEqual([same(new URL('http://a/'),new URL('http://b/')),same(new URL('http://a/'),new URL('http://a/')),same(new WeakMap(),new WeakMap()),same(Promise.resolve(),Promise.resolve())],[false,true,false,false]);
     "#,
+  );
+}
+
+#[test]
+fn page_web_crypto_follows_chrome() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  page
+    .eval(
+      r#"globalThis.result = 'pending';
+      (async () => {
+        const s = crypto.subtle, u8 = n => new Uint8Array(n), out = [];
+        const name = async f => { try { const v = await f(); return v instanceof ArrayBuffer ? v.byteLength : v?.type ?? String(v); } catch (e) { return e.name; } };
+        const ec = await s.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']), aes = await s.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt']);
+        const hk = await s.importKey('raw', u8(0), 'HKDF', false, ['deriveBits', 'deriveKey']), hkdf = { name: 'HKDF', hash: 'SHA-256', salt: u8(1), info: u8(1) };
+        for (const f of [() => s.digest(), () => s.digest(1, u8(1)), () => s.generateKey({ name: 'AES-GCM' }, true, ['encrypt']), () => s.generateKey({ name: 'AES-GCM', length: 128 }, true, ['foo']),
+          () => s.generateKey({ name: 'HMAC' }, true, ['sign']), () => s.generateKey({ name: 'HMAC', hash: 'SHA-256', length: 7 }, true, ['sign']), () => s.generateKey({ name: 'ECDSA' }, true, ['sign']),
+          () => s.importKey('foo', u8(16), 'AES-GCM', true, ['encrypt']), () => s.importKey('jwk', u8(16), 'AES-GCM', true, ['encrypt']), () => s.importKey('jwk', { kty: 'oct', k: 'A=A' }, 'AES-GCM', true, ['encrypt']),
+          () => s.importKey('jwk', { kty: 'oct', k: 'AAAAAAAAAAAAAAAAAAAAAA', alg: 'A256GCM' }, 'AES-GCM', true, ['encrypt']), () => s.importKey('raw', u8(16), { name: 'HMAC', hash: 'SHA-256', length: 120 }, true, ['sign']),
+          () => s.exportKey('raw', {}), () => s.exportKey('raw', hk), () => s.sign('ECDSA', ec.privateKey, u8(1)), () => s.sign('AES-GCM', aes, u8(1)),
+          () => s.encrypt({ name: 'AES-GCM', iv: u8(12), tagLength: 256 }, aes, u8(1)), () => s.deriveBits(hkdf, hk, 0), () => s.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: u8(1) }, hk, 8),
+          () => s.deriveKey(hkdf, hk, 'AES-GCM', true, ['encrypt']), () => s.deriveKey(hkdf, hk, 'HKDF', false, ['deriveBits']), () => s.wrapKey('raw', aes, aes, { name: 'HMAC' }),
+          () => s.getPublicKey(ec.privateKey, ['verify']), () => s.getPublicKey(ec.publicKey, []), () => s.getPublicKey(aes, []), () => s.digest.call({}, 'SHA-256', u8(1)), () => crypto.getRandomValues(),
+          () => s.importKey('raw-secret', u8(32), 'ChaCha20-Poly1305', true, ['encrypt']), () => s.importKey('raw', u8(32), 'ChaCha20-Poly1305', true, ['encrypt'])]) out.push(await name(f));
+        const chacha = await s.importKey('raw-secret', u8(32).fill(1), 'ChaCha20-Poly1305', true, ['encrypt', 'decrypt']), iv = u8(12).fill(2);
+        out.push(new Uint8Array(await s.encrypt({ name: 'ChaCha20-Poly1305', iv }, chacha, Uint8Array.of(1, 2, 3))).toHex(), Object.keys(await s.exportKey('jwk', chacha)).join(' '), Object.keys(ec.privateKey.algorithm).join(' '));
+        out.push(SubtleCrypto.supports('encrypt', { name: 'AES-GCM', iv: u8(12) }), SubtleCrypto.supports('generateKey', { name: 'AES-GCM', length: 100 }), SubtleCrypto.supports('deriveBits', hkdf, 7), SubtleCrypto.supports('getPublicKey', 'Ed25519'));
+        const d = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+        out.push(d.get.name, d.enumerable, Object.keys(crypto).length, Object.isFrozen(crypto), CryptoKey.length, await name(() => new CryptoKey()), Object.keys(CryptoKey.prototype).join(' '), Object.keys(SubtleCrypto.prototype).includes('getPublicKey'), Object.keys(globalThis).includes('SubtleCrypto'));
+        return out.join();
+      })().then(value => result = value, error => result = String(error));"#,
+      "test",
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(60);
+  let result = loop {
+    page.tick().unwrap();
+    let result = page.eval("result", "test").unwrap();
+    if result != "pending" {
+      break result;
+    }
+    assert!(Instant::now() < deadline, "Test timed out");
+    std::thread::sleep(Duration::from_millis(1));
+  };
+  assert_eq!(
+    result,
+    "TypeError,NotSupportedError,TypeError,TypeError,TypeError,secret,TypeError,TypeError,TypeError,DataError,DataError,DataError,TypeError,NotSupportedError,TypeError,NotSupportedError,TypeError,0,TypeError,TypeError,OperationError,NotSupportedError,public,InvalidAccessError,NotSupportedError,TypeError,TypeError,secret,NotSupportedError,e71ef1b0a78ad22717167441eee03889588ae7,alg ext k key_ops kty,name namedCurve,true,false,false,true,get crypto,true,0,false,0,TypeError,type extractable algorithm usages,true,false"
+  );
+}
+
+#[test]
+fn page_messaging_follows_chrome_without_a_worker() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let result = page
+    .eval(
+      r#"(() => {
+        'use strict';
+        const name = f => { try { return f(); } catch (e) { return e.name; } }, out = [];
+        const { port1, port2 } = new MessageChannel(), keys = Type => Object.keys(Type.prototype).sort().join(' ');
+        out.push(keys(MessagePort), keys(MessageChannel), keys(BroadcastChannel), keys(Worker), keys(MessageEvent));
+        out.push(Object.getPrototypeOf(MessagePort.prototype) === EventTarget.prototype, Object.getPrototypeOf(Worker.prototype) === EventTarget.prototype, Object.keys(globalThis).includes('MessagePort'), String(port1), String(new MessageChannel()));
+        out.push(name(() => port1.postMessage()), name(() => port1.postMessage(1, 5)), name(() => port1.postMessage(1, { transfer: null })), name(() => port1.postMessage(1, [port1])), name(() => structuredClone(1, 5)));
+        out.push(name(() => postMessage()), name(() => postMessage(1, 'nope')), name(() => postMessage(1, '*', null)), postMessage.name, postMessage.length);
+        out.push(name(() => new BroadcastChannel()), name(() => new BroadcastChannel(Symbol())), new BroadcastChannel(null).name);
+        const channel = new BroadcastChannel('t'); out.push(name(() => channel.postMessage())); channel.close(); out.push(name(() => channel.postMessage(1)));
+        out.push(name(() => new Worker()), name(() => new Worker('http://[')), name(() => new Worker('data:,', { type: 'x' })), name(() => new Worker('data:,', { credentials: 'x' })));
+        const e = new MessageEvent('m', { data: undefined, origin: 5, ports: [port1], source: port2 });
+        out.push(MessageEvent.length, name(() => new MessageEvent()), e.data, e.origin, e.ports[0] === port1, Object.isFrozen(e.ports), e.source === port2, Object.keys(e).filter(k => k !== 'isTrusted').length);
+        out.push(name(() => new MessageEvent('m', { source: {} })), name(() => new MessageEvent('m', { ports: [1] })), name(() => new MessageEvent('m', { ports: 1 })));
+        e.initMessageEvent('n', true, false, 'd', 'o', 'i', null, []); out.push(e.type, e.bubbles, e.data, e.origin, e.lastEventId, e.ports.length);
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    "close onmessage onmessageerror postMessage start,port1 port2,close name onmessage onmessageerror postMessage,onerror onmessage postMessage terminate,data initMessageEvent lastEventId origin ports source userActivation,true,true,false,[object MessagePort],[object MessageChannel],TypeError,TypeError,TypeError,DataCloneError,TypeError,TypeError,SyntaxError,TypeError,postMessage,1,TypeError,TypeError,null,TypeError,InvalidStateError,TypeError,SyntaxError,TypeError,TypeError,1,TypeError,,5,true,true,true,0,TypeError,TypeError,TypeError,n,true,d,o,i,0"
+  );
+}
+
+#[test]
+fn page_fetch_classes_follow_chrome() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let result = page
+    .eval(
+      r#"(() => {
+        'use strict';
+        const name = f => { try { return f(); } catch (e) { return e.name; } }, out = [];
+        out.push(fetch.length, Request.length, Headers.length, FormData.length, AbortSignal.length, AbortSignal.abort.length);
+        out.push(name(() => new Request()), name(() => new Request('http://a/', 1)), name(() => Response.redirect()), name(() => new Response('', 1)));
+        out.push(new Response('', { status: 65736 }).status, name(() => new Response('', { status: null })));
+        out.push(name(() => new Headers().append('a')), name(() => new Headers().get()), name(() => new FormData().append('a')), name(() => new FormData().append('a', 'b', undefined)));
+        const form = new FormData(); form.append('a', '1'); const entries = form.entries(); form.delete('a'); form.append('b', '2');
+        out.push(Object.prototype.toString.call(entries), entries.next().value.join(':'));
+        out.push(Object.keys(Request.prototype).includes('textStream'), Object.keys(Response.prototype).length, Object.getPrototypeOf(Request.prototype) === Object.prototype);
+        out.push(Object.getOwnPropertyDescriptor(Response.prototype, 'status').get.name, name(() => Object.getOwnPropertyDescriptor(Response.prototype, 'body').get.call(new Request('http://a/'))));
+        out.push(new Request('http://a/', { targetAddressSpace: 'private' }).targetAddressSpace, Object.keys(AbortSignal.prototype).sort().join(' '));
+        form.set('f', new File([], 'n', { lastModified: 123 }), 'm'); out.push(form.get('f').lastModified);
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    "1,1,0,0,0,0,TypeError,TypeError,TypeError,TypeError,200,RangeError,TypeError,TypeError,TypeError,TypeError,[object FormData Iterator],b:2,true,17,true,get status,TypeError,local,aborted onabort reason throwIfAborted,123"
+  );
+}
+
+#[test]
+fn page_url_blob_and_text_codecs_follow_chrome() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let result = page
+    .eval(
+      r#"(() => {
+        'use strict';
+        const name = f => { try { return f(); } catch (e) { return e.name; } }, out = [];
+        out.push(atob.prototype, name(() => new btoa('a')), name(() => btoa(Symbol())), name(() => atob(Symbol())), name(() => new TextEncoder().encode(Symbol())));
+        out.push(name(() => new TextDecoder('utf-8', 5)), new TextDecoder('utf-8', null).fatal, name(() => new TextDecoder().decode(new Uint8Array(1), 5)));
+        out.push(TextDecoderStream.length, Object.keys(new TextEncoderStream()).length, Object.keys(new TextDecoderStream()).length, Object.keys(TextDecoder.prototype).length);
+        const f = new File([], 'a', { lastModified: 2 ** 64 });
+        out.push(Object.keys(new Blob()).length, Object.keys(f).length, f.lastModified, new File([], 'a', { lastModified: 5 }).lastModifiedDate.getTime(), f.webkitRelativePath === '', Blob.prototype.slice.length, typeof Blob.prototype.textStream);
+        out.push(URL.length, URLSearchParams.length, URLSearchParams.prototype.delete.length, URLSearchParams.prototype.forEach.length, URL.createObjectURL.name, Object.keys(URL).join(' '));
+        out.push(new URL('file:///a').origin, new URL('blob:file:///a').origin);
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    ",TypeError,TypeError,TypeError,TypeError,TypeError,false,TypeError,0,0,0,4,0,0,0,5,true,0,function,1,0,1,1,createObjectURL,canParse parse createObjectURL revokeObjectURL,file://,file://"
+  );
+}
+
+#[test]
+fn page_events_timers_console_and_performance_follow_chrome() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  // Chrome has `isTrusted` as an own property of each event, and no own `stack` of a DOMException.
+  let result = page
+    .eval(
+      r#"(() => {
+        'use strict';
+        const name = f => { try { return f(); } catch (e) { return e.name; } }, keys = o => Object.getOwnPropertyNames(o).filter(k => k !== 'isTrusted' && k !== 'stack').join(':'), out = [];
+        const d = new DOMException('m', 'NotFoundError');
+        out.push(Object.getPrototypeOf(DOMException) === Function.prototype, d instanceof Error, Error.isError(d), keys(d), d.code, DOMException.NOT_FOUND_ERR, d.NOT_FOUND_ERR, String(d), Object.prototype.toString.call(d));
+        out.push(Event.length, Object.getOwnPropertyDescriptor(Event.prototype, 'type').get.name, Object.keys(Event.prototype).includes('preventDefault'), name(() => new Event('x', 1)), name(() => new Event(Symbol())));
+        out.push(keys(new CustomEvent('x', { detail: 1 })), keys(new ErrorEvent('x', { message: 'm' })), new ErrorEvent('x', { lineno: -1 }).lineno, CustomEvent.length, ErrorEvent.length, name(() => new CustomEvent()));
+        out.push(keys(new PromiseRejectionEvent('x', { promise: 5 })), name(() => new PromiseRejectionEvent('x', {})));
+        out.push(name(() => new EventTarget().addEventListener('x')), Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'onabort').set.name);
+        out.push(setTimeout.name, setTimeout.length, clearTimeout.length, clearTimeout === clearInterval, name(() => setTimeout()), queueMicrotask.name, reportError.name, name(() => reportError()), alert.name, prompt.length);
+        out.push(Object.prototype.toString.call(console), Object.getPrototypeOf(console) === Object.prototype, 'Console' in console, console.log.name, console.assert.length, typeof console.clear, typeof console.createTask('t').run, console.log());
+        const p = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+        out.push(typeof p.get, performance instanceof EventTarget, Object.prototype.toString.call(performance), name(() => performance.mark('navigationStart')), name(() => performance.mark()), performance.measure('m', null).startTime, name(() => performance.measure('m', { duration: 1 })), name(() => new PerformanceObserver(() => {}).observe()));
+        out.push(Object.keys(performance.toJSON()).sort().join(':'), typeof performance.timing.navigationStart, performance.navigation.type, PerformanceMark.length, PerformanceEntry.length, keys(performance.mark('a')), name(() => new PerformanceEntry()));
+        out.push(Object.getOwnPropertyDescriptor(globalThis, 'Event').enumerable, Object.getOwnPropertyDescriptor(globalThis, 'fetch').enumerable, Object.getOwnPropertyDescriptor(globalThis, 'PromiseRejectionEvent').enumerable);
+        let reported; const f = e => { reported = e; e.preventDefault(); };
+        addEventListener('error', f); reportError(1); removeEventListener('error', f);
+        out.push(reported.lineno > 0, reported.colno > 0, reported.filename !== '', reported.isTrusted, Object.keys(console.context('n')).includes('context'));
+        return out.join();
+      })()"#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(
+    result,
+    "true,true,true,,8,8,8,NotFoundError: m,[object DOMException],1,get type,true,TypeError,TypeError,,,4294967295,1,1,TypeError,,TypeError,TypeError,set onabort,setTimeout,1,0,false,TypeError,queueMicrotask,reportError,TypeError,alert,0,[object console],false,false,log,0,function,function,,function,true,[object Performance],SyntaxError,TypeError,0,TypeError,TypeError,navigation:timeOrigin:timing,number,0,1,0,,TypeError,false,true,false,true,true,true,true,false"
   );
 }

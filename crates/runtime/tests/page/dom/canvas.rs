@@ -477,6 +477,41 @@ fn page_workers_report_errors_and_get_files() {
 }
 
 #[test]
+fn page_workers_and_messages_follow_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const out = [], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const start = (code, options) => new Worker('data:text/javascript,' + encodeURIComponent(code), options);
+        const got = [], named = start(`postMessage([name, typeof close, postMessage.name, postMessage.length].join(' ')); postMessage('a'); close(); postMessage('b'); setTimeout(() => postMessage('c'))`, { name: 'n' });
+        named.onmessage = event => got.push(event.data + (event.isTrusted ? '' : '!'));
+        await wait(300);
+        out.push(got.join('/'));
+        const failing = start(`onmessage = () => postMessage('alive'); self.onerror = (message, file, line, column, error) => postMessage(message + ' ' + error.name); throw new TypeError('top')`);
+        const seen = [];
+        failing.onmessage = event => seen.push(event.data);
+        const error = await new Promise(resolve => { failing.onerror = resolve; });
+        out.push(error.constructor.name, error.message, error.error, error.cancelable, error.lineno > 0);
+        failing.postMessage(0); await wait(200); out.push(seen.join('/'));
+        const module = start(`postMessage(await Promise.resolve(5) + typeof this)`, { type: 'module' });
+        out.push(await new Promise(resolve => { module.onmessage = event => resolve(event.data); }));
+        out.push(String(module.terminate()), String(failing.terminate()), String(named.terminate()));
+        const { port1, port2 } = new MessageChannel();
+        const ported = await new Promise(resolve => { port2.onmessage = resolve; port1.postMessage(undefined); });
+        out.push(ported.data, ported.isTrusted, Object.isFrozen(ported.ports), ported.source);
+        const posted = await new Promise(resolve => { onmessage = resolve; postMessage(1, 'https://example.com'); postMessage(undefined, { targetOrigin: '*' }); });
+        onmessage = null;
+        out.push(posted.data, posted.isTrusted, posted.source === window, posted.origin === location.origin);
+        const a = new BroadcastChannel('t'), b = new BroadcastChannel('t');
+        const broadcast = await new Promise(resolve => { b.onmessage = resolve; a.postMessage('x'); });
+        out.push(broadcast.data, broadcast.isTrusted, broadcast.origin === location.origin);
+        a.close(); b.close();
+        same(out.join(), 'n function postMessage 1/a/b,ErrorEvent,Uncaught TypeError: top,,true,true,Uncaught TypeError: top TypeError/alive,5undefined,undefined,undefined,undefined,,true,true,,,true,true,true,x,true,true', 'as in Chrome');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
 fn bitmaps_and_canvases_move_between_threads() {
   let (host, engine, result) = offscreen_page(
     r#"

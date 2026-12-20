@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute) => {
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute, eventState) => {
   const internal = globalThis.__omappInternal;
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
@@ -380,7 +380,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // A method has the name and the length of the standard function. An array is not an options object here.
   if (!globalThis.structuredClone) globalThis.structuredClone = { structuredClone(value, options = undefined) {
-    if (!arguments.length) throw new TypeError("Failed to execute 'structuredClone': 1 argument required, but only 0 present.");
+    required(arguments.length, 'structuredClone', options);
     const transfer = transfers({ transfer: options?.transfer }), result = clone(value, transfer);
     for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return result;
@@ -392,6 +392,21 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // The ports of the last clone, for the `ports` of a message event.
   internal.__omappClonedPorts = () => portsOf;
+  // Events of the runtime are trusted, as in browsers.
+  const trusted = event => { if (eventState) eventState(event).trust = true; return event; }, messageEvent = internal.__omappMessage;
+  // Dispatches an event of a worker or a port, then calls the Node.js listeners of `on()`. A listener that throws
+  // must not stop the events that follow it.
+  const fire = (target, type, value, ports) => {
+    target.dispatchEvent(type === 'message' ? messageEvent(type, { data: value, ports }) : trusted(type === 'error' ? new ErrorEvent(type, { error: value, message: value.message, filename: value.filename, lineno: value.lineno, colno: value.colno }) : new Event(type)));
+    const listeners = target._listeners?.get(type);
+    if (listeners) for (const listener of [...listeners]) try { listener(value); } catch (error) { fail(error); }
+  };
+  // As in Chrome, options are an object, and a transfer list in them is not null.
+  const required = (count, name, options) => {
+    if (!count) throw new TypeError(`Failed to execute '${name}': 1 argument required, but only 0 present.`);
+    if (options != null && typeof options !== 'object' && typeof options !== 'function' || options?.transfer === null) throw new TypeError(`Failed to execute '${name}': The provided value is not of type 'StructuredSerializeOptions'.`);
+  };
+  // The Node.js API of workers and ports. Pages get the classes of browsers, without it.
   class Endpoint extends EventTarget {
     _listeners = new Map();
     _messageListeners = new Set();
@@ -415,16 +430,14 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     eventNames() { return [...this._listeners.keys()].filter(type => this._listeners.get(type).length); }
     setMaxListeners(count) { this._maxListeners = count; return this; }
     getMaxListeners() { return this._maxListeners ?? 10; }
-    emit(type, value) { const count = this.listenerCount(type); this._emit(type, value); return count > 0; }
+    emit(type, value) { const count = this.listenerCount(type); fire(this, type, value); return count > 0; }
     ref() { this._referenced = true; return this; }
     unref() { this._referenced = false; return this; }
     hasRef() { return this._referenced; }
-    // A listener that throws must not stop the events that follow it.
-    _emit(type, value, ports) {
-      this.dispatchEvent(type === 'message' ? new MessageEvent(type, { data: value, ports }) : type === 'error' ? new ErrorEvent(type, { error: value, message: value.message, filename: value.filename, lineno: value.lineno, colno: value.colno }) : new Event(type));
-      for (const listener of [...this._listeners.get(type) ?? []]) try { listener(value); } catch (error) { fail(error); }
-    }
   }
+  const Base = nativeAccess ? Endpoint : EventTarget;
+  // The window script dispatches trusted events on the global object of a page worker.
+  const toGlobal = event => internal.__omappGlobalEvent ? internal.__omappGlobalEvent(event) : dispatchEvent(trusted(event));
   // The stdio of `node:worker_threads` goes with the messages of the worker, as `{"s":fd}` and the bytes.
   let stdioTypes;
   const stdioOf = () => stdioTypes ??= (({ Readable, Writable }) => ({
@@ -443,22 +456,23 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   const info = call('web.worker.info'), sharedScope = typeof info.name === 'string', parentPort = info.main || sharedScope ? null : new Endpoint();
   // Decoded on first use: a KeyObject in the data needs node:crypto, which loads after this module.
   let started;
-  const startData = () => started ??= (data => info.node ? data : [data])(decode(info.data && parse(info.data), () => call('web.worker.buffers'))), environment = () => startData()[1] ??= new Map();
+  const startData = () => started ??= decode(info.data && parse(info.data), () => call('web.worker.buffers')) ?? [], environment = () => startData()[1] ??= new Map();
   if (parentPort) {
-    parentPort.postMessage = (value, options) => { call('web.worker.post', 0, ...message(value, options)); };
-    parentPort.close = () => call('web.worker.close');
+    parentPort.postMessage = { postMessage(value, options = undefined) { required(arguments.length, 'postMessage', options); call('web.worker.post', 0, ...message(value, options)); } }.postMessage;
+    parentPort.close = { close() { call('web.worker.close'); } }.close;
     // As in Node.js, a worker of `node:worker_threads` has only `parentPort`, and no global `postMessage`, `close` or `onmessage`.
+    // The window script keeps these. The name of a dedicated worker is the last item of its start data.
     if (!info.node) {
-      globalThis.postMessage = parentPort.postMessage;
-      globalThis.close = parentPort.close;
+      Object.assign(globalThis, { postMessage: parentPort.postMessage, close: parentPort.close });
+      Object.defineProperty(globalThis, 'name', Object.getOwnPropertyDescriptor({ get name() { return `${startData()[3] ?? ''}`; } }, 'name'));
       internal.__omappHandlers(globalThis, ['message', 'messageerror']);
     }
     internal.__omappWorkerReceive = (text, _, buffers) => {
       const wire = parse(text);
       if (wire?.s === 0) return stdio.input(wire.e ? null : buffers[0]);
       const data = decode(wire, () => buffers), ports = portsOf;
-      parentPort._emit('message', data, ports);
-      if (!info.node) dispatchEvent(new MessageEvent('message', { data, ports }));
+      fire(parentPort, 'message', data, ports);
+      if (!info.node) toGlobal(messageEvent('message', { data, ports }));
     };
   }
   // Classic page workers run other scripts at once, in their global scope. A blob: URL must come from this worker.
@@ -483,48 +497,70 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // As in browsers, a page worker stays alive after an error that it does not handle, and its `Worker` gets it.
   const report = parentPort && !nativeAccess ? event => call('web.worker.error', String(event.message), String(event.filename ?? ''), event.lineno >>> 0, event.colno >>> 0) : undefined;
+  // The exception of the script of a page worker.
+  if (!nativeAccess && !info.main) internal.__omappReportError = error => globalThis.reportError(error);
   const workers = new Map();
-  class Worker extends Endpoint {
-    _queue = [];
-    _closed = false;
-    constructor(source, options = {}, node, resourceLimits) {
+  let exited;
+  class Worker extends Base {
+    #id; #queue = []; #closed = false; #code;
+    constructor(source, options = undefined, node, resourceLimits) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       super();
+      options ??= {};
+      let url = String(source), module = false;
       if (node) this._limits = resourceLimits;
+      else {
+        const type = `${options.type ?? 'classic'}`;
+        if (type !== 'classic' && type !== 'module') throw new TypeError(`Failed to construct 'Worker': The provided value '${type}' is not a valid enum value of type WorkerType.`);
+        if (!['omit', 'same-origin', 'include'].includes(`${options.credentials ?? 'same-origin'}`)) throw new TypeError("Failed to construct 'Worker': The provided value is not a valid enum value of type RequestCredentials.");
+        module = type === 'module';
+      }
+      // As in browsers, a page resolves the URL against its own.
+      if (!nativeAccess) try { url = new URL(url, globalThis.location?.href).href; } catch { throw new DOMException(`Failed to construct 'Worker': The URL '${url}' is invalid.`, 'SyntaxError'); }
       const start = (text, bundled = false) => {
-        if (this._closed) return;
+        if (this.#closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this._id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : options.workerData));
-        workers.set(this._id, this);
-        for (const message of this._queue.splice(0)) call('web.worker.send', this._id, ...message);
+        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`]));
+        workers.set(this.#id, this);
+        for (const message of this.#queue.splice(0)) call('web.worker.send', this.#id, ...message);
       };
-      const url = String(source), failed = error => { this._discard(); this._emit('error', error); };
+      // A module worker from a data: or blob: URL imports its text as a module.
+      const run = text => start(module ? `import(${stringify('data:text/javascript;base64,' + new TextEncoder().encode(text).toBase64())}).catch(reportError)` : text);
+      const failed = error => { this.#discard(); fire(this, 'error', error); };
       if (options.eval && nativeAccess) start(url);
       // A bundled worker starts at once, so that its id is known. Its load error still comes as an event.
       else if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!nativeAccess && !jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {
-          if (url.startsWith('blob:')) return start(await (await fetch(url)).text());
-          const comma = url.indexOf(','); start(url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)));
+          if (url.startsWith('blob:')) return run(await (await fetch(url)).text());
+          const comma = url.indexOf(','); run(url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)));
         }).catch(failed);
       }
       else if (nativeAccess && !/^[a-z][a-z0-9+.-]+:/i.test(url.replace(/^file:/, ''))) start(__omapp.fs.readFileSync(url.startsWith('file:') ? decodeURIComponent(new URL(url).pathname) : url, 'utf8'));
       else throw new DOMException('Workers can only load bundled or local scripts', 'SecurityError');
     }
-    postMessage(value, options) {
-      if (this._closed) return;
-      this._send(message(value, options, this._id === undefined && 'wait'));
+    postMessage(value, options = undefined) {
+      required(arguments.length, 'postMessage', options);
+      if (this.#closed) return;
+      this._send(message(value, options, this.#id === undefined && 'wait'));
     }
-    _send(wire) { if (this._id === undefined) this._queue.push(wire); else call('web.worker.send', this._id, ...wire); }
+    get _id() { return this.#id; }
+    get _closed() { return this.#closed; }
+    get _exitCode() { return this.#code; }
+    _send(wire) { if (this.#id === undefined) this.#queue.push(wire); else call('web.worker.send', this.#id, ...wire); }
     // Messages that never leave give back the memory that they hold.
-    _discard() { this._closed = true; for (const message of this._queue.splice(0)) for (const item of message) if (typeof item === 'number') take(item); }
+    #discard() { this.#closed = true; for (const message of this.#queue.splice(0)) for (const item of message) if (typeof item === 'number') take(item); }
+    // As in browsers, `terminate()` of a page returns nothing. In Node.js it gives the exit code.
     terminate() {
-      this._discard();
-      if (this._exitCode !== undefined) return Promise.resolve(this._exitCode);
-      if (this._id === undefined) return Promise.resolve(0);
-      call('web.worker.terminate', this._id);
+      this.#discard();
+      if (!nativeAccess) return void (this.#id !== undefined && call('web.worker.terminate', this.#id));
+      if (this.#code !== undefined) return Promise.resolve(this.#code);
+      if (this.#id === undefined) return Promise.resolve(0);
+      call('web.worker.terminate', this.#id);
       return new Promise(resolve => this.once('exit', resolve));
     }
+    static { exited = (worker, code) => { worker.#closed = true; worker.#code = code; }; }
   }
   // Resource limits are reported, not enforced.
   class NodeWorker extends Worker {
@@ -550,11 +586,22 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   // from the IPC bridge.
   const remotes = new Map();
   class Queued { constructor(data, ports, raw) { this.data = data; this.ports = ports; this.raw = raw; } }
-  class MessagePort extends Endpoint {
+  // Dispatch messages as tasks so React yields to style and paint. Microtasks run before the frame.
+  const deliver = port => task(() => { if (!port._closed && port._pending.length) { const [data, ports] = next(port); fire(port, 'message', data, ports); } });
+  const next = port => { const entry = port._pending.shift(); return !(entry instanceof Queued) ? [entry, []] : entry.raw ? [decode(parse(entry.raw[0]), () => entry.raw.slice(1)), portsOf] : [entry.data, entry.ports]; };
+  const subscribe = (port, inbox) => {
+    port._inbox = inbox; port._outbox = inbox.slice(0, -1) + (inbox.endsWith('a') ? 'b' : 'a');
+    remotes.set(inbox, port);
+    call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), inbox, true);
+  };
+  // As in Node.js, both ends emit 'close' once. Chrome has no such event.
+  const end = port => { if (port._ended || !nativeAccess) return; port._ended = true; task(() => fire(port, 'close')); };
+  class MessagePort extends Base {
     _closed = false;
     _started = false;
     _pending = [];
-    postMessage(value, options) {
+    postMessage(value, options = undefined) {
+      required(arguments.length, 'postMessage', options);
       const list = Array.isArray(options) ? options : options?.transfer;
       if (list && Array.from(list).includes(this)) throw new DOMException('A MessagePort cannot transfer itself', 'DataCloneError');
       // A port that went to the main process sends over the IPC bridge.
@@ -565,7 +612,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
       if (this._closed || !target || target._closed) return;
       target._pending.push(new Queued(data, ports));
-      if (target._started) target._deliver();
+      if (target._started) deliver(target);
     }
     get onmessage() { return this._handler ?? null; }
     set onmessage(handler) {
@@ -573,33 +620,26 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       this._handler = typeof handler === 'function' ? handler : null;
       if (this._handler) { this.addEventListener('message', this._handler); this.start(); }
     }
-    // Dispatch messages as tasks so React yields to style and paint. Microtasks run before the frame.
-    _post(data, ports) { this._pending.push(new Queued(data, ports)); if (this._started) this._deliver(); }
-    _deliver() { task(() => { if (!this._closed && this._pending.length) { const [data, ports] = this._next(); this._emit('message', data, ports); } }); }
-    _next() { const entry = this._pending.shift(); return !(entry instanceof Queued) ? [entry, []] : entry.raw ? [decode(parse(entry.raw[0]), () => entry.raw.slice(1)), portsOf] : [entry.data, entry.ports]; }
-    start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) this._deliver(); }
+    _post(data, ports) { this._pending.push(new Queued(data, ports)); if (this._started) deliver(this); }
+    start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) deliver(this); }
+    // As in browsers, a closed port can't be transferred.
     close() {
       if (this._closed) return;
-      this._closed = true; this._pending.length = 0;
+      this._gone = this._closed = true; this._pending.length = 0;
       this._remote?.close();
-      this._end();
-      if (!this._inbox) return void this._peer?._end();
+      end(this);
+      if (!this._inbox) return void (this._peer && end(this._peer));
       remotes.delete(this._inbox);
       call('web.worker.channel.subscribe', subscriber, this._inbox, false);
       call('web.worker.channel.post', subscriber, this._outbox, '0');
     }
     _add(type, listener, prepend) { super._add(type, listener, prepend); if (type === 'message') this.start(); return this; }
-    _subscribe(inbox) {
-      this._inbox = inbox; this._outbox = inbox.slice(0, -1) + (inbox.endsWith('a') ? 'b' : 'a');
-      remotes.set(inbox, this);
-      call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), inbox, true);
-    }
-    static _remote(inbox) { const port = new MessagePort(); port._subscribe(inbox); return port; }
+    static _remote(inbox) { const port = new MessagePort(); subscribe(port, inbox); return port; }
     // This end goes to another context. Its pair becomes a pair of channel names, and the messages that it did not
     // read wait in the mailbox of its name.
     _wire() {
       if (this._inbox) remotes.delete(this._inbox);
-      else { const name = '\0port:' + crypto.randomUUID() + ':'; this._peer?._subscribe(name + 'b'); this._inbox = name + 'a'; }
+      else { const name = '\0port:' + crypto.randomUUID() + ':'; if (this._peer) subscribe(this._peer, name + 'b'); this._inbox = name + 'a'; }
       call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), this._inbox, false, this._pending.map(entry => entry instanceof Queued ? entry.raw ?? message(entry.data, entry.ports) : message(entry)));
       this._detach();
       return this._inbox;
@@ -613,18 +653,17 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       return port;
     }
     _detach() { this._gone = this._closed = true; this._pending = []; }
-    _take(raw) {
-      if (this._closed) return;
-      if (raw[0] !== '0') { this._pending.push(new Queued(null, null, raw)); if (this._started) this._deliver(); return; }
-      // As in browsers, the messages sent before the close still come. Later messages of this end go nowhere.
-      remotes.delete(this._inbox);
-      call('web.worker.channel.subscribe', subscriber, this._inbox, false);
-      this._inbox = this._outbox = this._peer = undefined;
-      this._end();
-    }
-    // As in Node.js, both ends emit 'close' once.
-    _end() { if (this._ended) return; this._ended = true; task(() => this._emit('close')); }
   }
+  // A message of the channel of a port in another context.
+  const receive = (port, raw) => {
+    if (port._closed) return;
+    if (raw[0] !== '0') { port._pending.push(new Queued(null, null, raw)); if (port._started) deliver(port); return; }
+    // As in browsers, the messages sent before the close still come. Later messages of this end go nowhere.
+    remotes.delete(port._inbox);
+    call('web.worker.channel.subscribe', subscriber, port._inbox, false);
+    port._inbox = port._outbox = port._peer = undefined;
+    end(port);
+  };
   // A port of a connection to a shared worker, on either side.
   class RemotePort extends MessagePort {
     _queue = [];
@@ -634,7 +673,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const wire = message(value, options, this._id === undefined && 'wait');
       if (this._id === undefined) this._queue.push(wire); else call(this._op, this._id, ...wire);
     }
-    _receive(data) { if (this._closed) return; this._pending.push(new Queued(data, portsOf)); if (this._started) this._deliver(); }
+    _receive(data) { if (this._closed) return; this._pending.push(new Queued(data, portsOf)); if (this._started) deliver(this); }
   }
   const links = new Map();
   if (sharedScope) {
@@ -643,7 +682,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     internal.__omappHandlers(globalThis, ['connect']);
     internal.__omappWorkerConnect = id => {
       const port = new RemotePort('web.worker.post', id), event = new MessageEvent('connect', { data: '', ports: [port], source: port });
-      ports.set(id, port); dispatchEvent(event);
+      ports.set(id, port); toGlobal(event);
     };
     internal.__omappWorkerDisconnect = id => { ports.get(id)?.close(); ports.delete(id); };
     internal.__omappWorkerReceive = (text, id, buffers) => { const data = decode(parse(text), () => buffers); ports.get(id)?._receive(data); };
@@ -671,21 +710,28 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else throw new DOMException('Workers can only load bundled scripts', 'SecurityError');
     }
   }
-  if (!nativeAccess && info.main) globalThis.SharedWorker = SharedWorker;
-  class MessageChannel { constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1._peer = this.port2; this.port2._peer = this.port1; } }
-  const channels = new Map();
+  class MessageChannel {
+    #port1 = new MessagePort(); #port2 = new MessagePort();
+    constructor() { this.#port1._peer = this.#port2; this.#port2._peer = this.#port1; }
+    get port1() { return this.#port1; }
+    get port2() { return this.#port2; }
+  }
+  const channels = new Map(), unreferenced = new WeakSet();
   let subscriber = null;
-  const dispatch = (name, data, except) => { for (const channel of channels.get(name) ?? []) if (channel !== except) { const copy = structuredClone(data); task(() => { if (channels.get(name)?.has(channel)) channel.dispatchEvent(new MessageEvent('message', { data: copy })); }); } };
+  // A message of a channel comes from the same origin.
+  const broadcast = (channel, data) => channel.dispatchEvent(messageEvent('message', { data, origin: globalThis.location?.origin ?? '' }));
+  const dispatch = (name, data, except) => { for (const channel of channels.get(name) ?? []) if (channel !== except) { const copy = clone(data); task(() => { if (channels.get(name)?.has(channel)) broadcast(channel, copy); }); } };
   class BroadcastChannel extends EventTarget {
     #name; #closed = false;
-    _referenced = true;
     constructor(name) {
-      super(); this.#name = String(name);
+      if (!arguments.length) throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
+      super(); this.#name = `${name}`;
       if (!channels.has(this.#name)) { channels.set(this.#name, new Set()); call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), this.#name, true); }
       channels.get(this.#name).add(this);
     }
     get name() { return this.#name; }
     postMessage(value) {
+      required(arguments.length, 'postMessage');
       if (this.#closed) throw new DOMException('BroadcastChannel is closed', 'InvalidStateError');
       dispatch(this.#name, value, this);
       call('web.worker.channel.post', subscriber, this.#name, ...message(value, undefined, 'many'));
@@ -697,14 +743,22 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       set.delete(this);
       if (!set.size) { channels.delete(this.#name); call('web.worker.channel.subscribe', subscriber, this.#name, false); }
     }
-    ref() { this._referenced = true; return this; }
-    unref() { this._referenced = false; return this; }
+    ref() { unreferenced.delete(this); return this; }
+    unref() { unreferenced.add(this); return this; }
   }
-  for (const [Type, names] of [[Endpoint, ['message', 'messageerror', 'error']], [MessagePort, ['messageerror']], [SharedWorker, ['error']], [BroadcastChannel, ['message', 'messageerror']]]) internal.__omappHandlers(Type.prototype, names);
-  Object.assign(globalThis, { Worker, MessageChannel, MessagePort, BroadcastChannel });
+  for (const [Type, names] of [[Endpoint, ['message', 'messageerror', 'error']], [Worker, ['message', 'error']], [MessagePort, ['messageerror']], [SharedWorker, ['error']], [BroadcastChannel, ['message', 'messageerror']]]) internal.__omappHandlers(Type.prototype, names);
+  // As in browsers, the members of these interfaces are enumerable and the interfaces are not. Pages don't get the
+  // Node.js members.
+  if (!nativeAccess) { delete BroadcastChannel.prototype.ref; delete BroadcastChannel.prototype.unref; }
+  const globals = { Worker, MessageChannel, MessagePort, BroadcastChannel, ...!nativeAccess && info.main && { SharedWorker } };
+  for (const Type of Object.values(globals)) for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor' && key[0] !== '_') Object.defineProperty(Type.prototype, key, { enumerable: true });
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(value.prototype, Symbol.toStringTag, { value: key, configurable: true });
+    Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+  }
   return {
     poll(woken) {
-      if (woken && (channels.size || remotes.size)) each(call('web.worker.channel.poll', subscriber), event => { if (event.name.startsWith('\0port:')) return remotes.get(event.name)?._take(event.data); const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); });
+      if (woken && (channels.size || remotes.size)) each(call('web.worker.channel.poll', subscriber), event => { if (event.name.startsWith('\0port:')) { const port = remotes.get(event.name); return port && receive(port, event.data); } const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) broadcast(channel, decode(parse(text), () => buffers)); });
       if (!woken || !workers.size && !links.size) return;
       each(call('web.worker.poll'), event => {
         const link = links.get(event.id);
@@ -715,17 +769,19 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
           return;
         }
         const worker = workers.get(event.id); if (!worker) return;
-        if (event.kind === 'message') { const [wire, ...buffers] = event.data; if (wire?.s) worker._stdio[wire.s].push(new Uint8Array(buffers[0])); else worker._emit('message', decode(wire, () => buffers), portsOf); }
+        if (event.kind === 'message') { const [wire, ...buffers] = event.data; if (wire?.s) worker._stdio[wire.s].push(new Uint8Array(buffers[0])); else fire(worker, 'message', decode(wire, () => buffers), portsOf); }
+        // As in browsers, a page gets the place of an error that its worker did not handle, but not the error.
+        else if (event.kind === 'error' && event.uncaught && !nativeAccess) worker.dispatchEvent(trusted(new ErrorEvent('error', { message: event.message, filename: event.filename, lineno: event.lineno, colno: event.colno, cancelable: true })));
         else if (event.kind === 'error') {
           // An error that ended the worker comes as the text `Name: message`.
           const [, name, text] = event.uncaught ? [] : /^(\w+): ([^]*)$/.exec(event.message) ?? [];
-          worker._emit('error', Object.assign(name ? failure(name, text) : new Error(event.message), event.uncaught && { filename: event.filename, lineno: event.lineno, colno: event.colno }));
+          fire(worker, 'error', Object.assign(name ? failure(name, text) : new Error(event.message), event.uncaught && { filename: event.filename, lineno: event.lineno, colno: event.colno }));
         }
-        else if (event.kind === 'online') worker._emit('online');
+        else if (event.kind === 'online') { if (nativeAccess) fire(worker, 'online'); }
         else if (event.kind === 'exit') {
-          workers.delete(event.id); worker._closed = true; worker._exitCode = event.code;
+          workers.delete(event.id); exited(worker, event.code);
           for (const output of worker._stdio?.slice(1) ?? []) if (!output.readableEnded) output.push(null);
-          worker._emit('exit', event.code);
+          if (nativeAccess) fire(worker, 'exit', event.code);
         }
       });
     },
@@ -738,13 +794,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (stdio.reading) return true;
       if (parentPort?._referenced && ((parentPort._listeners.get('message')?.length ?? 0) > 0 || parentPort._messageListeners.size > 0 || typeof parentPort.onmessage === 'function')) return true;
       for (const worker of workers.values()) if (worker._referenced) return true;
-      for (const set of channels.values()) for (const channel of set) if (channel._referenced) return true;
+      for (const set of channels.values()) for (const channel of set) if (!unreferenced.has(channel)) return true;
       for (const port of remotes.values()) if (port._referenced && port._started) return true;
       return false;
     },
     api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, get workerData() { return startData()[0] ?? null; }, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), get resourceLimits() { return startData()[2] ?? {}; },
       setEnvironmentData: (key, value) => { if (value === undefined) environment().delete(key); else environment().set(key, value); }, getEnvironmentData: key => environment().get(key),
-      receiveMessageOnPort: port => port._pending?.length ? { message: port._next()[0] } : undefined,
+      receiveMessageOnPort: port => port._pending?.length ? { message: next(port)[0] } : undefined,
       get threadName() { return info.main ? '' : startData()[3] ?? 'WorkerThread'; }, isInternalThread: false,
       markAsUncloneable: value => { if (value !== null && (typeof value === 'object' || typeof value === 'function')) (uncloneables ??= new WeakSet()).add(value); },
       markAsUntransferable: value => { if (value !== null && (typeof value === 'object' || typeof value === 'function')) (untransferables ??= new WeakSet()).add(value); },

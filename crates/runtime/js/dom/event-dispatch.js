@@ -188,7 +188,7 @@ const change = record => {
 };
 let reporting = false;
 // An exception in an `error` listener must not report itself again.
-const report = error => {
+const report = (error, place = undefined) => {
   if (reporting) return console.error(error);
   reporting = true;
   let message;
@@ -202,11 +202,11 @@ const report = error => {
       cancelable: true,
       error,
       message,
-      filename: error?.sourceURL,
-      lineno: error?.line,
-      colno: error?.column
+      filename: error?.sourceURL ?? place?.[1],
+      lineno: error?.line ?? +(place?.[2] ?? 0),
+      colno: error?.column ?? +(place?.[3] ?? 0)
     });
-    dispatch(globalThis, event);
+    dispatch(globalThis, trusted(event));
     if (!event.defaultPrevented) {
       console.error(error);
       escalate?.(event);
@@ -215,7 +215,13 @@ const report = error => {
     reporting = false;
   }
 };
-globalThis.reportError = report;
+globalThis.reportError = {
+  reportError(error) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
+    // As in Chrome, a value without a place takes the place of the caller.
+    report(error, error?.sourceURL === undefined ? /@(.*):(\d+):(\d+)$/.exec(new Error().stack.split('\n')[1]) : undefined);
+  }
+}.reportError;
 // In a page worker, an error that the worker does not handle goes on to its `Worker` object.
 const escalate = globalThis.__omappReport?.(report);
 delete globalThis.__omappReport;

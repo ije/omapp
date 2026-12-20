@@ -258,6 +258,16 @@ int main(int argc, const char *argv[]) {
             if (!running || events.count != 1 || ![events[0][@"type"] isEqual:@"reply"] || !events[0][@"value"]) return 30;
             if ([request containsString:@"input"] && ![events[0][@"value"][@"input"] isEqual:@"typed"]) return 31;
         }
+        // A synchronous box with a window is a sheet of that window.
+        __block BOOL sheet = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            sheet = owner.attachedSheet != nil;
+            if (sheet) [owner endSheet:owner.attachedSheet returnCode:NSAlertSecondButtonReturn];
+            else [NSApp abortModal];
+        });
+        NSString *request = [NSString stringWithFormat:@"{\"message\":\"Sync\",\"buttons\":[\"OK\",\"Cancel\"],\"cancelId\":1,\"window\":%llu}", (unsigned long long)(uintptr_t)owner.contentView];
+        NSDictionary *answer = native("dialog.message", request.UTF8String);
+        if (!sheet || ![answer[@"response"] isEqual:@1] || owner.attachedSheet) return 32;
         return 0;
     }
 }

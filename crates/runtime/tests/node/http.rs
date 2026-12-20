@@ -756,7 +756,7 @@ fn web_tls_roots_follow_the_context_role() {
     + r#"
         const {assert,https}=__omapp;
         assert.strictEqual(await new Promise((resolve,reject)=>https.get({host:'127.0.0.1',port:extra,agent:false},res=>{res.resume();res.on('end',()=>resolve('ok'));}).on('error',reject)),'ok');
-        const failed=await fetch(`https://127.0.0.1:${extra}/`).then(()=>'trusted',error=>error.message);
+        const failed=await fetch(`https://127.0.0.1:${extra}/`).then(()=>'trusted',error=>error.cause.message);
         assert.match(failed,/UnknownIssuer/);
         assert.strictEqual(await connected(),false);
     "#;

@@ -681,6 +681,7 @@
       return react(it.ongoing, () => ({ value, done: true }));
     },
   }, Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}).prototype));
+  Object.defineProperty(IteratorProto, Symbol.toStringTag, { value: 'ReadableStream AsyncIterator', configurable: true });
 
   class ReadableStream {
     constructor(source = undefined, strategy = undefined) {
@@ -757,7 +758,6 @@
   const released = () => new TypeError('Reader was released');
   class ReadableStreamDefaultReader {
     constructor(stream) { acquireReader(brand(stream, RS), false, this); }
-    get closed() { try { return readerOf(this, false).closed.promise; } catch (error) { return P.reject(error); } }
     read() {
       let r;
       try { r = readerOf(this, false); } catch (error) { return P.reject(error); }
@@ -766,17 +766,17 @@
       readerRead(r, request);
       return request.wait();
     }
+    releaseLock() { const r = readerOf(this, false); if (r.stream) readerRelease(r); }
+    get closed() { try { return readerOf(this, false).closed.promise; } catch (error) { return P.reject(error); } }
     cancel(reason = undefined) {
       try {
         const r = readerOf(this, false);
         return r.stream ? readableCancel(r.stream, reason) : P.reject(released());
       } catch (error) { return P.reject(error); }
     }
-    releaseLock() { const r = readerOf(this, false); if (r.stream) readerRelease(r); }
   }
   class ReadableStreamBYOBReader {
     constructor(stream) { acquireReader(brand(stream, RS), true, this); }
-    get closed() { try { return readerOf(this, true).closed.promise; } catch (error) { return P.reject(error); } }
     read(view, options = undefined) {
       try {
         const r = readerOf(this, true);
@@ -794,13 +794,14 @@
         return request.wait();
       } catch (error) { return P.reject(error); }
     }
+    releaseLock() { const r = readerOf(this, true); if (r.stream) readerRelease(r); }
+    get closed() { try { return readerOf(this, true).closed.promise; } catch (error) { return P.reject(error); } }
     cancel(reason = undefined) {
       try {
         const r = readerOf(this, true);
         return r.stream ? readableCancel(r.stream, reason) : P.reject(released());
       } catch (error) { return P.reject(error); }
     }
-    releaseLock() { const r = readerOf(this, true); if (r.stream) readerRelease(r); }
   }
   const controllerOf = (o, bytes) => { const c = slot(o); if (c instanceof RController && c.bytes === bytes) return c; throw illegal(); };
   class ReadableStreamDefaultController {
@@ -1050,12 +1051,12 @@
   class WritableStreamDefaultWriter {
     constructor(stream) { acquireWriter(brand(stream, WS), this); }
     get closed() { try { return brand(this, Writer).closed.promise; } catch (error) { return P.reject(error); } }
-    get ready() { try { return brand(this, Writer).ready.promise; } catch (error) { return P.reject(error); } }
     get desiredSize() {
       const w = brand(this, Writer), s = w.stream;
       if (!s) throw released();
       return s.state === 'errored' || s.state === 'erroring' ? null : s.state === 'closed' ? 0 : s.controller.hwm - s.controller.total;
     }
+    get ready() { try { return brand(this, Writer).ready.promise; } catch (error) { return P.reject(error); } }
     abort(reason = undefined) {
       try {
         const w = brand(this, Writer);
@@ -1122,7 +1123,10 @@
     const c = ts.controller;
     if (c.finish) return c.finish.promise;
     // An error of the stream clears the algorithms, and a later abort still settles.
-    const finish = c.finish = new Deferred(), result = promiseCall(run, undefined, [c]);
+    // The algorithms return promises: no extra wrap, so the reaction runs in the same tick as in the spec.
+    const finish = c.finish = new Deferred();
+    let result;
+    try { result = run(c); } catch (error) { result = P.reject(error); }
     tcClearAlgorithms(c);
     upon(result, () => ok(finish), error => { fail(error); finish.reject(error); });
     return finish.promise;
@@ -1208,7 +1212,13 @@
     return ts.api;
   };
   globalThis.__omappStreamDisturbed = stream => { const s = slot(stream); return s instanceof RS && s.disturbed; };
-  Object.assign(globalThis, { ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
+  // As in Chrome, members are enumerable and interfaces are not.
+  for (const Type of [ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,
-    TransformStream, TransformStreamDefaultController, ByteLengthQueuingStrategy, CountQueuingStrategy });
+    TransformStream, TransformStreamDefaultController, ByteLengthQueuingStrategy, CountQueuingStrategy]) {
+    for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor') Object.defineProperty(Type.prototype, key, { enumerable: true });
+    Object.defineProperty(Type.prototype, Symbol.toStringTag, { value: Type.name, configurable: true });
+    Object.defineProperty(globalThis, Type.name, { value: Type, writable: true, configurable: true });
+  }
+  Object.defineProperty(ReadableStream, 'from', { enumerable: true });
 })();

@@ -66,6 +66,14 @@ pub(super) fn binding(ctx: Ptr) -> Option<Rc<Binding>> {
 // Lays out a page for a script, with its prepaint if `full`.
 type Reflow = fn(u64, bool);
 
+// Lets a page compile code while Rust evaluates one of its scripts, and restores the last value when it drops.
+struct Armed(usize);
+impl Drop for Armed {
+  fn drop(&mut self) {
+    ARMED.set(self.0);
+  }
+}
+
 thread_local! {
     static ARMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // The render loop sets this, so engines without windows, like the CLI's, don't link the renderer.
@@ -474,14 +482,24 @@ impl JsContext {
   }
 
   pub fn eval_page(&self, source: &str, url: &str) -> Result<String> {
-    struct Armed(usize);
-    impl Drop for Armed {
-      fn drop(&mut self) {
-        ARMED.set(self.0);
-      }
-    }
     let _armed = Armed(ARMED.replace(self.engine.ptr() as usize));
     self.evaluate(source, url, self.engine.has_scope())
+  }
+
+  // Runs the script of a page worker. As in browsers, its exception goes to `reportError()`, and the worker goes on.
+  pub(crate) fn eval_worker(&self, source: &str, url: &str) -> Result<()> {
+    let (api, ctx) = (self.engine.api(), self.engine.ptr());
+    let _armed = Armed(ARMED.replace(ctx as usize));
+    let mut exception = ptr::null_mut();
+    self
+      .engine
+      .evaluate(source, url, self.engine.has_scope(), &mut exception)?;
+    if !exception.is_null() {
+      let report = self.binding.hook(ctx, "__omappReportError")?;
+      let mut thrown = ptr::null_mut();
+      unsafe { (api.invoke)(ctx, report, ptr::null_mut(), 1, &exception, &mut thrown) };
+    }
+    Ok(())
   }
 
   // The loop of a context without frames: it runs due tasks, then gives `wait` the time to the next timer or shrink,

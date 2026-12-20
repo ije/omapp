@@ -53,12 +53,12 @@
   // counts and timers.
   const makeConsole = (output, clear) => {
     let group = '';
-    const write = (level, text) => output(level, group ? text.replace(/^/gm, group) : text);
+    const write = (level, text) => { output(level, group ? text.replace(/^/gm, group) : text); };
     const print = level => (...args) => write(level, formatWithOptions({}, ...args));
     const counts = new Map(), clocks = new Map();
     const elapsed = label => { const ms = performance.now() - clocks.get(label); return `${label}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + 's' : ms.toFixed(3) + 'ms'}`; };
     const missing = (label, method) => { if (clocks.has(label)) return false; write('warn', `No such label '${label}' for console.${method}()`); return true; };
-    return {
+    const methods = {
       log: print('log'), info: print('info'), warn: print('warn'), error: print('error'), debug: print('debug'),
       trace: (...args) => {
         // Node.js contexts have V8's stack form, with an "Error" line. Pages have JavaScriptCore's form.
@@ -99,6 +99,9 @@
         write('log', [line('┌', '┬', '┐'), cells(header), line('├', '┼', '┤'), ...rows.map(row => cells(header.map(name => row[name] ?? ''))), line('└', '┴', '┘')].join('\n'));
       },
     };
+    // As in Chrome and Node.js, methods have their names, and their lengths are 0.
+    for (const [name, fn] of Object.entries(methods)) Object.defineProperties(fn, { name: { value: name }, length: { value: 0 } });
+    return methods;
   };
   // As in Node.js, a Console writes `warn`, `error`, `trace` and failed asserts to `stderr`, and the rest to `stdout`.
   // Its methods are on the prototype, and each instance has them bound, so they can be passed around.
@@ -120,7 +123,12 @@
   let workerLog = null;
   const clearConsole = role === 'main' ? () => { if (globalThis.process) clearTerminal(process.stdout)(); } : () => {};
   // As in Node.js and Chrome, apps and loggers can replace the methods.
-  globalThis.console = Object.assign(makeConsole(logLine, clearConsole), profiler, { Console, context: () => Object.assign(makeConsole(logLine, clearConsole), profiler), createTask: () => ({ run: fn => fn() }) });
+  // As in Chrome and Node.js, the console has an empty object as prototype and the tag `console`. Only Node.js has
+  // `Console`. A context console has no `context()` and `createTask()`, as in Chrome.
+  globalThis.console = Object.defineProperty(Object.assign(Object.create({}), makeConsole(logLine, clearConsole), profiler, {
+    context(name) { return Object.assign(makeConsole(logLine, clearConsole), profiler); },
+    createTask(name) { if (typeof name !== 'string' || !name) throw new Error('First argument must be a non-empty string.'); return { run: fn => fn() }; },
+  }, nodeRole ? { Console } : {}), Symbol.toStringTag, { value: 'console', configurable: true });
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as
@@ -182,7 +190,8 @@
   const warnDelay = (delay, name, text) => { if (name === 'TimeoutOverflowWarning' || !delayWarned.has(name)) { delayWarned.add(name); process.emitWarning(`${delay} ${text}\nTimeout duration was set to 1.`, name); } };
   const start = (fn, delay, args, interval) => {
     if (nodeRole) callable(fn, 'callback');
-    else if (typeof fn !== 'function') throw new TypeError('Expected a timer function');
+    // As in Chrome, a handler that is not a function is code. It throws an EvalError without jsExecute.
+    else if (typeof fn !== 'function') { const code = String(fn); fn = () => (0, eval)(code); }
     const id = ++timerID;
     delay = Number(delay);
     if (nodeRole && !(delay >= 1 && delay <= 2147483647)) {
@@ -200,16 +209,20 @@
     schedule({ id, fn, args, delay: after, at: clock() + after, ref: true, level: nesting + 1, interval: interval ? Math.max(1, after) : 0, handle, context: currentContext() });
     return handle ?? id;
   };
-  globalThis.setTimeout = (fn, delay = 0, ...args) => start(fn, delay, args, false);
-  globalThis.clearTimeout = id => { if (id instanceof Timeout) { spent.delete(id); if (!id._destroyed) Object.assign(id, { _onTimeout: null, _idleTimeout: -1, _destroyed: true }); } remove(+id); };
-  globalThis.setInterval = (fn, delay = 0, ...args) => start(fn, delay, args, true);
-  globalThis.clearInterval = clearTimeout;
+  // Methods of an object literal get the names of Chrome and Node.js, and are no constructors.
+  Object.assign(globalThis, {
+    setTimeout(handler, delay = 0, ...args) { if (!arguments.length && !nodeRole) throw new TypeError("Failed to execute 'setTimeout' on 'Window': 1 argument required, but only 0 present."); return start(handler, delay, args, false); },
+    clearTimeout(id = undefined) { if (id instanceof Timeout) { spent.delete(id); if (!id._destroyed) Object.assign(id, { _onTimeout: null, _idleTimeout: -1, _destroyed: true }); } remove(+id); },
+    setInterval(handler, delay = 0, ...args) { if (!arguments.length && !nodeRole) throw new TypeError("Failed to execute 'setInterval' on 'Window': 1 argument required, but only 0 present."); return start(handler, delay, args, true); },
+    clearInterval(id = undefined) { clearTimeout(id); },
+  });
+  if (nodeRole) for (const [fn, length] of [[setTimeout, 2], [clearTimeout, 1], [setInterval, 2], [clearInterval, 1]]) Object.defineProperty(fn, 'length', { value: length });
   const task = fn => { refs++; schedule({ id: ++timerID, fn, args: [], delay: 0, at: clock(), ref: true, level: 0, interval: 0 }); };
   const resolved = Promise.resolve();
-  globalThis.queueMicrotask = fn => {
-    if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function');
-    resolved.then(() => { try { fn(); } catch (error) { try { fail(error); } catch (error) { moduleErrors.push(error); } } });
-  };
+  globalThis.queueMicrotask = { queueMicrotask(callback) {
+    if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function');
+    resolved.then(() => { try { callback(); } catch (error) { try { fail(error); } catch (error) { moduleErrors.push(error); } } });
+  } }.queueMicrotask;
   // `held` counts the immediates that keep the loop alive. Only a headless script or a Node.js worker ends, so only
   // they stop at the start of a loop turn with nothing alive, as libuv does, and skip unref()ed immediates.
   const ticks = [], immediates = new Map();
@@ -254,7 +267,7 @@
     promise.then(() => { modulesPending--; }, error => { modulesPending--; moduleErrors.push(error); });
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
-  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
+  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'), pollWeb.eventState);
   // As in Node.js, the console of a worker writes to its process.stdout and process.stderr, which go to the parent.
   if (workers.node) workerLog = (level, text) => globalThis.process[level === 'warn' || level === 'error' ? 'stderr' : 'stdout'].write(text + '\n');
   delete globalThis.__omappWorkers;
@@ -487,17 +500,21 @@
     dialogWarned = true;
   };
   const dialogs = ask => {
-    if (workers.api.isMainThread) for (const kind of ['alert', 'confirm', 'prompt']) globalThis[kind] = Object.defineProperty((message = '', value = '') => {
-      let result = null;
-      try { result = ask(kind, String(message), String(value)); } catch (error) { dialogFailed(error); }
-      return kind === 'alert' ? undefined : kind === 'confirm' ? result === true : result;
-    }, 'name', { value: kind });
+    if (!workers.api.isMainThread) return;
+    const show = (kind, message, value) => { try { return ask(kind, message, value); } catch (error) { dialogFailed(error); return null; } };
+    // As in Chrome, `alert()` shows an empty text but `alert(undefined)` shows "undefined", the other undefined
+    // arguments are empty texts, and a Symbol throws.
+    Object.assign(globalThis, {
+      alert(message = undefined) { show('alert', arguments.length ? `${message}` : '', ''); },
+      confirm(message = '') { return show('confirm', `${message}`, '') === true; },
+      prompt(message = '', value = '') { return show('prompt', `${message}`, `${value}`); },
+    });
   };
   const askMain = (...args) => call('dom.open', 'dialog', ...args);
-  // A worker has no window. A shared worker keeps its own `name` and `close()`. Workers of `node:worker_threads` have
+  // A worker has no window. Its own `name` and `close()` stay. Workers of `node:worker_threads` have
   // no `self`, and they keep the web storage of the main process, as in Node.js.
   internal.__omappWorkerScope = node => {
-    for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...node ? [] : ['localStorage', 'sessionStorage'], ...'onconnect' in globalThis ? [] : ['name', 'close']]) delete globalThis[name];
+    for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...node ? [] : ['localStorage', 'sessionStorage']]) delete globalThis[name];
     if (!node) globalThis.self = globalThis;
   };
   if (!nodeRole) {
@@ -762,12 +779,16 @@
   if (headless) internal.__omappUncaught = uncaught;
   // JavaScriptCore reports the errors of FinalizationRegistry callbacks to the global reportError(), so the main
   // process keeps it as a hidden name. There it goes to `uncaughtException`, as an error of an EventTarget listener.
-  globalThis.reportError = role === 'main' ? hooks.report : error => {
+  globalThis.reportError = role === 'main' ? hooks.report : { reportError(error) {
+    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
     let message; try { message = 'Uncaught ' + error; } catch { message = 'Uncaught exception'; }
-    const event = new ErrorEvent('error', { cancelable: true, error, message, filename: error?.sourceURL, lineno: error?.line, colno: error?.column });
+    // As in Chrome, a value without a place takes the place of the caller.
+    const place = error?.sourceURL === undefined ? /@(.*):(\d+):(\d+)$/.exec(new Error().stack.split('\n')[1]) : undefined;
+    const event = new ErrorEvent('error', { cancelable: true, error, message, filename: error?.sourceURL ?? place?.[1], lineno: error?.line ?? +(place?.[2] ?? 0), colno: error?.column ?? +(place?.[3] ?? 0) });
+    pollWeb.eventState(event).trust = true;
     dispatchEvent(event);
     if (!event.defaultPrevented) hooks.report(error);
-  };
+  } }.reportError;
   addEventListener('unhandledrejection', event => {
     const { reason } = event;
     if (process.listenerCount('unhandledRejection')) process.emit('unhandledRejection', reason, event.promise);
@@ -1185,10 +1206,16 @@
   hooks.contents = id => windows.get(id)?.webContents ?? null;
   // Results go to the page as data for a fixed page function, never as code.
   const deliver = (win, name, ...args) => { if (!win.isDestroyed()) call('window', 'deliver', win.id, name, args); };
-  const modal = (kind, message, value) => {
+  // As in Chrome, the box of a page names its origin above the message.
+  const says = (win, message) => {
+    if (!win) return { message };
+    const url = URL.parse(pages.get(win.webContents)?.url ?? '');
+    return { message: `${/^https?:$/.test(url?.protocol) ? url.host : 'This page'} says`, detail: message };
+  };
+  const modal = (kind, message, value, win) => {
     // The devtools `dialog` tool can stub dialogs.
     const stub = globalThis.__omapp?.dialog?.[Symbol.for('omapp.devtools.dialog')], answer = stub?.(kind, { message });
-    const result = answer ? { response: answer.canceled ? 1 : answer.response ?? 0, input: answer.text ?? value } : call('native.dialog.message', { message, ...(kind !== 'alert' && { buttons: ['OK', 'Cancel'], cancelId: 1 }), ...(kind === 'prompt' && { input: value }) });
+    const result = answer ? { response: answer.canceled ? 1 : answer.response ?? 0, input: answer.text ?? value } : call('native.dialog.message', { ...says(win, message), ...(kind !== 'alert' && { buttons: ['OK', 'Cancel'], cancelId: 1 }), ...(kind === 'prompt' && { input: value }), ...nativeShell.parent(win) });
     return kind === 'alert' ? null : kind === 'confirm' ? result.response === 0 : result.response === 0 ? result.input : null;
   };
   if (!info.node) dialogs(role === 'main' ? modal : askMain);
@@ -1197,7 +1224,7 @@
     if (!opener) return 'null';
     // As in Chrome, with `disableDialogs` the dialogs return at once as dismissed.
     if (kind === 'dialog' && states.get(opener)?.preferences.disableDialogs) return 'null';
-    if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch (error) { dialogFailed(error); return 'null'; }
+    if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features, opener)); } catch (error) { dialogFailed(error); return 'null'; }
     // `close` of id 0 is `window.close()` of the page itself. It waits for a task, so the page gets its answer first.
     if (kind === 'close' && url === 0) { setTimeout(() => opener.isDestroyed() || opener.close()); return 'true'; }
     if (kind !== 'open') { const child = windows.get(url), own = states.get(child)?.opener === id; if (own && kind === 'close') child.close(); return JSON.stringify(!own); }
@@ -1885,7 +1912,8 @@
   const modules = {};
   for (const key of ['async_hooks', 'cluster', 'dgram', 'diagnostics_channel', 'http2', 'inspector', 'sea', 'tls', 'undici', 'v8']) lazy(modules, key, () => key === 'tls' ? netModule().tls : compat()[key]);
   lazy(events, 'EventEmitterAsyncResource', () => compat().EventEmitterAsyncResource);
-  Object.assign(modules, { console, fs, path, os, process, events });
+  // `node:console` has `Console` also in pages, where the global console has not.
+  Object.assign(modules, { console: nodeRole ? console : Object.assign(Object.create(console), { Console }), fs, path, os, process, events });
   lazy(modules, 'stream', stream);
   Object.assign(modules, { util: node.util, url: node.url, buffer: node.buffer, string_decoder: node.string_decoder, assert: node.assert, querystring: node.querystring });
   lazy(modules, 'dns', () => node.dns);

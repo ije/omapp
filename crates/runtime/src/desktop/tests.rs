@@ -1112,7 +1112,8 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
     assert_eq!(op, "dialog.message");
     let buttons = args["buttons"].as_array().map_or(0, Vec::len);
     Ok(serde_json::json!({
-        "response": u8::from(args["message"] == "no"),
+        // A page names its origin in `message` and has its text in `detail`.
+        "response": u8::from(args["message"] == "no" || args["detail"] == "no" && args["message"] == "This page says"),
         "input": format!("{}:{buttons}", args["input"].as_str().unwrap_or("-")),
     }))
   }));
@@ -1174,6 +1175,36 @@ fn disabled_dialogs_of_pages_return_the_dismissed_value() {
       .unwrap(),
     "[null,false,null]"
   );
+}
+
+#[test]
+fn dialogs_convert_their_arguments_as_in_chrome() {
+  static SHOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
+  let code =
+    "__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('index.html'));";
+  let desktop = app(code, &[], dir.path().to_path_buf());
+  // A page may show its text as the detail under a title.
+  crate::host::context::NATIVE.set(Some(|_, args| {
+    let text = args["detail"].as_str().or(args["message"].as_str()).unwrap_or("-");
+    SHOWN.lock().unwrap().push(text.into());
+    Ok(serde_json::json!({ "response": 0, "input": format!("in:{}", args["input"].as_str().unwrap_or("-")) }))
+  }));
+  let script = "const name = f => { try { return f(); } catch (e) { return e.name; } };
+    [alert(), alert(undefined), alert(null), confirm(undefined), confirm(null), prompt(undefined, undefined), prompt(null, null), name(() => alert(Symbol())), name(() => prompt('', Symbol())), alert.length, confirm.length, prompt.length].join()";
+  let page = desktop.views[&1].renderer.clone().unwrap();
+  for engine in [&*page, desktop.js()] {
+    SHOWN.lock().unwrap().clear();
+    assert_eq!(
+      engine.eval(script, "test").unwrap(),
+      ",,,true,true,in:,in:null,TypeError,TypeError,0,0,0"
+    );
+    assert_eq!(
+      *SHOWN.lock().unwrap(),
+      ["", "undefined", "null", "", "null", "", "null"]
+    );
+  }
 }
 
 #[test]

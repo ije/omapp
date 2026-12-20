@@ -19,11 +19,26 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
   globalThis.__omappBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
-  const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14, ValidationError: 16 };
-  class DOMException extends Error {
-    constructor(message = '', name = 'Error') { super(String(message)); this.name = String(name); }
-    get code() { return codes[this.name] ?? 0; }
+  const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14 };
+  // As in Chrome, an instance is an Error object, so Error.isError() is true, with only its stack as own property.
+  // The prototype inherits from Error.prototype, and the members are getters.
+  const exceptions = new WeakMap(), exception = self => { const state = exceptions.get(self); if (!state) throw new TypeError('Illegal invocation'); return state; };
+  class DOMException {
+    constructor(message = undefined, name = undefined) {
+      const self = Reflect.construct(Error, [], new.target), options = node && name !== null && typeof name === 'object' ? name : null;
+      // Node.js takes `{ name, cause }` in place of the name.
+      if (options) name = options.name;
+      exceptions.set(self, { message: message === undefined ? '' : `${message}`, name: name === undefined ? 'Error' : `${name}` });
+      // JavaScriptCore adds `line`, `column` and `sourceURL` with the stack. Chrome has none of them.
+      Error.captureStackTrace(self, new.target); delete self.line; delete self.column; delete self.sourceURL;
+      if (options && 'cause' in options) Object.defineProperty(self, 'cause', { value: options.cause, writable: true, configurable: true });
+      return self;
+    }
+    get name() { return exception(this).name; }
+    get message() { return exception(this).message; }
+    get code() { return codes[exception(this).name] ?? 0; }
   }
+  Object.setPrototypeOf(DOMException.prototype, Error.prototype);
   // The legacy code constants, which pages compare with `code`.
   'INDEX_SIZE DOMSTRING_SIZE HIERARCHY_REQUEST WRONG_DOCUMENT INVALID_CHARACTER NO_DATA_ALLOWED NO_MODIFICATION_ALLOWED NOT_FOUND NOT_SUPPORTED INUSE_ATTRIBUTE INVALID_STATE SYNTAX INVALID_MODIFICATION NAMESPACE INVALID_ACCESS VALIDATION TYPE_MISMATCH SECURITY NETWORK ABORT URL_MISMATCH QUOTA_EXCEEDED TIMEOUT INVALID_NODE_TYPE DATA_CLONE'
     .split(' ').forEach((name, i) => {
@@ -33,17 +48,31 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const eventStates = new WeakMap(), eventTargets = new WeakMap(), parents = new WeakMap();
   // A listener with this option runs after stopImmediatePropagation(), as Node.js `kResistStopPropagation`.
   const resist = Symbol('kResistStopPropagation'), trusted = event => { eventStates.get(event).trust = true; return event; };
+  const dictionary = (options, type) => {
+    if (options == null) return {};
+    if (typeof options !== 'object' && typeof options !== 'function') throw new TypeError(`Failed to construct '${type}': The provided value is not of type '${type}Init'.`);
+    return options;
+  };
   class Event {
-    constructor(type, options) {
-      if (!arguments.length) throw new TypeError('Event type is required');
-      options ??= {};
-      eventStates.set(this, { type: String(type), bubbles: !!options.bubbles, cancelable: !!options.cancelable, composed: !!options.composed,
+    constructor(type, options = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'Event': 1 argument required, but only 0 present.");
+      options = dictionary(options, 'Event');
+      eventStates.set(this, { type: `${type}`, bubbles: !!options.bubbles, cancelable: !!options.cancelable, composed: !!options.composed,
         defaultPrevented: false, target: null, currentTarget: null, eventPhase: 0, timeStamp: globalThis.performance?.now() ?? 0, dispatching: false, stopped: false, immediate: false, passive: false });
     }
     preventDefault() { const state = eventStates.get(this); if (state.cancelable && !state.passive) state.defaultPrevented = true; }
     stopPropagation() { eventStates.get(this).stopped = true; }
     stopImmediatePropagation() { const state = eventStates.get(this); state.stopped = state.immediate = true; }
     composedPath() { const state = eventStates.get(this), path = state.path ?? [state.target]; return !state.dispatching ? [] : state.hidden ? path.filter(node => !state.hidden(node, state.currentTarget)) : [...path]; }
+    get type() { return eventStates.get(this).type; }
+    get target() { return eventStates.get(this).target; }
+    get currentTarget() { return eventStates.get(this).currentTarget; }
+    get eventPhase() { return eventStates.get(this).eventPhase; }
+    get bubbles() { return eventStates.get(this).bubbles; }
+    get cancelable() { return eventStates.get(this).cancelable; }
+    get defaultPrevented() { return eventStates.get(this).defaultPrevented; }
+    get composed() { return eventStates.get(this).composed; }
+    get timeStamp() { return eventStates.get(this).timeStamp; }
     get cancelBubble() { return eventStates.get(this).stopped; }
     set cancelBubble(value) { if (value) this.stopPropagation(); }
     get srcElement() { return eventStates.get(this).target; }
@@ -51,30 +80,46 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     set returnValue(value) { if (!value) this.preventDefault(); }
     get isTrusted() { return !!eventStates.get(this).trusted; }
     initEvent(type, bubbles = false, cancelable = false) {
-      if (!arguments.length) throw new TypeError('initEvent() needs a type');
+      if (!arguments.length) throw new TypeError("Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present.");
       const state = eventStates.get(this); if (state.dispatching) return;
-      Object.assign(state, { type: String(type), bubbles: !!bubbles, cancelable: !!cancelable, defaultPrevented: false, target: null, stopped: false, immediate: false, uninitialized: false });
+      Object.assign(state, { type: `${type}`, bubbles: !!bubbles, cancelable: !!cancelable, defaultPrevented: false, target: null, stopped: false, immediate: false, uninitialized: false });
     }
   }
-  for (const name of ['type', 'bubbles', 'cancelable', 'composed', 'defaultPrevented', 'target', 'currentTarget', 'eventPhase', 'timeStamp']) Object.defineProperty(Event.prototype, name, { enumerable: true, get() { return eventStates.get(this)[name]; } });
   for (const [name, value] of Object.entries({ NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 })) {
     Object.defineProperty(Event, name, { value, enumerable: true }); Object.defineProperty(Event.prototype, name, { value, enumerable: true });
   }
   class CustomEvent extends Event {
-    constructor(type, options) { options ??= {}; super(type, options); this.detail = options.detail ?? null; }
-    initCustomEvent(type, bubbles, cancelable, detail = null) {
-      if (!arguments.length) throw new TypeError('initCustomEvent() needs a type');
-      if (!eventStates.get(this).dispatching) { this.initEvent(type, bubbles, cancelable); this.detail = detail; }
+    #detail;
+    constructor(type, options = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'CustomEvent': 1 argument required, but only 0 present.");
+      options = dictionary(options, 'CustomEvent'); super(type, options); this.#detail = options.detail ?? null;
+    }
+    get detail() { return this.#detail; }
+    initCustomEvent(type, bubbles = false, cancelable = false, detail = null) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'initCustomEvent' on 'CustomEvent': 1 argument required, but only 0 present.");
+      if (!eventStates.get(this).dispatching) { this.initEvent(type, bubbles, cancelable); this.#detail = detail; }
     }
   }
   class ErrorEvent extends Event {
-    constructor(type, options) { options ??= {}; super(type, options); this.message = String(options.message ?? ''); this.filename = String(options.filename ?? ''); this.lineno = options.lineno >>> 0; this.colno = options.colno >>> 0; this.error = options.error ?? null; }
+    #message; #filename; #lineno; #colno; #error;
+    constructor(type, options = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'ErrorEvent': 1 argument required, but only 0 present.");
+      options = dictionary(options, 'ErrorEvent'); super(type, options);
+      // The members are read in the order of their names, as WebIDL says.
+      this.#colno = options.colno >>> 0; this.#error = options.error ?? null; this.#filename = `${options.filename ?? ''}`; this.#lineno = options.lineno >>> 0; this.#message = `${options.message ?? ''}`;
+    }
+    get message() { return this.#message; }
+    get filename() { return this.#filename; }
+    get lineno() { return this.#lineno; }
+    get colno() { return this.#colno; }
+    get error() { return this.#error; }
   }
   class EventTarget {
     constructor() { eventTargets.set(this, new Map()); }
     addEventListener(type, callback, options = {}) {
+      if (arguments.length < 2) throw node ? Object.assign(new TypeError('The "type" and "listener" arguments must be specified'), { code: 'ERR_MISSING_ARGS' }) : new TypeError(`Failed to execute 'addEventListener' on 'EventTarget': 2 arguments required, but only ${arguments.length} present.`);
       if (callback != null && typeof callback !== 'function' && typeof callback !== 'object') throw new TypeError('Invalid event listener');
-      type = String(type); options ??= {};
+      type = `${type}`; options ??= {};
       const dictionary = typeof options === 'object', capture = dictionary ? !!options.capture : !!options, once = dictionary && !!options.once, passive = dictionary && !!options.passive;
       const signal = dictionary ? options.signal : undefined;
       if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid abort signal');
@@ -86,10 +131,11 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       list.push(item); target.set(type, list);
     }
     removeEventListener(type, callback, options = {}) {
+      if (arguments.length < 2) throw node ? Object.assign(new TypeError('The "type" and "listener" arguments must be specified'), { code: 'ERR_MISSING_ARGS' }) : new TypeError(`Failed to execute 'removeEventListener' on 'EventTarget': 2 arguments required, but only ${arguments.length} present.`);
       const capture = typeof options === 'object' && options !== null ? !!options.capture : !!options;
-      const target = eventTargets.get(this), list = target.get(String(type)) ?? [];
+      const target = eventTargets.get(this), list = target.get(type = `${type}`) ?? [];
       for (const item of list) if (item.callback === callback && item.capture === capture) item.signal?.removeEventListener('abort', item.abort);
-      target.set(String(type), list.filter(item => item.callback !== callback || item.capture !== capture));
+      target.set(type, list.filter(item => item.callback !== callback || item.capture !== capture));
     }
     dispatchEvent(event) {
       if (!(event instanceof Event)) throw new TypeError('Expected an Event');
@@ -124,16 +170,19 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       return !event.defaultPrevented;
     }
   }
+  // As in Chrome, members of the prototype are enumerable.
+  for (const Type of [DOMException, Event, CustomEvent, ErrorEvent, EventTarget]) for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor') Object.defineProperty(Type.prototype, key, { enumerable: true });
+  Object.defineProperty(DOMException.prototype, Symbol.toStringTag, { value: 'DOMException', configurable: true });
   eventTargets.set(globalThis, new Map());
   for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) globalThis[name] = EventTarget.prototype[name].bind(globalThis);
   // An event handler property adds its listener when it is first set, so it runs in the order of all listeners.
   // Like Chrome, a bare `onerror` in a script reads the handler of the window, so `this` can be undefined.
   const handlers = new WeakMap();
   const defineHandlers = (target, names) => {
-    for (const name of names) Object.defineProperty(target, 'on' + name.toLowerCase(), {
-      configurable: true, enumerable: true,
-      get() { return handlers.get(this ?? globalThis)?.[name]?.value ?? null; },
-      set(value) {
+    // An accessor of an object literal gets the name of Chrome, like `get onclick`.
+    for (const name of names) { const key = 'on' + name.toLowerCase(); Object.defineProperty(target, key, Object.getOwnPropertyDescriptor({
+      get [key]() { return handlers.get(this ?? globalThis)?.[name]?.value ?? null; },
+      set [key](value) {
         const target = this ?? globalThis;
         let own = handlers.get(target);
         if (!own) handlers.set(target, (own = { __proto__: null }));
@@ -150,9 +199,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         } };
         target.addEventListener(name, created.listener);
       },
-    });
+    }, key)); }
   };
-  internal.__omappHandlers = defineHandlers;
+  internal.__omappHandlers = defineHandlers; internal.__omappTrusted = trusted;
   internal.__omappAbortListener = { resist, event: signal => { const event = new Event('abort'); Object.assign(eventStates.get(event), { target: signal, currentTarget: signal, eventPhase: 2, trusted: true }); return event; } };
   defineHandlers(globalThis, ['error', 'unhandledrejection', 'rejectionhandled']);
   // A dependent signal (`AbortSignal.any()`, `Request`) follows its sources weakly, so a long-lived source does not
@@ -161,7 +210,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const abort = (signal, reason) => {
     const state = signals.get(signal);
     if (state.aborted) return;
-    state.aborted = true; state.reason = reason === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : reason;
+    state.aborted = true; state.reason = reason === undefined ? new DOMException(node ? 'This operation was aborted' : 'signal is aborted without reason', 'AbortError') : reason;
     const dependents = [];
     for (const ref of state.dependents ?? []) {
       const dependent = ref.deref(), own = dependent && signals.get(dependent);
@@ -180,10 +229,16 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     const held = !!eventTargets.get(signal).get('abort')?.length;
     for (const source of state.sources) { const own = signals.get(source); if (held) (own.held ??= new Set()).add(signal); else own.held?.delete(signal); }
   };
+  // The listeners of a dependent signal tell its sources when the `abort` list changes.
+  class AbortListeners extends Map {
+    constructor(signal) { super(); this.signal = signal; }
+    set(type, list) { super.set(type, list); if (type === 'abort') hold(this.signal); return this; }
+  }
   const dependent = (inputs, signal = new AbortSignal(signals)) => {
     const state = signals.get(signal);
     for (const input of inputs) if (input.aborted) { state.aborted = true; state.reason = input.reason; return signal; }
     const ref = new WeakRef(signal);
+    if (inputs.length) eventTargets.set(signal, new AbortListeners(signal));
     state.sources = new Set();
     for (const input of inputs) for (const source of signals.get(input).sources ?? [input]) {
       if (state.sources.has(source)) continue;
@@ -195,20 +250,18 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     return signal;
   };
   class AbortSignal extends EventTarget {
-    constructor(token) { super(); if (token !== signals) throw new TypeError('Illegal constructor'); signals.set(this, { aborted: false, reason: undefined }); }
+    constructor(token = undefined) { super(); if (token !== signals) throw new TypeError('Illegal constructor'); signals.set(this, { aborted: false, reason: undefined }); }
     get aborted() { return signals.get(this).aborted; }
     get reason() { return signals.get(this).reason; }
-    throwIfAborted() { if (this.aborted) throw this.reason; }
-    addEventListener(type, callback, options) { super.addEventListener(type, callback, options); if (String(type) === 'abort') hold(this); }
-    removeEventListener(type, callback, options) { super.removeEventListener(type, callback, options); if (String(type) === 'abort') hold(this); }
-    static abort(reason) { const signal = new AbortSignal(signals); abort(signal, reason); return signal; }
+    throwIfAborted() { const state = signals.get(this); if (state.aborted) throw state.reason; }
+    static abort(reason = undefined) { const signal = new AbortSignal(signals); abort(signal, reason); return signal; }
     static timeout(delay) {
       delay = Number(delay);
       // Pages convert as `[EnforceRange] unsigned long long` of WebIDL, so a fraction is cut. Node.js wants an integer.
       if (!node && Number.isFinite(delay)) delay = Math.trunc(delay);
       if (!Number.isSafeInteger(delay) || delay < 0) throw new (node ? RangeError : TypeError)('Invalid timeout');
       const signal = new AbortSignal(signals);
-      setTimeout(() => abort(signal, new DOMException('The operation timed out', 'TimeoutError')), delay).unref?.();
+      setTimeout(() => abort(signal, new DOMException(node ? 'The operation was aborted due to timeout' : 'signal timed out', 'TimeoutError')), delay).unref?.();
       return signal;
     }
     static any(inputs) {
@@ -251,7 +304,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   class AbortController {
     #signal = taskSignal ?? new AbortSignal(signals);
     get signal() { return this.#signal; }
-    abort(reason) { abort(this.#signal, reason); }
+    abort(reason = undefined) { abort(this.#signal, reason); }
   }
   class TaskController extends AbortController {
     constructor({ priority = 'user-visible' } = {}) {
@@ -264,10 +317,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   class TextEncoder {
     get encoding() { return 'utf-8'; }
-    encode(input = '') { return codec.encode(String(input), 0); }
+    encode(input = '') { return codec.encode(`${input}`, 0); }
     encodeInto(input, output) {
-      if (!(output instanceof Uint8Array)) throw new TypeError('Expected Uint8Array');
-      const [read, written] = codec.encodeInto(String(input), output);
+      if (!(output instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+      const [read, written] = codec.encodeInto(`${input}`, output);
       return { read, written };
     }
   }
@@ -275,6 +328,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   // The labels of the Encoding standard. The legacy multi-byte encodings are not supported.
   const decoderLabels = { '866': 'ibm866', cp866: 'ibm866', csibm866: 'ibm866', ibm866: 'ibm866', csisolatin2: 'iso-8859-2', 'iso-8859-2': 'iso-8859-2', 'iso-ir-101': 'iso-8859-2', 'iso8859-2': 'iso-8859-2', iso88592: 'iso-8859-2', 'iso_8859-2': 'iso-8859-2', 'iso_8859-2:1987': 'iso-8859-2', l2: 'iso-8859-2', latin2: 'iso-8859-2', csisolatin3: 'iso-8859-3', 'iso-8859-3': 'iso-8859-3', 'iso-ir-109': 'iso-8859-3', 'iso8859-3': 'iso-8859-3', iso88593: 'iso-8859-3', 'iso_8859-3': 'iso-8859-3', 'iso_8859-3:1988': 'iso-8859-3', l3: 'iso-8859-3', latin3: 'iso-8859-3', csisolatin4: 'iso-8859-4', 'iso-8859-4': 'iso-8859-4', 'iso-ir-110': 'iso-8859-4', 'iso8859-4': 'iso-8859-4', iso88594: 'iso-8859-4', 'iso_8859-4': 'iso-8859-4', 'iso_8859-4:1988': 'iso-8859-4', l4: 'iso-8859-4', latin4: 'iso-8859-4', csisolatincyrillic: 'iso-8859-5', cyrillic: 'iso-8859-5', 'iso-8859-5': 'iso-8859-5', 'iso-ir-144': 'iso-8859-5', 'iso8859-5': 'iso-8859-5', iso88595: 'iso-8859-5', 'iso_8859-5': 'iso-8859-5', 'iso_8859-5:1988': 'iso-8859-5', arabic: 'iso-8859-6', 'asmo-708': 'iso-8859-6', csiso88596e: 'iso-8859-6', csiso88596i: 'iso-8859-6', csisolatinarabic: 'iso-8859-6', 'ecma-114': 'iso-8859-6', 'iso-8859-6': 'iso-8859-6', 'iso-8859-6-e': 'iso-8859-6', 'iso-8859-6-i': 'iso-8859-6', 'iso-ir-127': 'iso-8859-6', 'iso8859-6': 'iso-8859-6', iso88596: 'iso-8859-6', 'iso_8859-6': 'iso-8859-6', 'iso_8859-6:1987': 'iso-8859-6', csisolatingreek: 'iso-8859-7', 'ecma-118': 'iso-8859-7', elot_928: 'iso-8859-7', greek: 'iso-8859-7', greek8: 'iso-8859-7', 'iso-8859-7': 'iso-8859-7', 'iso-ir-126': 'iso-8859-7', 'iso8859-7': 'iso-8859-7', iso88597: 'iso-8859-7', 'iso_8859-7': 'iso-8859-7', 'iso_8859-7:1987': 'iso-8859-7', sun_eu_greek: 'iso-8859-7', csiso88598e: 'iso-8859-8', csisolatinhebrew: 'iso-8859-8', hebrew: 'iso-8859-8', 'iso-8859-8': 'iso-8859-8', 'iso-8859-8-e': 'iso-8859-8', 'iso-ir-138': 'iso-8859-8', 'iso8859-8': 'iso-8859-8', iso88598: 'iso-8859-8', 'iso_8859-8': 'iso-8859-8', 'iso_8859-8:1988': 'iso-8859-8', visual: 'iso-8859-8', csiso88598i: 'iso-8859-8-i', 'iso-8859-8-i': 'iso-8859-8-i', logical: 'iso-8859-8-i', csisolatin6: 'iso-8859-10', 'iso-8859-10': 'iso-8859-10', 'iso-ir-157': 'iso-8859-10', 'iso8859-10': 'iso-8859-10', iso885910: 'iso-8859-10', l6: 'iso-8859-10', latin6: 'iso-8859-10', 'iso-8859-13': 'iso-8859-13', 'iso8859-13': 'iso-8859-13', iso885913: 'iso-8859-13', 'iso-8859-14': 'iso-8859-14', 'iso8859-14': 'iso-8859-14', iso885914: 'iso-8859-14', csisolatin9: 'iso-8859-15', 'iso-8859-15': 'iso-8859-15', 'iso8859-15': 'iso-8859-15', iso885915: 'iso-8859-15', 'iso_8859-15': 'iso-8859-15', l9: 'iso-8859-15', 'iso-8859-16': 'iso-8859-16', cskoi8r: 'koi8-r', koi: 'koi8-r', koi8: 'koi8-r', 'koi8-r': 'koi8-r', koi8_r: 'koi8-r', 'koi8-ru': 'koi8-u', 'koi8-u': 'koi8-u', csmacintosh: 'macintosh', mac: 'macintosh', macintosh: 'macintosh', 'x-mac-roman': 'macintosh', 'dos-874': 'windows-874', 'iso-8859-11': 'windows-874', 'iso8859-11': 'windows-874', iso885911: 'windows-874', 'tis-620': 'windows-874', 'windows-874': 'windows-874', cp1250: 'windows-1250', 'windows-1250': 'windows-1250', 'x-cp1250': 'windows-1250', cp1251: 'windows-1251', 'windows-1251': 'windows-1251', 'x-cp1251': 'windows-1251', cp1253: 'windows-1253', 'windows-1253': 'windows-1253', 'x-cp1253': 'windows-1253', cp1254: 'windows-1254', csisolatin5: 'windows-1254', 'iso-8859-9': 'windows-1254', 'iso-ir-148': 'windows-1254', 'iso8859-9': 'windows-1254', iso88599: 'windows-1254', 'iso_8859-9': 'windows-1254', 'iso_8859-9:1989': 'windows-1254', l5: 'windows-1254', latin5: 'windows-1254', 'windows-1254': 'windows-1254', 'x-cp1254': 'windows-1254', cp1255: 'windows-1255', 'windows-1255': 'windows-1255', 'x-cp1255': 'windows-1255', cp1256: 'windows-1256', 'windows-1256': 'windows-1256', 'x-cp1256': 'windows-1256', cp1257: 'windows-1257', 'windows-1257': 'windows-1257', 'x-cp1257': 'windows-1257', cp1258: 'windows-1258', 'windows-1258': 'windows-1258', 'x-cp1258': 'windows-1258', 'x-mac-cyrillic': 'x-mac-cyrillic', 'x-mac-ukrainian': 'x-mac-cyrillic', 'unicode-1-1-utf-8': 'utf-8', unicode11utf8: 'utf-8', unicode20utf8: 'utf-8', 'utf-8': 'utf-8', utf8: 'utf-8', 'x-unicode20utf8': 'utf-8', csunicode: 'utf-16le', 'iso-10646-ucs-2': 'utf-16le', 'ucs-2': 'utf-16le', unicode: 'utf-16le', unicodefeff: 'utf-16le', 'utf-16': 'utf-16le', 'utf-16le': 'utf-16le', unicodefffe: 'utf-16be', 'utf-16be': 'utf-16be', 'ansi_x3.4-1968': 'windows-1252', ascii: 'windows-1252', cp1252: 'windows-1252', cp819: 'windows-1252', csisolatin1: 'windows-1252', ibm819: 'windows-1252', 'iso-8859-1': 'windows-1252', 'iso-ir-100': 'windows-1252', 'iso8859-1': 'windows-1252', iso88591: 'windows-1252', 'iso_8859-1': 'windows-1252', 'iso_8859-1:1987': 'windows-1252', l1: 'windows-1252', latin1: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252', 'x-cp1252': 'windows-1252', 'x-user-defined': 'x-user-defined' };
   const decoderKinds = { 'utf-8': 0, 'utf-16le': 4, 'utf-16be': 5, 'windows-1252': 6, 'ibm866': 8, 'iso-8859-2': 9, 'iso-8859-3': 10, 'iso-8859-4': 11, 'iso-8859-5': 12, 'iso-8859-6': 13, 'iso-8859-7': 14, 'iso-8859-8': 15, 'iso-8859-8-i': 15, 'iso-8859-10': 16, 'iso-8859-13': 17, 'iso-8859-14': 18, 'iso-8859-15': 19, 'iso-8859-16': 20, 'koi8-r': 21, 'koi8-u': 22, 'macintosh': 23, 'windows-874': 24, 'windows-1250': 25, 'windows-1251': 26, 'windows-1253': 27, 'windows-1254': 28, 'windows-1255': 29, 'windows-1256': 30, 'windows-1257': 31, 'windows-1258': 32, 'x-mac-cyrillic': 33 };
+  const optionsOf = value => { if (value != null && typeof value !== 'object' && typeof value !== 'function') fail('ERR_INVALID_ARG_TYPE', 'The "options" argument must be of type object'); return value; };
   const xUserDefined = (data, stream) => {
     let text = '';
     const view = bytes(data);
@@ -283,21 +337,21 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   class TextDecoder {
     #pending = null; #started = false; #fatal; #ignoreBOM; #encoding;
-    constructor(label = 'utf-8', options = {}) {
-      label = String(label).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').replace(/[A-Z]+/g, upper => upper.toLowerCase());
+    constructor(label = 'utf-8', options = undefined) {
+      label = `${label}`.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').replace(/[A-Z]+/g, upper => upper.toLowerCase());
       this.#encoding = Object.hasOwn(decoderLabels, label) ? decoderLabels[label] : null;
       if (!this.#encoding) throw new RangeError(`The encoding label provided ('${label}') is invalid.`);
-      this.#fatal = !!options.fatal; this.#ignoreBOM = !!options.ignoreBOM;
+      options = optionsOf(options); this.#fatal = !!options?.fatal; this.#ignoreBOM = !!options?.ignoreBOM;
     }
     get encoding() { return this.#encoding; }
     get fatal() { return this.#fatal; }
     get ignoreBOM() { return this.#ignoreBOM; }
-    decode(input = new Uint8Array(), options = {}) {
+    decode(input = new Uint8Array(), options = undefined) {
       let data = input;
       if (this.#pending) { const head = bytes(input), combined = new Uint8Array(this.#pending.length + head.length); combined.set(this.#pending); combined.set(head, this.#pending.length); data = combined; }
       else if (typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer) data = new Uint8Array(data).slice();
       else if (!ArrayBuffer.isView(data) && !(data instanceof ArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
-      const stream = !!options.stream;
+      const stream = !!optionsOf(options)?.stream;
       let text;
       try { text = this.#encoding === 'x-user-defined' ? xUserDefined(data, stream) : codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream); }
       catch (error) { this.#pending = null; this.#started = false; throw new TypeError(error.message); }
@@ -309,24 +363,27 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   class TextEncoderStream {
+    #readable; #writable;
     constructor() {
       const encoder = new TextEncoder(); let pending = '';
       const stream = new TransformStream({
         transform(value, controller) {
-          let text = pending + String(value); pending = '';
+          let text = pending + `${value}`; pending = '';
           const last = text.charCodeAt(text.length - 1);
           if (last >= 0xD800 && last <= 0xDBFF) { pending = text.slice(-1); text = text.slice(0, -1); }
           if (text) controller.enqueue(encoder.encode(text));
         },
         flush(controller) { if (pending) controller.enqueue(encoder.encode(pending)); },
       });
-      this.readable = stream.readable; this.writable = stream.writable;
+      this.#readable = stream.readable; this.#writable = stream.writable;
     }
     get encoding() { return 'utf-8'; }
+    get readable() { return this.#readable; }
+    get writable() { return this.#writable; }
   }
   class TextDecoderStream {
-    #decoder;
-    constructor(label, options) {
+    #decoder; #readable; #writable;
+    constructor(label = undefined, options = undefined) {
       const decoder = this.#decoder = new TextDecoder(label, options);
       const stream = new TransformStream({
         transform(value, controller) {
@@ -335,12 +392,15 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         },
         flush(controller) { const text = decoder.decode(); if (text) controller.enqueue(text); },
       });
-      this.readable = stream.readable; this.writable = stream.writable;
+      this.#readable = stream.readable; this.#writable = stream.writable;
     }
     get encoding() { return this.#decoder.encoding; }
     get fatal() { return this.#decoder.fatal; }
     get ignoreBOM() { return this.#decoder.ignoreBOM; }
+    get readable() { return this.#readable; }
+    get writable() { return this.#writable; }
   }
+  for (const Type of [TextEncoder, TextDecoder, TextEncoderStream, TextDecoderStream]) for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor') Object.defineProperty(Type.prototype, key, { enumerable: true });
   const params = new WeakMap(), urls = new WeakMap(), iterators = new WeakMap(), custom = Symbol.for('nodejs.util.inspect.custom');
   const usv = value => { if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return `${value}`.toWellFormed(); };
   const fail = (code, message) => { throw Object.assign(new TypeError(message), node ? { code } : {}); };
@@ -451,8 +511,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     get origin() {
       const at = urlState(this).data, protocol = parts.protocol(at);
       if (special.has(protocol)) return `${protocol}//${parts.host(at)}`;
+      // Chrome gives `file://` for file URLs, where the standard and Node.js give `null`.
+      if (protocol === 'file:' && !node) return 'file://';
       if (protocol !== 'blob:') return 'null';
-      try { const inner = new URL(parts.pathname(at)); return inner.protocol === 'http:' || inner.protocol === 'https:' ? inner.origin : 'null'; } catch { return 'null'; }
+      try { const inner = new URL(parts.pathname(at)), scheme = inner.protocol; return scheme === 'http:' || scheme === 'https:' || scheme === 'file:' ? inner.origin : 'null'; } catch { return 'null'; }
     }
     get searchParams() {
       const state = urlState(this);
@@ -484,33 +546,28 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     for (const key of Object.getOwnPropertyNames(type.prototype)) if (key !== 'constructor') Object.defineProperty(type.prototype, key, { enumerable: true });
     Object.defineProperty(type.prototype, Symbol.toStringTag, { value: tag, configurable: true });
   }
+  for (const key of ['canParse', 'parse']) Object.defineProperty(URL, key, { enumerable: true });
   Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, { value: URLSearchParams.prototype.entries, writable: true, configurable: true });
   // Crypto work that runs on the blocking pool. Its results come with a wake.
   const jobs = new Map();
   const later = (op, ...args) => new Promise((resolve, reject) => { jobs.set(call('web.crypto.async', op, ...args), { resolve, reject }); });
+  // The methods of Crypto.prototype, with the checks of Chrome.
   const crypto = globalThis.__omappCrypto(call, decodeBytes, later, {
     getRandomValues(array) {
-      if (!ArrayBuffer.isView(array) || array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array || (typeof Float16Array !== 'undefined' && array instanceof Float16Array)) throw new DOMException('Expected an integer typed array', 'TypeMismatchError');
+      if (this !== crypto || !ArrayBuffer.isView(array)) throw new TypeError('Expected an integer typed array');
+      if (array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array || (typeof Float16Array !== 'undefined' && array instanceof Float16Array)) throw new DOMException('Expected an integer typed array', 'TypeMismatchError');
       if (array.byteLength > 65536) throw new DOMException('Random byte quota exceeded', 'QuotaExceededError');
       codec.random(array); return array;
     },
-    randomUUID() { return codec.uuid(); },
-    subtle: Object.freeze({
-      async digest(algorithm, input) {
-        const value = typeof algorithm === 'string' ? algorithm : algorithm?.name;
-        if (value === undefined) throw new TypeError('The algorithm needs a name');
-        const name = String(value).toUpperCase();
-        if (!['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'].includes(name)) throw new DOMException('Unsupported digest algorithm', 'NotSupportedError');
-        // A buffer that the algorithm getters detached has no bytes.
-        const data = (input?.buffer ?? input)?.detached ? new Uint8Array(0) : bufferSource(input);
-        return codec.digest(name.replace('-', '').toLowerCase(), data).buffer;
-      },
-    }),
+    randomUUID() { if (this !== crypto) throw new TypeError('Illegal invocation'); return codec.uuid(); },
+    // A view of a buffer that the algorithm getters detached has no bytes.
+    digest: (name, data) => codec.digest(name.replace('-', '').toLowerCase(), data.length ? data : new Uint8Array(0)).buffer,
   }, plainBuffer, bufferSource);
   delete globalThis.__omappCrypto;
   // Header guards: 0 none, 1 request, 2 request-no-cors, 3 response, 4 immutable. As in undici, Node.js code has no
   // forbidden header names.
-  const headers = new WeakMap(), headerIterators = new WeakMap();
+  const headers = new WeakMap(), pairIterators = new WeakMap();
+  const needs = (length, count) => { if (length < count) throw new TypeError(`${count} argument${count > 1 ? 's' : ''} required, but only ${length} present.`); };
   const forbiddenHeaders = new Set(['accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method', 'available-dictionary', 'connection', 'content-length', 'cookie', 'cookie2', 'date', 'dictionary-id', 'dnt', 'expect', 'host', 'keep-alive', 'origin', 'referer', 'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via']);
   const corsUnsafe = /[\0-\x08\n-\x1F"():<>?@[\\\]{}\x7F]/;
   const headerName = value => { value = String(value); if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value)) throw new TypeError('Invalid header name'); return value.toLowerCase(); };
@@ -578,25 +635,29 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     state.guard = guard;
     return result;
   };
-  const HeadersIterator = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), {
-    next: { configurable: true, enumerable: true, writable: true, value: function next() {
-      const iterator = headerIterators.get(this); if (!iterator) throw new TypeError('Illegal invocation');
-      const pairs = sortedHeaders(iterator.state);
-      if (iterator.index >= pairs.length) return { value: undefined, done: true };
-      const pair = pairs[iterator.index++];
-      return { value: iterator.kind === 0 ? pair[0] : iterator.kind === 1 ? pair[1] : [pair[0], pair[1]], done: false };
-    } },
-    [Symbol.toStringTag]: { configurable: true, value: 'Headers Iterator' },
-  });
-  const headerIterator = (target, kind) => {
-    const state = headers.get(target); if (!state) throw new TypeError('Illegal invocation');
-    const iterator = Object.create(HeadersIterator); headerIterators.set(iterator, { state, kind, index: 0 }); return iterator;
+  // The iterators of Headers and FormData read the current list of their source at each step.
+  const pairIterator = (tag, pairs) => {
+    const prototype = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), {
+      next: { configurable: true, enumerable: true, writable: true, value: function next() {
+        const iterator = pairIterators.get(this); if (iterator?.prototype !== prototype) throw new TypeError('Illegal invocation');
+        const list = pairs(iterator.source);
+        if (iterator.index >= list.length) return { value: undefined, done: true };
+        const pair = list[iterator.index++];
+        return { value: iterator.kind === 0 ? pair[0] : iterator.kind === 1 ? pair[1] : [pair[0], pair[1]], done: false };
+      } },
+      [Symbol.toStringTag]: { configurable: true, value: tag },
+    });
+    return (source, kind) => {
+      if (!source) throw new TypeError('Illegal invocation');
+      const iterator = Object.create(prototype); pairIterators.set(iterator, { source, kind, index: 0, prototype }); return iterator;
+    };
   };
+  const headerIterator = pairIterator('Headers Iterator', sortedHeaders);
   class Headers {
-    constructor(init) { const state = { list: [], sorted: null, guard: 0 }; headers.set(this, state); if (init !== undefined) fillHeaders(state, init); }
-    append(name, value) { appendHeader(headers.get(this), headerName(name), headerValue(value)); }
+    constructor(init = undefined) { const state = { list: [], sorted: null, guard: 0 }; headers.set(this, state); if (init !== undefined) fillHeaders(state, init); }
+    append(name, value) { needs(arguments.length, 2); appendHeader(headers.get(this), headerName(name), headerValue(value)); }
     set(name, value) {
-      name = headerName(name); value = headerValue(value);
+      needs(arguments.length, 2); name = headerName(name); value = headerValue(value);
       const state = headers.get(this), list = state.list;
       if (!headerAllowed(state, name, value) || state.guard === 2 && !node && !noCorsHeader(name, value)) return;
       const at = list.findIndex(pair => pair[0] === name);
@@ -605,31 +666,31 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       state.sorted = null;
     }
     delete(name) {
-      name = headerName(name);
+      needs(arguments.length, 1); name = headerName(name);
       const state = headers.get(this);
       if (!headerAllowed(state, name, '') || state.guard === 2 && !node && !['accept', 'accept-language', 'content-language', 'content-type', 'range'].includes(name)) return;
       if (state.list.some(pair => pair[0] === name)) { state.list = state.list.filter(pair => pair[0] !== name); state.sorted = null; }
     }
     get(name) {
-      name = headerName(name);
+      needs(arguments.length, 1); name = headerName(name);
       let value = null;
       for (const pair of headers.get(this).list) if (pair[0] === name) value = value === null ? pair[1] : value + ', ' + pair[1];
       return value;
     }
-    has(name) { name = headerName(name); return headers.get(this).list.some(pair => pair[0] === name); }
+    has(name) { needs(arguments.length, 1); name = headerName(name); return headers.get(this).list.some(pair => pair[0] === name); }
     getSetCookie() { const values = []; for (const pair of headers.get(this).list) if (pair[0] === 'set-cookie') values.push(pair[1]); return values; }
-    keys() { return headerIterator(this, 0); }
-    values() { return headerIterator(this, 1); }
-    entries() { return headerIterator(this, 2); }
-    forEach(fn, thisArg) {
-      if (typeof fn !== 'function') throw new TypeError('Expected a function');
+    keys() { return headerIterator(headers.get(this), 0); }
+    values() { return headerIterator(headers.get(this), 1); }
+    entries() { return headerIterator(headers.get(this), 2); }
+    forEach(fn, thisArg = undefined) {
       const state = headers.get(this);
+      if (typeof fn !== 'function') throw new TypeError('Expected a function');
       for (let i = 0; i < sortedHeaders(state).length; i++) { const pair = sortedHeaders(state)[i]; fn.call(thisArg, pair[1], pair[0], this); }
     }
   }
   Object.defineProperty(Headers.prototype, Symbol.iterator, { configurable: true, writable: true, value: Headers.prototype.entries });
   const blobs = new WeakMap(), objectURLs = new Map();
-  URL.createObjectURL = value => { if (!(value instanceof Blob)) fail('ERR_INVALID_ARG_TYPE', 'The "obj" argument must be an instance of Blob'); const url = 'blob:' + (globalThis.location?.origin ?? 'null') + '/' + crypto.randomUUID(); objectURLs.set(url, value); return url; };
+  URL.createObjectURL = function createObjectURL(value) { if (!(value instanceof Blob)) fail('ERR_INVALID_ARG_TYPE', 'The "obj" argument must be an instance of Blob'); const url = 'blob:' + (globalThis.location?.origin ?? 'null') + '/' + crypto.randomUUID(); objectURLs.set(url, value); return url; };
   URL.revokeObjectURL = function revokeObjectURL(url) { urlArg(arguments.length); objectURLs.delete(usv(url)); };
   // `adopt` gives a new Blob bytes that nothing else holds, without a copy.
   let adopted = null;
@@ -645,12 +706,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     return endings;
   };
   class Blob {
-    constructor(parts, options) {
+    #type;
+    constructor(parts = undefined, options = undefined) {
       let output = adopted;
       adopted = null;
       if (!output) {
-        if (parts !== undefined && (parts === null || typeof parts !== 'object' && typeof parts !== 'function' || typeof parts[Symbol.iterator] !== 'function')) throw new TypeError('Blob parts must be a sequence');
-        const list = parts === undefined ? [] : Array.from(parts, part => part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? part : usv(part));
+        let method;
+        if (parts !== undefined && (parts === null || typeof parts !== 'object' && typeof parts !== 'function' || typeof (method = parts[Symbol.iterator]) !== 'function')) throw new TypeError('Blob parts must be a sequence');
+        const list = parts === undefined ? [] : Array.from(method === Array.prototype.values && Array.isArray(parts) ? parts : { [Symbol.iterator]: () => method.call(parts) }, part => part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? part : usv(part));
         const native = blobOptions(options) === 'native' && (globalThis.navigator?.platform?.startsWith('Win') ? '\r\n' : '\n');
         // Runs of strings encode once. Each part is made well formed first, so a pair split over two parts stays two U+FFFD.
         const chunks = [], borrowed = new Set(); let text = '', owned = 0, lazy = false;
@@ -682,14 +745,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       } else blobOptions(options);
       blobs.set(this, output);
       const type = options?.type === undefined ? '' : String(options.type);
-      this._type = /[^\x20-\x7E]/.test(type) ? '' : type.toLowerCase();
+      this.#type = /[^\x20-\x7E]/.test(type) ? '' : type.toLowerCase();
     }
     get size() { return blobs.get(this).length; }
-    get type() { return this._type; }
+    get type() { return this.#type; }
     async arrayBuffer() { return bytesOf(this).slice().buffer; }
     async bytes() { return bytesOf(this).slice(); }
     async text() { return new TextDecoder().decode(bytesOf(this)); }
-    slice(start, end, type) {
+    slice(start = undefined, end = undefined, type = undefined) {
       const data = blobs.get(this), size = data.length;
       start = start === undefined ? 0 : clamp(start); end = end === undefined ? size : clamp(end);
       const from = start < 0 ? Math.max(size + start, 0) : Math.min(start, size), to = end < 0 ? Math.max(size + end, 0) : Math.min(end, size);
@@ -704,39 +767,66 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     textStream() { return this.stream().pipeThrough(new TextDecoderStream()); }
   }
   class File extends Blob {
-    #name; #lastModified;
-    constructor(parts, name, options) {
-      if (arguments.length < 2) throw new TypeError('File requires parts and a name');
+    #name; #modified;
+    constructor(parts, name, options = undefined) {
+      if (arguments.length < 2) throw new TypeError(`Failed to construct 'File': 2 arguments required, but only ${arguments.length} present.`);
       super(parts, options); this.#name = usv(name);
       const time = options?.lastModified === undefined ? Date.now() : Number(options.lastModified);
-      this.#lastModified = Number.isFinite(time) ? Math.trunc(time) : 0;
+      // Node.js keeps the number. Chrome converts it to a `long long`, which wraps.
+      this.#modified = node ? time || 0 : Number.isSafeInteger(time) ? time : Number.isFinite(time) ? Number(BigInt.asIntN(64, BigInt(Math.trunc(time)))) : 0;
     }
     get name() { return this.#name; }
-    get lastModified() { return this.#lastModified; }
+    get lastModified() { return this.#modified; }
   }
-  for (const [Type, length] of [[Blob, 0], [File, 2]]) { Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name }); Object.defineProperty(Type, 'length', { configurable: true, value: length }); }
+  // Node.js has no `lastModifiedDate` and `webkitRelativePath`.
+  if (!node) Object.defineProperties(File.prototype, Object.getOwnPropertyDescriptors({ get lastModifiedDate() { return new Date(this.lastModified); }, get webkitRelativePath() { return ''; } }));
+  for (const Type of [Blob, File]) {
+    for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor') Object.defineProperty(Type.prototype, key, { enumerable: true });
+    Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name });
+  }
   const forms = new WeakMap();
-  const formValue = (value, filename) => {
-    if (filename !== undefined && !(value instanceof Blob)) throw new TypeError('Filename requires a Blob');
+  // With a third argument, the value must be a Blob.
+  const formValue = (value, filename, named) => {
+    if (named && !(value instanceof Blob)) throw new TypeError('Filename requires a Blob');
     if (!(value instanceof Blob)) return usv(value);
-    return value instanceof File && filename === undefined ? value : new File([value], filename ?? 'blob', { type: value.type });
+    return value instanceof File && filename === undefined ? value : new File([value], filename ?? 'blob', { type: value.type, lastModified: value.lastModified });
   };
+  const formIterator = pairIterator('FormData Iterator', list => list);
+  // The entry list of a FormData changes in place, so its iterators see each change.
   class FormData {
-    constructor(form, submitter = null) { forms.set(this, []); if (form !== undefined) { if (typeof HTMLFormElement !== 'function' || !(form instanceof HTMLFormElement)) throw new TypeError('Expected a form element'); form._entries(submitter, this); } }
-    append(name, value, filename) { forms.get(this).push([usv(name), formValue(value, filename)]); }
-    set(name, value, filename) { name = usv(name); value = formValue(value, filename); const list = forms.get(this), first = list.findIndex(pair => pair[0] === name); if (first < 0) list.push([name, value]); else { list[first] = [name, value]; forms.set(this, list.filter((pair, i) => pair[0] !== name || i === first)); } }
-    delete(name) { name = usv(name); forms.set(this, forms.get(this).filter(pair => pair[0] !== name)); }
-    get(name) { name = usv(name); return forms.get(this).find(pair => pair[0] === name)?.[1] ?? null; }
-    getAll(name) { name = usv(name); return forms.get(this).filter(pair => pair[0] === name).map(pair => pair[1]); }
-    has(name) { name = usv(name); return forms.get(this).some(pair => pair[0] === name); }
-    *entries() { for (let i = 0; i < forms.get(this).length; i++) yield forms.get(this)[i].slice(); }
-    *keys() { for (const [key] of this) yield key; }
-    *values() { for (const [, value] of this) yield value; }
-    forEach(fn, thisArg) { for (const [key, value] of this) fn.call(thisArg, value, key, this); }
-    [Symbol.iterator]() { return this.entries(); }
+    constructor(form = undefined, submitter = null) {
+      forms.set(this, []);
+      if (form === undefined) return;
+      if (typeof HTMLFormElement !== 'function' || !(form instanceof HTMLFormElement)) throw new TypeError('Expected a form element');
+      if (submitter != null) {
+        if (!(submitter instanceof HTMLButtonElement && submitter.type === 'submit' || submitter instanceof HTMLInputElement && (submitter.type === 'submit' || submitter.type === 'image'))) throw new TypeError('The submitter is not a submit button');
+        if (submitter.form !== form) throw new DOMException('The submitter is not owned by this form', 'NotFoundError');
+      }
+      form._entries(submitter, this);
+    }
+    append(name, value, filename = undefined) { needs(arguments.length, 2); forms.get(this).push([usv(name), formValue(value, filename, arguments.length > 2)]); }
+    set(name, value, filename = undefined) {
+      needs(arguments.length, 2); name = usv(name); value = formValue(value, filename, arguments.length > 2);
+      const list = forms.get(this), first = list.findIndex(pair => pair[0] === name);
+      if (first < 0) list.push([name, value]);
+      else { list[first] = [name, value]; for (let i = list.length - 1; i > first; i--) if (list[i][0] === name) list.splice(i, 1); }
+    }
+    delete(name) { needs(arguments.length, 1); name = usv(name); const list = forms.get(this); for (let i = list.length - 1; i >= 0; i--) if (list[i][0] === name) list.splice(i, 1); }
+    get(name) { needs(arguments.length, 1); name = usv(name); return forms.get(this).find(pair => pair[0] === name)?.[1] ?? null; }
+    getAll(name) { needs(arguments.length, 1); name = usv(name); return forms.get(this).filter(pair => pair[0] === name).map(pair => pair[1]); }
+    has(name) { needs(arguments.length, 1); name = usv(name); return forms.get(this).some(pair => pair[0] === name); }
+    keys() { return formIterator(forms.get(this), 0); }
+    values() { return formIterator(forms.get(this), 1); }
+    entries() { return formIterator(forms.get(this), 2); }
+    forEach(fn, thisArg = undefined) {
+      const list = forms.get(this);
+      if (typeof fn !== 'function') throw new TypeError('Expected a function');
+      for (let i = 0; i < list.length; i++) fn.call(thisArg, list[i][1], list[i][0], this);
+    }
   }
-  // `bodyLengths` has the size of a body that streams a picked file.
-  const memoryBodies = new WeakMap(), bodyLengths = new WeakMap(), bodies = new WeakMap(), responses = new WeakMap(), requests = new WeakMap();
+  Object.defineProperty(FormData.prototype, Symbol.iterator, { configurable: true, writable: true, value: FormData.prototype.entries });
+  // `bodyLengths` has the size of a body that streams a picked file. `bodySignals` has the signal of a fetched body.
+  const memoryBodies = new WeakMap(), bodyLengths = new WeakMap(), bodySignals = new WeakMap(), bodies = new WeakMap(), responses = new WeakMap(), requests = new WeakMap();
   const extractBody = (input, headers) => {
     if (input == null) return null;
     if (input instanceof ReadableStream) { if (input.locked || disturbed(input)) throw new TypeError('Body is already used'); return input; }
@@ -750,11 +840,16 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         if (value instanceof File) parts.push(`; filename="${escape(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`, value, '\r\n');
         else parts.push('\r\n\r\n', value.replace(/\r?\n|\r/g, '\r\n'), '\r\n');
       }
-      if (parts.length) parts.push(`--${boundary}--\r\n`); blob = new Blob(parts); type = 'multipart/form-data; boundary=' + boundary;
+      parts.push(`--${boundary}--\r\n`); blob = new Blob(parts); type = 'multipart/form-data; boundary=' + boundary;
     } else if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) blob = new Blob([input]);
     else { blob = new Blob([String(input)]); type = input instanceof URLSearchParams ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'text/plain;charset=UTF-8'; }
     if (type && !headers.has('content-type')) headers.set('content-type', type);
-    const stream = blob.stream(), data = blobs.get(blob);
+    // The source and the strategy have no prototype, so a change to Object.prototype does not change the stream.
+    const data = blobs.get(blob); let offset = 0;
+    const stream = new ReadableStream({ __proto__: null, type: 'bytes', pull(controller) {
+      if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; }
+      if (offset === data.length) controller.close();
+    } }, { __proto__: null });
     if (data instanceof Uint8Array) memoryBodies.set(stream, data); else bodyLengths.set(stream, data.length);
     return stream;
   };
@@ -794,63 +889,84 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     for (const map of [memoryBodies, bodyLengths]) if (map.has(body)) { map.set(branches[0], map.get(body)); map.set(branches[1], map.get(body)); }
     bodies.set(object, branches[0]); return branches[1];
   };
-  class Body {
-    get body() { return bodies.get(this); }
-    get bodyUsed() { return !!this.body && disturbed(this.body); }
-    async arrayBuffer() { return (await consume(this)).buffer; }
-    bytes() { return consume(this); }
-    async text() { return new TextDecoder().decode(await consume(this, undefined, false)); }
-    async json() { return JSON.parse(await this.text()); }
-    async blob() { return adopt(await consume(this), this.headers.get('content-type') ?? ''); }
-    async formData() {
-      const type = this.headers.get('content-type') ?? '', result = new FormData();
-      if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(new TextDecoder('utf-8', { ignoreBOM: true }).decode(await this.arrayBuffer()))) result.append(name, value); return result; }
-      const boundary = /^\s*multipart\/form-data\s*;(?:.*;)?\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type);
-      if (!boundary) { await consume(this, undefined, false); throw new TypeError('The body is not form data'); }
-      const data = await consume(this, undefined, false), decoder = new TextDecoder(), invalid = () => new TypeError('Invalid multipart/form-data body');
-      const delimiter = new TextEncoder().encode('\r\n--' + (boundary[1] ?? boundary[2])), crlf = new Uint8Array([13, 10, 13, 10]);
-      const find = (pattern, from) => {
-        for (let at = data.indexOf(pattern[0], from); at >= 0 && at <= data.length - pattern.length; at = data.indexOf(pattern[0], at + 1)) {
-          let i = 1; while (i < pattern.length && data[at + i] === pattern[i]) i++;
-          if (i === pattern.length) return at;
-        }
-        return -1;
-      };
-      // As in Chrome, a preamble before the first delimiter is skipped.
-      const first = find(delimiter.subarray(2), 0) === 0 ? 0 : find(delimiter, 0) + 2;
-      if (first < 2 && first !== 0) throw invalid();
-      const unescape = value => value.replace(/%(0A|0D|22)/gi, code => String.fromCharCode(parseInt(code.slice(1), 16)));
-      for (let at = first + delimiter.length - 2; ;) {
-        if (data[at] === 45 && data[at + 1] === 45) return result;
-        if (data[at] !== 13 || data[at + 1] !== 10) throw invalid();
-        const head = find(crlf, at), end = head < 0 ? -1 : find(delimiter, head + 2);
-        if (end < 0) throw invalid();
-        const headers = decoder.decode(data.subarray(at + 2, head)), disposition = /^content-disposition:\s*form-data\s*(;.*)$/im.exec(headers)?.[1] ?? '';
-        const name = /;\s*name="([^"]*)"/i.exec(disposition)?.[1], filename = /;\s*filename="([^"]*)"/i.exec(disposition)?.[1], body = data.subarray(head + 4, Math.max(head + 4, end));
-        if (name === undefined) throw invalid();
-        if (filename === undefined) result.append(unescape(name), decoder.decode(body));
-        else result.append(unescape(name), new File([body], unescape(filename), { type: /^content-type:\s*(.*?)\s*$/im.exec(headers)?.[1] ?? 'text/plain' }));
-        at = end + delimiter.length;
+  // Request and Response each get their own body members, which check the receiver as in Chrome.
+  const bodyMembers = states => {
+    const own = self => { if (!states.has(self)) throw new TypeError('Illegal invocation'); return self; };
+    // After an abort, the body of a fetched response fails at once, as in Chrome.
+    const use = self => { const signal = bodySignals.get(bodies.get(own(self))); if (signal?.aborted) throw signal.reason; return self; };
+    return Object.getOwnPropertyDescriptors({
+      get body() { return bodies.get(own(this)); },
+      get bodyUsed() { const body = bodies.get(own(this)); return !!body && disturbed(body); },
+      async arrayBuffer() { return (await consume(use(this))).buffer; },
+      async blob() { return adopt(await consume(use(this)), this.headers.get('content-type') ?? ''); },
+      async bytes() { return consume(use(this)); },
+      async formData() { return readForm(use(this)); },
+      async json() { return JSON.parse(new TextDecoder().decode(await consume(use(this), undefined, false))); },
+      async text() { return new TextDecoder().decode(await consume(use(this), undefined, false)); },
+      textStream() {
+        const body = bodies.get(use(this));
+        if (body && (body.locked || disturbed(body))) throw new TypeError('Body is already used');
+        return body ? body.pipeThrough(new TextDecoderStream()) : new ReadableStream({ start(controller) { controller.close(); } });
+      },
+    });
+  };
+  const readForm = async object => {
+    const type = object.headers.get('content-type') ?? '', result = new FormData();
+    if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(new TextDecoder('utf-8', { ignoreBOM: true }).decode(await consume(object, undefined, false)))) result.append(name, value); return result; }
+    const boundary = /^\s*multipart\/form-data\s*;(?:.*;)?\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type);
+    if (!boundary) { await consume(object, undefined, false); throw new TypeError('The body is not form data'); }
+    const data = await consume(object, undefined, false), decoder = new TextDecoder('utf-8', { ignoreBOM: true }), invalid = () => new TypeError('Invalid multipart/form-data body');
+    const delimiter = new TextEncoder().encode('\r\n--' + (boundary[1] ?? boundary[2])), crlf = new Uint8Array([13, 10, 13, 10]);
+    const find = (pattern, from) => {
+      for (let at = data.indexOf(pattern[0], from); at >= 0 && at <= data.length - pattern.length; at = data.indexOf(pattern[0], at + 1)) {
+        let i = 1; while (i < pattern.length && data[at + i] === pattern[i]) i++;
+        if (i === pattern.length) return at;
       }
+      return -1;
+    };
+    // As in Chrome, a preamble before the first delimiter is skipped.
+    const first = find(delimiter.subarray(2), 0) === 0 ? 0 : find(delimiter, 0) + 2;
+    if (first < 2 && first !== 0) throw invalid();
+    const unescape = value => value.replace(/%(0A|0D|22)/gi, code => String.fromCharCode(parseInt(code.slice(1), 16)));
+    for (let at = first + delimiter.length - 2; ;) {
+      // A delimiter can have transport padding. The close delimiter ends the body or a line.
+      const close = data[at] === 45 && data[at + 1] === 45;
+      if (close) at += 2;
+      while (data[at] === 32 || data[at] === 9) at++;
+      if (close && at === data.length) return result;
+      if (data[at] !== 13 || data[at + 1] !== 10) throw invalid();
+      if (close) return result;
+      const head = find(crlf, at), end = head < 0 ? -1 : find(delimiter, head + 2);
+      if (end < 0) throw invalid();
+      const headers = decoder.decode(data.subarray(at + 2, head)), disposition = /^content-disposition:\s*form-data\s*(;.*)$/im.exec(headers)?.[1] ?? '';
+      // A parameter can be quoted or not.
+      const named = /;\s*name=(?:"([^"]*)"|([^;\s"]*))/i.exec(disposition), filed = /;\s*filename=(?:"([^"]*)"|([^;\s"]*))/i.exec(disposition);
+      const name = named?.[1] ?? named?.[2], filename = filed?.[1] ?? filed?.[2], body = data.subarray(head + 4, Math.max(head + 4, end));
+      if (name === undefined) throw invalid();
+      if (filename === undefined) result.append(unescape(name), decoder.decode(body));
+      else result.append(unescape(name), new File([body], unescape(filename), { type: /^content-type:\s*(.*?)\s*$/im.exec(headers)?.[1] ?? 'text/plain' }));
+      at = end + delimiter.length;
     }
-  }
+  };
   // A preload `document` is a proxy that asks the page, so a preload resolves against its location.
   const apiBase = () => (node ? undefined : globalThis.document?.baseURI) ?? globalThis.location?.href;
   const requestEnums = { cache: ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached'], credentials: ['omit', 'same-origin', 'include'], duplex: ['half'], mode: ['same-origin', 'no-cors', 'cors', 'navigate'],
-    priority: ['high', 'low', 'auto'], redirect: ['follow', 'error', 'manual'], referrerPolicy: ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'] };
+    priority: ['high', 'low', 'auto'], targetAddressSpace: ['local', 'private', 'loopback', 'public', 'unknown'], redirect: ['follow', 'error', 'manual'], referrerPolicy: ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'] };
   const requestEnum = (name, value, fallback) => {
     if (value === undefined) return fallback;
     value = String(value); if (!requestEnums[name].includes(value)) throw new TypeError(`'${value}' is not a valid ${name}`); return value;
   };
-  class Request extends Body {
-    constructor(input, init) {
-      super();
+  // A dictionary argument of WebIDL is undefined, null or an object.
+  const initOf = value => { if (value != null && typeof value !== 'object' && typeof value !== 'function') throw new TypeError('The provided value is not a dictionary'); return value ?? {}; };
+  class Request {
+    constructor(input, init = undefined) {
+      needs(arguments.length, 1);
       const source = input instanceof Request ? requests.get(input) : null;
       let url = source?.url;
       if (!source) { const parsed = new URL(String(input), apiBase()); if (parsed.username || parsed.password) throw new TypeError('Request URLs cannot contain credentials'); url = parsed.href; }
       // Members are read once, in the order of the standard.
-      const { body, cache, credentials, duplex, headers: headerInit, integrity, keepalive, method: methodInit, mode: modeInit, priority, redirect, referrer: referrerInit, referrerPolicy, signal: signalInit, window } = init ?? {};
-      const filled = [body, cache, credentials, duplex, headerInit, integrity, keepalive, methodInit, modeInit, priority, redirect, referrerInit, referrerPolicy, signalInit, window].some(value => value !== undefined);
+      const { body, cache, credentials, duplex, headers: headerInit, integrity, keepalive, method: methodInit, mode: modeInit, priority, redirect, referrer: referrerInit, referrerPolicy, signal: signalInit, targetAddressSpace, window } = initOf(init);
+      const filled = [body, cache, credentials, duplex, headerInit, integrity, keepalive, methodInit, modeInit, priority, redirect, referrerInit, referrerPolicy, signalInit, targetAddressSpace, window].some(value => value !== undefined);
       if (window != null) throw new TypeError('RequestInit window must be null');
       let referrer = filled ? 'about:client' : source?.referrer ?? 'about:client';
       if (referrerInit !== undefined) {
@@ -861,7 +977,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (mode === 'navigate') throw new TypeError('Request mode cannot be navigate');
       const state = { url, method: source?.method ?? 'GET', headers: null, destination: '', referrer, referrerPolicy: requestEnum('referrerPolicy', referrerPolicy, filled ? '' : source?.referrerPolicy ?? ''), mode,
         credentials: requestEnum('credentials', credentials, source?.credentials ?? 'same-origin'), cache: requestEnum('cache', cache, source?.cache ?? 'default'), redirect: requestEnum('redirect', redirect, source?.redirect ?? 'follow'),
-        integrity: integrity === undefined ? source?.integrity ?? '' : String(integrity), keepalive: keepalive === undefined ? source?.keepalive ?? false : !!keepalive, isReloadNavigation: false, isHistoryNavigation: false, signal: null, duplex: 'half' };
+        integrity: integrity === undefined ? source?.integrity ?? '' : String(integrity), keepalive: keepalive === undefined ? source?.keepalive ?? false : !!keepalive, isReloadNavigation: false, isHistoryNavigation: false, signal: null, duplex: 'half',
+        targetAddressSpace: requestEnum('targetAddressSpace', targetAddressSpace, 'unknown').replace('private', 'local') };
       if (state.cache === 'only-if-cached' && mode !== 'same-origin') throw new TypeError('only-if-cached requires same-origin mode');
       if (methodInit !== undefined) {
         const method = String(methodInit), upper = method.toUpperCase();
@@ -897,19 +1014,20 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       bodies.set(result, body); return result;
     }
   }
-  for (const key of ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal', 'duplex']) Object.defineProperty(Request.prototype, key, { get() { return requests.get(this)[key]; }, enumerable: true, configurable: true });
-  class Response extends Body {
-    constructor(body = null, init = {}) {
-      init ??= {};
-      super(); const status = Number(init.status ?? 200), statusText = String(init.statusText ?? '');
-      if (!Number.isInteger(status) || status < 200 || status > 599) throw new RangeError('Invalid response status');
+  class Response {
+    constructor(body = null, init = undefined) {
+      init = initOf(init);
+      // `unsigned short` of WebIDL wraps the number.
+      let status = init.status === undefined ? 200 : Math.trunc(Number(init.status)) % 65536 || 0; if (status < 0) status += 65536;
+      const statusText = init.statusText === undefined ? '' : String(init.statusText);
+      if (status < 200 || status > 599) throw new RangeError('Invalid response status');
       if (/[^\t\x20-\x7E\x80-\xFF]/.test(statusText)) throw new TypeError('Invalid status text');
       if (body !== null && [204, 205, 304].includes(status)) throw new TypeError('This status cannot have a body');
       const list = guardedHeaders(3, init.headers);
       bodies.set(this, extractBody(body, list));
       responses.set(this, { status, statusText, headers: list, url: '', redirected: false, type: 'default' });
     }
-    get ok() { return this.status >= 200 && this.status <= 299; }
+    get ok() { const status = responses.get(this).status; return status >= 200 && status <= 299; }
     clone() {
       const body = cloneBody(this), result = new Response(), own = headers.get(this.headers);
       bodies.set(result, body); responses.set(result, { ...responses.get(this), headers: guardedHeaders(own.guard, undefined, own.list) });
@@ -917,26 +1035,60 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     static error() { const result = new Response(); Object.assign(responses.get(result), { status: 0, type: 'error' }); headers.get(result.headers).guard = 4; return result; }
     static redirect(url, status = 302) {
+      needs(arguments.length, 1);
       if (![301, 302, 303, 307, 308].includes(Number(status))) throw new RangeError('Invalid redirect status');
       const result = new Response(null, { status, headers: { location: new URL(url, apiBase()).href } }); headers.get(result.headers).guard = 4; return result;
     }
-    static json(data, init = {}) {
+    static json(data, init = undefined) {
+      needs(arguments.length, 1);
       const text = JSON.stringify(data); if (text === undefined) throw new TypeError('Value is not JSON serializable');
-      init ??= {};
+      init = initOf(init);
       const headers = new Headers(init.headers); if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       return new Response(text, { ...init, headers });
     }
   }
-  for (const key of ['status', 'statusText', 'headers', 'url', 'redirected', 'type']) Object.defineProperty(Response.prototype, key, { get() { return responses.get(this)[key]; }, enumerable: true });
-  // As in browsers, the members are read-only accessors of the prototype.
+  for (const [Type, states, keys] of [[Request, requests, ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal', 'duplex', 'targetAddressSpace']],
+    [Response, responses, ['type', 'url', 'redirected', 'status', 'statusText', 'headers']]]) {
+    for (const key of keys) Object.defineProperty(Type.prototype, key, { get: Object.getOwnPropertyDescriptor({ get [key]() { return states.get(this)[key]; } }, key).get, enumerable: true, configurable: true });
+    Object.defineProperties(Type.prototype, bodyMembers(states));
+  }
+  // As in WebIDL, the members of these interfaces are enumerable.
+  for (const Type of [AbortSignal, AbortController, TaskSignal, TaskController, Headers, FormData, Request, Response]) for (const target of [Type, Type.prototype]) {
+    for (const key of Object.getOwnPropertyNames(target)) if (!['constructor', 'length', 'name', 'prototype'].includes(key)) Object.defineProperty(target, key, { enumerable: true });
+  }
+  // As in Chrome, a source is a window or a port, and `ports` is a frozen array.
+  const noPorts = Object.freeze([]);
   class MessageEvent extends Event {
     #data; #origin; #lastEventId; #source; #ports;
-    constructor(type, options) { options ??= {}; super(type, options); this.#data = options.data ?? null; this.#origin = options.origin ?? ''; this.#ports = options.ports ?? []; this.#source = options.source ?? null; this.#lastEventId = options.lastEventId ?? ''; }
-    get data() { return this.#data; } get origin() { return this.#origin; } get lastEventId() { return this.#lastEventId; } get source() { return this.#source; } get ports() { return this.#ports; }
-    initMessageEvent(type, bubbles = false, cancelable = false, data = null, origin = '', lastEventId = '', source = null, ports = []) {
-      this.initEvent(type, bubbles, cancelable); this.#data = data; this.#origin = origin; this.#lastEventId = lastEventId; this.#source = source; this.#ports = ports;
+    constructor(type, options = undefined) {
+      if (!arguments.length) throw new TypeError("Failed to construct 'MessageEvent': 1 argument required, but only 0 present.");
+      super(type, options);
+      this.#init(options ?? {});
     }
+    #init({ data = null, origin = '', lastEventId = '', source = null, ports = noPorts }) {
+      if (source !== null && typeof source?.postMessage !== 'function') throw new TypeError("The provided value is not of type '(MessagePort or ServiceWorker or Window)'.");
+      if (ports !== noPorts) {
+        if (typeof ports !== 'object' || typeof ports?.[Symbol.iterator] !== 'function') throw new TypeError('The ports cannot be converted to a sequence.');
+        ports = Array.isArray(ports) && !ports.length ? noPorts : Object.freeze(Array.from(ports));
+        for (const port of ports) if (!(port instanceof globalThis.MessagePort)) throw new TypeError("The ports must be of type 'MessagePort'.");
+      }
+      this.#data = data; this.#origin = `${origin}`; this.#lastEventId = `${lastEventId}`; this.#source = source; this.#ports = ports;
+    }
+    get data() { return this.#data; }
+    get origin() { return this.#origin; }
+    get lastEventId() { return this.#lastEventId; }
+    get source() { return this.#source; }
+    get ports() { return this.#ports; }
+    get userActivation() { return null; }
+    initMessageEvent(type, bubbles = false, cancelable = false, data = null, origin = '', lastEventId = '', source = null, ports = noPorts) {
+      if (!arguments.length) throw new TypeError("Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument required, but only 0 present.");
+      if (eventStates.get(this).dispatching) return;
+      this.initEvent(type, bubbles, cancelable); this.#init({ data, origin, lastEventId, source, ports });
+    }
+    // The trusted event of a message of the runtime, which can be undefined.
+    static { internal.__omappMessage = (type, init) => { const event = new MessageEvent(type, init); event.#data = init.data; return trusted(event); }; }
   }
+  for (const key of Object.getOwnPropertyNames(MessageEvent.prototype)) if (key !== 'constructor') Object.defineProperty(MessageEvent.prototype, key, { enumerable: true });
   class CloseEvent extends Event {
     #code; #reason; #clean;
     constructor(type, options = undefined) {
@@ -1102,20 +1254,26 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const uploadProgress = Symbol(), initiator = Symbol();
   const appTypes = { __proto__: null, wasm: 'application/wasm', json: 'application/json', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', html: 'text/html', htm: 'text/html', txt: 'text/plain', xml: 'text/xml', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', glb: 'model/gltf-binary', pdf: 'application/pdf' };
   const timed = ({ url, start, ...fields }) => internal.__omappTiming('resource', url, start, { ...fields, responseEnd: performance.now() });
-  const fetch = (input, init) => new Promise((resolve, reject) => {
+  const fetch = (input, init = undefined) => new Promise((resolve, reject) => {
     let request;
     try {
       request = new Request(input, init); request.signal.throwIfAborted();
       // The href is ASCII, with its scheme in lowercase.
       const href = request.url, protocol = href.slice(0, href.indexOf(':') + 1), hash = href.indexOf('#'), url = hash < 0 ? href : href.slice(0, hash);
+      // A local response comes in a microtask, so an abort right after fetch() rejects it, and an abort later fails its body.
+      const local = (body, list, statusText = 'OK', status = 200) => {
+        const response = new Response(body, { status, headers: list }), signal = request.signal;
+        Object.assign(responses.get(response), { url, type: 'basic', statusText }); headers.get(response.headers).guard = 4;
+        if (response.body && signals.get(signal).sources?.size) bodySignals.set(response.body, signal);
+        queueMicrotask(() => { if (signal.aborted) reject(signal.reason); else resolve(response); });
+      };
       if (protocol === 'app:') {
         if (!['GET', 'HEAD'].includes(request.method)) throw new TypeError('Bundled assets require GET');
         const query = url.indexOf('?'), path = query < 0 ? url : url.slice(0, query), dot = path.lastIndexOf('.');
         const type = (dot > path.lastIndexOf('/') && appTypes[path.slice(dot + 1).toLowerCase()]) || 'application/octet-stream';
         const data = call('web.asset', url), finish = bytes => {
           if (!bytes) { reject(new TypeError('Failed to fetch')); return; }
-          const response = new Response(request.method === 'HEAD' ? null : decodeBytes(bytes), { headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
-          resolve(response);
+          local(request.method === 'HEAD' ? null : decodeBytes(bytes), { 'content-type': type }, '');
         };
         const pool = typeof data === 'number';
         if (!pool && !reads.size) { finish(data); return; }
@@ -1127,7 +1285,6 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         return;
       }
       if (protocol === 'data:') {
-        if (request.method !== 'GET') throw new TypeError('Data URLs require GET');
         const source = url.slice(5), comma = source.indexOf(',');
         if (comma < 0) throw new TypeError('Invalid data URL');
         let type = source.slice(0, comma), raw = source.slice(comma + 1), data;
@@ -1144,13 +1301,23 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         }
         if (base64) { type = type.slice(0, -7); data = Uint8Array.fromBase64(raw ?? codec.decode(data, 1)); }
         if (!type) type = 'text/plain;charset=US-ASCII'; else if (type.startsWith(';')) type = 'text/plain' + type;
-        const response = new Response(data, { statusText: 'OK', headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
-        resolve(response); return;
+        // As in Chrome, any method reads the data, and HEAD gives an empty body.
+        local(request.method === 'HEAD' ? new Uint8Array() : data, { 'content-type': type }); return;
       }
       if (protocol === 'blob:') {
-        const blob = objectURLs.get(url); if (!blob || request.method !== 'GET') throw new TypeError('Invalid Blob URL request');
-        const response = new Response(blob, { statusText: 'OK', headers: { 'content-type': blob.type, 'content-length': String(blob.size) } }); Object.assign(responses.get(response), { url, type: 'basic' }); headers.get(response.headers).guard = 4;
-        resolve(response); return;
+        let blob = objectURLs.get(url), status = 200; if (!blob || request.method !== 'GET') throw new TypeError('Invalid Blob URL request');
+        // As in Chrome, a type that is not a MIME type gives an empty Content-Type.
+        const list = { 'content-type': /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+[\t ]*(?:;|$)/.test(blob.type) ? blob.type : '' }, range = request.headers.get('range');
+        if (range !== null) {
+          // A single range, as the standard parses it.
+          const size = blob.size, match = /^bytes[\t ]*=[\t ]*(\d*)[\t ]*-[\t ]*(\d*)$/.exec(range);
+          let start = match?.[1] ? Number(match[1]) : null, end = match?.[2] ? Number(match[2]) : null;
+          if (start === null ? !end : start >= size || end !== null && start > end) throw new TypeError('Invalid range');
+          if (start === null) { start = Math.max(size - end, 0); end = size - 1; } else if (end === null || end >= size) end = size - 1;
+          blob = blob.slice(start, end + 1, blob.type); status = 206; list['content-range'] = `bytes ${start}-${end}/${size}`;
+        }
+        list['content-length'] = String(blob.size);
+        local(blob, list, 'OK', status); return;
       }
       if (!['http:', 'https:'].includes(protocol)) throw new TypeError('Fetch supports HTTP, HTTPS, Blob, and data URLs');
     }
@@ -1226,6 +1393,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
           cancel() { cleanup(event.id, state); state.pullDone?.(); },
         });
         const response = new Response(); bodies.set(response, body);
+        if (body && signals.get(state.signal).sources?.size) bodySignals.set(body, state.signal);
         Object.assign(responses.get(response), { status: manual ? 0 : event.status, statusText: manual ? '' : event.statusText,
           headers: guardedHeaders(4, manual ? [] : event.headers), url: manual ? '' : event.url, redirected: event.redirected, type: manual ? 'opaqueredirect' : 'basic' });
         state.resolve(response);
@@ -1238,7 +1406,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         state.pullDone?.(); state.pullDone = null;
       } else {
         if (event.kind === 'done') { timed(state.timing); state.controller?.deref()?.close(); }
-        else { const error = new TypeError(event.message, event.code ? { cause: Object.assign(new Error(`${event.syscall} ${event.code}`), { code: event.code, errno: event.errno, syscall: event.syscall }) } : undefined); if (event.blocked) blocked.add(error); state.reject(error); state.controller?.deref()?.error(error); }
+        // As in Chrome and Node.js, the message is the same for each network error, and the cause has the details.
+        else { const error = new TypeError(node ? 'fetch failed' : 'Failed to fetch', { cause: Object.assign(new Error(event.message), event.code && { code: event.code, errno: event.errno, syscall: event.syscall }) }); if (event.blocked) blocked.add(error); state.reject(error); state.controller?.deref()?.error(error); }
         state.pullDone?.(); cleanup(event.id, state);
       }
     }
@@ -1411,8 +1580,13 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   const progress = ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
   for (const [Type, names] of [[WebSocket, ['open', 'message', 'error', 'close']], [EventSource, ['open', 'message', 'error']], [XMLHttpRequestEventTarget, progress], [XMLHttpRequest, ['readystatechange']], [FileReader, progress]]) defineHandlers(Type.prototype, names);
-  Object.assign(globalThis, { FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TaskSignal, TaskController, TaskPriorityChangeEvent, TextEncoder, TextDecoder, TextEncoderStream,
-    TextDecoderStream, URL, URLSearchParams, crypto, Headers, Request, Response, Blob, File, FormData, fetch, WebSocket, MessageEvent, CloseEvent });
+  // As in Chrome, interfaces are not enumerable on the global object, and operations and attributes are. An interface
+  // has its name as its tag.
+  for (const [name, value] of Object.entries({ FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TaskSignal, TaskController, TaskPriorityChangeEvent, TextEncoder, TextDecoder, TextEncoderStream,
+    TextDecoderStream, URL, URLSearchParams, Headers, Request, Response, Blob, File, FormData, fetch, WebSocket, MessageEvent, CloseEvent })) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: name[0] > 'Z' });
+    if (name[0] < 'a' && !Object.hasOwn(value.prototype, Symbol.toStringTag)) Object.defineProperty(value.prototype, Symbol.toStringTag, { value: name, configurable: true });
+  }
   // Like Node.js and Electron, the main process has no global `EventSource`, only the one of `undici`.
   if (!node) globalThis.EventSource = EventSource;
   poll.EventSource = EventSource;

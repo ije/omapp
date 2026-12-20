@@ -8,9 +8,7 @@ FileAPI/BlobURL/test2-manual.html 0/0 error
 FileAPI/FileReader/test_errors-manual.html 0/0 error
 FileAPI/FileReader/test_notreadableerrors-manual.html 0/0 error
 FileAPI/FileReader/test_securityerrors-manual.html 0/0 error
-FileAPI/FileReader/workers.html 0/1 error
 FileAPI/blob/Blob-constructor-dom.window.js 2/4
-FileAPI/blob/Blob-constructor.any.js 72/73
 FileAPI/file/send-file-form-controls.html 0/12 error
 FileAPI/file/send-file-form-iso-2022-jp.html 0/6 error
 FileAPI/file/send-file-form-punctuation.html 0/27 error
@@ -25,10 +23,10 @@ FileAPI/file/send-file-formdata.any.js 0/1
 FileAPI/filelist-section/filelist.html 6/7
 FileAPI/filelist-section/filelist_multiple_selected_files-manual.html 0/0 error
 FileAPI/filelist-section/filelist_selected_file-manual.html 0/0 error
-FileAPI/historical.https.html 11/12
+FileAPI/historical.https.html 10/12
 FileAPI/idlharness-manual.html 0/0 error
-FileAPI/idlharness.any.js 67/111
-FileAPI/idlharness.html 30/69
+FileAPI/idlharness.any.js 80/111
+FileAPI/idlharness.html 43/69
 FileAPI/progress-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file_img-manual.html 0/0 error
@@ -76,7 +74,23 @@ IndexedDB/structured-clone.any.js 124/125
 IndexedDB/transaction-inflight-worker-terminate.window.js 0/1
 IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error
-IndexedDB/worker-termination-aborts-upgrade.window.js 0/1
+WebCryptoAPI/getRandomValues.any.js 30/39
+WebCryptoAPI/modern-algos/getPublicKey.https.any.js 21/43
+WebCryptoAPI/modern-algos/supports.https.any.js 198/200
+WebCryptoAPI/sign_verify/eddsa_small_order_points.https.any.js 8/14
+compression/compression-bad-chunks.any.js 21/28
+compression/compression-including-empty-chunk.any.js 9/12
+compression/compression-large-flush-output.any.js 3/4
+compression/compression-multiple-chunks.any.js 45/60
+compression/compression-output-length.any.js 3/4
+compression/compression-stream.any.js 10/13
+console/console-count-logging.html 0/1
+console/console-countReset-logging.html 0/1
+console/console-number-format-specifiers-symbol.html 0/1
+console/console-timing-logging.html 0/1
+console/console-timing-missing-label-warnings.tentative.html 0/1
+dom/abort/abort-signal-timeout.html 0/1
+dom/abort/reason-constructor.html 0/1
 dom/events/Body-FrameSet-Event-Handlers.html 24/48
 dom/events/Event-dispatch-click.html 32/33 error
 dom/events/Event-dispatch-on-disabled-elements.html 4/9 error
@@ -86,7 +100,6 @@ dom/events/Event-dispatch-throwing-multiple-globals.html 0/2 error
 dom/events/Event-isTrusted.any.js 0/1
 dom/events/Event-timestamp-cross-realm-getter.html 0/1 error
 dom/events/Event-timestamp-high-resolution.https.html 0/1
-dom/events/Event-timestamp-safe-resolution.html 0/1
 dom/events/EventListener-addEventListener.sub.window.js 0/1 error
 dom/events/EventListener-handleEvent-cross-realm.html 0/5
 dom/events/EventListener-incumbent-global-1.sub.html 0/1
@@ -368,7 +381,7 @@ dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.htm
 dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html 0/5
 dom/traversal/TreeWalker-realm.html 0/2
 encoding/big5-encoder.html 1/13
-encoding/idlharness.any.js 41/57
+encoding/idlharness.any.js 54/57
 encoding/iso-2022-jp-decoder.any.js 0/38
 encoding/iso-2022-jp-encoder.html 1/12
 encoding/json-document-utf8.html 0/5 error
@@ -407,6 +420,7 @@ fetch/api/request/request-cache-no-store.any.js 0/8
 fetch/api/request/request-cache-only-if-cached.any.js 0/14
 fetch/api/request/request-cache-reload.any.js 0/12
 fetch/api/request/request-clone.sub.html 1/2
+fetch/api/request/request-consume-empty.any.js 13/14
 fetch/api/request/request-init-001.sub.html 50/53
 fetch/api/request/request-init-003.sub.html 0/0 error
 fetch/api/request/request-init-priority.any.js 5/8
@@ -418,8 +432,8 @@ html/browsers/the-window-object/named-access-on-the-window-object/id-non-html-el
 html/browsers/the-window-object/named-access-on-the-window-object/live-collection.html 1/2
 html/browsers/the-window-object/named-access-on-the-window-object/named-objects.html 5/6 error
 html/browsers/the-window-object/named-access-on-the-window-object/navigated-named-objects.window.js 0/12 error
-html/browsers/the-window-object/named-access-on-the-window-object/prototype.html 0/4
-html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html 2/7 error
+html/browsers/the-window-object/named-access-on-the-window-object/prototype.html 3/4
+html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html 3/7 error
 html/dom/access-key-label.html 1/2
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
 html/dom/documents/dom-tree-accessors/document.forms.html 4/6
@@ -463,7 +477,7 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html 269/276
 html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 124/126
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 42/43
 html/dom/historical.html 12/13
-html/dom/idlharness.https.html 119/298
+html/dom/idlharness.https.html 121/298
 html/dom/partial-updates/tentative/fragment/sanitize-default.html 0/1 error
 html/dom/partial-updates/tentative/fragment/sanitize-nested.html 0/3
 html/dom/partial-updates/tentative/fragment/sanitize-regular.html 0/1
@@ -554,8 +568,9 @@ html/dom/render-blocking/script-inserted-stylesheet-link.html 0/2 error
 html/dom/render-blocking/stylesheet-link-href-change-keeps-blocking.html 0/1
 html/dom/self-origin.any.js 0/1
 html/dom/self-origin.sub.html 1/11 error
+html/webappapis/microtask-queuing/queue-microtask-cross-realm-callback-report-exception.html 0/0 error
+html/webappapis/structured-clone/structured-clone.any.js 145/152
 streams/callback-incumbent.html 0/5 error
-streams/idlharness.any.js 165/228
 streams/queuing-strategies-size-function-navigation.window.js 0/24 error
 streams/queuing-strategies-size-function-per-global.window.js 0/2
 streams/readable-streams/cross-realm-crash.window.js 0/1
@@ -570,12 +585,16 @@ streams/transferable/service-worker.https.html 0/1 error
 streams/transferable/shared-worker.html 0/2
 streams/transferable/window.html 3/4
 streams/transferable/worker.html 0/3
-streams/transform-streams/errors.any.js 19/21
-streams/transform-streams/general.any.js 25/26
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
 url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
-url/idlharness.any.js 73/77
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
-url/urlsearchparams-constructor.any.js 31/32
+webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html 0/5 error
+webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js 4/9
+webidl/ecmascript-binding/es-exceptions/exceptions.html 6/6 error
+webmessaging/with-options/host-specific-origin.html 0/1
+xhr/formdata/constructor-formelement.html 0/1
+xhr/formdata/constructor-submitter-coordinate.html 0/1
+xhr/formdata/constructor-submitter.html 7/9
+xhr/formdata/submitter-coordinate-value.html 0/1

@@ -65,7 +65,12 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     )?;
   }
   job.online();
-  engine.eval_page(std::str::from_utf8(&job.source)?, &job.url)?;
+  let source = std::str::from_utf8(&job.source)?;
+  if job.native {
+    engine.eval_page(source, &job.url)?;
+  } else {
+    engine.eval_worker(source, &job.url)?;
+  }
   while engine.eval_page(NEXT, &job.url)? == "true" {}
   let (stop, inbox) = (&job.stop, &job.inbox);
   if stop.load(Ordering::Acquire) {

@@ -1290,7 +1290,7 @@ internal.__omappLoaded = () => {
       navigation.domComplete = navigation.loadEventStart = performance.now();
       dispatch(document, trusted(new Event('readystatechange')));
       dispatch(globalThis, new Event('load'));
-      navigation._end((navigation.loadEventEnd = performance.now()));
+      internal.__omappTimingEnd(navigation, (navigation.loadEventEnd = performance.now()));
       dispatch(globalThis, trusted(new PageTransitionEvent('pageshow')));
     }, 0)
   );
@@ -1313,18 +1313,34 @@ internal.__omappWindowEvent = value => {
   currentEvent = value;
   return outer;
 };
-globalThis.postMessage ??= (message, options, transfer) => {
-  const data = structuredClone(message, {
-      transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)
-    }),
-    ports = internal.__omappClonedPorts();
-  setTimeout(() =>
-    dispatch(
-      globalThis,
-      trusted(new MessageEvent('message', { data, ports, origin: location.origin, source: globalThis }))
-    )
-  );
-};
+// The messages of a page worker and the connections of a shared worker are trusted events of its global object.
+internal.__omappGlobalEvent = event => dispatch(globalThis, trusted(event));
+// As in Chrome, the second argument is a target origin and a transfer list follows it, or it is an options object.
+// A message for another origin is dropped.
+globalThis.postMessage ??= {
+  postMessage(message, options = undefined, transfer = undefined) {
+    if (!arguments.length)
+      throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+    const legacy = arguments.length > 2 || (options != null && typeof options !== 'object' && typeof options !== 'function');
+    const target = legacy ? `${options}` : `${options?.targetOrigin ?? '/'}`,
+      origin = location.origin;
+    let allowed = target === '*' || target === '/' || target === origin;
+    if (!allowed)
+      try {
+        // As for `location.origin`, all app: URLs have one origin.
+        const url = new URL(target);
+        allowed = (url.protocol === 'app:' ? 'app://app' : url.protocol === 'file:' ? 'file://' : url.origin) === origin;
+      } catch {
+        throw new DOMException(`Invalid target origin '${target}' in a call to 'postMessage'.`, 'SyntaxError');
+      }
+    const data = structuredClone(message, { transfer: legacy ? transfer : options?.transfer }),
+      ports = internal.__omappClonedPorts();
+    if (allowed)
+      setTimeout(() =>
+        dispatch(globalThis, trusted(internal.__omappMessage('message', { data, ports, origin, source: globalThis })))
+      );
+  }
+}.postMessage;
 // As in Chrome, an idle period lasts until the next frame while the page animates, else 50 ms. Callbacks that wait
 // longer than their timeout run at once.
 const idleCallbacks = new Map();

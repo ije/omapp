@@ -674,8 +674,13 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     ...__platformName === 'win32' && { writeShortcutLink: () => false, readShortcutLink() { throw new Error('shell.readShortcutLink() is not supported'); } },
   });
   if (preload) return { clipboard, shell };
-  // Linux gives the window to the portal, which keeps the dialog above it.
-  const options = args => args.length > 1 ? process.platform === 'linux' && args[0]?.id ? { ...args[1], window: args[0].id } : args[1] : args[0] ?? {};
+  // Linux gives the window to the portal, which keeps the dialog above it. On macOS a message box is a sheet of a visible window.
+  const parent = win => {
+    if (process.platform === 'linux' && win?.id) return { window: win.id };
+    // A window without a native handle gets a free box.
+    if (process.platform === 'darwin' && win?.isVisible?.()) try { return { window: Number(win.getNativeWindowHandle().readBigUInt64LE()) }; } catch {}
+  };
+  const options = args => args.length > 1 ? { ...args[1], ...parent(args[0]) } : args[0] ?? {};
   const replies = new Map();
   let nextReply = 0;
   const later = (op, value) => new Promise(resolve => {
@@ -1155,5 +1160,5 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     popup?.menu.emit('menu-will-close', eventOf());
     popup?.callback?.();
   };
-  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
+  return { clipboard, shell, dialog, parent, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
 };

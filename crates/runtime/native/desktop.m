@@ -1319,7 +1319,10 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
             NSDictionary *(^finish)(NSModalResponse) = ^NSDictionary *(NSModalResponse response) {
                 return @{ @"response": @(response - NSAlertFirstButtonReturn), @"checkboxChecked": @(alert.suppressionButton.state == NSControlStateValueOn), @"input": input.stringValue ?: @"" };
             };
-            NSWindow *window = NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.orderedWindows.firstObject, *host = nil;
+            // As in Electron, the box is a sheet of the given window.
+            NSNumber *handle = args[@"window"];
+            NSWindow *parent = handle ? ((__bridge NSView *)(void *)(uintptr_t)handle.unsignedLongLongValue).window : nil;
+            NSWindow *window = parent ?: NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.orderedWindows.firstObject, *host = nil;
             if (request && !window) {
                 // An alert without a window has no non-modal form, so it hangs from a clear window.
                 NSRect screen = NSScreen.mainScreen.visibleFrame;
@@ -1332,7 +1335,12 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
                 window = host;
             }
             if (request) [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) { emit(finish(response)); [host orderOut:nil]; }];
-            else result = finish([alert runModal]);
+            else if (parent.visible && !parent.attachedSheet) {
+                __block NSModalResponse response = NSModalResponseCancel;
+                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse code) { response = code; [NSApp stopModal]; }];
+                [NSApp runModalForWindow:parent];
+                result = finish(response);
+            } else result = finish([alert runModal]);
         } else return strdup("{\"error\":\"Unknown native operation\"}");
     } else return strdup("{\"error\":\"Unknown native operation\"}");
     return strdup(OmappJSON(@{ @"value": result }).UTF8String);

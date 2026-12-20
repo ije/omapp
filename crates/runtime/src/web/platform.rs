@@ -120,7 +120,7 @@ impl State {
           .context("Compression stream is closed")?;
         ensure!(!*ended || bytes.is_empty(), "Trailing compressed data");
         let (output, read) = codec.write(bytes, if finish { 4 } else { 0 }, ended, LIMIT)?;
-        ensure!(!*ended || read == bytes.len(), "Trailing compressed data");
+        // Data after the end comes back unread: the caller takes the output first, then fails.
         ensure!(
           !finish || *ended || read > 0 || !output.is_empty(),
           "Incomplete compressed data"

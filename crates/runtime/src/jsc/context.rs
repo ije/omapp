@@ -479,12 +479,12 @@ impl JavaScriptCore {
   }
 }
 
-// The engine's own globals.
+// The engine's own globals. With an argument, the time is in steps of 5 microseconds, as pages have it.
 pub(crate) unsafe extern "C" fn now(
   ctx: Ptr,
   _function: Ptr,
   _this: Ptr,
-  _count: usize,
+  count: usize,
   _args: *const Ptr,
   _exception: *mut Ptr,
 ) -> Ptr {
@@ -495,8 +495,14 @@ pub(crate) unsafe extern "C" fn now(
   let elapsed = START
     .get_or_init(std::time::Instant::now)
     .elapsed()
-    .as_secs_f64();
-  unsafe { (api.number)(ctx, elapsed * 1000.) }
+    .as_secs_f64()
+    * 1000.;
+  let time = if count > 0 {
+    (elapsed * 200.).floor() / 200.
+  } else {
+    elapsed
+  };
+  unsafe { (api.number)(ctx, time) }
 }
 
 pub(crate) unsafe extern "C" fn is_proxy(
