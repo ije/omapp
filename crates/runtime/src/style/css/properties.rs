@@ -295,7 +295,7 @@ props! {
     FONT_VARIANT_POSITION "font-variant-position" inherited "*",
     FONT_VARIATION_SETTINGS "font-variation-settings" inherited "*",
     FONT_WEIGHT "font-weight" inherited "normal|bold|bolder|lighter|<number>",
-    FORCED_COLOR_ADJUST "forced-color-adjust" inherited,
+    FORCED_COLOR_ADJUST "forced-color-adjust" inherited "auto|none|preserve-parent-color",
     GAP "gap" "[normal|<non-negative-length-percentage>]{1,2}",
     GRID "grid" "*",
     GRID_AREA "grid-area" "*",
@@ -430,7 +430,7 @@ props! {
     POSITION_TRY_FALLBACKS "position-try-fallbacks" "*",
     POSITION_TRY_ORDER "position-try-order" "*",
     POSITION_VISIBILITY "position-visibility" "*",
-    PRINT_COLOR_ADJUST "print-color-adjust" inherited,
+    PRINT_COLOR_ADJUST "print-color-adjust" inherited "economy|exact",
     QUOTES "quotes" inherited "*",
     R "r" "<length-percentage>|<number>",
     RESIZE "resize" "none|both|horizontal|vertical|block|inline",
@@ -475,7 +475,7 @@ props! {
     SHAPE_MARGIN "shape-margin" "<non-negative-length-percentage>",
     SHAPE_OUTSIDE "shape-outside" "none|<shape-outside>",
     SHAPE_RENDERING "shape-rendering" inherited "auto|optimizespeed|crispedges|geometricprecision",
-    SPEAK "speak" inherited,
+    SPEAK "speak" inherited "none|normal|spell-out|digits|literal-punctuation|no-punctuation",
     STOP_COLOR "stop-color" "<color>",
     STOP_OPACITY "stop-opacity" "<number>|<percentage>",
     STROKE "stroke" inherited "*",
@@ -506,11 +506,11 @@ props! {
     TEXT_EMPHASIS_STYLE "text-emphasis-style" inherited "*",
     TEXT_INDENT "text-indent" inherited "*",
     TEXT_JUSTIFY "text-justify" inherited "auto|none|inter-word|inter-character|distribute",
-    TEXT_ORIENTATION "text-orientation" inherited,
+    TEXT_ORIENTATION "text-orientation" inherited "mixed|upright|sideways|sideways-right",
     TEXT_OVERFLOW "text-overflow" "clip|ellipsis",
     TEXT_RENDERING "text-rendering" inherited "auto|optimizespeed|optimizelegibility|geometricprecision",
     TEXT_SHADOW "text-shadow" inherited "*",
-    TEXT_SIZE_ADJUST "text-size-adjust" inherited,
+    TEXT_SIZE_ADJUST "text-size-adjust" inherited "auto|none|<non-negative-percentage>",
     TEXT_TRANSFORM "text-transform" inherited "none|capitalize|uppercase|lowercase|full-width|full-size-kana",
     TEXT_UNDERLINE_OFFSET "text-underline-offset" inherited "auto|<length-percentage>",
     TEXT_UNDERLINE_POSITION "text-underline-position" inherited "*",
@@ -519,7 +519,7 @@ props! {
     TEXT_WRAP_STYLE "text-wrap-style" inherited "auto|balance|stable|pretty",
     TIMELINE_SCOPE "timeline-scope" "*",
     TOP "top" "auto|<length-percentage>",
-    TOUCH_ACTION "touch-action",
+    TOUCH_ACTION "touch-action" "auto|none|manipulation|[pan-x|pan-left|pan-right|pan-y|pan-up|pan-down|pinch-zoom]+",
     TRANSFORM "transform" "none|[matrix(|matrix3d(|translate(|translate3d(|translatex(|translatey(|translatez(|scale(|scale3d(|scalex(|scaley(|scalez(|rotate(|rotate3d(|rotatex(|rotatey(|rotatez(|skew(|skewx(|skewy(|perspective(]+",
     TRANSFORM_BOX "transform-box" "content-box|border-box|fill-box|stroke-box|view-box",
     TRANSFORM_ORIGIN "transform-origin" "*",
@@ -636,7 +636,7 @@ impl Prop {
 
   // The standard property that Chrome also takes under this `-webkit-` name.
   pub(crate) fn unprefixed(name: &str) -> Option<&str> {
-    const ALIASES: &str = "opacity writing-mode shape-outside shape-margin box-decoration-break font-feature-settings border-image hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function user-select";
+    const ALIASES: &str = "opacity writing-mode shape-outside shape-margin box-decoration-break font-feature-settings border-image hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin print-color-adjust text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function text-size-adjust user-select";
     let base = name.strip_prefix("-webkit-")?;
     if let Some(&(_, logical)) = LOGICAL_ALIASES.iter().find(|(old, _)| *old == base) {
       return Some(logical);

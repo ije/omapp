@@ -1614,6 +1614,31 @@ fn registered_values_compute_as_their_first_matching_type() {
 }
 
 #[test]
+fn keyword_properties_that_only_compute_pass_supports_like_chrome() {
+  for (name, value, supported) in [
+    ("touch-action", "none", true),
+    ("touch-action", "pan-x pinch-zoom", true),
+    ("touch-action", "manipulation", true),
+    ("touch-action", "left", false),
+    ("print-color-adjust", "exact", true),
+    ("-webkit-print-color-adjust", "exact", true),
+    ("print-color-adjust", "none", false),
+    ("forced-color-adjust", "none", true),
+    ("text-size-adjust", "100%", true),
+    ("-webkit-text-size-adjust", "none", true),
+    ("text-size-adjust", "10px", false),
+    ("text-orientation", "upright", true),
+    ("speak", "none", true),
+  ] {
+    assert_eq!(
+      crate::css::value::grammar::supports(name, value),
+      Some(supported),
+      "{name}: {value}"
+    );
+  }
+}
+
+#[test]
 fn text_and_font_values_parse_and_compute_like_chrome() {
   for (name, value, supported) in [
     ("font-variant", "all-small-caps tabular-nums", true),
