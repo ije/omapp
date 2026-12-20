@@ -65,8 +65,7 @@ fn sqlite_statements_values_and_lifecycle() {
         throws(() => insert.run('bad', null, {}), 'Invalid parameter');
         const special = db.prepare('SELECT ? AS x');
         assert(special.get(NaN).x === null && special.get(Infinity).x === Infinity && special.get(-Infinity).x === -Infinity, 'Non-finite numbers');
-        throws(() => special.get(true), 'Boolean');
-        throws(() => special.get(undefined), 'Undefined');
+        assert(special.get(true).x === 1 && special.get(false).x === 0 && special.get(undefined).x === null && db.prepare('SELECT :v AS x').get({ v: undefined }).x === null, 'Booleans and undefined');
         assert(special.get(bytes.buffer).x.length === 4, 'ArrayBuffer');
         assert(db.prepare('SELECT 1 AS __proto__').get().__proto__ === 1, 'Prototype column');
         assert(db.prepare('SELECT ?1 AS a, ?1 AS b').get({ '1': 4 }).b === 4, 'Numbered parameter');

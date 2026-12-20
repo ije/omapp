@@ -30,7 +30,8 @@ globalThis.__omappSQLite = native => {
     return value;
   };
   const encode = (value, index) => {
-    if (value === null) return [0, null];
+    if (value == null) return [0, null];
+    if (typeof value === 'boolean') return [1, value ? '1' : '0'];
     if (typeof value === 'bigint') {
       if (value < -9223372036854775808n || value > 9223372036854775807n) throw fail(TypeError, 'ERR_INVALID_ARG_VALUE', 'BigInt value is too large to bind.');
       return [1, String(value)];
