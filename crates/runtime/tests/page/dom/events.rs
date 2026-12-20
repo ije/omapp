@@ -1210,6 +1210,7 @@ fn form_values_steps_and_checks_like_chrome() {
         check('decimal steps', () => { const d = input('number', { step: '0.1' }); d.value = '0.3'; d.stepUp(); return d.value === '0.4'; });
         check('values like chrome', () => (input('email', { multiple: '', value: ' a@b.c , d@e.f ' }).value === 'a@b.c,d@e.f') && input('number', { value: '1e400' }).value === '');
         check('a file input takes only an empty value', () => { try { input('file').value = 'x'; } catch (e) { return e.name === 'InvalidStateError'; } });
+        check('requestSubmit checks the type first', () => { try { $('f').requestSubmit(document.createElement('div')); } catch (e) { return e instanceof TypeError; } });
         "#,
   );
 }

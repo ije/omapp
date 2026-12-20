@@ -1297,17 +1297,17 @@ class HTMLFormElement extends HTMLElement {
     submitForm(this, null, true);
   }
   requestSubmit(submitter = null) {
-    if (
-      submitter !== null &&
-      (!(submitter instanceof HTMLElement) ||
-        submitter.form !== this ||
+    if (submitter !== null) {
+      if (
+        !(submitter instanceof HTMLElement) ||
         !(submitter.localName === 'button'
           ? submitter.type === 'submit'
-          : /^(submit|image)$/.test(submitter.type)))
-    )
-      throw submitter?.form !== this
-        ? new DOMException('The submitter is not owned by this form', 'NotFoundError')
-        : new TypeError('The submitter is not a submit button');
+          : submitter.localName === 'input' && /^(submit|image)$/.test(submitter.type))
+      )
+        throw new TypeError('The submitter is not a submit button');
+      if (submitter.form !== this)
+        throw new DOMException('The submitter is not owned by this form', 'NotFoundError');
+    }
     submitForm(this, submitter);
   }
   reset() {
