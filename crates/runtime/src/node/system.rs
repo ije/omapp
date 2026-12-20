@@ -317,7 +317,14 @@ impl Zstd {
   }
 
   // Output grows up to `limit` bytes. Returns the output and how much input it read.
-  fn write(&mut self, input: &[u8], ended: &mut bool, limit: usize) -> Result<(Vec<u8>, usize)> {
+  // `end` is set for ZSTD_e_end.
+  fn write(
+    &mut self,
+    input: &[u8],
+    end: bool,
+    ended: &mut bool,
+    limit: usize,
+  ) -> Result<(Vec<u8>, usize)> {
     use ruzstd::decoding::errors::FrameDecoderError;
     let corrupt = |error: FrameDecoderError| match error {
       FrameDecoderError::DictNotProvided { .. } => anyhow::anyhow!("Dictionary mismatch"),
@@ -346,6 +353,10 @@ impl Zstd {
         let skippable = first & 0xf0 == 0x50 && head[1..] == [0x2a, 0x4d, 0x18][..head.len() - 1];
         if !skippable && head != &[0x28, 0xb5, 0x2f, 0xfd][..head.len()] {
           ensure!(self.frames, "Unknown frame descriptor");
+          break Some(at);
+        }
+        // At the end, a part of a frame identifier after a frame is junk.
+        if end && self.frames && rest.len() < 4 {
           break Some(at);
         }
         if skippable {
@@ -662,7 +673,7 @@ impl Codec {
       return Ok((output, read));
     }
     if let Self::Zstd(zstd) = self {
-      return zstd.write(input, ended, limit);
+      return zstd.write(input, flush == 2, ended, limit);
     }
     let length = input.len();
     let (mut output, mut size) = (Vec::new(), 0);
@@ -2028,6 +2039,12 @@ mod tests {
     // Data after a frame that starts no frame is junk: the stream ends and does not read it.
     let input = [hello.as_slice(), b"junk"].concat();
     let (output, ended, read) = decode(&input, input.len(), 27, 1 << 20).unwrap();
+    assert_eq!((output.len(), ended, read), (23, true, hello.len()));
+    // At the end, a part of a frame magic after a frame is junk too.
+    let input = [hello.as_slice(), &[0x28, 0xb5, 0x2f]].concat();
+    let mut codec = Codec::new("zstd", true, None, Some(27), None).unwrap();
+    let mut ended = false;
+    let (output, read) = codec.write(&input, 2, &mut ended, 1 << 20).unwrap();
     assert_eq!((output.len(), ended, read), (23, true, hello.len()));
   }
 }

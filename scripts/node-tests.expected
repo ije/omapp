@@ -187,8 +187,6 @@ fail test-zlib-convenience-async.js
 fail test-zlib-convenience-methods.js
 fail test-zlib-decode-strings.js
 fail test-zlib-empty-buffer.js
-fail test-zlib-flush-write-sync-interleaved.js
-fail test-zlib-invalid-input.js
 fail test-zlib-random-byte-pipes.js
 fail test-zlib-reject-garbage-after-end.js
 fail test-zlib-sync-without-options.js
