@@ -261,6 +261,9 @@ globalThis.testStep = 'start';
   await ReadableStream.from(['a\ud83d', '\ude00b']).pipeThrough(new TextEncoderStream()).pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write(chunk) { text.push(chunk); } }));
   assert(text.join('') === 'a😀b', 'text streams retain surrogate');
   const aborted = AbortSignal.any([new AbortController().signal, AbortSignal.abort('reason')]); assert(aborted.aborted && aborted.reason === 'reason', 'AbortSignal.any');
+  // Pages convert the delay as WebIDL does. Node.js contexts want an integer.
+  const timeoutError = delay => { try { AbortSignal.timeout(delay); } catch (error) { return error.name; } };
+  assert(globalThis.process?.versions?.node ? timeoutError(1.5) === 'RangeError' : timeoutError(1.5) === undefined && timeoutError(-1) === 'TypeError', 'AbortSignal.timeout delay');
   assert(typeof __omappWeb === 'undefined' && typeof __omappStreamDisturbed === 'undefined', 'bridge privacy');
   testResult = 'ok';
 })().catch(error => { testResult = testStep + ': ' + error + '\n' + error.stack; });

@@ -191,7 +191,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     static abort(reason) { const signal = new AbortSignal(signals); abort(signal, reason); return signal; }
     static timeout(delay) {
       delay = Number(delay);
-      if (!Number.isSafeInteger(delay) || delay < 0) throw new RangeError('Invalid timeout');
+      // Pages convert as `[EnforceRange] unsigned long long` of WebIDL, so a fraction is cut. Node.js wants an integer.
+      if (!node && Number.isFinite(delay)) delay = Math.trunc(delay);
+      if (!Number.isSafeInteger(delay) || delay < 0) throw new (node ? RangeError : TypeError)('Invalid timeout');
       const signal = new AbortSignal(signals);
       setTimeout(() => abort(signal, new DOMException('The operation timed out', 'TimeoutError')), delay).unref?.();
       return signal;
