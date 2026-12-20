@@ -1204,6 +1204,10 @@ fn form_values_steps_and_checks_like_chrome() {
         check('the week of any time', () => [week(Date.UTC(2024, 0, 3, 12)), week(Date.UTC(2021, 0, 1)), week(Date.UTC(2024, 0, 1) - 1)].join() === '2024-W01,2020-W53,2023-W52');
         const l = input('datetime-local'), local = value => ((l.value = value), l.value);
         check('normalized local times', () => [local('2024-01-01T10:00:00'), local('2024-01-01T10:00:00.120'), local('2024-01-01 10:00:05.5')].join() === '2024-01-01T10:00,2024-01-01T10:00:00.12,2024-01-01T10:00:05.5');
+        const n = input('number', { min: 0, max: 10, step: 4 }), step = (value, method, count = 1) => { n.value = value; n[method](count); return n.value; };
+        check('steps like chrome', () => [step('100', 'stepUp'), step('-3', 'stepDown'), step('13', 'stepUp'), step('9', 'stepUp', 3), step('5', 'stepUp', 0), step('', 'stepDown')].join() === '100,0,8,9,5,0');
+        check('crossed limits do not step', () => (n.setAttribute('min', '11'), step('5', 'stepUp') === '5'));
+        check('decimal steps', () => { const d = input('number', { step: '0.1' }); d.value = '0.3'; d.stepUp(); return d.value === '0.4'; });
         "#,
   );
 }

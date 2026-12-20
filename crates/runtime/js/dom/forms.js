@@ -231,13 +231,22 @@ const stepBy = (node, n) => {
     min = parse(node.getAttribute('min') ?? ''),
     max = parse(node.getAttribute('max') ?? ''),
     start = parse(node.getAttribute('value') ?? '');
+  if (min > max) return;
+  n |= 0;
   const base = Number.isNaN(min) ? (Number.isNaN(start) ? origin : start) : min,
-    value = Number.isNaN(node.valueAsNumber) ? 0 : node.valueAsNumber,
-    at = (value - base) / step;
+    before = node.valueAsNumber,
+    value = Number.isNaN(before) ? 0 : before,
+    // Like the decimals of Chrome, a value within a float error of a step is on it.
+    exact = (value - base) / step,
+    at = Math.abs(exact - Math.round(exact)) < 1e-9 ? Math.round(exact) : exact;
   let next =
-    base + (Number.isInteger(at) ? at + n : n > 0 ? Math.ceil(at) + n - 1 : Math.floor(at) + n + 1) * step;
+    base +
+    (Number.isInteger(at) ? at + n : n > 0 ? Math.ceil(at) + n - 1 : n < 0 ? Math.floor(at) + n + 1 : at) * step;
   if (next < min) next = base + Math.ceil((min - base) / step) * step;
   if (next > max) next = base + Math.floor((max - base) / step) * step;
+  // As in Chrome, the steps after the snap to a step never move the value the other way.
+  const left = Number.isInteger(at) ? n : n - Math.sign(n);
+  if (left > 0 ? next < before : left < 0 && next > before) return;
   node.valueAsNumber = +next.toPrecision(15);
 };
 const setRange = (node, raw) => {
