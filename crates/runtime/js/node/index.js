@@ -1053,23 +1053,23 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     const values = { __proto__: null }, positionals = [], tokens = [];
     const short = Object.fromEntries(Object.entries(options).filter(([, o]) => o.short).map(([name, o]) => [o.short, name]));
     const fail = (code, message) => { throw Object.assign(new TypeError(message), { code }); };
-    const store = (name, rawName, index, value, inline) => {
+    const store = (name, rawName, index, value, inline, negative) => {
       const option = options[name];
       if (strict && !option) fail('ERR_PARSE_ARGS_UNKNOWN_OPTION', `Unknown option '${rawName}'`);
       if (strict && option?.type === 'string' && value === undefined) fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName} <value>' argument missing`);
       if (strict && option?.type === 'boolean' && inline) fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName}' does not take an argument`);
       if (strict && option?.type === 'string' && !inline && value.length > 1 && value[0] === '-') fail('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${rawName}' argument is ambiguous.\nDid you forget to specify the option argument for '${rawName}'?\nTo specify an option argument starting with a dash use '--${name}=-XYZ'${rawName[1] === '-' ? '' : ` or '${rawName}-XYZ'`}.`);
       tokens.push({ kind: 'option', name, rawName, index, value, inlineValue: value === undefined ? undefined : inline });
-      const result = option?.type === 'boolean' ? value !== false : value ?? true;
+      const result = option?.type === 'boolean' || negative ? !negative : value ?? true;
       if (option?.multiple) (values[name] ??= []).push(result); else values[name] = result;
     };
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
       if (arg === '--') { tokens.push({ kind: 'option-terminator', index: i }); for (const rest of args.slice(i + 1)) { if (!allowPositionals) fail('ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL', `Unexpected argument '${rest}'. This command does not take positional arguments`); positionals.push(rest); tokens.push({ kind: 'positional', index: ++i, value: rest }); } break; }
       if (arg.startsWith('--')) {
-        const eq = arg.indexOf('='), name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+        const eq = arg.indexOf('=', 3), name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
         if (eq > 0) store(name, '--' + name, i, arg.slice(eq + 1), true);
-        else if (allowNegative && name.startsWith('no-') && options[name.slice(3)]?.type === 'boolean') store(name.slice(3), arg, i, false, false);
+        else if (allowNegative && name.startsWith('no-') && (!strict || options[name.slice(3)]?.type === 'boolean')) store(name.slice(3), arg, i, undefined, false, true);
         else if (options[name]?.type === 'string') store(name, arg, i, i + 1 < args.length ? args[++i] : undefined, false);
         else store(name, arg, i, undefined, false);
       } else if (arg.startsWith('-') && arg !== '-') {
