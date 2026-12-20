@@ -152,6 +152,9 @@ pub(crate) const PAGE_SCRIPTS: [Source; 3] = [
   ("omapp:dom", || js!("dom.js")),
 ];
 
+// The helpers of Node-API, which a context runs when it loads its first native addon.
+pub(crate) const NAPI_SCRIPT: Source = ("omapp:napi", || js!("node/napi.js"));
+
 pub const RUNTIME_SCRIPTS: &str = env!("OMAPP_RUNTIME_SCRIPTS");
 
 pub fn runtime_scripts() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -159,6 +162,7 @@ pub fn runtime_scripts() -> impl Iterator<Item = (&'static str, &'static str)> {
     .into_iter()
     .chain(WEB_SCRIPTS)
     .chain(PAGE_SCRIPTS)
+    .chain([NAPI_SCRIPT])
     .map(|(url, source)| (url, source()))
 }
 

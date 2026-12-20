@@ -1,4 +1,4 @@
-use crate::jsc::{JavaScriptCore, Ptr};
+use crate::jsc::{JavaScriptCore, NAPI_SCRIPT, Ptr};
 use anyhow::{Context, Result, bail, ensure};
 use calls::{Callback, Info};
 use hooks::Hooks;
@@ -103,21 +103,8 @@ impl State {
       .and_then(|url| std::ffi::CString::new(String::from(url)).ok())
       .with_context(|| format!("Cannot name native addon {}", path.display()))?;
     let mut helpers = HashMap::new();
-    let source = api.string(js!("node/napi.js"));
     let mut exception = ptr::null_mut();
-    let object = unsafe {
-      (api.evaluate)(
-        ctx,
-        source,
-        ptr::null_mut(),
-        ptr::null_mut(),
-        1,
-        &mut exception,
-      )
-    };
-    unsafe {
-      (api.string_release)(source);
-    }
+    let object = api.run_script(ctx, NAPI_SCRIPT, &mut exception);
     ensure!(
       exception.is_null(),
       "Cannot initialize Node-API: {}",

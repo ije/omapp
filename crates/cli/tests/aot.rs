@@ -541,6 +541,55 @@ setTimeout(async () => {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
+fn node_api_helpers_run_as_compiled_code() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  fs::write(root.join("package.json"), r#"{"name":"AotAddon"}"#).unwrap();
+  let addon = Command::new("cc")
+    .args(["-dynamiclib", "-undefined", "dynamic_lookup", "-o"])
+    .arg(root.join("addon.node"))
+    .arg(concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../runtime/tests/node/napi.c"
+    ))
+    .output()
+    .unwrap();
+  assert!(
+    addon.status.success(),
+    "{}",
+    String::from_utf8_lossy(&addon.stderr)
+  );
+  // The functions of an addon come from a helper. Compiled without its source, it shows `[native code]`.
+  fs::write(
+    root.join("main.js"),
+    r"import addon from './addon.node'; console.log(addon.add(20, 21), /\{ \[native code\] \}$/.test(String(addon.add))); process.exit(0);",
+  )
+  .unwrap();
+  for (aot, expected) in [(false, "42 false"), (true, "42 true")] {
+    let mut build = Command::new(env!("CARGO_BIN_EXE_omapp"));
+    build.current_dir(root).args(["build", "main.js"]);
+    if aot {
+      build.arg("--aot");
+    }
+    let output = build.output().unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let output = run(&root.join("dist/AotAddon"));
+    assert_eq!(
+      String::from_utf8_lossy(&output.stdout).trim(),
+      expected,
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+  }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn classic_page_scripts_compile_and_keep_their_globals() {
   let directory = tempfile::tempdir().unwrap();
   let root = directory.path();

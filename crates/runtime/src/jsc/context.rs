@@ -168,27 +168,8 @@ impl Context {
     }
   }
 
-  // Runs a runtime script, compiled ahead of time or from cached bytecode.
-  pub(crate) fn run(&self, (url, source): Source, exception: &mut Ptr) -> Ptr {
-    let api = &self.api;
-    if let Some(module) = api.runtime_module(url) {
-      return api.timed(|| api.run_aot(self.ctx, module, ptr::null_mut(), exception));
-    }
-    let source_text = source();
-    let bytecode = runtime_bytecode((url, source));
-    let source_url = api.string(url);
-    let result = api.timed(|| unsafe {
-      api.evaluate_latin1(
-        self.ctx,
-        source_text.as_bytes(),
-        ptr::null_mut(),
-        source_url,
-        bytecode,
-        exception,
-      )
-    });
-    unsafe { (api.string_release)(source_url) };
-    result
+  pub(crate) fn run(&self, script: Source, exception: &mut Ptr) -> Ptr {
+    self.api.run_script(self.ctx, script, exception)
   }
 
   // Runs a script of the app, with the scope as `this` if `scoped`.
@@ -280,6 +261,28 @@ impl JavaScriptCore {
   // The limit of page scripts, checked each watchdog tick.
   pub(crate) fn limit_pages(&self, callback: unsafe extern "C" fn(Ptr, Ptr) -> bool) {
     self.limit(PAGE_TICK, callback, ptr::null_mut());
+  }
+
+  // Runs a runtime script, compiled ahead of time or from cached bytecode.
+  pub(crate) fn run_script(&self, ctx: Ptr, (url, source): Source, exception: &mut Ptr) -> Ptr {
+    if let Some(module) = self.runtime_module(url) {
+      return self.timed(|| self.run_aot(ctx, module, ptr::null_mut(), exception));
+    }
+    let source_text = source();
+    let bytecode = runtime_bytecode((url, source));
+    let source_url = self.string(url);
+    let result = self.timed(|| unsafe {
+      self.evaluate_latin1(
+        ctx,
+        source_text.as_bytes(),
+        ptr::null_mut(),
+        source_url,
+        bytecode,
+        exception,
+      )
+    });
+    unsafe { (self.string_release)(source_url) };
+    result
   }
 
   // Compiles and runs the source and URL in `args`, like `eval` of the context.
