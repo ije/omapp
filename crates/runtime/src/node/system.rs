@@ -1910,6 +1910,42 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       }
       Ok(Value::Null)
     }
+    // Replaces the process with the program, which gets stdin, stdout and stderr. Only an error comes back.
+    #[cfg(unix)]
+    "process.execve" => unsafe {
+      let text = |value: &Value| {
+        std::ffi::CString::new(value.as_str().unwrap_or_default()).context("Expected text")
+      };
+      let list = |value: &Value| {
+        value.as_array().map_or(Ok(Vec::new()), |items| {
+          items.iter().map(text).collect::<Result<Vec<_>>>()
+        })
+      };
+      let pointers = |items: &[std::ffi::CString]| {
+        items
+          .iter()
+          .map(|item| item.as_ptr())
+          .chain(std::iter::once(std::ptr::null()))
+          .collect::<Vec<_>>()
+      };
+      let (file, args, env) = (text(&args[0])?, list(&args[1])?, list(&args[2])?);
+      for fd in 0..3 {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags != -1 {
+          libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+        }
+      }
+      libc::execve(
+        file.as_ptr(),
+        pointers(&args).as_ptr(),
+        pointers(&env).as_ptr(),
+      );
+      let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+      Ok(json!({
+        "errno": errno,
+        "message": std::ffi::CStr::from_ptr(libc::strerror(errno)).to_string_lossy(),
+      }))
+    },
     // As in Node.js, the groups always hold the effective group.
     #[cfg(unix)]
     "process.groups" => unsafe {

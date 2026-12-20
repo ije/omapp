@@ -723,6 +723,24 @@
       setId('setgroups', groups.map((group, index) => id(group, `groups[${index}]`)));
     };
   }
+  // As in Node.js, process.execve() is experimental. It replaces the process and comes back only with an error.
+  let execveWarned = false;
+  process.execve = (file, args = [], env) => {
+    if (!execveWarned) { execveWarned = true; process.emitWarning('process.execve is an experimental feature and might change at any time', 'ExperimentalWarning'); }
+    if (role !== 'main' || !workers.api.isMainThread) throw Object.assign(new TypeError(`Calling process.execve is not supported in ${role === 'main' ? 'workers' : 'preload scripts'}`), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
+    if (info.platform === 'win32') throw Object.assign(new TypeError('The feature process.execve is unavailable on the current platform, which is being used to run Node.js'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
+    if (typeof file !== 'string') throw node.typeError('execPath', 'of type string', file);
+    if (!Array.isArray(args)) throw node.typeError('args', 'an instance of Array', args);
+    const invalid = (name, value, reason) => Object.assign(new TypeError(`The argument '${name}' ${reason}. Received ${inspect(value)}`), { code: 'ERR_INVALID_ARG_VALUE' });
+    args.forEach((arg, index) => { if (typeof arg !== 'string' || arg.includes('\0')) throw invalid(`args[${index}]`, arg, 'must be a string without null bytes'); });
+    if (env !== undefined && (env === null || typeof env !== 'object' || Array.isArray(env))) throw node.typeError('env', 'of type object', env);
+    const pairs = Object.entries(env ?? process.env).map(([key, value]) => {
+      if (typeof value !== 'string' || key.includes('\0') || value.includes('\0')) throw invalid('env', env, 'must be an object with string keys and values without null bytes');
+      return `${key}=${value}`;
+    });
+    const { errno, message } = call('node.process.execve', file, args, pairs), code = Object.keys(node.os.constants.errno).find(name => node.os.constants.errno[name] === errno) ?? 'UNKNOWN';
+    throw Object.assign(new Error(`${code}, ${message} '${file}'`), { errno, code, path: file, syscall: 'execve' });
+  };
   // As in Electron, the main process of an app logs an uncaught exception and goes on. A packaged app on macOS
   // also shows it in a message box.
   const desktop = role === 'main' && !info.node && workers.api.isMainThread, headless = role === 'main' && info.node && workers.api.isMainThread;
@@ -759,6 +777,7 @@
   });
   addEventListener('rejectionhandled', event => process.emit('rejectionHandled', event.promise));
   const output = fd => {
+    if (workers.node) { const { WritableWorkerStdio } = workers.stdio.types(); return new WritableWorkerStdio(bytes => bytes && workers.stdio.write(fd, bytes)); }
     const tty = node.tty.isatty(fd), writable = tty ? new node.tty.WriteStream(fd) : new (stream().Writable)({ write(data, _encoding, done) { call('process.write', fd, data); done(); } });
     // Writes stay synchronous so they keep their order with console output.
     writable.write = (data, encoding, callback) => { if (typeof encoding === 'function') { callback = encoding; encoding = undefined; } call('process.write', fd, typeof data === 'string' && !encoding ? data : Buffer.from(data, encoding)); if (callback) queueMicrotask(callback); return true; };
@@ -789,7 +808,6 @@
     else if (handle === null && typeof file !== 'string' && !(file instanceof URL) && !ArrayBuffer.isView(file)) throw node.typeError('path', 'of type string or an instance of Buffer or URL', file);
     if (o.start !== undefined && o.end !== undefined && o.start > o.end) throw Object.assign(new RangeError(`The value of "start" is out of range. It must be <= "end" (here: ${o.end}). Received ${o.start}`), { code: 'ERR_OUT_OF_RANGE' });
     Object.assign(self, { path: file instanceof URL ? node.url.fileURLToPath(file) : file ?? undefined, fd: handle ? handle.fd : o.fd ?? null, flags: o.flags ?? flags, mode: o.mode ?? 0o666, start: o.start, autoClose: o.autoClose !== false, pos: o.start });
-    if (workers.node) { const { WritableWorkerStdio } = workers.stdio.types(); return new WritableWorkerStdio(bytes => bytes && workers.stdio.write(fd, bytes)); }
     self.opening = self.fd !== null ? Promise.resolve(self.fd) : new Promise((resolve, reject) => fs.open(self.path, self.flags, self.mode, (error, fd) => error ? reject(error) : resolve(fd)));
     if (self.fd === null) self.opening.then(fd => { self.fd = fd; self.emit('open', fd); self.emit('ready'); }, error => self.destroy(error));
     self._destroy = (error, done) => self.opening.then(fd => self.autoClose && new Promise(resolve => { self.fd = null; if (handle) handle.close().then(resolve, resolve); else fs.close(fd, resolve); }), () => {}).then(() => done(error));

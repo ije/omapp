@@ -375,6 +375,33 @@ fn workers_never_block_on_post_and_own_no_process_state() {
 }
 
 #[test]
+fn node_worker_stdio_and_execve_errors() {
+  run(
+    r#"
+        const assert=(v,m)=>{if(!v)throw Error(m)};
+        const {Worker}=__omapp.worker_threads;
+        const plain=new Worker('0',{eval:true});
+        assert(plain.stdin===null&&plain.stdout.constructor.name==='ReadableWorkerStdio','Default stdio');
+        await new Promise(resolve=>plain.on('exit',resolve));
+        const worker=new Worker(`console.log('log');console.error('error');let input='';process.stdin.setEncoding('utf8').on('data',d=>input+=d).on('end',()=>process.stdout.write('got '+input))`,{eval:true,stdout:true,stderr:true,stdin:true});
+        const read=stream=>new Promise(resolve=>{let text='';stream.setEncoding('utf8').on('data',d=>text+=d).on('end',()=>resolve(text))});
+        const out=read(worker.stdout),err=read(worker.stderr);
+        worker.stdin.write('a');worker.stdin.end('b');
+        const code=await new Promise(resolve=>worker.on('exit',resolve));
+        assert(code===0&&await out==='log\ngot ab'&&await err==='error\n','Worker stdio: '+JSON.stringify([code,await out,await err]));
+        if(process.platform!=='win32'){
+          let failed;try{process.execve('/nonexistent/omapp-execve',['x'])}catch(error){failed=error}
+          assert(failed?.code==='ENOENT'&&failed.syscall==='execve'&&failed.path==='/nonexistent/omapp-execve','execve error: '+failed);
+          try{process.execve('/bin/echo',['echo',1])}catch(error){failed=error}
+          assert(failed.code==='ERR_INVALID_ARG_VALUE','execve args: '+failed.code);
+          const probe=new Worker(`try{process.execve('/bin/echo')}catch(error){require('node:worker_threads').parentPort.postMessage(error.code)}`,{eval:true});
+          assert(await new Promise(resolve=>probe.on('message',resolve))==='ERR_WORKER_UNSUPPORTED_OPERATION','execve in a worker');
+        }
+    "#,
+  );
+}
+
+#[test]
 fn page_workers_get_the_user_agent_of_their_window() {
   // The user agent is shared by all contexts with the same window ID.
   if !in_own_process() {
