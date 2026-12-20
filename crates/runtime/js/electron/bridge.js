@@ -48,7 +48,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   const event=source=>{
     if(role!=='main')return{sender:emitter,senderId:0,ports:[]};
     const id=+source.slice(source.indexOf(':')+1),sender=hooks.contents?.(id)??null,processId=globalThis.process?.pid??0;
-    return{sender,senderFrame:{url:sender?.getURL?.()??'',processId,routingId:1,send:(channel,...args)=>sender?.send(channel,...args)},processId,frameId:1,ports:[],reply:(channel,...args)=>send(source,'event',0,channel,encode(args,source)),returnValue:undefined};
+    return{type:'frame',sender,senderFrame:sender?.mainFrame??{url:'',processId,routingId:1,send(){}},processId,frameId:1,ports:[],reply:(channel,...args)=>send(source,'event',0,channel,encode(args,source)),returnValue:undefined};
   };
   // As in Electron, a message goes to the `ipc` of its web contents first, then to `ipcMain`.
   // As in Electron, the web contents gets `ipc-message` or `ipc-message-sync` before them.

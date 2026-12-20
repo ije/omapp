@@ -1220,8 +1220,12 @@ const nativeEvent = (name, ids, data) => {
       link = element?.closest?.('a[href]'),
       media = element?.closest?.('img,video,audio,canvas'),
       field = element?.closest?.('input,textarea,[contenteditable=""],[contenteditable="true"]'),
-      selected = String(getSelection?.() ?? ''),
-      kind = media?.localName;
+      selection = getSelection?.(),
+      selected = String(selection ?? ''),
+      rect = selected && selection.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null,
+      control = element?.closest?.('input,textarea,select,button'),
+      kind = media?.localName,
+      playing = kind === 'video' || kind === 'audio';
     host('dom.contextMenu', {
       x: data.clientX,
       y: data.clientY,
@@ -1236,14 +1240,35 @@ const nativeEvent = (name, ids, data) => {
       selectionText: selected,
       titleText: element?.title ?? '',
       altText: media?.alt ?? '',
+      suggestedFilename: link?.download ?? '',
       misspelledWord: '',
       dictionarySuggestions: [],
-      selectionRect: { x: 0, y: 0, width: 0, height: 0 },
-      frameCharset: 'UTF-8',
-      formControlType: field?.localName === 'input' ? field.type : 'none',
+      selectionRect: rect ? { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } : { x: 0, y: 0, width: 0, height: 0 },
+      frameCharset: (target.ownerDocument ?? target).characterSet,
+      referrerPolicy: 'default',
+      // The names of Chromium's form control types.
+      formControlType: !control ? 'none'
+        : control.localName === 'input' ? 'input-' + (control.type === 'tel' ? 'telephone' : control.type)
+        : control.localName === 'textarea' ? 'text-area'
+        : control.localName === 'select' ? (control.multiple ? 'select-multiple' : 'select-one')
+        : control.type === 'submit' ? 'submit-button' : control.type === 'reset' ? 'reset-button' : 'button-button',
       spellcheckEnabled: false,
       menuSourceType: 'mouse',
-      mediaFlags: {},
+      mediaFlags: {
+        inError: playing && !!media.error,
+        isPaused: playing && media.paused,
+        isMuted: playing && media.muted,
+        canSave: (playing || kind === 'img') && !!(media.currentSrc || media.src),
+        hasAudio: kind === 'audio',
+        isLooping: playing && media.loop,
+        isControlsVisible: playing && media.controls,
+        canToggleControls: kind === 'video',
+        canPrint: false,
+        canRotate: false,
+        canShowPictureInPicture: false,
+        isShowingPictureInPicture: false,
+        canLoop: playing
+      },
       editFlags: {
         canUndo: !!field,
         canRedo: !!field,

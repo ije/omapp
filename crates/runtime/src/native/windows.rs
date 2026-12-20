@@ -394,6 +394,7 @@ fn tray_message(wparam: WPARAM, lparam: LPARAM) {
     WM_LBUTTONDBLCLK if ignore => "click",
     WM_LBUTTONDBLCLK => "double-click",
     WM_CONTEXTMENU => "right-click",
+    WM_MBUTTONUP => "middle-click",
     WM_MOUSEMOVE => "mouse-move",
     NIN_BALLOONSHOW => "balloon-show",
     NIN_BALLOONUSERCLICK => "balloon-click",
@@ -402,7 +403,10 @@ fn tray_message(wparam: WPARAM, lparam: LPARAM) {
   };
   let mut message = json!({"type": "tray", "id": id, "event": name});
   keys(&mut message);
-  if matches!(name, "click" | "double-click" | "right-click") {
+  if matches!(
+    name,
+    "click" | "double-click" | "right-click" | "middle-click"
+  ) {
     message["bounds"] = bounds(hwnd, uid).unwrap_or_default();
   }
   if matches!(name, "click" | "mouse-move") {
