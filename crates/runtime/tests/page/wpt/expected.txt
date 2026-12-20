@@ -10,7 +10,7 @@ FileAPI/FileReader/test_notreadableerrors-manual.html 0/0 error
 FileAPI/FileReader/test_securityerrors-manual.html 0/0 error
 FileAPI/FileReader/workers.html 0/1 error
 FileAPI/blob/Blob-constructor-dom.window.js 2/4
-FileAPI/blob/Blob-constructor.any.js 71/73
+FileAPI/blob/Blob-constructor.any.js 72/73
 FileAPI/file/send-file-form-controls.html 0/12 error
 FileAPI/file/send-file-form-iso-2022-jp.html 0/6 error
 FileAPI/file/send-file-form-punctuation.html 0/27 error
@@ -27,7 +27,7 @@ FileAPI/filelist-section/filelist_multiple_selected_files-manual.html 0/0 error
 FileAPI/filelist-section/filelist_selected_file-manual.html 0/0 error
 FileAPI/historical.https.html 11/12
 FileAPI/idlharness-manual.html 0/0 error
-FileAPI/idlharness.any.js 64/111
+FileAPI/idlharness.any.js 67/111
 FileAPI/idlharness.html 30/69
 FileAPI/progress-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file-manual.html 0/0 error
@@ -61,7 +61,7 @@ IndexedDB/idbfactory-open-opaque-origin.html 0/4 error
 IndexedDB/idbfactory-origin-isolation.html 0/1 error
 IndexedDB/idbindex-cross-realm-methods.html 0/7 error
 IndexedDB/idbobjectstore-cross-realm-methods.html 0/11 error
-IndexedDB/idlharness.any.js 93/207
+IndexedDB/idlharness.any.js 92/207
 IndexedDB/key_invalid.any.js 33/35
 IndexedDB/keypath-exceptions.any.js 5/6
 IndexedDB/keypath.any.js 19/20
@@ -72,7 +72,7 @@ IndexedDB/ready-state-destroyed-execution-context.html 0/1 error
 IndexedDB/serialize-sharedarraybuffer-throws.https.html 0/1
 IndexedDB/sharedarraybuffer-key.https.html 0/3
 IndexedDB/storage-buckets.https.any.js 0/2
-IndexedDB/structured-clone.any.js 123/125 error
+IndexedDB/structured-clone.any.js 124/125
 IndexedDB/transaction-inflight-worker-terminate.window.js 0/1
 IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error
@@ -219,7 +219,7 @@ dom/nodes/Document-contentType/contentType/xhr_responseType_document.html 0/1
 dom/nodes/Document-createElement-namespace.html 11/51 error
 dom/nodes/Document-createElement.html 48/147
 dom/nodes/Document-createElementNS.html 206/596
-dom/nodes/Document-createEvent.https.html 255/279
+dom/nodes/Document-createEvent.https.html 273/279
 dom/nodes/Document-getElementsByTagName.html 16/18
 dom/nodes/Element-children.html 1/2
 dom/nodes/Element-closest.html 28/29
@@ -444,9 +444,8 @@ html/dom/elements/global-attributes/custom-attrs.html 0/1
 html/dom/elements/global-attributes/dir-assorted.window.js 38/41
 html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 10/21
 html/dom/elements/global-attributes/dir-not-changed-text-input-typing.html 0/1 error
-html/dom/elements/global-attributes/dir-slots-directionality.html 10/17
+html/dom/elements/global-attributes/dir-slots-directionality.html 11/17
 html/dom/elements/global-attributes/lang-attribute-document-element-replacement.html 0/1
-html/dom/elements/global-attributes/lang-attribute-shadow.window.js 4/6
 html/dom/elements/global-attributes/lang-attribute.window.js 0/1
 html/dom/elements/global-attributes/the-lang-attribute-001.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-002.html 0/1
@@ -556,7 +555,7 @@ html/dom/render-blocking/stylesheet-link-href-change-keeps-blocking.html 0/1
 html/dom/self-origin.any.js 0/1
 html/dom/self-origin.sub.html 1/11 error
 streams/callback-incumbent.html 0/5 error
-streams/idlharness.any.js 152/228
+streams/idlharness.any.js 165/228
 streams/queuing-strategies-size-function-navigation.window.js 0/24 error
 streams/queuing-strategies-size-function-per-global.window.js 0/2
 streams/readable-streams/cross-realm-crash.window.js 0/1
@@ -569,9 +568,10 @@ streams/transferable/deserialize-error.window.js 0/0 error
 streams/transferable/readable-stream.html 14/16
 streams/transferable/service-worker.https.html 0/1 error
 streams/transferable/shared-worker.html 0/2
-streams/transferable/transform-stream-members.any.js 4/4 error
 streams/transferable/window.html 3/4
 streams/transferable/worker.html 0/3
+streams/transform-streams/errors.any.js 19/21
+streams/transform-streams/general.any.js 25/26
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
 url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
