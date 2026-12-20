@@ -825,13 +825,14 @@ class HTMLInputElement extends HTMLElement {
     return selectable(this) ? (this._start ?? 0) : null;
   }
   set selectionStart(value) {
-    this.setSelectionRange(value, Math.max(value, this.selectionEnd));
+    value = Number(value) >>> 0;
+    this.setSelectionRange(value, Math.max(value, this.selectionEnd), this.selectionDirection);
   }
   get selectionEnd() {
     return selectable(this) ? (this._end ?? 0) : null;
   }
   set selectionEnd(value) {
-    this.setSelectionRange(Math.min(value, this.selectionStart), value);
+    this.setSelectionRange(this.selectionStart, value, this.selectionDirection);
   }
   get selectionDirection() {
     return selectable(this) ? (this._direction ?? 'none') : null;
@@ -883,6 +884,9 @@ class HTMLInputElement extends HTMLElement {
     start = Math.min(start, value.length);
     end = Math.min(end, value.length);
     this.value = value.slice(0, start) + text + value.slice(end);
+    // The new value does not move the selection, so an unchanged one fires no `select`.
+    this._start = oldStart;
+    this._end = oldEnd;
     const after = start + text.length,
       delta = text.length - (end - start);
     this.setSelectionRange(

@@ -1191,7 +1191,7 @@ fn focus_follows_focusability_removal_and_shadow_roots() {
 
 #[test]
 fn form_values_steps_and_checks_like_chrome() {
-  checked_page(
+  let (_, engine) = checked_page(
     "<body><form id=f><select name=s><option value='' disabled selected>Pick</option><option>a</option></select><input name=t list=dl><div id=dl></div><datalist id=real><div><input id=barred required></div></datalist></form></body>",
     r#"
         const $ = id => document.getElementById(id), input = (type, attrs = {}) => { const node = Object.assign(document.createElement('input'), { type }); for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return node; };
@@ -1212,8 +1212,17 @@ fn form_values_steps_and_checks_like_chrome() {
         check('a file input takes only an empty value', () => { try { input('file').value = 'x'; } catch (e) { return e.name === 'InvalidStateError'; } });
         check('requestSubmit checks the type first', () => { try { $('f').requestSubmit(document.createElement('div')); } catch (e) { return e instanceof TypeError; } });
         check('selectedIndex is a long', () => { const s = $('f').s; s.selectedIndex = 1.7; return s.selectedIndex === 1; });
+        const text = input('text', { value: 'hello' }); document.body.append(text);
+        text.setSelectionRange(1, 3, 'backward'); text.selectionStart = 2;
+        check('selectionStart keeps the direction', () => text.selectionDirection === 'backward' && text.selectionEnd === 3 && (text.selectionEnd = 4, text.selectionDirection === 'backward'));
+        check('selectionStart is unsigned', () => (text.selectionStart = -1, text.selectionStart === 5 && text.selectionEnd === 5));
+        globalThis.selects = 0; text.setSelectionRange(0, 0); setTimeout(() => { text.addEventListener('select', () => selects++); text.setRangeText('XY', 1, 3); });
         "#,
   );
+  for _ in 0..10 {
+    engine.tick().unwrap();
+  }
+  assert_eq!(engine.eval("selects", "test").unwrap(), "0");
 }
 
 #[test]
