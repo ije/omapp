@@ -621,6 +621,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     #fd;
     constructor(fd) { this.#fd = fd; handles.register(this, fd, this); }
     get fd() { return this.#fd; }
+    // The errors of Node.js: EBADF after close(), and the syscall and errno of the failed call.
+    #call(op, ...args) {
+      const fd = this.#fd;
+      if (fd < 0) return Promise.reject(Object.assign(new Error('file closed'), { code: 'EBADF', syscall: op }));
+      return asyncCall(op, fd, ...args).catch(error => { throw failure(error, op, [fd]); });
+    }
     async close() { const fd = this.#fd; if (fd < 0) return; this.#fd = -1; handles.unregister(this); await asyncCall('close', fd); }
     async read(buffer, offset, length, position) {
       if (!ArrayBuffer.isView(buffer)) { offset = buffer ?? {}; ({ buffer = Buffer.alloc(16384) } = offset); }
@@ -628,25 +634,25 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       if (!params) length ??= buffer?.byteLength - (offset ?? 0);
       [offset, length, position] = readArgs(buffer, offset, length, position, params);
       if (!length) return { bytesRead: 0, buffer };
-      const data = await asyncCall('read', this.#fd, length, position); view(buffer).set(data, offset); return { bytesRead: data.length, buffer };
+      const data = await this.#call('read', length, position); view(buffer).set(data, offset); return { bytesRead: data.length, buffer };
     }
-    async write(buffer, ...args) { return { bytesWritten: await asyncCall('write', this.#fd, ...chunk(buffer, ...args)), buffer }; }
-    async readv(buffers, position) { const list = vectors(buffers); return { bytesRead: scatter(list, bytes(await asyncCall('read', this.#fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)))), buffers }; }
-    async writev(buffers, position) { return { bytesWritten: await asyncCall('write', this.#fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)), buffers }; }
-    async readFile(o) { const { encoding, signal } = options(o); aborted(signal); if (this.#fd < 0) await asyncCall('read', this.#fd, 0, null); const b = bytes(await asyncCall('readFile', this.#fd, {})); aborted(signal); return encoding && encoding !== 'buffer' ? b.toString(encoding) : b; }
-    async writeFile(data, o) { const { encoding, signal } = options(o), bytes = view(data, encoding); let at = 0; do { aborted(signal); at += await asyncCall('write', this.#fd, bytes.subarray(at, at + 1048576), null); } while (at < bytes.length); }
+    async write(buffer, ...args) { return { bytesWritten: await this.#call('write', ...chunk(buffer, ...args)), buffer }; }
+    async readv(buffers, position) { const list = vectors(buffers); return { bytesRead: scatter(list, bytes(await this.#call('read', list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)))), buffers }; }
+    async writev(buffers, position) { return { bytesWritten: await this.#call('write', Buffer.concat(vectors(buffers)), offsetOrNull(position)), buffers }; }
+    async readFile(o) { const { encoding, signal } = options(o); aborted(signal); const b = bytes(await this.#call('readFile', {})); aborted(signal); return encoding && encoding !== 'buffer' ? b.toString(encoding) : b; }
+    async writeFile(data, o) { const { encoding, signal } = options(o), bytes = view(data, encoding); let at = 0; do { aborted(signal); at += await this.#call('write', bytes.subarray(at, at + 1048576), null); } while (at < bytes.length); }
     async appendFile(data, o) { await this.writeFile(data, o); }
-    async stat(options) { const result = await asyncCall('fstat', this.#fd); return options?.bigint ? new BigIntStats(result) : new Stats(result); }
-    async sync() { await asyncCall('fsync', this.#fd); }
-    async datasync() { await asyncCall('fdatasync', this.#fd); }
-    async truncate(size = 0) { await asyncCall('ftruncate', this.#fd, size); }
-    async chmod(mode) { await asyncCall('fchmod', ...prepare('fchmod', [this.#fd, mode])); }
-    async chown(uid, gid) { await asyncCall('fchown', this.#fd, uid, gid); }
-    async utimes(atime, mtime) { await asyncCall('futimes', this.#fd, seconds(atime, 'atime'), seconds(mtime, 'mtime')); }
+    async stat(options) { const result = await this.#call('fstat'); return options?.bigint ? new BigIntStats(result) : new Stats(result); }
+    async sync() { await this.#call('fsync'); }
+    async datasync() { await this.#call('fdatasync'); }
+    async truncate(size = 0) { await this.#call('ftruncate', size); }
+    async chmod(mode) { await this.#call('fchmod', prepare('fchmod', [0, mode])[1]); }
+    async chown(uid, gid) { await this.#call('fchown', uid, gid); }
+    async utimes(atime, mtime) { await this.#call('futimes', seconds(atime, 'atime'), seconds(mtime, 'mtime')); }
     createReadStream(o) { return files.createReadStream(null, { ...o, fd: this }); }
     createWriteStream(o) { return files.createWriteStream(null, { ...o, fd: this }); }
     readLines(o) { return process.getBuiltinModule('readline').createInterface({ input: this.createReadStream(o), crlfDelay: Infinity }); }
-    readableWebStream({ autoClose = false } = {}) { return new ReadableStream({ pull: async controller => { const chunk = bytes(await asyncCall('read', this.#fd, 65536, null)); if (chunk.length) controller.enqueue(chunk); else { controller.close(); if (autoClose) await this.close(); } }, cancel: () => autoClose ? this.close() : undefined }); }
+    readableWebStream({ autoClose = false } = {}) { return new ReadableStream({ pull: async controller => { const chunk = bytes(await this.#call('read', 65536, null)); if (chunk.length) controller.enqueue(chunk); else { controller.close(); if (autoClose) await this.close(); } }, cancel: () => autoClose ? this.close() : undefined }); }
     [Symbol.asyncDispose]() { return this.close(); }
   }
   const flags = new Set(['r', 'rs', 'sr', 'r+', 'rs+', 'sr+', 'w', 'wx', 'xw', 'w+', 'wx+', 'xw+', 'a', 'ax', 'xa', 'as', 'sa', 'a+', 'ax+', 'xa+', 'as+', 'sa+']);

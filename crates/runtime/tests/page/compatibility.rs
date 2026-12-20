@@ -2243,6 +2243,8 @@ fn node_fs_vectors_statfs_and_glob_match_node() {
         assert.strictEqual((await handle.writev([Buffer.from('12')],3)).bytesWritten,2);
         const c=Buffer.alloc(5);assert.deepStrictEqual([(await handle.readv([c],0)).bytesRead,c.toString()],[5,'aXY12']);
         await handle.close();
+        await assert.rejects(handle.stat(),{{code:'EBADF',syscall:'fstat',message:'file closed'}});
+        if(process.platform!=='win32'){{const ro=await fs.promises.open(path.join(root,'v.bin'));await assert.rejects(ro.write('x'),{{code:'EBADF',syscall:'write',message:'EBADF: bad file descriptor, write'}});await ro.close();}}
         assert.throws(()=>fs.readvSync(fd,'x'),{{code:'ERR_INVALID_ARG_TYPE'}});
     "#
   ));
