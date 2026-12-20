@@ -256,6 +256,138 @@ pub(super) fn source(id: usize, doc: &mut Document) -> Result<Value> {
   }))
 }
 
+// The HTML that `serialize` of dom/mutation.js writes without shadow roots: of a node, or of its children with
+// `inner`. `svg` tells if the first nodes are in SVG content. Null when the tree has a template: the page keeps
+// template contents in a fragment of its own.
+pub(super) fn serialize(id: usize, args: &Value, doc: &Document) -> Result<Value> {
+  fn escape(out: &mut String, text: &str, attr: bool) {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    for (at, &byte) in bytes.iter().enumerate() {
+      let (entity, size) = match byte {
+        b'&' => ("&amp;", 1),
+        b'<' => ("&lt;", 1),
+        b'>' => ("&gt;", 1),
+        b'"' if attr => ("&quot;", 1),
+        0xc2 if bytes.get(at + 1) == Some(&0xa0) => ("&nbsp;", 2),
+        _ => continue,
+      };
+      out.push_str(&text[start..at]);
+      out.push_str(entity);
+      start = at + size;
+    }
+    out.push_str(&text[start..]);
+  }
+  fn own(node: &Node) -> std::borrow::Cow<'_, str> {
+    match &node.stylesheet {
+      Some(sheet) if node.tag == "#text" => sheet.source().into(),
+      _ => node.text.as_str().into(),
+    }
+  }
+  let svg = args[2].as_bool() == Some(true);
+  let mut out = String::with_capacity(4096);
+  // The node, whether it is in SVG content, and for an end tag the length of the text before its children.
+  let mut stack = vec![];
+  if args[1].as_bool() == Some(true) {
+    stack.extend(
+      doc.nodes[id]
+        .children
+        .iter()
+        .rev()
+        .map(|&kid| (kid, svg, None)),
+    );
+  } else {
+    stack.push((id, svg, None));
+  }
+  while let Some((id, svg, start)) = stack.pop() {
+    let node = &doc.nodes[id];
+    let tag = node.tag.as_str();
+    if let Some(start) = start {
+      if out.len() == start {
+        out.push_str(&own(node));
+      }
+      out.push_str("</");
+      out.push_str(tag);
+      out.push('>');
+      continue;
+    }
+    match tag {
+      "#text" => {
+        let text = own(node);
+        let raw = !svg
+          && node.parent.is_some_and(|up| {
+            matches!(
+              doc.nodes[up].tag.as_str(),
+              "style"
+                | "script"
+                | "xmp"
+                | "iframe"
+                | "noembed"
+                | "noframes"
+                | "plaintext"
+                | "noscript"
+            )
+          });
+        if raw {
+          out.push_str(&text);
+        } else {
+          escape(&mut out, &text, false);
+        }
+        continue;
+      }
+      "#comment" => {
+        out.push_str("<!--");
+        out.push_str(&node.text);
+        out.push_str("-->");
+        continue;
+      }
+      "#doctype" => {
+        out.push_str("<!DOCTYPE ");
+        out.push_str(own(node).split('\0').next().unwrap_or_default());
+        out.push('>');
+        continue;
+      }
+      "template" => return Ok(Value::Null),
+      _ => {}
+    }
+    if !tag.starts_with('#') {
+      out.push('<');
+      out.push_str(tag);
+      for (name, value) in node.attrs.iter() {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        escape(&mut out, value, true);
+        out.push('"');
+      }
+      out.push('>');
+      if matches!(
+        tag,
+        "area"
+          | "base"
+          | "br"
+          | "col"
+          | "embed"
+          | "hr"
+          | "img"
+          | "input"
+          | "link"
+          | "meta"
+          | "param"
+          | "source"
+          | "track"
+          | "wbr"
+      ) {
+        continue;
+      }
+      stack.push((id, svg, Some(out.len())));
+    }
+    let content = (svg || tag == "svg") && !matches!(tag, "foreignObject" | "desc" | "title");
+    stack.extend(node.children.iter().rev().map(|&kid| (kid, content, None)));
+  }
+  Ok(Value::String(out))
+}
+
 pub(super) fn matches(
   id: usize,
   args: &Value,

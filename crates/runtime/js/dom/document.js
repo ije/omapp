@@ -48,7 +48,7 @@ class Document extends Node {
       }
     }
     const node = this === document ? wrap(create(tag)) : owned(this, wrap(create(tag)));
-    if (is !== null) node._m.is = is;
+    if (is !== null) node._m.is = isValues = is;
     return node;
   }
   createAttribute(name) {

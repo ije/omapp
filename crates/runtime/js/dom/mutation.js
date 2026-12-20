@@ -13,8 +13,15 @@ const shadowFilter = ({ serializableShadowRoots = false, shadowRoots = [] } = {}
   serializableShadowRoots || shadowRoots.length
     ? root => (serializableShadowRoots && root.serializable) || shadowRoots.includes(root)
     : null;
+// Set once a node has an `is` value, which only the serializer here writes.
+let isValues = '';
 // `shadows` tells which shadow roots `getHTML()` writes as declarative templates.
 const serialize = (root, inner = false, shadows = null) => {
+  if (!shadows && !isValues) {
+    const html = call('dom.serialize', root.id, inner, inSvg(inner ? root : root.up));
+    // Rust keeps lone surrogates as U+FFFD, and the page keeps them as they are.
+    if (html !== null && !html.includes('\ufffd')) return html;
+  }
   const stack = inner ? [] : [root, inSvg(root.up), -1];
   if (inner) for (let i = root.kids.length, svg = inSvg(root); i--;) stack.push(root.kids[i], svg, -1);
   let out = '';

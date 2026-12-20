@@ -164,6 +164,7 @@ pub fn call(
     "dom.assignedNodes" => nodes::assigned_nodes(id()?, args, doc, state),
     "dom.tree" => nodes::subtree(id()?, doc),
     "dom.source" => nodes::source(id()?, doc),
+    "dom.serialize" => nodes::serialize(id()?, args, doc),
     "dom.matches" => nodes::matches(id()?, args, doc, state),
     "dom.closest" => nodes::closest(id()?, args, doc, state),
     "dom.queryWithin" => nodes::query_within(id()?, args, doc, state),

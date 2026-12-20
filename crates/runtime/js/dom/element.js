@@ -84,7 +84,7 @@ class Element extends Node {
     this.namespaceURI = XHTML;
     if (custom) {
       const definition = defined.get(new.target);
-      if (definition && definition.local !== definition.name) this._m.is = definition.name;
+      if (definition && definition.local !== definition.name) this._m.is = isValues = definition.name;
       flag(this, 64, true);
       if (new.target.formAssociated) {
         faces++;

@@ -241,6 +241,25 @@ fn ranges_and_iterators_follow_moved_merged_and_removed_nodes() {
 }
 
 #[test]
+fn serialization_escapes_raw_text_svg_and_custom_names() {
+  checked_page(
+    "<body><div id=d></div></body>",
+    r#"
+        const d = document.getElementById('d');
+        d.innerHTML = '<p title="a&quot;<>&nbsp;">x&amp;&nbsp;"<br></p><style>a<b</style><svg><style>a&lt;b</style><foreignObject><style>c<d</style></foreignObject></svg><!--c--><span></span>';
+        check('escapes', () => d.innerHTML === '<p title="a&quot;&lt;&gt;&nbsp;">x&amp;&nbsp;"<br></p><style>a<b</style><svg><style>a&lt;b</style><foreignObject><style>c<d</style></foreignObject></svg><!--c--><span></span>');
+        check('svg root', () => d.querySelector('svg style').innerHTML === 'a&lt;b' && d.querySelector('svg style').outerHTML === '<style>a&lt;b</style>');
+        const lone = document.createElement('i'); lone.textContent = 'a\ud800b'; d.append(lone);
+        check('lone surrogate', () => lone.outerHTML === '<i>a\ud800b</i>' && d.innerHTML.endsWith('<i>a\ud800b</i>'));
+        const t = document.createElement('template'); t.innerHTML = '<b>t</b>'; d.append(t);
+        check('template', () => d.innerHTML.endsWith('<template><b>t</b></template>'));
+        d.append(document.createElement('button', { is: 'x-button' }));
+        check('is', () => d.lastChild.outerHTML === '<button is="x-button"></button>' && d.querySelector('p').outerHTML.startsWith('<p title='));
+        "#,
+  );
+}
+
+#[test]
 fn parser_raw_text_tables_and_document_structure() {
   checked_page(
     "<!doctype html><title>x &amp; y</title><style>a>b{}</style><p>one<p>two<table><tr><td>cell</table>a &lt; b &notin; &#x80;",
