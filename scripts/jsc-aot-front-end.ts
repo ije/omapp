@@ -52,6 +52,16 @@ for (const name of ["lolhtml", "rust-argon2", "boringssl"]) {
   run("scripts/build/fetch-cli.ts", "dep", name, repo, commit, sha256, join(root, "vendor", name), cache, ...patches);
 }
 
+// omapp leaves out Bun's modules, but keeps the library functions: the engine's JavaScript built-ins, like
+// Array.prototype.map, become machine code in the image instead of running in the interpreter.
+const modules = join(root, "src/aot/load/runtime_modules.rs");
+const text = readFileSync(modules, "utf8");
+const omitted = /^ +Some\(_\) if self\.omits_builtin_modules => None,\r?\n/m;
+if (omitted.test(text)) writeFileSync(modules, text.replace(omitted, ""));
+else if (!/function_file\(function\.0\) \{\r?\n +Some\(archive_name\)/.test(text)) {
+  throw new Error(`${modules} changed: keep the library functions there again`);
+}
+
 // The crate is a member of Bun's workspace, so it builds with Bun's lockfile, patches and toolchain.
 const crate = join(root, "src/omapp_aot");
 mkdirSync(crate, { recursive: true });
