@@ -601,7 +601,15 @@ pub(super) fn size<'a>(
           continue;
         }
         weights.clear();
-        weights.extend(targets.iter().map(|&i| factor(i).unwrap_or(1.)));
+        // Like Chrome, the columns of a table share the max-content width of a cell that spans them by their own.
+        let own = table && growing && targets.iter().any(|&i| current(i) > 0.);
+        weights.extend((targets.iter()).map(|&i| {
+          if own {
+            current(i)
+          } else {
+            factor(i).unwrap_or(1.)
+          }
+        }));
         let uniform = weights.iter().sum::<f32>() <= 0.;
         caps.clear();
         caps.extend(targets.iter().map(|&i| cap(i)));
