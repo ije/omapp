@@ -82,7 +82,10 @@ fn rsa_key(der_key: &[u8], private: bool) -> Result<(rsa::PublicKey, Option<rsa:
   let mut next = || der(&mut fields, 2).map(rsa::BoxedUint::from_be_slice_vartime);
   let (n, e) = (next()?, next()?);
   if !private {
-    return Ok((rsa::PublicKey::new(n, e)?, None));
+    return Ok((
+      rsa::PublicKey::new_with_size_limits(n, e, 512..=16384)?,
+      None,
+    ));
   }
   let (d, p, q) = (next()?, next()?, next()?);
   let key = rsa::PrivateKey::from_components(n, e, d, vec![p, q])?;
@@ -583,7 +586,8 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
     "generate" if args[0] == "rsa" => {
       let bits = args[1].as_u64().context("Expected a modulus length")? as usize;
       let exponent = rsa::BoxedUint::from_be_slice_vartime(&bytes(&args[2])?);
-      let key = rsa::PrivateKey::new_with_exp(&mut Random, bits, exponent)?;
+      ensure!(bits >= 512, "Invalid modulus length");
+      let key = rsa::PrivateKey::new_with_exp_unchecked(&mut Random, bits, exponent)?;
       use rsa::traits::{PrivateKeyParts, PublicKeyParts};
       let [p, q] = key.primes() else {
         bail!("Key generation failed");
@@ -678,6 +682,22 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         result.map_err(|_| anyhow::anyhow!("RSA-OAEP failed"))?,
       ))
     }
+    // The raw RSA operation on a number of the modulus size: with the private key when `args[0]` is true.
+    "rsa" => {
+      use rsa::traits::PublicKeyParts;
+      let (public, private) = rsa_key(&bytes(&args[1])?, args[0] == true)?;
+      let n = public.n();
+      let size = n.as_ref().bit_width_vartime().div_ceil(8) as usize;
+      let input = rsa::BoxedUint::from_be_slice(&bytes(&args[2])?, n.as_ref().bits_precision())?;
+      ensure!(input < *n.as_ref(), "data too large for modulus");
+      let result = match private {
+        Some(key) => rsa::hazmat::rsa_decrypt_and_check(&key, Some(&mut Random), &input)?,
+        None => rsa::hazmat::rsa_encrypt(&public, &input)?,
+      };
+      let mut out = result.to_be_bytes().to_vec();
+      out.drain(..out.len() - size);
+      Ok(write(out))
+    }
     "sign" | "verify" => {
       let algorithm = args[0].as_str().context("Expected algorithm")?;
       let secret = bytes(&args[1])?;
@@ -688,7 +708,12 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       let p384 = public.len() == 97;
       if algorithm == "ECDSA" {
         use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
-        let digest = hash!(hash, H => { use sha2::Digest; H::digest(&data).to_vec() });
+        // "none": Node.js gives the digest of the data.
+        let digest = if hash == "none" {
+          data.clone()
+        } else {
+          hash!(hash, H => { use sha2::Digest; H::digest(&data).to_vec() })
+        };
         // Node.js gives no curve: the key length tells it.
         let named = match (op, secret.len(), public.len()) {
           ("sign", 32, _) | ("verify", _, 65) => "P-256",

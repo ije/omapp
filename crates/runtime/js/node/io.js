@@ -421,7 +421,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const int = value => { value = trim(value); return tlv(2, ...(value[0] > 127 ? [Buffer.of(0)] : []), value); };
   const oid = hex => tlv(6, Buffer.from(hex, 'hex'));
   const kinds = { rsa: '2a864886f70d010101', 'rsa-pss': '2a864886f70d01010a', ec: '2a8648ce3d0201', ed25519: '2b6570', x25519: '2b656e' }, curves = { 'P-256': ['2a8648ce3d030107', 'prime256v1', 32], 'P-384': ['2b81040022', 'secp384r1', 48], 'P-521': ['2b81040023', 'secp521r1', 66] };
-  const hashIds = { sha1: '2b0e03021a', sha224: '608648016503040204', sha256: '608648016503040201', sha384: '608648016503040202', sha512: '608648016503040203' }, mgf1Id = '2a864886f70d010108';
+  const hashIds = { sha1: '2b0e03021a', sha224: '608648016503040204', sha256: '608648016503040201', sha384: '608648016503040202', sha512: '608648016503040203', md5: '2a864886f70d0205', ripemd160: '2b24030201', 'sha512-256': '608648016503040206', 'sha3-224': '608648016503040207', 'sha3-256': '608648016503040208', 'sha3-384': '608648016503040209', 'sha3-512': '60864801650304020a' }, mgf1Id = '2a864886f70d010108';
   const kindOf = id => Object.keys(kinds).find(kind => kinds[kind] === id) ?? unsupported();
   const curveOf = name => Object.keys(curves).find(curve => curve === name || curves[curve][1] === name || curves[curve][0] === name || (curve === 'P-256' && name === 'secp256r1'));
   const point = data => { const size = curves[data.curve]?.[2]; if (!size || data.x.length !== 1 + 2 * size || data.x[0] !== 4 || (data.d && data.d.length !== size)) unsupported(); return data; };
@@ -551,37 +551,94 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   const secret = (value, encoding) => value instanceof KeyObject ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${value.type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
   const signing = { sha1: ['SHA-1', 20], sha256: ['SHA-256', 32], sha384: ['SHA-384', 48], sha512: ['SHA-512', 64] };
+  // PKCS #1 padding over the raw RSA operation, for the digests, key sizes and options that the native code does not take.
+  const bits = data => data.n.length * 8 - Math.clz32(data.n[0]) + 24;
+  const rsaRaw = (data, privateOp, bytes) => output(call('web.crypto.rsa', privateOp, rsaDer(data, privateOp ? 'private' : 'public'), bytes));
+  const hashOf = (name, data) => output(codec.digest(name, data, null));
+  const mgf1 = (name, seed, length) => {
+    const parts = [];
+    for (let i = 0, size = 0; size < length; i++) { const block = hashOf(name, Buffer.concat([seed, Buffer.of(i >>> 24, i >> 16 & 255, i >> 8 & 255, i & 255)])); parts.push(block); size += block.length; }
+    return Buffer.concat(parts).subarray(0, length);
+  };
+  const xor = (a, b) => { for (let i = 0; i < a.length; i++) a[i] ^= b[i]; return a; };
+  // 00 01 FF... 00 data.
+  const pkcs1Pad = (data, k) => { const em = Buffer.alloc(k, 255); em[0] = 0; em[1] = 1; em[k - data.length - 1] = 0; data.copy(em, k - data.length); return em; };
+  const oaep = (value, decrypt, bytes, hash, mgf, label) => {
+    const k = Math.ceil(bits(value) / 8), lHash = hashOf(hash, label), h = lHash.length;
+    if (!decrypt) {
+      if (bytes.length > k - 2 * h - 2) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
+      const db = Buffer.concat([lHash, Buffer.alloc(k - bytes.length - 2 * h - 2), Buffer.of(1), bytes]), seed = fill(Buffer.alloc(h));
+      xor(db, mgf1(mgf, seed, db.length)); xor(seed, mgf1(mgf, db, h));
+      return rsaRaw(value, false, Buffer.concat([Buffer.of(0), seed, db]));
+    }
+    const em = bytes.length === k ? rsaRaw(value, true, bytes) : null, seed = em && xor(Buffer.from(em.subarray(1, 1 + h)), mgf1(mgf, em.subarray(1 + h), h)), db = em && xor(Buffer.from(em.subarray(1 + h)), mgf1(mgf, seed, k - h - 1));
+    let at = h;
+    while (db && at < db.length && !db[at]) at++;
+    if (!db || em[0] || !db.subarray(0, h).equals(lHash) || db[at] !== 1) fail('ERR_OSSL_RSA_OAEP_DECODING_ERROR', 'error:02000079:rsa routines::oaep decoding error');
+    return Buffer.from(db.subarray(at + 1));
+  };
   const signature = (algorithm, data, key, signed) => {
     const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private');
-    const name = algorithm == null ? 'sha256' : String(algorithm).toLowerCase().replace(/^(?:rsa-|ecdsa-with-)/, '').replace('-', ''), [hash, size] = signing[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError);
-    let kind = value.kind, saltLength = null;
+    let name = 'sha256';
+    if (algorithm != null) try { name = digest(String(algorithm).replace(/^ecdsa-with-/i, '')); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError); }
+    const bytes = input(data, 'utf8'), sig = verify ? input(signed) : null;
+    let kind = value.kind;
     if (kind === 'ec') {
       // The EC crates sign and verify the r and s of IEEE P1363. A DER signature is changed here.
       const size = curves[value.curve][2], der1363 = opts.dsaEncoding !== 'ieee-p1363';
-      let raw = verify ? input(signed) : null;
+      let raw = sig;
       if (verify && der1363) { try { const [[, r], [, s]] = items(der(raw)[1]); raw = r.length <= size + 1 && s.length <= size + 1 ? Buffer.concat([pad(trim(r), size), pad(trim(s), size)]) : null; } catch { raw = null; } }
       if (verify && raw?.length !== 2 * size) return false;
-      const result = call('web.crypto.' + (verify ? 'verify' : 'sign'), 'ECDSA', verify ? new Uint8Array(0) : value.d, value.x, input(data, 'utf8'), raw ?? new Uint8Array(0), hash, value.curve);
+      const result = call('web.crypto.' + (verify ? 'verify' : 'sign'), 'ECDSA', verify ? new Uint8Array(0) : value.d, value.x, signing[name] ? bytes : hashOf(name, bytes), raw ?? new Uint8Array(0), signing[name]?.[0] ?? 'none', value.curve);
       if (verify) return result;
-      const bytes = output(result);
-      return der1363 ? tlv(0x30, int(bytes.subarray(0, size)), int(bytes.subarray(size))) : bytes;
+      const out = output(result);
+      return der1363 ? tlv(0x30, int(out.subarray(0, size)), int(out.subarray(size))) : out;
     }
+    if (kind === 'x25519') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
+    if (kind === 'ed25519') {
+      const empty = new Uint8Array(0), args = [kind, verify ? empty : value.d, value.x, bytes, verify ? sig : empty, 'SHA-256', null];
+      return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
+    }
+    const k = Math.ceil(bits(value) / 8);
+    if (verify && sig.length !== k) return false;
     // `saltLength` -1 is the digest length, and -2 the longest salt for a signature and any salt for a verification.
     // An rsa-pss key signs only with PSS, with the digest and the shortest salt of its parameters.
-    else if (kind === 'rsa-pss' || (kind === 'rsa' && opts.padding === 6)) {
+    if (kind === 'rsa-pss' || (kind === 'rsa' && opts.padding === 6)) {
       const pss = value.pss, salt = opts.saltLength ?? (kind === 'rsa-pss' && !verify ? pss?.salt ?? -1 : -2);
       if (pss && pss.hash !== name) fail('ERR_OSSL_DIGEST_NOT_ALLOWED', 'error:1C8000AE:Provider routines::digest not allowed');
-      if (pss && pss.mgf1 !== name) fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA-PSS with an MGF1 digest that is not the message digest is not supported');
       if (!Number.isInteger(salt) || salt < -2) fail('ERR_INVALID_ARG_VALUE', `The property 'options.saltLength' is invalid. Received ${inspect(opts.saltLength)}`, TypeError);
       if (pss && salt >= 0 && salt < pss.salt) fail('ERR_OSSL_PSS_SALTLEN_TOO_SMALL', 'error:1C8000AC:Provider routines::pss saltlen too small');
-      kind = 'rsa-pss';
-      saltLength = salt === -1 ? size : salt >= 0 ? salt : verify ? 'auto' : Math.ceil((value.n.length * 8 - Math.clz32(value.n[0]) + 23) / 8) - size - 2;
+      const hashed = hashOf(name, bytes), h = hashed.length, emBits = bits(value) - 1, emLen = Math.ceil(emBits / 8), mask = 0xff >> (8 * emLen - emBits), mgf = pss?.mgf1 ?? name;
+      const sLen = salt === -1 ? h : salt >= 0 ? salt : verify ? -1 : emLen - h - 2;
+      if (!verify) {
+        if (emLen < h + sLen + 2) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
+        const random = fill(Buffer.alloc(sLen)), H = hashOf(name, Buffer.concat([Buffer.alloc(8), hashed, random])), db = Buffer.alloc(emLen - h - 1);
+        db[db.length - sLen - 1] = 1; random.copy(db, db.length - sLen);
+        xor(db, mgf1(mgf, H, db.length))[0] &= mask;
+        return rsaRaw(value, true, Buffer.concat([db, H, Buffer.of(0xbc)]));
+      }
+      let em;
+      try { em = rsaRaw(value, false, sig); } catch { return false; }
+      if (emLen < k) { if (em[0]) return false; em = em.subarray(1); }
+      if (emLen < h + 2 || em[emLen - 1] !== 0xbc || em[0] & ~mask) return false;
+      const H = em.subarray(emLen - h - 1, emLen - 1), db = xor(Buffer.from(em.subarray(0, emLen - h - 1)), mgf1(mgf, H, emLen - h - 1));
+      db[0] &= mask;
+      let at = 0;
+      while (at < db.length && !db[at]) at++;
+      if (db[at] !== 1 || (sLen >= 0 && db.length - at - 1 !== sLen)) return false;
+      return hashOf(name, Buffer.concat([Buffer.alloc(8), hashed, db.subarray(at + 1)])).equals(H);
     }
-    else if (kind === 'rsa' && opts.padding !== undefined && opts.padding !== 1) fail('ERR_INVALID_ARG_VALUE', `The property 'options.padding' is invalid. Received ${inspect(opts.padding)}`, TypeError);
-    else if (kind === 'x25519') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
-    const empty = new Uint8Array(0), bytes = input(data, 'utf8');
-    const args = [kind, verify ? empty : kind.startsWith('rsa') ? rsaDer(value, 'private') : value.d, kind.startsWith('rsa') ? (verify ? rsaDer(value, 'public') : empty) : value.x, bytes, verify ? input(signed) : empty, hash, saltLength];
-    return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
+    if (opts.padding !== undefined && opts.padding !== 1) fail('ERR_INVALID_ARG_VALUE', `The property 'options.padding' is invalid. Received ${inspect(opts.padding)}`, TypeError);
+    // ring signs faster, but only with SHA-2 and from 2048 bits.
+    if (signing[name] && name !== 'sha1' && k >= 256 && k <= 1024) {
+      const empty = new Uint8Array(0), args = ['rsa', verify ? empty : rsaDer(value, 'private'), verify ? rsaDer(value, 'public') : empty, bytes, verify ? sig : empty, signing[name][0], null];
+      return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
+    }
+    if (!hashIds[name]) fail('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used');
+    const info = tlv(0x30, tlv(0x30, oid(hashIds[name]), Buffer.of(5, 0)), tlv(4, hashOf(name, bytes)));
+    if (k < info.length + 11) fail('ERR_OSSL_RSA_DIGEST_TOO_BIG_FOR_RSA_KEY', 'error:02000070:rsa routines::digest too big for rsa key');
+    if (!verify) return rsaRaw(value, true, pkcs1Pad(info, k));
+    try { return rsaRaw(value, false, sig).equals(pkcs1Pad(info, k)); } catch { return false; }
   };
   let signed;
   class Signer extends stream.Writable {
@@ -611,7 +668,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   // The modulus length and public exponent of an RSA key, checked before the slow generation.
   const rsaArgs = (type, o) => {
     const { modulusLength, publicExponent = 0x10001, hashAlgorithm, mgf1HashAlgorithm, saltLength } = o, hash = hashAlgorithm ?? 'sha1';
-    if (!Number.isInteger(modulusLength) || modulusLength < 1024) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
+    if (!Number.isInteger(modulusLength) || modulusLength < 512) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
     if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) for (const [key, value] of [['hashAlgorithm', hash], ['mgf1HashAlgorithm', mgf1HashAlgorithm ?? hash]]) if (!hashIds[value]) fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid ${key === 'hashAlgorithm' ? '' : 'MGF1 '}digest: ${value}`, TypeError);
     return [modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')];
   };
@@ -663,16 +720,33 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (a.kind !== b.kind || a.curve !== b.curve || (a.kind !== 'ec' && a.kind !== 'x25519')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', `Incompatible key types for Diffie-Hellman: ${a.kind} and ${b.kind}`);
     try { return output(call('web.crypto.ecdh', a.curve ?? 'X25519', a.d, b.x)); } catch { fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to derive the shared secret'); }
   };
-  // RSA encryption with OAEP (the default) or PKCS #1 v1.5.
-  const rsaCipher = decrypt => (key, data) => {
-    const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(key instanceof KeyObject) ? key : {}, value = load(key, decrypt ? 'private' : 'public');
+  // RSA encryption with OAEP (the default) or PKCS #1 v1.5, and the private key encryption of PKCS #1 v1.5 signatures.
+  const rsaCipher = (decrypt, privateOp) => (key, data) => {
+    const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(key instanceof KeyObject) ? key : {}, value = load(key, privateOp ? 'private' : 'public');
     if (value.kind !== 'rsa') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
-    const padding = opts.padding ?? 4, hashName = String(opts.oaepHash ?? 'sha1').toLowerCase().replace('-', ''), bytes = input(data), size = Math.ceil((value.n.length * 8 - Math.clz32(value.n[0]) + 24) / 8);
-    if (padding !== 1 && padding !== 4) fail('ERR_OSSL_RSA_UNKNOWN_PADDING_TYPE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
-    const hash = padding === 4 ? signing[hashName] ?? fail('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used') : null;
-    if (!decrypt && bytes.length > size - (hash ? 2 * hash[1] + 2 : 11)) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
-    try { return output(call('web.crypto.oaep', decrypt, rsaDer(value, decrypt ? 'private' : 'public'), bytes, hash?.[0] ?? null, opts.oaepLabel ? input(opts.oaepLabel) : new Uint8Array(0))); }
-    catch { fail(decrypt && hash ? 'ERR_OSSL_RSA_OAEP_DECODING_ERROR' : 'ERR_OSSL_RSA_OPERATION_FAILED', decrypt && hash ? 'error:02000079:rsa routines::oaep decoding error' : 'RSA operation failed'); }
+    const padding = opts.padding ?? (decrypt === privateOp ? 4 : 1), bytes = Buffer.from(input(data)), k = Math.ceil(bits(value) / 8);
+    if (padding !== 1 && padding !== 3 && (padding !== 4 || decrypt !== privateOp)) fail('ERR_OSSL_RSA_UNKNOWN_PADDING_TYPE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
+    if (padding === 3) {
+      if (bytes.length !== k) fail(bytes.length > k ? 'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE' : 'ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE', `error:0200006${bytes.length > k ? 'E' : 'F'}:rsa routines::data too ${bytes.length > k ? 'large' : 'small'} for key size`);
+      try { return rsaRaw(value, privateOp, bytes); } catch { fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS', 'error:02000084:rsa routines::data too large for modulus'); }
+    }
+    if (padding === 4) {
+      const hash = String(opts.oaepHash ?? 'sha1').toLowerCase(), mgf = opts.mgf1Hash === undefined ? hash : String(opts.mgf1Hash).toLowerCase(), label = opts.oaepLabel ? input(opts.oaepLabel) : new Uint8Array(0);
+      if (!hashes.includes(hash) || !hashes.includes(mgf)) fail('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used');
+      if (!signing[hash] || mgf !== hash) return oaep(value, decrypt, bytes, hash, mgf, label);
+    }
+    if (!decrypt && bytes.length > k - (padding === 4 ? 2 * signing[String(opts.oaepHash ?? 'sha1').toLowerCase()][1] + 2 : 11)) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
+    if (privateOp !== decrypt) {
+      if (!decrypt) return rsaRaw(value, true, pkcs1Pad(bytes, k));
+      let em;
+      try { em = bytes.length === k ? rsaRaw(value, false, bytes) : null; } catch {}
+      let at = 2;
+      while (em && at < k && em[at] === 255) at++;
+      if (!em || em[0] || em[1] !== 1 || at < 10 || at === k || em[at]) fail('ERR_OSSL_RSA_PADDING_CHECK_FAILED', 'error:02000072:rsa routines::padding check failed');
+      return Buffer.from(em.subarray(at + 1));
+    }
+    try { return output(call('web.crypto.oaep', decrypt, rsaDer(value, decrypt ? 'private' : 'public'), bytes, padding === 4 ? signing[String(opts.oaepHash ?? 'sha1').toLowerCase()][0] : null, opts.oaepLabel ? input(opts.oaepLabel) : new Uint8Array(0))); }
+    catch { fail(decrypt && padding === 4 ? 'ERR_OSSL_RSA_OAEP_DECODING_ERROR' : 'ERR_OSSL_RSA_OPERATION_FAILED', decrypt && padding === 4 ? 'error:02000079:rsa routines::oaep decoding error' : 'RSA operation failed'); }
   };
   const generateKeySync = (type, o) => {
     if (typeof type !== 'string') throw typeError('type', 'of type string', type);
@@ -779,7 +853,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     KeyObject, Sign: callable(Sign), Verify: callable(Verify), ECDH,
     createECDH: curve => new ECDH(curve),
     diffieHellman: (o, callback) => callback ? later(callback, () => diffieHellman(o)) : diffieHellman(o),
-    publicEncrypt: rsaCipher(false), privateDecrypt: rsaCipher(true),
+    publicEncrypt: rsaCipher(false, false), privateDecrypt: rsaCipher(true, true), privateEncrypt: rsaCipher(false, true), publicDecrypt: rsaCipher(true, false),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
     createPublicKey: value => wrap(load(value, 'public')),
     createPrivateKey: value => wrap(load(value, 'private')),
