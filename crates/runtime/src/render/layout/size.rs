@@ -478,11 +478,15 @@ pub(crate) fn widest_option(
     match doc.nodes[child].tag.as_str() {
       "optgroup" => stack.extend(&doc.nodes[child].children),
       "option" => {
-        let label = doc
+        let mut label = doc
           .text(child)
           .split_ascii_whitespace()
           .collect::<Vec<_>>()
           .join(" ");
+        // Like Chrome, an option in a group counts with an indent of four spaces.
+        if doc.nodes[child].parent != Some(id) {
+          label.insert_str(0, "    ");
+        }
         let run = renderer::TextRun {
           len: label.len(),
           font: face.clone(),

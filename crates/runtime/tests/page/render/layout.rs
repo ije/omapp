@@ -2054,6 +2054,29 @@ fn absolute_boxes_in_fieldsets_take_the_box_below_the_legend_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn options_in_groups_widen_their_select_by_an_indent_like_chrome() {
+  // Chrome measures an option in an `<optgroup>` with four spaces before it. Widths from Chrome on the same page.
+  let text = run_hidden(
+    r#"
+            await load('page.html');
+            await draw(2);
+            console.log('WIDTHS ' + await run("[...'abdef'].map(id => document.getElementById(id).getBoundingClientRect().width).join()"));
+            "#,
+    &[(
+      "page.html",
+      "<!doctype html><body style='margin:0'><select id=a><option>One</option></select><br><select id=b><optgroup \
+           label=G><option>One</option></optgroup></select><br><select id=d style='font-size:26px'><optgroup label=G>\
+           <option>One</option></optgroup></select><br><select id=e><optgroup label='A very long group label'><option>\
+           One</option></optgroup></select><br><select id=f><option>Long option text here</option><optgroup label=G>\
+           <option>One</option></optgroup></select></body>",
+    )],
+  );
+  let line = text.lines().find_map(|line| line.strip_prefix("WIDTHS "));
+  assert_eq!(line, Some("43.5,58.5,96.5,58.5,143.5"), "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn fieldsets_are_at_least_as_wide_as_their_content_like_chrome() {
   // Chrome gives fieldsets `min-inline-size: min-content`. Numbers from Chrome on the same page.
   let text = run_hidden(
