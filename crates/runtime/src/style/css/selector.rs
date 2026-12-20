@@ -719,21 +719,42 @@ impl Selector {
     selectors
   }
 
-  pub(crate) fn try_parse(source: &str) -> anyhow::Result<Vec<Self>> {
+  pub(crate) fn try_parse(text: &str) -> anyhow::Result<Vec<Self>> {
     // The preprocessing of CSS input, which style sheets get from their tokenizer.
-    let source = if source.contains(['\0', '\r', '\x0c']) {
+    let mut source = if text.contains(['\0', '\r', '\x0c']) {
       Cow::Owned(
-        source
+        text
           .replace("\r\n", "\n")
           .replace(['\r', '\x0c'], "\n")
           .replace('\0', "\u{fffd}"),
       )
     } else {
-      Cow::Borrowed(source)
+      Cow::Borrowed(text)
     };
-    let source = source.as_ref();
-    Self::list(source, None, true, true)
-      .ok_or_else(|| anyhow::anyhow!("SyntaxError: '{source}' is not a valid selector"))
+    // As in a style sheet, the end of the input closes open strings, brackets and parentheses.
+    let (mut open, mut quote, mut escaped) = (Vec::new(), None, false);
+    for c in source.chars() {
+      match (quote, c) {
+        _ if escaped => escaped = false,
+        (_, '\\') => escaped = true,
+        (Some(q), c) if c == q => quote = None,
+        (Some(_), _) => {}
+        (None, '"' | '\'') => quote = Some(c),
+        (None, '[') => open.push(']'),
+        (None, '(') => open.push(')'),
+        (None, ']' | ')') => {
+          open.pop();
+        }
+        _ => {}
+      }
+    }
+    if !escaped && (quote.is_some() || !open.is_empty()) {
+      let source = source.to_mut();
+      source.extend(quote);
+      source.extend(open.iter().rev());
+    }
+    Self::list(&source, None, true, true)
+      .ok_or_else(|| anyhow::anyhow!("SyntaxError: '{text}' is not a valid selector"))
   }
 
   pub(crate) fn list(

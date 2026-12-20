@@ -520,8 +520,6 @@ fn page_queries_reject_invalid_selectors() {
     ":nth-child(2 of :foo)",
     "a)",
     "(a",
-    ":not(a",
-    "a[x=\"y]",
     "'a'",
     "a..b",
     "#1a",
@@ -560,6 +558,9 @@ fn page_queries_reject_invalid_selectors() {
     "li:nth-child(2n+1 of .k)",
     ":-webkit-any(a, b)",
     "DIV > Span.A",
+    // As in Chrome, the end of the input closes strings, brackets and parentheses.
+    ":not(a",
+    "a[x=\"y]",
   ] {
     assert!(Selector::try_parse(selector).is_ok(), "{selector}");
   }
@@ -1047,4 +1048,35 @@ fn has_arguments_read_text_and_state_only_from_pseudo_classes() {
   assert_eq!(kinds(":is(b, [title])"), 1);
   assert_ne!(kinds("a:hover") & 1 << 5, 0);
   assert_ne!(kinds("p:empty") & 1 << 3, 0);
+}
+
+#[test]
+fn page_queries_take_css_input_like_chrome() {
+  let doc = Document::parse(
+    "<p id='spaces' align='center'></p><p id='eof\u{fffd}'></p><p id='nul\u{fffd}'></p><plist></plist>",
+  );
+  let ids = |source: &str| {
+    let selectors = Selector::try_parse(source).unwrap();
+    (0..doc.nodes.len())
+      .filter(|&id| {
+        selectors
+          .iter()
+          .any(|s| SelectorCache::default().matches(s, &doc, id, None))
+      })
+      .map(|id| {
+        doc.nodes[id]
+          .attrs
+          .get("id")
+          .map_or(doc.nodes[id].tag.clone(), Clone::clone)
+      })
+      .collect::<Vec<_>>()
+      .join(",")
+  };
+  assert_eq!(ids("#spac\\65\r\ns"), "spaces");
+  assert_eq!(ids("#eof\\"), "eof\u{fffd}");
+  assert_eq!(ids("#nul\0"), "nul\u{fffd}");
+  assert_eq!(ids("[align=\"center\""), "spaces");
+  assert_eq!(ids(":is(#spaces"), "spaces");
+  assert_eq!(ids(":root"), "html");
+  assert!(Selector::try_parse("div,").is_err());
 }

@@ -127,7 +127,7 @@ class Range {
       .join('');
   }
   cloneContents() {
-    const fragment = docView.createDocumentFragment();
+    const fragment = real(this._sc.ownerDocument ?? this._sc).createDocumentFragment();
     if (this.collapsed) return fragment;
     const sc = this._sc._m,
       ec = this._ec._m,
@@ -139,8 +139,10 @@ class Range {
     for (let rec = ec; rec.up; rec = rec.up) ends.set(rec.up, rec);
     const copy = (rec, parent) => {
       if (rec.tag === '#text' || rec.tag === '#comment') {
-        const text = own(rec).slice(rec === sc ? so : 0, rec === ec ? eo : undefined);
-        parent.append(rec.tag === '#text' ? docView.createTextNode(text) : docView.createComment(text));
+        // A clone keeps the type of CDATA sections and processing instructions, and the document.
+        const clone = of(rec).cloneNode(false);
+        clone.data = own(rec).slice(rec === sc ? so : 0, rec === ec ? eo : undefined);
+        parent.append(clone);
         return;
       }
       const first = rec === sc ? null : starts.get(rec),
@@ -212,7 +214,7 @@ class Range {
     this.collapse(true);
   }
   extractContents() {
-    const fragment = docView.createDocumentFragment();
+    const fragment = real(this._sc.ownerDocument ?? this._sc).createDocumentFragment();
     if (this.collapsed) return fragment;
     const sc = this._sc,
       so = this._so,
@@ -268,12 +270,17 @@ class Range {
     return fragment;
   }
   insertNode(node) {
+    if (!(node instanceof Node)) throw new TypeError('Expected a Node');
     const start = this._sc,
-      text = start.nodeType === 3;
-    if (start.nodeType === 8 || (text && !start.parentNode) || start === node)
+      type = start.nodeType,
+      text = type === 3 || type === 4;
+    if (type === 7 || type === 8 || (text && !start.parentNode) || start === node)
       throw new DOMException('Cannot insert the node here', 'HierarchyRequestError');
     const parent = text ? start.parentNode : start;
-    let reference = text ? start.splitText(this._so) : of(start._m.kids[this._so]);
+    let reference = text ? start : of(start._m.kids[this._so]);
+    // As in the standard, the checks run before the text splits.
+    checkInsert(parent, node, reference?._m ?? null, false);
+    if (text) reference = start.splitText(this._so);
     if (reference === node) reference = node.nextSibling;
     node.parentNode?.removeChild(node);
     const offset =
@@ -286,14 +293,14 @@ class Range {
     const common = this.commonAncestorContainer;
     for (const end of [this._sc, this._ec])
       for (let up = end; up !== common; up = up.parentNode)
-        if (up.nodeType !== 3)
+        if (up.nodeType !== 3 && up.nodeType !== 4)
           throw new DOMException('The range partially selects a non-Text node', 'InvalidStateError');
     if (node.nodeType === 9 || node.nodeType === 10 || node.nodeType === 11)
       throw new DOMException('Invalid new parent', 'InvalidNodeTypeError');
     const contents = this.extractContents();
-    node.replaceChildren();
+    if (node._m.kids.length) node.replaceChildren();
     this.insertNode(node);
-    node.append(contents);
+    node.appendChild(contents);
     this.selectNode(node);
   }
   createContextualFragment(html) {

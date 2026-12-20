@@ -35,7 +35,7 @@ class Document extends Node {
     if (!elementName.test(tag))
       throw new DOMException(`'${tag}' is not a valid element name`, 'InvalidCharacterError');
     if (this._xml)
-      return this._element(create(tag), this._xml === 'application/xhtml+xml' ? XHTML : null, tag);
+      return this._element(create(tag), this._xml === 'application/xhtml+xml' ? XHTML : null, tag, false);
     tag = asciiLower(tag);
     const is = typeof options === 'string' || options?.is == null ? null : String(options.is),
       Type = is === null ? definitions.get(tag) : definitionOf({ tag, is });
@@ -58,8 +58,9 @@ class Document extends Node {
   createAttributeNS(namespace, name) {
     return owned(this, new Attr(null, String(name), '', qualify(namespace, name, false)[0]));
   }
-  _element(id, namespace, tag) {
-    const colon = tag.indexOf(':'),
+  // Without `qualified`, a colon belongs to the local name, as in createElement().
+  _element(id, namespace, tag, qualified = true) {
+    const colon = qualified ? tag.indexOf(':') : -1,
       local = tag.slice(colon + 1),
       Type =
         namespace === XHTML

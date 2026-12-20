@@ -1369,9 +1369,25 @@ fn dom_core_edges_like_chrome() {
         check('selector escapes', () => { const s = document.createElement('span'); s.id = 'eof\ufffd'; const t = document.createElement('span'); t.id = 'spaces'; document.body.append(s, t); return document.querySelector('#eof\\') === s && document.querySelector('#spac\\65\r\ns') === t; });
         const doc = new DOMParser().parseFromString('<plist><dict><key>a</key></dict></plist>', 'application/xml');
         check(':root in XML', () => doc.querySelector(':root > dict') !== null);
-        const root = document.getElementById('s').attachShadow({ mode: 'open' });
-        root.innerHTML = '<article></article>';
-        check(':host in a shadow root', () => root.querySelector(':host > article') === root.firstChild);
+        const shadow = document.getElementById('s').attachShadow({ mode: 'open' });
+        shadow.innerHTML = '<article></article>';
+        check(':host in a shadow root', () => shadow.querySelector(':host > article') === shadow.firstChild);
+        check('DOMException codes', () => DOMException.QUOTA_EXCEEDED_ERR === 22 && new DOMException('', 'HierarchyRequestError').HIERARCHY_REQUEST_ERR === 3);
+        check('createElement keeps the colon in XML', () => { const e = xml.createElement('a:b'); return e.localName === 'a:b' && e.prefix === null; });
+        error = '';
+        try { document.body.matches(); } catch (e) { error = e.name; }
+        check('matches() needs a selector', () => error === 'TypeError');
+        const p = document.createElement('p'), text = p.appendChild(document.createTextNode('abc')), into = new Range();
+        into.setStart(text, 1);
+        error = '';
+        try { into.insertNode(p); } catch (e) { error = e.name; }
+        check('insertNode checks before it splits', () => error === 'HierarchyRequestError' && p.childNodes.length === 1);
+        const cdata = xml.createCDATASection('xyz'), root = xml.appendChild(xml.createElement('r'));
+        root.append(cdata);
+        const part = xml.createRange();
+        part.setStart(cdata, 1);
+        part.setEnd(cdata, 2);
+        check('cloneContents keeps CDATA', () => { const f = part.cloneContents(); return f.firstChild.nodeType === 4 && f.ownerDocument === xml; });
         const button = document.getElementById('b');
         button.focus();
         document.getElementById('s').moveBefore(button, null);

@@ -362,9 +362,11 @@ class Element extends Node {
     });
   }
   matches(selector) {
+    if (!arguments.length) throw new TypeError('matches() needs a selector');
     return selectors('dom.matches', this._id, selector);
   }
   closest(selector) {
+    if (!arguments.length) throw new TypeError('closest() needs a selector');
     return wrap(selectors('dom.closest', this._id, selector));
   }
   checkVisibility(options = {}) {
@@ -697,8 +699,8 @@ class Element extends Node {
   insertAdjacentText(position, text) {
     adjacent(this, position, docView.createTextNode(String(text)));
   }
-  webkitMatchesSelector(selector) {
-    return this.matches(selector);
+  webkitMatchesSelector() {
+    return this.matches(...arguments);
   }
   attachInternals() {
     if (this._internals || !definitions.has(this.localName) || this._m.is)

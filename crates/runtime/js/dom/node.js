@@ -805,7 +805,7 @@ const checkInsert = (parent, node, ref, replace) => {
   for (let up = rec; up; up = up.up ?? up.host)
     if (up === node._m) throw new DOMException('Cannot create a DOM cycle', 'HierarchyRequestError');
   if (ref && ref.up !== rec) throw new DOMException('Reference is not a child', 'NotFoundError');
-  if (kind === 9 || kind === 2 || (kind === 3 && type === 9) || (kind === 10 && type !== 9))
+  if (kind === 9 || kind === 2 || ((kind === 3 || kind === 4) && type === 9) || (kind === 10 && type !== 9))
     throw new DOMException('Invalid child', 'HierarchyRequestError');
   if (type !== 9 || kind === 3 || kind === 4 || kind === 7 || kind === 8) return;
   const kids = rec.kids,
