@@ -962,6 +962,8 @@ export declare class WebContents extends EventEmitter<WebContentsEvents> {
   /** Opens only bundled pages and local files. Open other URLs with `shell.openExternal()`. */
   setWindowOpenHandler(handler: ((details: HandlerDetails) => WindowOpenHandlerResponse) | null): void
   replaceMisspelling(text: string): void
+  /** For a `WebContentsView`, main downloads the file without the cookies of the page. */
+  downloadURL(url: string): void
   insertText(text: string): Promise<void>
   /** Rejects frames with Liquid Glass. */
   capturePage(rect?: Rectangle): Promise<NativeImage>
@@ -1071,7 +1073,6 @@ export interface BrowserWindowWebContents extends WebContents {
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
   /** Sends ports to the preload, where they arrive in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
-  downloadURL(url: string): void
   findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
@@ -1098,7 +1099,8 @@ export interface Cookie {
   sameSite?: 'unspecified' | 'no_restriction' | 'lax' | 'strict'
 }
 
-export interface Cookies extends EventEmitter {
+/** `changed` never fires. */
+export interface Cookies extends EventEmitter<{ changed: [event: Event, cookie: Cookie, cause: 'inserted' | 'inserted-no-change-overwrite' | 'inserted-no-value-change-overwrite' | 'explicit' | 'overwrite' | 'expired' | 'evicted' | 'expired-overwrite', removed: boolean] }> {
   get(filter: { url?: string; name?: string; domain?: string; path?: string; secure?: boolean; session?: boolean; httpOnly?: boolean }): Promise<Cookie[]>
   set(details: Partial<Cookie> & { url: string }): Promise<void>
   remove(url: string, name: string): Promise<void>
@@ -1245,7 +1247,7 @@ export declare class Session extends EventEmitter<{
   /** Uses the system resolver, as `net.resolveHost()`. */
   resolveHost(host: string, options?: { queryType?: 'A' | 'AAAA' }): Promise<{ endpoints: { address: string; family: 'ipv4' | 'ipv6' }[] }>
   /** Saves the file as a click on an `<a download>` link, with `will-download` and a `DownloadItem`. */
-  downloadURL(url: string, options?: { headers?: Record<string, string> }): void
+  downloadURL(url: string): void
   /** Logs a warning the first time it gets a value: the TLS settings stay. */
   setSSLConfig(config: object): void
   /** `loadExtension()` rejects: extensions are not supported. */
@@ -1325,6 +1327,11 @@ export interface ClientRequestConstructorOptions {
   redirect?: 'follow' | 'error'
   /** Skips the handlers of `protocol.handle()`. */
   bypassCustomProtocolHandlers?: boolean
+  /** The `cache` option of `fetch()` in main. */
+  cache?: 'default' | 'no-store' | 'reload' | 'no-cache' | 'force-cache' | 'only-if-cached'
+  // Ignored, as they only tune the scheduling of Chromium.
+  priority?: 'throttled' | 'idle' | 'lowest' | 'low' | 'medium' | 'highest'
+  priorityIncremental?: boolean
 }
 
 // IPC
@@ -1536,6 +1543,9 @@ export interface PopupOptions {
   y?: number
   positioningItem?: number
   callback?: () => void
+  // Ignored. They tune Writing Tools of macOS and the menu style of Windows and Linux in Chromium.
+  frame?: WebFrameMain
+  sourceType?: ContextMenuParams['menuSourceType']
 }
 
 /** Changes to a `MenuItem` after `setApplicationMenu()` need another `setApplicationMenu()`. */
@@ -1826,10 +1836,16 @@ export interface ForkOptions {
   /** For stdout and stderr. stdin is always `ignore`. */
   stdio?: 'pipe' | 'ignore' | 'inherit' | Array<'pipe' | 'ignore' | 'inherit'>
   serviceName?: string
+  // Ignored, as they tune Chromium.
+  allowLoadingUnsignedLibraries?: boolean
+  disclaim?: boolean
+  respondToAuthRequestsFromMainProcess?: boolean
+  partition?: string
+  session?: Session
 }
 
-/** Messages are sent as JSON. */
-export declare class UtilityProcess extends EventEmitter<{ spawn: []; exit: [code: number]; message: [message: any] }> {
+/** Messages are sent as JSON. `error` and `login` never fire. */
+export declare class UtilityProcess extends EventEmitter<{ spawn: []; exit: [code: number]; message: [message: any]; error: [type: 'FatalError', location: string, report: string]; login: [event: Event, authenticationResponseDetails: object, authInfo: object, callback: (username?: string, password?: string) => void] }> {
   readonly pid: number | undefined
   readonly stdout: Readable | null
   readonly stderr: Readable | null

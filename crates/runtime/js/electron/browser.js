@@ -139,6 +139,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       });
     }
     executeJavaScript(script) { return this._request('evaluate', { script: String(script) }); }
+    // Main downloads the file, without the cookies of the page.
+    downloadURL(url) { hooks.download(this.session, String(url), this); }
     capturePage(rect) {
       return this._request('capture', rect ? { rect } : {}).then(image => nativeImage.createFromBuffer(Uint8Array.fromBase64(image.png)));
     }

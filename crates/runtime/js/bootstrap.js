@@ -556,8 +556,8 @@
       super(options.url ?? `${options.protocol ?? 'http:'}//${options.host ?? (options.hostname ?? 'localhost') + (options.port ? ':' + options.port : '')}${options.path ?? '/'}`, options);
       this.chunkedEncoding = false;
       // As in Electron, the handlers of `protocol.handle()` answer unless the request bypasses them.
-      const bypassCustomProtocolHandlers = !!options.bypassCustomProtocolHandlers;
-      this._fetch = (url, init) => electronNet.fetch(url, { ...init, bypassCustomProtocolHandlers });
+      const { cache = 'default' } = options, bypassCustomProtocolHandlers = !!options.bypassCustomProtocolHandlers;
+      this._fetch = (url, init) => electronNet.fetch(url, { ...init, cache, bypassCustomProtocolHandlers });
     }
     followRedirect() {}
     getUploadProgress() { const total = this._chunks.reduce((size, chunk) => size + chunk.length, 0); return { active: this.headersSent && !this.res, started: this.headersSent, current: this.res ? total : 0, total }; }
@@ -1087,7 +1087,7 @@
       finish('completed');
     } catch { finish(data.cancelled ? 'cancelled' : 'interrupted'); }
   };
-  browsers.hooks.download = (session, url) => saveDownload(null, undefined, url, '', '', null, session);
+  browsers.hooks.download = (session, url, contents = null) => saveDownload(contents, undefined, url, '', '', null, session);
   const webContents = Object.freeze({
     getAllWebContents: () => [...[...windows.values()].flatMap(win => win.webContents ?? []), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
