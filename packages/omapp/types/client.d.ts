@@ -271,7 +271,10 @@ declare module '*?sharedworker' {
   export default SharedWorkerClass
 }
 
-/** In pages, the import also adds the sheet to the page. */
+/**
+ * In pages, the import also adds the sheet to the page.
+ * With `with { type: 'css' }`, the value is a `CSSStyleSheet` that the page does not have until a script adopts it.
+ */
 declare module '*.css' {
   const css: string
   export default css

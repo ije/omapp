@@ -1096,12 +1096,14 @@ fn identifier(name: &str) -> bool {
       .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
-// `with { type: 'text' }` loads the file like `?raw`. An HTML import is the text of its bundled page already.
-fn attributed(specifier: &str, text: bool) -> String {
-  if text && !specifier.ends_with(".html") {
-    format!("{specifier}?raw")
-  } else {
-    specifier.to_owned()
+// The module of an import attribute type: `text` loads the file like `?raw`, `css` gives a constructed sheet, and
+// `json` reads any file as JSON. An HTML text import is the text of its bundled page already.
+fn attributed(specifier: &str, kind: Option<&str>) -> String {
+  match kind {
+    Some("text") if !specifier.ends_with(".html") => format!("{specifier}?raw"),
+    Some("css") => format!("{specifier}?sheet"),
+    Some("json") if !specifier.ends_with(".json") => format!("{specifier}?json"),
+    _ => specifier.to_owned(),
   }
 }
 

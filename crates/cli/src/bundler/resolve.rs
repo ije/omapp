@@ -426,7 +426,10 @@ impl Builder {
     }
     if let Some((file, query)) = specifier.split_once('?') {
       let kind = query.split('&').next().unwrap_or_default();
-      if matches!(kind, "url" | "raw" | "worker" | "sharedworker") {
+      if matches!(
+        kind,
+        "url" | "raw" | "sheet" | "json" | "worker" | "sharedworker"
+      ) {
         let (path, _) = self.locate(base, file, require)?;
         let source = match kind {
           "url" => {
@@ -438,6 +441,23 @@ impl Builder {
           "raw" => {
             self.shared.files.borrow_mut().insert(path.clone());
             format!("export default {};", json!(fs::read_to_string(&path)?))
+          }
+          "sheet" => {
+            ensure!(
+              self.realm == Realm::Renderer,
+              "CSS module imports are only supported in pages"
+            );
+            self.shared.files.borrow_mut().insert(path.clone());
+            format!(
+              "const sheet=new CSSStyleSheet();sheet.replaceSync({});export default sheet;",
+              json!(super::css::css(&path, None, &mut Vec::new(), &self.shared)?)
+            )
+          }
+          "json" => {
+            self.shared.files.borrow_mut().insert(path.clone());
+            let value: Value = serde_json::from_str(&fs::read_to_string(&path)?)
+              .with_context(|| format!("Invalid JSON in {}", path.display()))?;
+            format!("export default JSON.parse({});", json!(value.to_string()))
           }
           _ => format!(
             "export default function(options){{return new {}(new URL({},import.meta.url),options);}}",

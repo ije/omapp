@@ -511,6 +511,49 @@ fn html_bundles_css_scripts_and_preload() {
 }
 
 #[test]
+fn import_attributes_give_json_sheets_and_text() {
+  for production in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("base.css"), "h1 { color: #010203 }").unwrap();
+    fs::write(
+      dir.path().join("style.css"),
+      "@import './base.css'; h1 { margin: 0 }",
+    )
+    .unwrap();
+    fs::write(dir.path().join("data.json"), r#"{"name":"a","list":[1,2]}"#).unwrap();
+    fs::write(dir.path().join("data.txt"), "[3]").unwrap();
+    fs::write(dir.path().join("page.ts"), r#"import sheet from './style.css' with { type: 'css' };
+import data from './data.json' with { type: 'json' };
+import list from './data.txt' with { type: 'json' };
+import text from './style.css' with { type: 'text' };
+const h1 = document.querySelector('h1')!;
+const before = [sheet instanceof CSSStyleSheet, document.styleSheets.length, getComputedStyle(h1).color].join();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+const lazy = await import('./style.css', { with: { type: 'css' } });
+const result = [before, getComputedStyle(h1).color, lazy.default === sheet, data.name, data.list[1], list[0], text.startsWith('@import')].join();
+if (result !== 'true,0,rgb(0, 0, 0),rgb(1, 2, 3),true,a,2,3,true') throw Error(result);"#).unwrap();
+    fs::write(
+      dir.path().join("index.html"),
+      "<h1>Hello</h1><script type='module' src='./page.ts'></script>",
+    )
+    .unwrap();
+    let entry = dir.path().join("app.ts");
+    fs::write(&entry, "import {app,BrowserWindow} from 'omapp';import sheet from './style.css' with {type:'css'};app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
+    let error = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap_err();
+    assert!(format!("{error:#}").contains("only supported in pages"), "{error:#}");
+    fs::write(&entry, "import {app,BrowserWindow} from 'omapp';app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    assert_eq!(
+      omapp_runtime::desktop::Desktop::new(&files)
+        .unwrap()
+        .check()
+        .unwrap(),
+      0
+    );
+  }
+}
+
+#[test]
 fn load_file_literals_bundle_plain_electron_pages() {
   for production in [false, true] {
     let dir = tempfile::tempdir().unwrap();

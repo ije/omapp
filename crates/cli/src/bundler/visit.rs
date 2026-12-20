@@ -28,6 +28,17 @@ use std::{
   rc::Rc,
 };
 
+// The `type` of a `with` clause.
+fn clause_type<'c>(clause: Option<&'c WithClause>) -> Option<&'c str> {
+  clause?
+    .with_entries
+    .iter()
+    .find(|entry| entry.key.as_js_str().as_str() == Some("type"))?
+    .value
+    .value
+    .as_str()
+}
+
 impl Builder {
   pub(super) fn visit(&mut self, entry: Entry) -> Result<usize> {
     let (path, inline, _) = &entry;
@@ -554,13 +565,10 @@ impl Builder {
       };
       let resolved = match source {
         Some((source, clause)) => {
-          let text = clause.is_some_and(|clause| {
-            clause.with_entries.iter().any(|entry| {
-              entry.key.as_js_str().as_str() == Some("type")
-                && entry.value.value.as_str() == Some("text")
-            })
-          });
-          let specifier = attributed(source.value.as_str().context("Invalid module path")?, text);
+          let specifier = attributed(
+            source.value.as_str().context("Invalid module path")?,
+            clause_type(clause),
+          );
           let (target, inline) = self.locate(folder, &specifier, false).with_context(|| {
             format!(
               "Cannot resolve {specifier:?} imported in {}",
@@ -1187,14 +1195,10 @@ impl Job {
         Statement::ExportAllDeclaration(s) => (&s.source, s.with_clause.as_deref()),
         _ => continue,
       };
-      let text = clause.is_some_and(|clause| {
-        clause.with_entries.iter().any(|entry| {
-          entry.key.as_js_str().as_str() == Some("type")
-            && entry.value.value.as_str() == Some("text")
-        })
-      });
       if let Some(specifier) = source.value.as_str() {
-        specifiers.0.push((attributed(specifier, text), false));
+        specifiers
+          .0
+          .push((attributed(specifier, clause_type(clause)), false));
       }
     }
     specifiers.visit_program(&program);
@@ -2539,13 +2543,13 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           match import.source.get_inner_expression() {
             Expression::StringLiteral(specifier) if !specifier.value.starts_with("data:") => {
               let specifier = specifier.value.as_str().context("Invalid module path")?;
-              let text = matches!(
-                  property(property(import.options.as_ref(), "with"), "type"),
-                  Some(Expression::StringLiteral(kind)) if kind.value.as_str() == Some("text")
-              );
+              let kind = match property(property(import.options.as_ref(), "with"), "type") {
+                Some(Expression::StringLiteral(kind)) => kind.value.as_str(),
+                _ => None,
+              };
               Some((
                 "$omappImport",
-                self.allocator.alloc_str(&attributed(specifier, text)),
+                self.allocator.alloc_str(&attributed(specifier, kind)),
               ))
             }
             source => {
