@@ -1196,6 +1196,8 @@ fn form_values_steps_and_checks_like_chrome() {
     r#"
         const $ = id => document.getElementById(id), input = (type, attrs = {}) => { const node = Object.assign(document.createElement('input'), { type }); for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return node; };
         check('disabled options are not sent', () => [...new FormData($('f')).keys()].join() === 't');
+        check('only a datalist is a list', () => $('f').t.list === null && ($('f').t.setAttribute('list', 'real'), $('f').t.list === $('real')));
+        check('a datalist ancestor bars validation', () => !$('barred').willValidate && $('barred').checkValidity());
         "#,
   );
 }

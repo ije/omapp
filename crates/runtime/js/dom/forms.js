@@ -266,10 +266,14 @@ const optionsChanged = rec => {
   if (rec) revalidate(of(rec));
 };
 const listed = /^(button|fieldset|input|object|output|select|textarea)$/;
+const inDatalist = rec => {
+  while ((rec = rec.up)) if (rec.tag === 'datalist') return true;
+  return false;
+};
 const candidate = node =>
   !disabled(node) &&
   !node.hasAttribute('readonly') &&
-  !node._m.up?.tag?.startsWith('datalist') &&
+  !inDatalist(node._m) &&
   (node.localName === 'input'
     ? !/^(hidden|reset|button|image)$/.test(node.type)
     : node.localName === 'button'
@@ -557,7 +561,7 @@ class ElementInternals {
   }
   get willValidate() {
     const node = face(this)._node;
-    return !disabled(node) && !node.hasAttribute('readonly') && !node._m.up?.tag.startsWith('datalist');
+    return !disabled(node) && !node.hasAttribute('readonly') && !inDatalist(node._m);
   }
   get validity() {
     const state = Object.create(ValidityState.prototype),
@@ -784,8 +788,9 @@ class HTMLInputElement extends HTMLElement {
     }
   }
   get list() {
-    const id = this.getAttribute('list');
-    return id ? docView.getElementById(id) : null;
+    const id = this.getAttribute('list'),
+      list = id && real(this.getRootNode()).getElementById?.(id);
+    return list?.localName === 'datalist' ? list : null;
   }
   // Like Chrome, the selection API works only on text fields. Editing code uses the fields, as number and email
   // inputs keep a selection too.
@@ -1340,12 +1345,10 @@ class HTMLFormElement extends HTMLElement {
         else if (name && value != null && !control.matches(':disabled')) data.append(name, value);
         continue;
       }
-      let inList = false;
-      for (let rec = control._m.up; rec && !inList; rec = rec.up) inList = rec.tag === 'datalist';
       if (
         !name ||
         disabled(control) ||
-        inList ||
+        inDatalist(control._m) ||
         (tag === 'button' && control !== submitter) ||
         (tag === 'input' && /^(submit|image|reset|button)$/.test(type) && control !== submitter) ||
         (/^(checkbox|radio)$/.test(type) && !control.checked) ||
