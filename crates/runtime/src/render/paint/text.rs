@@ -771,15 +771,12 @@ pub(crate) fn text_position(
   rows: &[crate::render::layout::Row],
   index: usize,
 ) -> Option<Point<Pixels>> {
-  let mut position = layout.point_at(index)?;
-  let row = ((position.y - layout.bounds().top()) / layout.line_height()).round();
-  if let Some(row) = rows.get(row as usize) {
+  let (at, mut position) = layout.row_point(index)?;
+  if let Some(row) = rows.get(at) {
     let spaces = match row.gap {
       gap if gap == px(0.) => 0.,
       gap if gap > px(0.) && layout.reordered() => {
-        let x = position.x - layout.bounds().left();
-        let at = ((position.y - layout.bounds().top()) / layout.line_height()).round();
-        layout.spaces_before(at as usize, x) as f32
+        layout.spaces_before(at, position.x - layout.bounds().left()) as f32
       }
       _ => spaces(text.get(row.start.min(index)..index).unwrap_or("")),
     };
@@ -804,8 +801,8 @@ fn text_start(
   let next = text
     .get(index..end)
     .and_then(|part| part.chars().next())
-    .and_then(|first| layout.point_at(index + first.len_utf8()))
-    .filter(|next| Some(next.y) > layout.point_at(index).map(|at| at.y));
+    .and_then(|first| layout.row_point(index + first.len_utf8()))
+    .filter(|next| Some(next.0) > layout.row_point(index).map(|at| at.0));
   Some(next.map_or(at, |next| {
     if layout.reordered()
       && let Some(end) = text[index..end]
@@ -817,8 +814,8 @@ fn text_start(
     {
       return point(if part.odd { part.right } else { part.left }, top);
     }
-    let row = ((next.y - layout.bounds().top()) / layout.line_height()).round();
-    let row = rows.get(row as usize);
+    let (row, next) = next;
+    let row = rows.get(row);
     point(
       layout.bounds().left() + row.map_or(px(0.), |row| row.shift),
       next.y + row.map_or(px(0.), |row| row.drop),
@@ -1000,9 +997,9 @@ fn inline_box(
       let end = match kept > range.start
         && kept < range.end
         && (text.get(range.end..).and_then(|rest| rest.chars().next()))
-          .and_then(|next| layout.point_at(range.end + next.len_utf8()))
-          .zip(layout.point_at(range.end))
-          .is_some_and(|(next, end)| next.y > end.y)
+          .and_then(|next| layout.row_point(range.end + next.len_utf8()))
+          .zip(layout.row_point(range.end))
+          .is_some_and(|(next, end)| next.0 > end.0)
       {
         true => kept,
         false => range.end,

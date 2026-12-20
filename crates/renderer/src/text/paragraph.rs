@@ -612,25 +612,31 @@ impl Paragraph {
   }
 
   pub fn point_at(&self, index: usize) -> Option<Point<Pixels>> {
+    self.row_point(index).map(|(_, point)| point)
+  }
+
+  /// Like `point_at`, with the row of the paragraph, which rows of no height need.
+  pub fn row_point(&self, index: usize) -> Option<(usize, Point<Pixels>)> {
     let inner = self.0.borrow();
     let inner = inner.as_ref()?;
-    // Like Chrome, the text under the ellipsis has the place it would have without it.
+    // Like Chrome, the text under the ellipsis has the place it would have without it, here only in left-to-right
+    // paragraphs.
     let lines = match inner.cut.is_some_and(|cut| index > cut) {
-      true => inner.full.as_ref()?,
+      true => (inner.full.as_ref()).filter(|full| !full.iter().any(|line| line.rtl()))?,
       false => &inner.lines,
     };
     let mut origin = inner.bounds?.origin + Point::new(px(0.), inner.top);
-    let mut start = 0;
+    let (mut start, mut rows) = (0, 0);
     for line in lines.iter() {
       let end = start + line.len();
       if index < start {
         break;
       } else if index > end {
         origin.y += line.extent(inner.line_height).height;
-        start = end + 1;
+        (start, rows) = (end + 1, rows + line.rows());
       } else {
         let (row, x) = line.caret(index - start)?;
-        return Some(origin + Point::new(x, inner.line_height * row));
+        return Some((rows + row, origin + Point::new(x, inner.line_height * row)));
       }
     }
     None

@@ -659,7 +659,9 @@ mod tests {
         let (Ok(index) | Err(index)) = layout.index_at(at, true);
         assert!(text.is_char_boundary(index), "{index} at {x}");
       }
-      assert!(layout.point_at(text.len()).is_none());
+      // Like Chrome, the text under the ellipsis keeps its place outside the box.
+      let end = layout.point_at(text.len());
+      assert!(end.map_or(rtl, |end| !rtl && end.x > px(150.)), "{end:?}");
       let latin = crate::Paragraph::shape(
         "abc def".into(),
         Rc::new([run(7, rtl)]),

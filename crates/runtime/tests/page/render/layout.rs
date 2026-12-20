@@ -2045,6 +2045,39 @@ fn inline_block_fieldsets_far_below_the_window_keep_their_legend_on_the_border_l
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_blocks_wrap_in_lines_of_no_height_and_hung_spaces_stay_out_of_inline_boxes_like_chrome() {
+  // Rows of `font-size: 0` and `line-height: 0` have no height of their own. Numbers from Chrome on the same page.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw(2);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<!doctype html><body class=w style='margin:0;font:14px Arial'><style>i{display:inline-block;height:10px}</style>\
+           <div style='width:380px;font-size:0'><i id=a style='width:190px'></i><i id=b style='width:192px'></i></div>\
+           <div style='width:380px;line-height:0'><i id=c style='width:190px'></i> <i id=d style='width:192px'></i></div>\
+           <div style='width:30px;font:12px/14px Helvetica'><span id=e>aaa </span><span id=f>bbb</span></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,190,10"),
+    ("b", "0,10,192,10"),
+    ("c", "0,20,190,10"),
+    ("d", "0,30,192,10"),
+    ("e", "0,40,20.02,14"),
+    ("f", "0,54,20.02,14"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn subgrids_share_tracks_with_nested_tables_like_chrome() {
   let text = run_hidden(
     &format!(
