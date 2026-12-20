@@ -5887,10 +5887,10 @@ fn content_images_replace_the_content_of_elements_like_chrome() {
     &[("page.html", &page)],
   );
   // Chrome's boxes: an image takes its natural size and replaces the text, a string does nothing, and a gradient
-  // has no natural size.
+  // has no natural size, so it takes the default size of 300x150.
   assert!(
     text.contains(
-      "RECTS 0,0,20,10 | 0,10,400,20 | 0,30,20,10 | 0,50,54,34 | 0,100,20,10 | 0,126,0,0"
+      "RECTS 0,0,20,10 | 0,10,400,20 | 0,30,20,10 | 0,50,54,34 | 0,100,20,10 | 0,126,300,150"
     ),
     "{text}"
   );

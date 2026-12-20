@@ -596,12 +596,14 @@ pub(super) fn create(
   let (mut natural, mut natural_ratio) = match node.tag.as_str() {
     _ if let Some(image) = content_image => {
       reader.inputs().naturals();
-      // An image without a natural size, like a gradient or one that still loads, is empty.
+      // Like Chrome, an image without a natural size, like a gradient, takes the default size of 300x150, and one
+      // that still loads is empty.
       match crate::render::paint::background::natural_size(view, id, image) {
         Some(crate::render::paint::background::Natural::Ready(size)) => (
           Some(size),
           (size[0] > 0. && size[1] > 0.).then(|| size[0] / size[1]),
         ),
+        None => (Some([300., 150.]), None),
         _ => (Some([0.; 2]), None),
       }
     }
