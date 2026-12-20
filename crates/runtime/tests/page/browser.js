@@ -28,6 +28,11 @@ globalThis.browserTestsDone = false;
   view.setBounds(view.getBounds());
   const bounds = view.getBounds(); bounds.width = 1;
   assert(changed === 1 && view.getBounds().width === 300, 'Bounds events and copies');
+  contents.setZoomLevel(10);
+  let zoomError;
+  try { contents.setZoomFactor(0); } catch (error) { zoomError = error.message; }
+  assert(Math.abs(contents.getZoomLevel() - 10) < 1e-9 && calls.at(-1).join() === `browser.command,${contents.id},zoom,5` && zoomError === "'zoomFactor' must be a double greater than 0.0", 'Zoom past the limit works as in Electron');
+  contents.setZoomLevel(0);
   first.addChildView(view);
   const other = new api.WebContentsView();
   first.addChildView(other);

@@ -171,8 +171,9 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     focus() { call('browser.command', this.id, 'focus', null); }
     getZoomFactor() { return this.#zoom; }
     setZoomFactor(value) {
-      if (!Number.isFinite(value) || value < 0.25 || value > 5) throw new RangeError('Zoom must be between 0.25 and 5');
-      call('browser.command', this.id, 'zoom', value); this.#zoom = value;
+      // As in Electron, any factor above 0 is kept, and the page shows it within the limits of the browser.
+      if (typeof value !== 'number' || !(value > 0)) throw new Error("'zoomFactor' must be a double greater than 0.0");
+      call('browser.command', this.id, 'zoom', Math.min(Math.max(value, 0.25), 5)); this.#zoom = value;
     }
     isDestroyed() { return this.#destroyed; }
     close() {
