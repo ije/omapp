@@ -246,7 +246,7 @@ fn script_animations_show_boxes_that_the_cascade_hides() {
         const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await draw(); };
         await load('hidden.html');
         const width = () => run("document.getElementById('h').getBoundingClientRect().width");
-        await run("globalThis.shown = document.getElementById('h').animate([{ display: 'block', opacity: 1 }, { display: 'block', opacity: 1 }], 100000)");
+        await run("globalThis.shown = document.getElementById('h').animate([{ display: 'block', opacity: 1 }, { display: 'block', opacity: 1 }], 100000); 0");
         let got = await width();
         if (got !== 100) fail('shown width: ' + got);
         let color = await pixel(50, 50);
@@ -255,7 +255,7 @@ fn script_animations_show_boxes_that_the_cascade_hides() {
         got = await width();
         if (got !== 0) fail('canceled width: ' + got);
         await run("globalThis.events = []; const timed = document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], 100); timed.onfinish = () => events.push('finish'); timed.finished.then(() => events.push('finished'));\
-            globalThis.filled = document.getElementById('h').animate([{ display: 'block' }], { duration: 50, fill: 'forwards' })");
+            globalThis.filled = document.getElementById('h').animate([{ display: 'block' }], { duration: 50, fill: 'forwards' }); 0");
         await frames(400);
         got = await run("[events.join(), filled.playState, document.getElementById('h').getBoundingClientRect().width].join()");
         if (got !== 'finished,finish,finished,100') fail('timing without a box: ' + got);
