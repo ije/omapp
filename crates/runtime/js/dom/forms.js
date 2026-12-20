@@ -746,7 +746,9 @@ class HTMLInputElement extends HTMLElement {
     value = String(value ?? '');
     if (/^(hidden|submit|image|reset|button|checkbox|radio)$/.test(this.type))
       this.setAttribute('value', value);
-    else if (this.type !== 'file' || !value) {
+    else if (this.type === 'file' && value)
+      throw new DOMException('A file input can only be set to the empty string', 'InvalidStateError');
+    else {
       if (!value && this._files) setFiles(this._files, []);
       assign(this, sanitize(this.type, value, this.hasAttribute('multiple')));
     }
