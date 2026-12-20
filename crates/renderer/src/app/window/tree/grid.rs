@@ -200,6 +200,8 @@ pub(super) struct Item {
   // No preferred width or height.
   auto: [bool; 2],
   ratio: bool,
+  // A box with a ratio and no size that can stretch in its rows: its width can come from their height.
+  swaps: bool,
   // A leaf that stands for rows of a table, see `stand_in`.
   run: bool,
 }
@@ -1422,6 +1424,18 @@ impl LayoutTree<'_> {
       });
       // A subgrid fills its area on the axes that take the parent tracks.
       let run = table.is_some() && stand_in(self.slots, child).is_some();
+      let swaps = ratio
+        && flags & GridItem::REPLACED == 0
+        && auto[0]
+        && auto[1]
+        && table.is_none()
+        && subgrid == [false; 2]
+        && !taffy.margin.top.is_auto()
+        && !taffy.margin.bottom.is_auto()
+        && matches!(
+          own.align_self.or(styled.align_items),
+          None | Some(AlignItems::Stretch)
+        );
       items.push(Item {
         node: child,
         align: [column.filter(|_| !subgrid[0]), row.filter(|_| !subgrid[1])],
@@ -1431,6 +1445,7 @@ impl LayoutTree<'_> {
         subgrid,
         auto,
         ratio,
+        swaps,
         run,
       });
     }
@@ -1939,703 +1954,753 @@ impl LayoutTree<'_> {
     boxes.resize(cells.len(), [0f32; 4]);
     shims.clear();
     let guesses = self.guesses;
-    for axis in 0..2 {
-      if axis == 1 {
-        starts(&sizes[0], &mut lines[0]);
-        aligned.clear();
-        for (i, (item, cell)) in items.iter().zip(cells.iter()).enumerate() {
-          let child = item.node;
-          if item.run {
-            let run = stand_in(self.slots, child).unwrap();
-            let moved = (run.columns.iter().enumerate()).any(|(c, column)| {
-              !column[2].is_nan()
-                && area(&lines[0], offsets[0], used_gap[0], cell[0] + c, 1)[1] != column[2]
-            });
-            let rows = run.heights.iter().sum::<f32>() + gap[1] * cell[3].saturating_sub(1) as f32;
-            if moved && !self.exact {
-              let missed = &self.slots[child].state.as_ref().unwrap();
-              let missed = &missed.downcast_ref::<crate::StandIn>().unwrap().missed;
-              missed.set(missed.get() | 8);
-            }
-            self.guesses += u32::from(moved);
-            let [x, area] = area(&lines[0], offsets[0], used_gap[0], cell[0], cell[2]);
-            boxes[i] = [x, area, area, rows];
-            continue;
-          }
-          let [x, area] = area(&lines[0], offsets[0], used_gap[0], cell[0], cell[2]);
-          let caption = item.flags & GridItem::CAPTION != 0;
-          let [x, area] = match caption {
-            true => [x - outside[3], area + outside[1] + outside[3]],
-            false => [x, area],
-          };
-          let fraction = item.align[0];
-          let taffy = self.slots[child].taffy();
-          let ratio = (taffy.aspect_ratio).or_else(|| {
-            (self.slots[child].style.sizing.as_deref()).and_then(|sizing| sizing.ratio)
-          });
-          let margin = taffy.margin.resolve_or_zero(Some(area), calc);
-          let limits = taffy::Size {
-            width: Some(area),
-            height: None,
-          };
-          let adjust = super::adjust(taffy, Some(area));
-          let [least, most] = [taffy.min_size, taffy.max_size]
-            .map(|size| (size.width.maybe_resolve(Some(area), calc)).maybe_add(adjust.width));
-          let sides = (taffy.padding.resolve_or_zero(Some(area), calc)
-            + taffy.border.resolve_or_zero(Some(area), calc))
-          .horizontal_axis_sum();
-          let margins = margin.left + margin.right;
-          // A box with a ratio takes its width from a definite height, as in a block.
-          // A replaced item fills its area only when it stretches by its own alignment.
-          let fills = item.auto[0]
-            && (item.flags & GridItem::REPLACED == 0 || fraction.is_none())
-            && !(item.ratio && !item.auto[1]);
-          // The min and max height of a box with a ratio limit its width too, and its min and max width win.
-          let [least, most] = match ratio.filter(|_| fills) {
-            Some(ratio) => {
-              let [low, high] = [taffy.min_size.height, taffy.max_size.height].map(|size| {
-                (size.maybe_resolve(None, calc)).map(|size| size * ratio + adjust.width)
+    // Like Chrome, a box with a ratio that can stretch in its rows gives its columns the width of their height,
+    // and the columns size again with it. When it doesn't stretch in its columns, that is its width.
+    let mut swapped: Vec<f32> = Vec::new();
+    for pass in 0..2 {
+      for axis in 0..2 {
+        if axis == 1 {
+          starts(&sizes[0], &mut lines[0]);
+          aligned.clear();
+          for (i, (item, cell)) in items.iter().zip(cells.iter()).enumerate() {
+            let child = item.node;
+            if item.run {
+              let run = stand_in(self.slots, child).unwrap();
+              let moved = (run.columns.iter().enumerate()).any(|(c, column)| {
+                !column[2].is_nan()
+                  && area(&lines[0], offsets[0], used_gap[0], cell[0] + c, 1)[1] != column[2]
               });
-              let [low, high] = [low.maybe_min(most), high.maybe_max(least)];
-              [least.or(low), most.or(high)]
+              let rows =
+                run.heights.iter().sum::<f32>() + gap[1] * cell[3].saturating_sub(1) as f32;
+              if moved && !self.exact {
+                let missed = &self.slots[child].state.as_ref().unwrap();
+                let missed = &missed.downcast_ref::<crate::StandIn>().unwrap().missed;
+                missed.set(missed.get() | 8);
+              }
+              self.guesses += u32::from(moved);
+              let [x, area] = area(&lines[0], offsets[0], used_gap[0], cell[0], cell[2]);
+              boxes[i] = [x, area, area, rows];
+              continue;
             }
-            None => [least, most],
-          };
-          // A box with a ratio in rows of a length takes its width from its height there: the rows when it stretches,
-          // or its own height, which can be a percentage of them.
-          let ratio_width = ratio
-            .filter(|_| {
-              item.auto[0] && fraction.is_some() && (!item.auto[1] || item.align[1].is_none())
-            })
-            .and_then(|ratio| {
-              let rows = definitions[1].get(cell[1]..cell[1] + cell[3])?;
-              let rows = rows
-                .iter()
-                .map(|track| match *track {
-                  (Fixed(low), Fixed(high)) if low == high => Some(low),
-                  _ => None,
-                })
-                .sum::<Option<f32>>()?
-                + gap[1] * cell[3].saturating_sub(1) as f32;
-              let vertical = taffy
-                .margin
-                .resolve_or_zero(Some(area), calc)
-                .vertical_axis_sum();
-              let height = match item.auto[1] {
-                true => rows - vertical - adjust.height,
-                false => taffy.size.height.maybe_resolve(Some(rows), calc)?,
-              };
-              Some(height.max(0.) * ratio + adjust.width + margins)
+            let [x, area] = area(&lines[0], offsets[0], used_gap[0], cell[0], cell[2]);
+            let caption = item.flags & GridItem::CAPTION != 0;
+            let [x, area] = match caption {
+              true => [x - outside[3], area + outside[1] + outside[3]],
+              false => [x, area],
+            };
+            let fraction = item.align[0];
+            let taffy = self.slots[child].taffy();
+            let ratio = (taffy.aspect_ratio).or_else(|| {
+              (self.slots[child].style.sizing.as_deref()).and_then(|sizing| sizing.ratio)
             });
-          let size = if table.is_some() || item.subgrid[0] {
-            area
-          } else if let Some(width) = ratio_width {
-            width
-          } else if fraction.is_none() && item.flags & GridItem::FILL != 0 {
-            area.max(self.outer_width(child, Space::MinContent, Some(area)))
-          } else if fraction.is_some() && item.auto[0] {
-            let max = self.outer_width(child, Space::MaxContent, Some(area));
-            max
-              .min(area)
-              .max(self.outer_width(child, Space::MinContent, Some(area)))
-          } else if fills {
-            (area - margins).maybe_clamp(least, most).max(sides) + margins
-          } else {
-            let space = taffy::Size {
-              width: Space::Definite((area - margins).max(0.)),
-              height: Space::MaxContent,
+            let margin = taffy.margin.resolve_or_zero(Some(area), calc);
+            let limits = taffy::Size {
+              width: Some(area),
+              height: None,
             };
-            let width = self
-              .compute_child_layout(
-                NodeId::from(child),
-                input(
-                  taffy::Size::NONE,
-                  limits,
-                  space,
-                  RunMode::ComputeSize,
-                  RequestedAxis::Horizontal,
-                ),
-              )
-              .size
-              .width;
-            width + margins
-          };
-          let width = match item.subgrid[0] {
-            true => (size - margins).max(0.),
-            false => (size - margins).maybe_clamp(least, most).max(0.),
-          };
-          // A subgrid of columns is as tall as its rows on the parent's columns. The items of a subgrid of rows
-          // give the rows their heights.
-          if item.subgrid[0] {
-            let share = Share {
-              count: cell[2],
-              sizes: Some(&sizes[0][cell[0]..cell[0] + cell[2]]),
-              gap: used_gap[0],
-              names: &names[0],
-              areas: &grid.axes[0].names[..usize::from(grid.axes[0].area_names)],
-              first: cell[0],
-              rtl,
-              baselines: &[],
+            let adjust = super::adjust(taffy, Some(area));
+            let [least, most] = [taffy.min_size, taffy.max_size]
+              .map(|size| (size.width.maybe_resolve(Some(area), calc)).maybe_add(adjust.width));
+            let sides = (taffy.padding.resolve_or_zero(Some(area), calc)
+              + taffy.border.resolve_or_zero(Some(area), calc))
+            .horizontal_axis_sum();
+            let margins = margin.left + margin.right;
+            // A box with a ratio takes its width from a definite height, as in a block.
+            // A replaced item fills its area only when it stretches by its own alignment.
+            let fills = item.auto[0]
+              && (item.flags & GridItem::REPLACED == 0 || fraction.is_none())
+              && !(item.ratio && !item.auto[1]);
+            // The min and max height of a box with a ratio limit its width too, and its min and max width win.
+            let [least, most] = match ratio.filter(|_| fills) {
+              Some(ratio) => {
+                let [low, high] = [taffy.min_size.height, taffy.max_size.height].map(|size| {
+                  (size.maybe_resolve(None, calc)).map(|size| size * ratio + adjust.width)
+                });
+                let [low, high] = [low.maybe_min(most), high.maybe_max(least)];
+                [least.or(low), most.or(high)]
+              }
+              None => [least, most],
             };
-            self.inherit(child, 0, share);
-          }
-          let height = match item.baseline {
-            _ if item.subgrid[1] => 0.,
-            Some(false) if table.is_some() => {
-              let note = (!self.exact).then(|| *noted(self.slots, index, i, child));
-              let [height, offset] = match note {
-                Some([.., at, block, height, offset]) if at == width && block == area => {
-                  [height, offset]
-                }
-                _ => {
-                  // Warning: the baseline of a cell is measured without its lift, or it would keep the lift out.
-                  self.lift(child, 0.);
-                  let guesses = self.guesses;
-                  let output = self.compute_child_layout(
-                    NodeId::from(child),
-                    input(
-                      taffy::Size {
-                        width: Some(width),
-                        height: None,
-                      },
-                      limits,
-                      taffy::Size {
-                        width: Space::Definite(width),
-                        height: Space::MaxContent,
-                      },
-                      RunMode::PerformLayout,
-                      RequestedAxis::Both,
-                    ),
-                  );
-                  // Like Chrome, a cell without a line gives the bottom of its content, not of its box.
-                  let base =
-                    (output.baselines.first).unwrap_or_else(|| self.content_bottom(child, area));
-                  let found = [
-                    output.size.height + margin.top + margin.bottom,
-                    margin.top + base,
-                  ];
-                  if !self.exact && self.guesses == guesses {
-                    noted(self.slots, index, i, child)[2..]
-                      .copy_from_slice(&[width, area, found[0], found[1]]);
+            // A box with a ratio in rows of a length takes its width from its height there: the rows when it stretches,
+            // or its own height, which can be a percentage of them.
+            let ratio_width = ratio
+              .filter(|_| {
+                item.auto[0] && fraction.is_some() && (!item.auto[1] || item.align[1].is_none())
+              })
+              .and_then(|ratio| {
+                let rows = definitions[1].get(cell[1]..cell[1] + cell[3])?;
+                let rows = rows
+                  .iter()
+                  .map(|track| match *track {
+                    (Fixed(low), Fixed(high)) if low == high => Some(low),
+                    _ => None,
+                  })
+                  .sum::<Option<f32>>()?
+                  + gap[1] * cell[3].saturating_sub(1) as f32;
+                let vertical = taffy
+                  .margin
+                  .resolve_or_zero(Some(area), calc)
+                  .vertical_axis_sum();
+                let height = match item.auto[1] {
+                  true => rows - vertical - adjust.height,
+                  false => taffy.size.height.maybe_resolve(Some(rows), calc)?,
+                };
+                Some(height.max(0.) * ratio + adjust.width + margins)
+              });
+            let size = if table.is_some() || item.subgrid[0] {
+              area
+            } else if let Some(&width) =
+              (swapped.get(i)).filter(|width| !width.is_nan() && fraction.is_some())
+            {
+              width
+            } else if let Some(width) = ratio_width {
+              width
+            } else if fraction.is_none() && item.flags & GridItem::FILL != 0 {
+              area.max(self.outer_width(child, Space::MinContent, Some(area)))
+            } else if fraction.is_some() && item.auto[0] {
+              let max = self.outer_width(child, Space::MaxContent, Some(area));
+              max
+                .min(area)
+                .max(self.outer_width(child, Space::MinContent, Some(area)))
+            } else if fills {
+              (area - margins).maybe_clamp(least, most).max(sides) + margins
+            } else {
+              let space = taffy::Size {
+                width: Space::Definite((area - margins).max(0.)),
+                height: Space::MaxContent,
+              };
+              let width = self
+                .compute_child_layout(
+                  NodeId::from(child),
+                  input(
+                    taffy::Size::NONE,
+                    limits,
+                    space,
+                    RunMode::ComputeSize,
+                    RequestedAxis::Horizontal,
+                  ),
+                )
+                .size
+                .width;
+              width + margins
+            };
+            let width = match item.subgrid[0] {
+              true => (size - margins).max(0.),
+              false => (size - margins).maybe_clamp(least, most).max(0.),
+            };
+            // A subgrid of columns is as tall as its rows on the parent's columns. The items of a subgrid of rows
+            // give the rows their heights.
+            if item.subgrid[0] {
+              let share = Share {
+                count: cell[2],
+                sizes: Some(&sizes[0][cell[0]..cell[0] + cell[2]]),
+                gap: used_gap[0],
+                names: &names[0],
+                areas: &grid.axes[0].names[..usize::from(grid.axes[0].area_names)],
+                first: cell[0],
+                rtl,
+                baselines: &[],
+              };
+              self.inherit(child, 0, share);
+            }
+            let height = match item.baseline {
+              _ if item.subgrid[1] => 0.,
+              Some(false) if table.is_some() => {
+                let note = (!self.exact).then(|| *noted(self.slots, index, i, child));
+                let [height, offset] = match note {
+                  Some([.., at, block, height, offset]) if at == width && block == area => {
+                    [height, offset]
                   }
-                  found
-                }
-              };
-              aligned.push((i, cell[1] * 2, offset));
-              height
-            }
-            Some(last) => {
-              let output = self.compute_child_layout(
-                NodeId::from(child),
-                input(
-                  taffy::Size {
-                    width: Some(width),
-                    height: None,
-                  },
-                  limits,
-                  taffy::Size {
-                    width: Space::Definite(width),
-                    height: Space::MaxContent,
-                  },
-                  RunMode::PerformLayout,
-                  RequestedAxis::Both,
-                ),
-              );
-              let height = output.size.height + margin.top + margin.bottom;
-              let base = match last {
-                true => output.baselines.last,
-                false => output.baselines.first,
-              };
-              let border = output.size.height;
-              let offset = match last {
-                true => margin.bottom + border - base.unwrap_or(border),
-                false => margin.top + base.unwrap_or(border),
-              };
-              let row = if last { cell[1] + cell[3] - 1 } else { cell[1] };
-              aligned.push((i, row * 2 + usize::from(last), offset));
-              height
-            }
-            None if table.is_some() && !self.exact => match *noted(self.slots, index, i, child) {
-              [.., at, block, height, _] if at == width && block == area => height,
-              _ => {
-                let guesses = self.guesses;
-                let height = self.outer_height(child, Some(width), area);
-                if self.guesses == guesses {
-                  noted(self.slots, index, i, child)[2..5].copy_from_slice(&[width, area, height]);
-                }
+                  _ => {
+                    // Warning: the baseline of a cell is measured without its lift, or it would keep the lift out.
+                    self.lift(child, 0.);
+                    let guesses = self.guesses;
+                    let output = self.compute_child_layout(
+                      NodeId::from(child),
+                      input(
+                        taffy::Size {
+                          width: Some(width),
+                          height: None,
+                        },
+                        limits,
+                        taffy::Size {
+                          width: Space::Definite(width),
+                          height: Space::MaxContent,
+                        },
+                        RunMode::PerformLayout,
+                        RequestedAxis::Both,
+                      ),
+                    );
+                    // Like Chrome, a cell without a line gives the bottom of its content, not of its box.
+                    let base =
+                      (output.baselines.first).unwrap_or_else(|| self.content_bottom(child, area));
+                    let found = [
+                      output.size.height + margin.top + margin.bottom,
+                      margin.top + base,
+                    ];
+                    if !self.exact && self.guesses == guesses {
+                      noted(self.slots, index, i, child)[2..]
+                        .copy_from_slice(&[width, area, found[0], found[1]]);
+                    }
+                    found
+                  }
+                };
+                aligned.push((i, cell[1] * 2, offset));
                 height
               }
-            },
-            None => self.outer_height(child, Some(width), area),
-          };
-          boxes[i] = [
-            x + (area - size).max(if item.safe[0] { 0. } else { f32::MIN })
-              * fraction.unwrap_or(0.),
-            area,
-            size,
-            height,
-          ];
-        }
-        // The free height of a table goes to its rows.
-        if table.is_some() {
-          for (item, (cell, place)) in items.iter().zip(cells.iter().zip(boxes.iter())) {
-            if item.flags & GridItem::CAPTION != 0 {
-              let height = (place[3] - gap[1]).max(0.);
-              definitions[1][cell[1]] = (Fixed(height), Fixed(height));
-            }
-          }
-        }
-      }
-      let sized = |cell: &[usize; 4]| {
-        available[axis].is_some()
-          && (definitions[axis].get(cell[axis]..cell[axis] + cell[axis + 2])).is_some_and(
-            |tracks| {
-              tracks.iter().all(|&(min, max)| {
-                !matches!(min, MinContent | MaxContent | Auto)
-                  && !matches!(max, MinContent | MaxContent | Auto | FitContent(_))
-              })
-            },
-          )
-      };
-      contributions.clear();
-      lent.clear();
-      tallest.clear();
-      let basis = available[0].unwrap_or(0.);
-      let giving = up.as_ref().is_some_and(|up| up.axis == axis);
-      for (i, (item, cell)) in items.iter().zip(cells.iter()).enumerate() {
-        if shared[axis].is_some() && !giving {
-          break;
-        }
-        // The items of a subgrid of rows can align on the baselines of the parent, also in rows of a length.
-        if sized(cell) && !giving && !(axis == 1 && item.subgrid[1]) {
-          continue;
-        }
-        if item.run {
-          let run = stand_in(self.slots, item.node).unwrap();
-          match axis {
-            0 => contributions.extend(
-              (run.columns.iter().enumerate())
-                .filter(|(_, column)| !column[0].is_nan())
-                .map(|(c, &[min, max, ..])| (cell[0] + c, 1, [min, min, max])),
-            ),
-            _ => contributions.extend(
-              (run.heights.iter().enumerate())
-                .map(|(row, &height)| (cell[1] + row, 1, [height; 3])),
-            ),
-          }
-          continue;
-        }
-        let caption = item.flags & GridItem::CAPTION != 0;
-        if !item.subgrid[axis] {
-          let [min, max] = match axis {
-            // A caption widens the table to its min-content width only.
-            0 if caption => {
-              [self.outer_width(item.node, Space::MinContent, None) - outside[1] - outside[3]; 2]
-            }
-            0 => {
-              let noting = table.is_some() && !self.exact;
-              let note = noting.then(|| *noted(self.slots, index, i, item.node));
-              let [min, max] = match note {
-                Some([min, max, ..]) if !min.is_nan() && !max.is_nan() => [min, max],
+              Some(last) => {
+                let output = self.compute_child_layout(
+                  NodeId::from(child),
+                  input(
+                    taffy::Size {
+                      width: Some(width),
+                      height: None,
+                    },
+                    limits,
+                    taffy::Size {
+                      width: Space::Definite(width),
+                      height: Space::MaxContent,
+                    },
+                    RunMode::PerformLayout,
+                    RequestedAxis::Both,
+                  ),
+                );
+                let height = output.size.height + margin.top + margin.bottom;
+                let base = match last {
+                  true => output.baselines.last,
+                  false => output.baselines.first,
+                };
+                let border = output.size.height;
+                let offset = match last {
+                  true => margin.bottom + border - base.unwrap_or(border),
+                  false => margin.top + base.unwrap_or(border),
+                };
+                let row = if last { cell[1] + cell[3] - 1 } else { cell[1] };
+                aligned.push((i, row * 2 + usize::from(last), offset));
+                height
+              }
+              None if table.is_some() && !self.exact => match *noted(self.slots, index, i, child) {
+                [.., at, block, height, _] if at == width && block == area => height,
                 _ => {
                   let guesses = self.guesses;
-                  let sizes = [Space::MinContent, Space::MaxContent]
-                    .map(|space| self.outer_width(item.node, space, None));
-                  if noting && self.guesses == guesses {
-                    noted(self.slots, index, i, item.node)[..2].copy_from_slice(&sizes);
+                  let height = self.outer_height(child, Some(width), area);
+                  if self.guesses == guesses {
+                    noted(self.slots, index, i, child)[2..5]
+                      .copy_from_slice(&[width, area, height]);
                   }
-                  sizes
+                  height
                 }
-              };
-              // Like Chrome, a cell with a width wants that width, or else its min-content width.
-              match self.slots[item.node].style.grid_cell().width {
-                crate::CellWidth::Px(width) => {
-                  [min, min.max(to_layout_unit(f32::from_bits(width), scale))]
-                }
-                _ => [min, max],
+              },
+              None => self.outer_height(child, Some(width), area),
+            };
+            boxes[i] = [
+              x + (area - size).max(if item.safe[0] { 0. } else { f32::MIN })
+                * fraction.unwrap_or(0.),
+              area,
+              size,
+              height,
+            ];
+          }
+          // The free height of a table goes to its rows.
+          if table.is_some() {
+            for (item, (cell, place)) in items.iter().zip(cells.iter().zip(boxes.iter())) {
+              if item.flags & GridItem::CAPTION != 0 {
+                let height = (place[3] - gap[1]).max(0.);
+                definitions[1][cell[1]] = (Fixed(height), Fixed(height));
               }
             }
-            // A caption takes the border spacing beside it from its row.
-            _ => [boxes[i][3] - if caption { gap[1] } else { 0. }; 2],
-          };
-          let least = self
-            .least(item.node, axis, basis)
-            .map_or(min, |least| least.min(min));
-          if axis == 1
-            && let Ok(at) = aligned.binary_search_by_key(&i, |entry| entry.0)
-          {
-            lent.push((contributions.len(), aligned[at].1, aligned[at].2));
-            // Like Chrome, a cell on a baseline takes its content below the baseline, and else its own height.
-            if table.is_some() {
-              let taffy = self.slots[item.node].taffy();
-              let area = boxes[i][1];
-              let [margin, padding, border] = [
-                taffy.margin.resolve_or_zero(Some(area), calc),
-                taffy.padding.resolve_or_zero(Some(area), calc),
-                taffy.border.resolve_or_zero(Some(area), calc),
-              ];
-              let below = margin.top + padding.bottom + border.bottom + margin.bottom;
-              let extent = self.content_bottom(item.node, area) + below;
-              contributions.push((cell[1], cell[3], [extent; 3]));
-            }
           }
-          contributions.push((cell[axis], cell[axis + 2], [least, min, max]));
-          continue;
         }
-        // A subgrid gives the contributions of its items, in a pass of its own that the cache doesn't keep.
-        let share = |at: usize| {
-          item.subgrid[at].then(|| Share {
-            count: cell[at + 2],
-            sizes: (at < axis).then(|| &sizes[at][cell[at]..cell[at] + cell[at + 2]]),
-            gap: used_gap[at],
-            names: &names[at],
-            areas: &grid.axes[at].names[..usize::from(grid.axes[at].area_names)],
-            first: cell[at],
-            rtl,
-            baselines: &[],
-          })
-        };
-        let margin =
-          (self.slots[item.node].taffy().margin).resolve_or_zero(Some(boxes[i][1]), calc);
-        let width = (boxes[i][2] - margin.left - margin.right).max(0.);
-        let (from, aligning) = (contributions.len(), lent.len());
-        // The parent asks again in each of its sizing passes, and the answer stays the same in one layout.
-        let given = (item.node as u32, axis as u8);
-        let key = (
-          index as u32,
-          *cell,
-          used_gap,
-          [width, boxes[i][1]].map(|value| if axis == 1 { value } else { 0. }),
-          self.guesses,
-          self.contributing,
-        );
-        let columns = match axis == 1 && item.subgrid[0] {
-          true => &sizes[0][cell[0]..cell[0] + cell[2]],
-          false => &[][..],
-        };
-        if !self.exact
-          && let Some(old) =
-            (self.given.get(&given)).filter(|old| old.key == key && old.sizes[..] == *columns)
-        {
-          contributions.extend_from_slice(&old.out);
-          lent.extend((old.baselines.iter()).map(|&(at, row, offset)| (from + at, row, offset)));
-          continue;
-        }
-        let mut inner = self.grids.pop().unwrap_or_default();
-        self.lay_out_grid(
-          NodeId::from(item.node),
-          input(
-            taffy::Size {
-              width: (axis == 1).then_some(width),
-              height: None,
-            },
-            taffy::Size {
-              width: (axis == 1).then_some(boxes[i][1]),
-              height: None,
-            },
-            taffy::Size {
-              width: match axis {
-                0 => Space::MaxContent,
-                _ => Space::Definite(width),
+        let sized = |cell: &[usize; 4]| {
+          available[axis].is_some()
+            && (definitions[axis].get(cell[axis]..cell[axis] + cell[axis + 2])).is_some_and(
+              |tracks| {
+                tracks.iter().all(|&(min, max)| {
+                  !matches!(min, MinContent | MaxContent | Auto)
+                    && !matches!(max, MinContent | MaxContent | Auto | FitContent(_))
+                })
               },
-              height: Space::MaxContent,
-            },
-            RunMode::ComputeSize,
-            [RequestedAxis::Horizontal, RequestedAxis::Vertical][axis],
-          ),
-          &mut inner,
-          Some(Up {
-            axis,
-            shared: [share(0), share(1)],
-            out: contributions,
-            baselines: lent,
-          }),
-        );
-        self.grids.push(inner);
-        for contribution in &mut contributions[from..] {
-          contribution.0 += cell[axis];
-        }
-        for entry in &mut lent[aligning..] {
-          entry.1 += cell[1] * 2;
-        }
-        if !self.exact {
-          let old = self.given.entry(given).or_default();
-          old.key = key;
-          old.sizes.clear();
-          old.sizes.extend_from_slice(columns);
-          old.out.clear();
-          old.out.extend_from_slice(&contributions[from..]);
-          old.baselines.clear();
-          (old.baselines)
-            .extend((lent[aligning..].iter()).map(|&(at, row, offset)| (at - from, row, offset)));
-        }
-      }
-      if axis == 0 {
-        // Percent columns grow to their share of the table, beyond the content of their cells only when there
-        // is room.
-        contributions.extend(
-          (columns.iter().enumerate())
-            .filter(|&(i, _)| percents.get(i).is_none_or(|&percent| percent == 0.))
-            .filter_map(|(i, size)| size.map(|size| (i, 1, [0., 0., size]))),
-        );
-      } else if let Some(table) = table {
-        // The height of a row is the least height of its cells.
-        contributions.extend(
-          (table.rows.iter().zip(row_lanes.iter()))
-            .filter(|((_, height), _)| height.0 > 0.)
-            .map(|((_, height), &lane)| (lane, 1, [to_layout_unit(height.0, scale); 3])),
-        );
-      }
-      // A baseline of an item in a subgrid of rows is a distance from the edge of its row in the parent, where the
-      // first and last rows start and end at the margin of the subgrid.
-      let edge = |key: usize| match key % 2 {
-        0 if key == 0 => frames[1][0],
-        1 if key / 2 + 1 == explicit[1] => frames[1][1],
-        _ => half[1],
-      };
-      if axis == 1 && !giving && !(aligned.is_empty() && lent.is_empty() && targets.is_empty()) {
-        tallest.resize(2 * count[1].max(1), f32::NEG_INFINITY);
-        for &(_, key, offset) in aligned.iter().chain(lent.iter()) {
-          tallest[key] = tallest[key].max(offset);
-        }
-        for (key, &target) in targets.iter().enumerate().take(tallest.len()) {
-          tallest[key] = tallest[key].max(target - edge(key));
-        }
-        shims.resize(cells.len(), 0.);
-        for &(i, key, offset) in aligned.iter() {
-          shims[i] = tallest[key] - offset;
-        }
-        for &(at, key, offset) in lent.iter() {
-          let shim = tallest[key] - offset;
-          contributions[at].2 = contributions[at].2.map(|value| value + shim);
-        }
-      }
-      if giving && let Some(up) = up.as_mut() {
-        let count = explicit[axis];
-        let [start, end] = frames[axis];
-        let base = up.out.len();
-        (up.baselines)
-          .extend((lent.iter()).map(|&(at, key, offset)| (base + at, key, offset + edge(key))));
-        up.out
-          .extend(contributions.iter().map(|&(first, span, values)| {
-            let add = if first == 0 { start } else { half[axis] }
-              + if first + span >= count {
-                end
-              } else {
-                half[axis]
-              };
-            let first = if mirrored[axis] {
-              count - first - span
-            } else {
-              first
+            )
+        };
+        contributions.clear();
+        lent.clear();
+        tallest.clear();
+        let basis = available[0].unwrap_or(0.);
+        let giving = up.as_ref().is_some_and(|up| up.axis == axis);
+        for (i, (item, cell)) in items.iter().zip(cells.iter()).enumerate() {
+          if shared[axis].is_some() && !giving {
+            break;
+          }
+          // The items of a subgrid of rows can align on the baselines of the parent, also in rows of a length.
+          if sized(cell) && !giving && !(axis == 1 && item.subgrid[1]) {
+            continue;
+          }
+          if item.run {
+            let run = stand_in(self.slots, item.node).unwrap();
+            match axis {
+              0 => contributions.extend(
+                (run.columns.iter().enumerate())
+                  .filter(|(_, column)| !column[0].is_nan())
+                  .map(|(c, &[min, max, ..])| (cell[0] + c, 1, [min, min, max])),
+              ),
+              _ => contributions.extend(
+                (run.heights.iter().enumerate())
+                  .map(|(row, &height)| (cell[1] + row, 1, [height; 3])),
+              ),
+            }
+            continue;
+          }
+          let caption = item.flags & GridItem::CAPTION != 0;
+          if !item.subgrid[axis] {
+            let [min, max] = match axis {
+              // A caption widens the table to its min-content width only.
+              0 if caption => {
+                [self.outer_width(item.node, Space::MinContent, None) - outside[1] - outside[3]; 2]
+              }
+              0 => {
+                let noting = table.is_some() && !self.exact;
+                let note = noting.then(|| *noted(self.slots, index, i, item.node));
+                let [min, max] = match note {
+                  Some([min, max, ..]) if !min.is_nan() && !max.is_nan() => [min, max],
+                  _ => {
+                    let guesses = self.guesses;
+                    let sizes = [Space::MinContent, Space::MaxContent]
+                      .map(|space| self.outer_width(item.node, space, None));
+                    if noting && self.guesses == guesses {
+                      noted(self.slots, index, i, item.node)[..2].copy_from_slice(&sizes);
+                    }
+                    sizes
+                  }
+                };
+                // Like Chrome, a cell with a width wants that width, or else its min-content width.
+                match self.slots[item.node].style.grid_cell().width {
+                  crate::CellWidth::Px(width) => {
+                    [min, min.max(to_layout_unit(f32::from_bits(width), scale))]
+                  }
+                  _ => [min, max],
+                }
+              }
+              // A caption takes the border spacing beside it from its row.
+              _ => [boxes[i][3] - if caption { gap[1] } else { 0. }; 2],
             };
-            (first, span, values.map(|value| value + add))
-          }));
-        return LayoutOutput::HIDDEN;
-      }
-      let content = [styled.justify_content, styled.align_content][axis];
-      let stretch = matches!(content, None | Some(AlignContent::Stretch));
-      let mut space = available[axis];
-      if axis == 1 && own_height {
-        space = space.map(|space| {
-          space
-            + (items.iter().zip(boxes.iter()))
-              .filter(|(item, _)| item.flags & GridItem::CAPTION != 0)
-              .map(|(_, place)| place[3])
-              .sum::<f32>()
-        });
-      }
-      let tables = axis == 0 && table.is_some();
-      sizes[axis].clear();
-      sizes[axis].extend_from_slice(size(
-        &definitions[axis],
-        contributions,
-        gap[axis],
-        space,
-        stretch && !(axis == 1 && table.is_some()),
-        tables,
-        axis == 1,
-        scratch_tracks,
-      ));
-      if axis == 1
-        && table.is_some()
-        && !self.exact
-        && inputs.run_mode == RunMode::PerformLayout
-        && let Some(state) = (self.slots[index].cold.as_mut()).and_then(|cold| cold.grid.as_mut())
-      {
-        let [widths, heights] = &mut state.heights;
-        widths.clear();
-        heights.clear();
-        if self.guesses == guesses {
-          let columns =
-            (0..sizes[0].len()).map(|c| area(&lines[0], offsets[0], used_gap[0], c, 1)[1]);
-          widths.extend(columns);
-          heights.extend_from_slice(&sizes[1]);
-        }
-      }
-      // Like Chrome, a table is never narrower than its columns.
-      if let (0, Some(table), Some(room)) = (axis, table, available[0])
-        && !table.boxed
-      {
-        let extent =
-          sizes[0].iter().sum::<f32>() + sizes[0].len().saturating_sub(1) as f32 * gap[0];
-        if extent > room + 1e-3 {
-          (available[0], block) = (Some(extent), Some(extent));
-          outer.width = outer.width.map(|_| extent + edges.width);
-        }
-      }
-      // Like Chrome, the free height of a table goes to its rows without a height of their own or of a cell, by
-      // their heights, or else to all its rows. Captions keep theirs.
-      if let (1, Some(table), Some(space), true) = (axis, table, space, stretch) {
-        let rows = &mut sizes[1];
-        let free = space - rows.iter().sum::<f32>() - rows.len().saturating_sub(1) as f32 * gap[1];
-        if free > 0. && !rows.is_empty() {
-          // Warning: a row run records intrinsic heights. Its cells must share a table's extra height in person.
-          if !self.exact && inputs.run_mode == RunMode::PerformLayout {
-            if let Some(state) = self.slots[index]
-              .cold
-              .as_mut()
-              .and_then(|cold| cold.grid.as_mut())
+            let least = self
+              .least(item.node, axis, basis)
+              .map_or(min, |least| least.min(min));
+            if axis == 1
+              && let Ok(at) = aligned.binary_search_by_key(&i, |entry| entry.0)
             {
-              state.heights[1].clear();
+              lent.push((contributions.len(), aligned[at].1, aligned[at].2));
+              // Like Chrome, a cell on a baseline takes its content below the baseline, and else its own height.
+              if table.is_some() {
+                let taffy = self.slots[item.node].taffy();
+                let area = boxes[i][1];
+                let [margin, padding, border] = [
+                  taffy.margin.resolve_or_zero(Some(area), calc),
+                  taffy.padding.resolve_or_zero(Some(area), calc),
+                  taffy.border.resolve_or_zero(Some(area), calc),
+                ];
+                let below = margin.top + padding.bottom + border.bottom + margin.bottom;
+                let extent = self.content_bottom(item.node, area) + below;
+                contributions.push((cell[1], cell[3], [extent; 3]));
+              }
             }
-            for item in items.iter().filter(|item| item.run) {
-              let stand = self.slots[item.node]
-                .state
-                .as_ref()
-                .unwrap()
-                .downcast_ref::<crate::StandIn>()
-                .unwrap();
-              stand.missed.set(stand.missed.get() | 8);
-              self.guesses += 1;
+            match swapped.get(i).filter(|width| axis == 0 && !width.is_nan()) {
+              Some(&width) => contributions.push((cell[0], cell[2], [width; 3])),
+              None => contributions.push((cell[axis], cell[axis + 2], [least, min, max])),
             }
+            continue;
           }
-          lanes.clear();
-          lanes.resize(rows.len(), 0);
-          for ((_, height), &lane) in table.rows.iter().zip(row_lanes.iter()) {
-            if height.0 > 0. && lane < rows.len() {
-              lanes[lane] = 1;
-            }
-          }
-          for (item, cell) in items.iter().zip(cells.iter()) {
-            let mark = &mut lanes[cell[1].min(rows.len() - 1)];
-            if item.flags & GridItem::CAPTION != 0 {
-              *mark = 2;
-            } else if cell[3] == 1
-              && matches!(self.slots[item.node].style.min_size.height, Length::Px(_))
-            {
-              *mark = (*mark).max(1);
-            }
-          }
-          let all = !lanes.contains(&0);
-          let open = |i: &usize| lanes[*i] == 0 || all && lanes[*i] == 1;
-          let (count, total) = (0..rows.len())
-            .filter(open)
-            .fold((0., 0.), |(count, total), i| (count + 1., total + rows[i]));
-          for i in (0..rows.len()).filter(open) {
-            rows[i] += match total > 0. {
-              true => free * rows[i] / total,
-              false => free / count,
-            };
-          }
-        }
-      }
-      // Like Chrome, the rows size again in a definite height: the min-height or max-height of the grid when they
-      // leave it, or the height that flexible rows below `1fr` first gave the grid, so `0.5fr` takes half of it.
-      if axis == 1 && space.is_none() && table.is_none() {
-        let least = min.height.map(|size| size - edges.height);
-        let most = max.height.map(|size| size - edges.height);
-        let factors: f32 = (definitions[1].iter())
-          .filter_map(|track| match track.1 {
-            Flex(factor) => Some(factor),
-            _ => None,
-          })
-          .sum();
-        let used = sizes[1].iter().sum::<f32>() + sizes[1].len().saturating_sub(1) as f32 * gap[1];
-        height = match (least, most) {
-          (Some(least), _) if used < least => Some(least),
-          (_, Some(most)) if factors > 0. && used > most => Some(most.max(least.unwrap_or(0.))),
-          _ if factors > 0. && factors < 1. => Some(used),
-          _ => None,
-        };
-        if height.is_some() {
-          space = height;
-          sizes[1].clear();
-          sizes[1].extend_from_slice(size(
-            &definitions[1],
-            contributions,
-            gap[1],
-            space,
-            stretch,
-            false,
-            true,
-            scratch_tracks,
-          ));
-        }
-      }
-      let tracks = &mut sizes[axis];
-      if let Some(space) = space
-        && !tracks.is_empty()
-      {
-        let count = tracks.len() as f32;
-        let free = space - tracks.iter().sum::<f32>() - (count - 1.) * gap[axis];
-        let (offset, extra) = match content {
-          _ if free < 0. && grid.safe[axis] => (0., 0.),
-          Some(AlignContent::Center) => (free / 2., 0.),
-          Some(AlignContent::End | AlignContent::FlexEnd) => (free, 0.),
-          Some(AlignContent::SpaceBetween) if free > 0. && count > 1. => (0., free / (count - 1.)),
-          Some(AlignContent::SpaceAround) if free > 0. => (free / count / 2., free / count),
-          Some(AlignContent::SpaceEvenly) if free > 0. => {
-            (free / (count + 1.), free / (count + 1.))
-          }
-          Some(AlignContent::SpaceAround | AlignContent::SpaceEvenly) => (free / 2., 0.),
-          _ => (0., 0.),
-        };
-        offsets[axis] = offset;
-        used_gap[axis] += extra;
-      }
-      // Like Chrome, the widest content of a table makes room for the share of its percent columns, and
-      // columns of 100% with others beside them make it as wide as it can be.
-      if axis == 0 && available[0].is_none() && percents.iter().any(|&percent| percent > 0.) {
-        let rest: f32 = (tracks.iter().zip(percents.iter()))
-          .filter(|(_, percent)| **percent == 0.)
-          .map(|(size, _)| size)
-          .sum();
-        let total: f32 = percents.iter().sum();
-        let width = (tracks.iter().zip(percents.iter()))
-          .filter(|(_, percent)| **percent > 0.)
-          .map(|(size, percent)| size / percent)
-          .fold(rest, f32::max);
-        let width = match total < 1. {
-          true => width.max(rest / (1. - total)),
-          false if rest > 0. => 1e6,
-          false => width,
-        };
-        let grow = match total < 1. && rest > 0. {
-          true => width * (1. - total) / rest,
-          false => 1.,
-        };
-        for (size, percent) in tracks.iter_mut().zip(percents.iter()) {
-          *size = match *percent > 0. {
-            true => size.max(percent * width),
-            false => *size * grow,
+          // A subgrid gives the contributions of its items, in a pass of its own that the cache doesn't keep.
+          let share = |at: usize| {
+            item.subgrid[at].then(|| Share {
+              count: cell[at + 2],
+              sizes: (at < axis).then(|| &sizes[at][cell[at]..cell[at] + cell[at + 2]]),
+              gap: used_gap[at],
+              names: &names[at],
+              areas: &grid.axes[at].names[..usize::from(grid.axes[at].area_names)],
+              first: cell[at],
+              rtl,
+              baselines: &[],
+            })
           };
+          let margin =
+            (self.slots[item.node].taffy().margin).resolve_or_zero(Some(boxes[i][1]), calc);
+          let width = (boxes[i][2] - margin.left - margin.right).max(0.);
+          let (from, aligning) = (contributions.len(), lent.len());
+          // The parent asks again in each of its sizing passes, and the answer stays the same in one layout.
+          let given = (item.node as u32, axis as u8);
+          let key = (
+            index as u32,
+            *cell,
+            used_gap,
+            [width, boxes[i][1]].map(|value| if axis == 1 { value } else { 0. }),
+            self.guesses,
+            self.contributing,
+          );
+          let columns = match axis == 1 && item.subgrid[0] {
+            true => &sizes[0][cell[0]..cell[0] + cell[2]],
+            false => &[][..],
+          };
+          if !self.exact
+            && let Some(old) =
+              (self.given.get(&given)).filter(|old| old.key == key && old.sizes[..] == *columns)
+          {
+            contributions.extend_from_slice(&old.out);
+            lent.extend((old.baselines.iter()).map(|&(at, row, offset)| (from + at, row, offset)));
+            continue;
+          }
+          let mut inner = self.grids.pop().unwrap_or_default();
+          self.lay_out_grid(
+            NodeId::from(item.node),
+            input(
+              taffy::Size {
+                width: (axis == 1).then_some(width),
+                height: None,
+              },
+              taffy::Size {
+                width: (axis == 1).then_some(boxes[i][1]),
+                height: None,
+              },
+              taffy::Size {
+                width: match axis {
+                  0 => Space::MaxContent,
+                  _ => Space::Definite(width),
+                },
+                height: Space::MaxContent,
+              },
+              RunMode::ComputeSize,
+              [RequestedAxis::Horizontal, RequestedAxis::Vertical][axis],
+            ),
+            &mut inner,
+            Some(Up {
+              axis,
+              shared: [share(0), share(1)],
+              out: contributions,
+              baselines: lent,
+            }),
+          );
+          self.grids.push(inner);
+          for contribution in &mut contributions[from..] {
+            contribution.0 += cell[axis];
+          }
+          for entry in &mut lent[aligning..] {
+            entry.1 += cell[1] * 2;
+          }
+          if !self.exact {
+            let old = self.given.entry(given).or_default();
+            old.key = key;
+            old.sizes.clear();
+            old.sizes.extend_from_slice(columns);
+            old.out.clear();
+            old.out.extend_from_slice(&contributions[from..]);
+            old.baselines.clear();
+            (old.baselines)
+              .extend((lent[aligning..].iter()).map(|&(at, row, offset)| (at - from, row, offset)));
+          }
+        }
+        if axis == 0 {
+          // Percent columns grow to their share of the table, beyond the content of their cells only when there
+          // is room.
+          contributions.extend(
+            (columns.iter().enumerate())
+              .filter(|&(i, _)| percents.get(i).is_none_or(|&percent| percent == 0.))
+              .filter_map(|(i, size)| size.map(|size| (i, 1, [0., 0., size]))),
+          );
+        } else if let Some(table) = table {
+          // The height of a row is the least height of its cells.
+          contributions.extend(
+            (table.rows.iter().zip(row_lanes.iter()))
+              .filter(|((_, height), _)| height.0 > 0.)
+              .map(|((_, height), &lane)| (lane, 1, [to_layout_unit(height.0, scale); 3])),
+          );
+        }
+        // A baseline of an item in a subgrid of rows is a distance from the edge of its row in the parent, where the
+        // first and last rows start and end at the margin of the subgrid.
+        let edge = |key: usize| match key % 2 {
+          0 if key == 0 => frames[1][0],
+          1 if key / 2 + 1 == explicit[1] => frames[1][1],
+          _ => half[1],
+        };
+        if axis == 1 && !giving && !(aligned.is_empty() && lent.is_empty() && targets.is_empty()) {
+          tallest.resize(2 * count[1].max(1), f32::NEG_INFINITY);
+          for &(_, key, offset) in aligned.iter().chain(lent.iter()) {
+            tallest[key] = tallest[key].max(offset);
+          }
+          for (key, &target) in targets.iter().enumerate().take(tallest.len()) {
+            tallest[key] = tallest[key].max(target - edge(key));
+          }
+          shims.resize(cells.len(), 0.);
+          for &(i, key, offset) in aligned.iter() {
+            shims[i] = tallest[key] - offset;
+          }
+          for &(at, key, offset) in lent.iter() {
+            let shim = tallest[key] - offset;
+            contributions[at].2 = contributions[at].2.map(|value| value + shim);
+          }
+        }
+        if giving && let Some(up) = up.as_mut() {
+          let count = explicit[axis];
+          let [start, end] = frames[axis];
+          let base = up.out.len();
+          (up.baselines)
+            .extend((lent.iter()).map(|&(at, key, offset)| (base + at, key, offset + edge(key))));
+          up.out
+            .extend(contributions.iter().map(|&(first, span, values)| {
+              let add = if first == 0 { start } else { half[axis] }
+                + if first + span >= count {
+                  end
+                } else {
+                  half[axis]
+                };
+              let first = if mirrored[axis] {
+                count - first - span
+              } else {
+                first
+              };
+              (first, span, values.map(|value| value + add))
+            }));
+          return LayoutOutput::HIDDEN;
+        }
+        let content = [styled.justify_content, styled.align_content][axis];
+        let stretch = matches!(content, None | Some(AlignContent::Stretch));
+        let mut space = available[axis];
+        if axis == 1 && own_height {
+          space = space.map(|space| {
+            space
+              + (items.iter().zip(boxes.iter()))
+                .filter(|(item, _)| item.flags & GridItem::CAPTION != 0)
+                .map(|(_, place)| place[3])
+                .sum::<f32>()
+          });
+        }
+        let tables = axis == 0 && table.is_some();
+        sizes[axis].clear();
+        sizes[axis].extend_from_slice(size(
+          &definitions[axis],
+          contributions,
+          gap[axis],
+          space,
+          stretch && !(axis == 1 && table.is_some()),
+          tables,
+          axis == 1,
+          scratch_tracks,
+        ));
+        if axis == 1
+          && table.is_some()
+          && !self.exact
+          && inputs.run_mode == RunMode::PerformLayout
+          && let Some(state) = (self.slots[index].cold.as_mut()).and_then(|cold| cold.grid.as_mut())
+        {
+          let [widths, heights] = &mut state.heights;
+          widths.clear();
+          heights.clear();
+          if self.guesses == guesses {
+            let columns =
+              (0..sizes[0].len()).map(|c| area(&lines[0], offsets[0], used_gap[0], c, 1)[1]);
+            widths.extend(columns);
+            heights.extend_from_slice(&sizes[1]);
+          }
+        }
+        // Like Chrome, a table is never narrower than its columns.
+        if let (0, Some(table), Some(room)) = (axis, table, available[0])
+          && !table.boxed
+        {
+          let extent =
+            sizes[0].iter().sum::<f32>() + sizes[0].len().saturating_sub(1) as f32 * gap[0];
+          if extent > room + 1e-3 {
+            (available[0], block) = (Some(extent), Some(extent));
+            outer.width = outer.width.map(|_| extent + edges.width);
+          }
+        }
+        // Like Chrome, the free height of a table goes to its rows without a height of their own or of a cell, by
+        // their heights, or else to all its rows. Captions keep theirs.
+        if let (1, Some(table), Some(space), true) = (axis, table, space, stretch) {
+          let rows = &mut sizes[1];
+          let free =
+            space - rows.iter().sum::<f32>() - rows.len().saturating_sub(1) as f32 * gap[1];
+          if free > 0. && !rows.is_empty() {
+            // Warning: a row run records intrinsic heights. Its cells must share a table's extra height in person.
+            if !self.exact && inputs.run_mode == RunMode::PerformLayout {
+              if let Some(state) = self.slots[index]
+                .cold
+                .as_mut()
+                .and_then(|cold| cold.grid.as_mut())
+              {
+                state.heights[1].clear();
+              }
+              for item in items.iter().filter(|item| item.run) {
+                let stand = self.slots[item.node]
+                  .state
+                  .as_ref()
+                  .unwrap()
+                  .downcast_ref::<crate::StandIn>()
+                  .unwrap();
+                stand.missed.set(stand.missed.get() | 8);
+                self.guesses += 1;
+              }
+            }
+            lanes.clear();
+            lanes.resize(rows.len(), 0);
+            for ((_, height), &lane) in table.rows.iter().zip(row_lanes.iter()) {
+              if height.0 > 0. && lane < rows.len() {
+                lanes[lane] = 1;
+              }
+            }
+            for (item, cell) in items.iter().zip(cells.iter()) {
+              let mark = &mut lanes[cell[1].min(rows.len() - 1)];
+              if item.flags & GridItem::CAPTION != 0 {
+                *mark = 2;
+              } else if cell[3] == 1
+                && matches!(self.slots[item.node].style.min_size.height, Length::Px(_))
+              {
+                *mark = (*mark).max(1);
+              }
+            }
+            let all = !lanes.contains(&0);
+            let open = |i: &usize| lanes[*i] == 0 || all && lanes[*i] == 1;
+            let (count, total) = (0..rows.len())
+              .filter(open)
+              .fold((0., 0.), |(count, total), i| (count + 1., total + rows[i]));
+            for i in (0..rows.len()).filter(open) {
+              rows[i] += match total > 0. {
+                true => free * rows[i] / total,
+                false => free / count,
+              };
+            }
+          }
+        }
+        // Like Chrome, the rows size again in a definite height: the min-height or max-height of the grid when they
+        // leave it, or the height that flexible rows below `1fr` first gave the grid, so `0.5fr` takes half of it.
+        if axis == 1 && space.is_none() && table.is_none() {
+          let least = min.height.map(|size| size - edges.height);
+          let most = max.height.map(|size| size - edges.height);
+          let factors: f32 = (definitions[1].iter())
+            .filter_map(|track| match track.1 {
+              Flex(factor) => Some(factor),
+              _ => None,
+            })
+            .sum();
+          let used =
+            sizes[1].iter().sum::<f32>() + sizes[1].len().saturating_sub(1) as f32 * gap[1];
+          height = match (least, most) {
+            (Some(least), _) if used < least => Some(least),
+            (_, Some(most)) if factors > 0. && used > most => Some(most.max(least.unwrap_or(0.))),
+            _ if factors > 0. && factors < 1. => Some(used),
+            _ => None,
+          };
+          if height.is_some() {
+            space = height;
+            sizes[1].clear();
+            sizes[1].extend_from_slice(size(
+              &definitions[1],
+              contributions,
+              gap[1],
+              space,
+              stretch,
+              false,
+              true,
+              scratch_tracks,
+            ));
+          }
+        }
+        let tracks = &mut sizes[axis];
+        if let Some(space) = space
+          && !tracks.is_empty()
+        {
+          let count = tracks.len() as f32;
+          let free = space - tracks.iter().sum::<f32>() - (count - 1.) * gap[axis];
+          let (offset, extra) = match content {
+            _ if free < 0. && grid.safe[axis] => (0., 0.),
+            Some(AlignContent::Center) => (free / 2., 0.),
+            Some(AlignContent::End | AlignContent::FlexEnd) => (free, 0.),
+            Some(AlignContent::SpaceBetween) if free > 0. && count > 1. => {
+              (0., free / (count - 1.))
+            }
+            Some(AlignContent::SpaceAround) if free > 0. => (free / count / 2., free / count),
+            Some(AlignContent::SpaceEvenly) if free > 0. => {
+              (free / (count + 1.), free / (count + 1.))
+            }
+            Some(AlignContent::SpaceAround | AlignContent::SpaceEvenly) => (free / 2., 0.),
+            _ => (0., 0.),
+          };
+          offsets[axis] = offset;
+          used_gap[axis] += extra;
+        }
+        // Like Chrome, the widest content of a table makes room for the share of its percent columns, and
+        // columns of 100% with others beside them make it as wide as it can be.
+        if axis == 0 && available[0].is_none() && percents.iter().any(|&percent| percent > 0.) {
+          let rest: f32 = (tracks.iter().zip(percents.iter()))
+            .filter(|(_, percent)| **percent == 0.)
+            .map(|(size, _)| size)
+            .sum();
+          let total: f32 = percents.iter().sum();
+          let width = (tracks.iter().zip(percents.iter()))
+            .filter(|(_, percent)| **percent > 0.)
+            .map(|(size, percent)| size / percent)
+            .fold(rest, f32::max);
+          let width = match total < 1. {
+            true => width.max(rest / (1. - total)),
+            false if rest > 0. => 1e6,
+            false => width,
+          };
+          let grow = match total < 1. && rest > 0. {
+            true => width * (1. - total) / rest,
+            false => 1.,
+          };
+          for (size, percent) in tracks.iter_mut().zip(percents.iter()) {
+            *size = match *percent > 0. {
+              true => size.max(percent * width),
+              false => *size * grow,
+            };
+          }
+        }
+        if axis == 0 && horizontal {
+          let extent =
+            sizes[0].iter().sum::<f32>() + sizes[0].len().saturating_sub(1) as f32 * used_gap[0];
+          let width = (extent + edges.width)
+            .maybe_clamp(min.width, max.width)
+            .max(edges.width);
+          // As below, the sum of the columns that fill a width can be a bit over it.
+          let width = outer
+            .width
+            .map_or(width, |outer| match width > outer + 1e-3 {
+              true => width,
+              false => outer,
+            });
+          return LayoutOutput::from_outer_size(taffy::Size { width, height: 0. });
         }
       }
-      if axis == 0 && horizontal {
-        let extent =
-          sizes[0].iter().sum::<f32>() + sizes[0].len().saturating_sub(1) as f32 * used_gap[0];
-        let width = (extent + edges.width)
-          .maybe_clamp(min.width, max.width)
-          .max(edges.width);
-        // As below, the sum of the columns that fill a width can be a bit over it.
-        let width = outer
-          .width
-          .map_or(width, |outer| match width > outer + 1e-3 {
-            true => width,
-            false => outer,
-          });
-        return LayoutOutput::from_outer_size(taffy::Size { width, height: 0. });
+      if pass == 1 || !items.iter().any(|item| item.swaps) {
+        break;
+      }
+      let mut again = false;
+      swapped.resize(items.len(), f32::NAN);
+      for (i, (item, cell)) in items
+        .iter()
+        .zip(cells.iter())
+        .enumerate()
+        .filter(|(_, (item, _))| item.swaps)
+      {
+        let taffy = self.slots[item.node].taffy();
+        let ratio = (taffy.aspect_ratio).or_else(|| {
+          (self.slots[item.node].style.sizing.as_deref()).and_then(|sizing| sizing.ratio)
+        });
+        let (Some(ratio), Some(rows)) = (ratio, sizes[1].get(cell[1]..cell[1] + cell[3])) else {
+          continue;
+        };
+        let area = boxes[i][1];
+        let margin = taffy.margin.resolve_or_zero(Some(area), calc);
+        let adjust = super::adjust(taffy, Some(area));
+        let rows = rows.iter().sum::<f32>() + used_gap[1] * cell[3].saturating_sub(1) as f32;
+        let width = (rows - margin.top - margin.bottom - adjust.height).max(0.) * ratio
+          + adjust.width
+          + margin.left
+          + margin.right;
+        again |= (width - boxes[i][2]).abs() > 0.01;
+        swapped[i] = width;
+      }
+      if !again {
+        break;
       }
     }
     let extents = [0, 1].map(|axis| {

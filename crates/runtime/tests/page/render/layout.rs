@@ -2214,6 +2214,45 @@ fn inline_blocks_wrap_in_lines_of_no_height_and_hung_spaces_stay_out_of_inline_b
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn grid_items_with_a_ratio_take_their_width_from_the_height_of_their_rows_like_chrome() {
+  // A box with a ratio that can stretch in its rows gives its flexible columns the width of their height, and takes
+  // that width when it doesn't stretch in its columns. Numbers from Chrome on the same page.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw(2);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<!doctype html><body class=w style='margin:0;width:380px'><style>.g{display:grid;grid-template-columns:1fr 1fr \
+           1fr;gap:4px}.r{height:124px}.f{display:grid;grid-template-columns:100px 200px}</style><div class=g><div \
+           class=r id=a></div><div id=b style='aspect-ratio:2/1'></div></div><div class=g><div id=c \
+           style='aspect-ratio:2/1'></div></div><div class=g><div class=r></div><div id=d style='aspect-ratio:2/1;\
+           align-self:start'></div></div><div class=f><div id=e style='aspect-ratio:2;align-self:stretch'></div><div \
+           style='height:80px'></div></div><div class=f><div id=f style='aspect-ratio:2;justify-self:start'></div>\
+           <div style='height:80px'></div></div><div class=f><div id=g style='aspect-ratio:2'></div><div \
+           style='height:150px'></div></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,62,124"),
+    ("b", "66,0,248,124"),
+    ("c", "0,124,124,62"),
+    ("d", "128,186,124,62"),
+    ("e", "0,310,160,80"),
+    ("f", "0,390,160,80"),
+    ("g", "0,470,100,50"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn subgrids_share_tracks_with_nested_tables_like_chrome() {
   let text = run_hidden(
     &format!(
