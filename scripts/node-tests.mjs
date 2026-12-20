@@ -29,6 +29,7 @@ const MODULES = {
   timers: /^test-timers/,
   http: /^test-http[-.]/,
   net: /^test-net[-.]/,
+  tls: /^test-tls[-.]/,
   crypto: /^test-crypto[-.]/
 }
 const RULES = [
