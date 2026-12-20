@@ -556,8 +556,22 @@
       super(options.url ?? `${options.protocol ?? 'http:'}//${options.host ?? (options.hostname ?? 'localhost') + (options.port ? ':' + options.port : '')}${options.path ?? '/'}`, options);
       this.chunkedEncoding = false;
       // As in Electron, the handlers of `protocol.handle()` answer unless the request bypasses them.
-      const { cache = 'default' } = options, bypassCustomProtocolHandlers = !!options.bypassCustomProtocolHandlers;
-      this._fetch = (url, init) => electronNet.fetch(url, { ...init, cache, bypassCustomProtocolHandlers });
+      const { cache = 'default', origin, referrerPolicy } = options, bypassCustomProtocolHandlers = !!options.bypassCustomProtocolHandlers;
+      this._fetch = (url, init) => {
+        const headers = new Headers(init.headers), referrer = headers.get('referer');
+        if (origin !== undefined && !['GET', 'HEAD'].includes(init.method) && !headers.has('origin')) headers.set('origin', new URL(origin).origin);
+        // As in Chromium, a `Referer` header that the policy would change blocks the request.
+        if (referrer && URL.canParse(referrer)) {
+          const from = new URL(referrer), to = new URL(url);
+          from.hash = from.username = from.password = '';
+          const full = from.href, short = from.origin + '/', same = from.origin === to.origin, down = from.protocol === 'https:' && to.protocol !== 'https:';
+          const allowed = { 'no-referrer': '', 'no-referrer-when-downgrade': down ? '' : full, 'same-origin': same ? full : '', origin: short, 'strict-origin': down ? '' : short,
+            'origin-when-cross-origin': same ? full : short, 'unsafe-url': full }[referrerPolicy] ?? (same ? full : down ? '' : short);
+          if (allowed !== full) return Promise.reject(new Error('net::ERR_BLOCKED_BY_CLIENT'));
+          headers.set('referer', full);
+        }
+        return electronNet.fetch(url, { ...init, headers, cache, bypassCustomProtocolHandlers });
+      };
     }
     followRedirect() {}
     getUploadProgress() { const total = this._chunks.reduce((size, chunk) => size + chunk.length, 0); return { active: this.headersSent && !this.res, started: this.headersSent, current: this.res ? total : 0, total }; }

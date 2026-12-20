@@ -1950,6 +1950,34 @@ fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
 }
 
 #[test]
+fn net_request_origin_and_referrer_policy_follow_electron() {
+  let code = r#"__omapp.app.whenReady().then(async () => {
+    const { net, protocol } = __omapp;
+    protocol.handle('http', request => new Response([request.headers.get('origin'), request.headers.get('referer')].join()));
+    const send = (options, referer) => new Promise(resolve => {
+      const request = net.request({ url: 'http://a.test/x', ...options });
+      if (referer) request.setHeader('Referer', referer);
+      request.on('response', response => { let data = ''; response.on('data', chunk => data += chunk); response.on('end', () => resolve(data)); });
+      request.on('error', error => resolve(error.message));
+      request.end();
+    });
+    const result = [];
+    for (const method of ['GET', 'POST']) result.push(await send({ method, origin: 'https://b.test/page' }));
+    for (const [referrerPolicy, referer] of [[undefined, 'https://b.test/p?q'], ['unsafe-url', 'https://b.test/p?q'], ['origin', 'https://b.test/p'], ['origin', 'https://b.test/'], ['no-referrer', 'http://a.test/p'], [undefined, 'http://a.test/p#h'], ['same-origin', 'http://a.test/p']])
+      result.push(await send({ referrerPolicy }, referer));
+    globalThis.result = JSON.stringify(result);
+  }).catch(error => globalThis.result = String(error))"#;
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  for _ in 0..3 {
+    desktop.js().tick().unwrap();
+  }
+  assert_eq!(
+    desktop.js().eval("result", "test").unwrap(),
+    r#"[",","https://b.test,","net::ERR_BLOCKED_BY_CLIENT",",https://b.test/p?q","net::ERR_BLOCKED_BY_CLIENT",",https://b.test/","net::ERR_BLOCKED_BY_CLIENT",",http://a.test/p",",http://a.test/p"]"#
+  );
+}
+
+#[test]
 fn touch_bar_and_store_exports_are_safe() {
   let code = r#"__omapp.app.whenReady().then(async () => {
     const { TouchBar, ShareMenu, ImageView, inAppPurchase, pushNotifications, sharedTexture, ServiceWorkerMain, BrowserWindow } = __omapp;

@@ -828,10 +828,7 @@ types BrowserWindow setThumbnailToolTip
 types BrowserWindow snapped
 types BrowserWindow unhookAllWindowMessages
 types BrowserWindow unhookWindowMessage
-types ClientRequestConstructorOptions credentials
-types ClientRequestConstructorOptions origin
 types ClientRequestConstructorOptions partition
-types ClientRequestConstructorOptions referrerPolicy
 types ClientRequestConstructorOptions session
 types ClientRequestConstructorOptions useSessionCookies
 types ContextMenuParams selectionStartOffset
@@ -853,16 +850,6 @@ types UtilityProcess fork
 types WebContents 'did-attach-webview'
 types WebContents 'will-attach-webview'
 types WebContents clone
-types WebContents copy
-types WebContents cut
-types WebContents delete
-types WebContents paste
-types WebContents pasteAndMatchStyle
-types WebContents redo
-types WebContents replace
-types WebContents selectAll
-types WebContents undo
-types WebContents unselect
 types WebFrameMain fromFrameToken
 types WebFrameMain fromId
 types WebPreferences zoomMode

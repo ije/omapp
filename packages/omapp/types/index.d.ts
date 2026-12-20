@@ -1380,6 +1380,12 @@ export interface ClientRequestConstructorOptions {
   bypassCustomProtocolHandlers?: boolean
   /** The `cache` option of `fetch()` in main. */
   cache?: 'default' | 'no-store' | 'reload' | 'no-cache' | 'force-cache' | 'only-if-cached'
+  /** Sets the `Origin` header of requests other than `GET` and `HEAD`. */
+  origin?: string
+  /** A `Referer` header that this policy would change blocks the request with `net::ERR_BLOCKED_BY_CLIENT`. */
+  referrerPolicy?: '' | 'no-referrer' | 'no-referrer-when-downgrade' | 'same-origin' | 'origin' | 'strict-origin' | 'origin-when-cross-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url'
+  /** Main sends no cookies and has no `login` event, so only `omit` is supported. */
+  credentials?: 'omit'
   // Ignored, as they only tune the scheduling of Chromium.
   priority?: 'throttled' | 'idle' | 'lowest' | 'low' | 'medium' | 'highest'
   priorityIncremental?: boolean
