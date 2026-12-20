@@ -198,20 +198,18 @@ dom/events/webkit-animation-iteration-event.html 4/13 error
 dom/events/webkit-animation-start-event.html 4/13 error
 dom/events/webkit-transition-end-event.html 4/13 error
 dom/nodes/Attr-prefix.html 5/6
-dom/nodes/Comment-constructor.html 14/16 error
-dom/nodes/DOMImplementation-createDocument-no-browsing-context.html 2/5
-dom/nodes/DOMImplementation-createDocument.html 429/434
+dom/nodes/Comment-constructor.html 15/16 error
+dom/nodes/DOMImplementation-createDocument-no-browsing-context.html 3/5
 dom/nodes/DOMImplementation-createHTMLDocument-with-saved-implementation.html 0/1
-dom/nodes/DOMImplementation-createHTMLDocument.html 12/13
 dom/nodes/Document-URL.html 0/1 error
-dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.js 5/7
+dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.js 6/7
 dom/nodes/Document-base-url-not-live.window.js 0/2 error
 dom/nodes/Document-characterSet-normalization-1.html 0/315 error
 dom/nodes/Document-characterSet-normalization-2.html 0/339 error
 dom/nodes/Document-cloneNode-about-base-url-relative.window.js 0/4 error
 dom/nodes/Document-cloneNode-about-base-url.window.js 0/5 error
-dom/nodes/Document-cloneNode-base-url-xml.window.js 0/3
-dom/nodes/Document-cloneNode-base-url.window.js 1/11 error
+dom/nodes/Document-cloneNode-base-url-xml.window.js 1/3
+dom/nodes/Document-cloneNode-base-url.window.js 4/11 error
 dom/nodes/Document-cloneNode-srcdoc-base-url.window.js 0/4 error
 dom/nodes/Document-contentType/contentType/contenttype_bmp.html 0/1 error
 dom/nodes/Document-contentType/contentType/contenttype_css.html 0/1 error
@@ -232,8 +230,7 @@ dom/nodes/Document-createElement.html 48/147
 dom/nodes/Document-createElementNS.html 206/596
 dom/nodes/Document-createEvent.https.html 255/279
 dom/nodes/Document-getElementsByTagName.html 16/18
-dom/nodes/Document-implementation.html 1/2
-dom/nodes/Element-children.html 0/2
+dom/nodes/Element-children.html 1/2
 dom/nodes/Element-closest.html 28/29
 dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html 0/1
 dom/nodes/Element-getElementsByTagName.html 17/19
@@ -242,7 +239,6 @@ dom/nodes/Element-removeAttribute.html 0/2
 dom/nodes/Element-setAttribute.html 1/2
 dom/nodes/Element-setAttributeNodeNS.html 1/3
 dom/nodes/Element-tagName-adopt.html 0/1
-dom/nodes/Element-tagName.html 5/6
 dom/nodes/Element-webkitMatchesSelector.html 0/1 error
 dom/nodes/MutationObserver-cross-realm-callback-report-exception.html 0/0 error
 dom/nodes/MutationObserver-document.html 1/4
@@ -250,10 +246,7 @@ dom/nodes/MutationObserver-transient-registered-observers.window.js 15/17
 dom/nodes/Node-appendChild-cereactions-vs-script.window.js 0/1
 dom/nodes/Node-appendChild.html 8/11
 dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js 0/1
-dom/nodes/Node-cloneNode.html 134/135
-dom/nodes/Node-insertBefore.html 39/40
 dom/nodes/Node-isConnected.html 1/2
-dom/nodes/Node-isEqualNode.html 6/9
 dom/nodes/Node-parentNode.html 4/5 error
 dom/nodes/Node-removeChild.html 19/28
 dom/nodes/Node-replaceChild.html 28/29
@@ -265,16 +258,13 @@ dom/nodes/NodeList-static-length-getter-tampered-indexOf-1.html 0/1
 dom/nodes/NodeList-static-length-getter-tampered-indexOf-2.html 0/1
 dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html 0/1
 dom/nodes/ParentNode-querySelector-All.html 0/1 error
-dom/nodes/ParentNode-querySelector-escapes.html 62/68
-dom/nodes/ParentNode-querySelector-host-pseudo-class.html 0/1
+dom/nodes/ParentNode-querySelector-escapes.html 66/68
 dom/nodes/ParentNode-querySelector-namespace-tagname-attribute.html 5/8
 dom/nodes/ParentNode-querySelector-xml-capitalization.window.js 2/3
 dom/nodes/ParentNode-querySelectorAll-namespace.html 0/1
-dom/nodes/ParentNode-querySelectorAll-scope-change.html 0/1
 dom/nodes/ParentNode-querySelectors-namespaces.html 0/1
-dom/nodes/Text-constructor.html 14/16 error
-dom/nodes/adoption.window.js 2/6
-dom/nodes/append-on-Document.html 4/5
+dom/nodes/Text-constructor.html 15/16 error
+dom/nodes/adoption.window.js 3/6
 dom/nodes/attach-shadow-realm-after-adoption.html 0/0 error
 dom/nodes/attr-identity-preserved-across-gc.html 2/3
 dom/nodes/attr-realm-preserved-across-adoption.html 0/1
@@ -315,10 +305,10 @@ dom/nodes/moveBefore/css-transition-cross-document.html 0/1 error
 dom/nodes/moveBefore/css-transition-cross-shadow.html 0/1 error
 dom/nodes/moveBefore/css-transition-to-disconnected-document.html 0/1 error
 dom/nodes/moveBefore/css-transition-trigger.html 0/1 error
-dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html 0/7
-dom/nodes/moveBefore/fire-focusin-focusout.html 1/5
+dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html 6/7
+dom/nodes/moveBefore/fire-focusin-focusout.html 3/5
 dom/nodes/moveBefore/focus-preserve.html 2/5
-dom/nodes/moveBefore/focus-within.html 1/5
+dom/nodes/moveBefore/focus-within.html 3/5
 dom/nodes/moveBefore/fullscreen-preserve.html 0/1
 dom/nodes/moveBefore/hover-style-update.html 0/2
 dom/nodes/moveBefore/iframe-document-preserve.window.js 0/7 error
@@ -347,7 +337,6 @@ dom/nodes/node-realm-mixed-across-adoption.html 0/4
 dom/nodes/node-realm-preserved-across-adoption.html 0/5
 dom/nodes/node-realm-preserved-across-frameless-adoption.html 0/4
 dom/nodes/post-connection-steps-shadow-tree.html 0/1
-dom/nodes/prepend-on-Document.html 4/5
 dom/nodes/processing-instruction-attributes-clone-and-range.html 0/136
 dom/nodes/processing-instruction-attributes-greater-than.html 0/21
 dom/nodes/processing-instruction-attributes.html 0/755
@@ -356,18 +345,16 @@ dom/nodes/querySelector-mixed-case.html 0/1
 dom/nodes/remove-and-adopt-thcrash.html 0/1
 dom/nodes/remove-next-sibling-during-replace-with.html 0/1
 dom/nodes/remove-unscopable.html 0/6
-dom/ranges/Range-attribute-nodes.html 24/26
-dom/ranges/Range-cloneContents-around-shadow.tentative.html 2/5
+dom/ranges/Range-cloneContents-around-shadow.tentative.html 3/5
 dom/ranges/Range-cloneContents.html 1/187 error
 dom/ranges/Range-deleteContents-around-shadow.tentative.html 0/2
 dom/ranges/Range-deleteContents.html 1/125 error
 dom/ranges/Range-expand-shadow.tentative.html 0/13
-dom/ranges/Range-extractContents-around-shadow.tentative.html 4/7
+dom/ranges/Range-extractContents-around-shadow.tentative.html 5/7
 dom/ranges/Range-extractContents-dynamic-end.html 0/1
 dom/ranges/Range-extractContents.html 1/187 error
 dom/ranges/Range-insertNode.html 0/1840 error
 dom/ranges/Range-surroundContents.html 0/1840 error
-dom/ranges/StaticRange-constructor.html 16/17
 dom/ranges/tentative/OpaqueRange-auto-disconnect.html 0/17
 dom/ranges/tentative/OpaqueRange-basic.html 0/3
 dom/ranges/tentative/OpaqueRange-disconnect.html 0/5
@@ -387,7 +374,6 @@ dom/ranges/tentative/OpaqueRange-supported-elements.html 0/6
 dom/ranges/tentative/OpaqueRange-unsupported-elements.html 0/1
 dom/ranges/tentative/OpaqueRange-update-event-order.html 0/4
 dom/ranges/tentative/OpaqueRange-validation.html 0/2
-dom/traversal/NodeFilter-constants.html 1/2
 dom/traversal/NodeIterator-removal-during-filtering.html 2/4
 dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html 0/1 error
 dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html 0/5
