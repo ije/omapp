@@ -65,6 +65,48 @@ fn text_ranges_keep_glyphs_and_exclude_inline_padding() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn emoji_and_symbols_take_the_fonts_and_line_heights_of_chrome() {
+  // Lines with emoji take the metrics of Apple Color Emoji at large sizes, also in system-ui text, and symbols that
+  // a font lacks come from the system font first. Numbers from Chrome on the same page.
+  if !cfg!(target_os = "macos") {
+    return;
+  }
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw(2);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<!doctype html><body class=w style='margin:0;font:16px Arial'><div id=a>emoji \u{1f600} text</div>\
+           <div id=b style='font-size:12px'>emoji \u{1f600} text</div>\
+           <div id=c style='font-family:system-ui'>emoji \u{1f600} text</div>\
+           <div id=d>marks <span id=d1>\u{2713}</span><span id=d2>\u{2605}</span><span id=d3>\u{2318}</span></div>\
+           <div id=e style='font-family:Helvetica'><span id=e1>\u{2192}</span><span id=e2>\u{2665}</span></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,400,21"),
+    ("b", "0,21,400,16"),
+    ("c", "0,37,400,21"),
+    ("d", "0,58,400,19.5"),
+    ("d1", "48,59,13.55,18"),
+    ("d2", "61.55,59,15.94,18"),
+    ("d3", "77.48,59,14.39,18"),
+    ("e", "0,77.5,400,19"),
+    ("e1", "0,78,14.18,18.5"),
+    ("e2", "14.18,78,15.11,18.5"),
+  ] {
+    assert_eq!(rects[id], rect, "{id} {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_rects_follow_scrolls_and_leave_with_their_boxes() {
   // Text layouts stay from frame to frame, so they must move with scrolls and go when their box goes.
   run_hidden(

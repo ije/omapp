@@ -157,6 +157,18 @@ impl Face {
         let per_em = font.units_per_em();
         let per_point = f64::from(per_em) / font.size();
         let scaled = |value: CGFloat| (value * per_point) as f32;
+        // Apple Color Emoji has a taller ascent and descent below 24 points. Chrome's lines take the metrics of
+        // larger sizes, as at a device scale of 2, and of Apple Color Emoji also where system fonts fall back to
+        // the emoji face with the metrics of SF.
+        let large = match self.emoji {
+          true => CTFont::with_name(
+            &CFString::from_static_str("AppleColorEmoji"),
+            1000.,
+            ptr::null(),
+          ),
+          false => font.copy_with_attributes(1000., ptr::null(), None),
+        };
+        let sized = |value: CGFloat| (value * f64::from(per_em) / 1000.) as f32;
         let rect = font.bounding_box();
         let (x, y) = (rect.origin.x as f32, rect.origin.y as f32);
         let bounds = [
@@ -169,9 +181,9 @@ impl Face {
         Units {
           per_em,
           per_point: per_point as f32,
-          ascent: scaled(font.ascent()),
-          descent: scaled(-font.descent()),
-          gap: scaled(font.leading()),
+          ascent: sized(large.ascent()),
+          descent: sized(-large.descent()),
+          gap: sized(large.leading()),
           cap: scaled(font.cap_height()),
           x: scaled(font.x_height()),
           bounds,
@@ -422,7 +434,15 @@ impl TextSystem {
   }
 
   pub fn font(&self, font: &Font) -> Option<FontId> {
-    self.0.borrow_mut().font(font)
+    // Like Chrome, characters that the faces of `font-family` lack come from the system font before the other
+    // fallbacks, so symbols like ✓ and ★ take SF.
+    if font.family.contains("SystemUIFont") {
+      return self.0.borrow_mut().font(font);
+    }
+    self.0.borrow_mut().font(&Font {
+      family: format!("{}\n.SystemUIFont", font.family).into(),
+      ..font.clone()
+    })
   }
 
   pub fn metrics(&self, font: FontId) -> FaceMetrics {
@@ -783,9 +803,11 @@ impl Book {
     let descriptors: Vec<_> = families
       .split('\n')
       .filter_map(|family| {
+        // Fallback faces take weights in steps of 100, so a weight transition makes few of them.
         let id = self.font(&Font {
           family: family.into(),
           synthetic: [None; 2],
+          weight: (font.weight / 100.).round() * 100.,
           ..font.clone()
         })?;
         uses.extend_from_slice(&self.face(id).uses);
@@ -809,13 +831,13 @@ impl Book {
         .font
         .copy_with_attributes(0., ptr::null(), Some(&descriptor))
     };
-    let (local, bold, oblique) = {
+    let (local, bold, oblique, unkerned) = {
       let face = self.face(id);
-      (face.local, face.bold, face.oblique)
+      (face.local, face.bold, face.oblique, face.unkerned)
     };
     let cascade = self.register(copy, name, local);
     let face = &mut self.faces[cascade as usize];
-    (face.bold, face.oblique, face.uses) = (bold, oblique, uses);
+    (face.bold, face.oblique, face.unkerned, face.uses) = (bold, oblique, unkerned, uses);
     cascade
   }
 
@@ -1168,7 +1190,7 @@ mod tests {
     let alone = fonts("Helvetica");
     let listed = fonts("Helvetica\nTimes New Roman");
     assert!(
-      alone[0].starts_with("Helvetica") && !alone[1].starts_with("TimesNewRoman"),
+      alone[0].contains("#cascade\n.SystemUIFont") && !alone[1].starts_with("TimesNewRoman"),
       "{alone:?}"
     );
     assert!(
@@ -1294,7 +1316,8 @@ mod tests {
         font(400. + step as f32 * 0.37);
       }
     }
-    assert!(text.0.borrow().faces.len() - faces <= 112);
+    // Each weight has its instance and the copy of it that falls back to the system font.
+    assert!(text.0.borrow().faces.len() - faces <= 2 * 112 + 16);
     assert_eq!(font(600.), bold);
   }
 
