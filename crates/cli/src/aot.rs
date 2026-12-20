@@ -1216,6 +1216,26 @@ var later = 1;"#,
     );
   }
 
+  // A runtime script that `wrap` refuses runs in the interpreter of every AOT app.
+  #[test]
+  fn every_runtime_script_compiles() {
+    for (name, source) in omapp_runtime::jsc::runtime_scripts() {
+      let entry = wrap(
+        source,
+        false,
+        NO_SOURCE,
+        "",
+        &mut BTreeSet::new(),
+        &mut BTreeSet::new(),
+      );
+      assert!(
+        matches!(entry, Ok(Ok(_))),
+        "{name}: {:?}",
+        entry.map(|entry| entry.err())
+      );
+    }
+  }
+
   #[test]
   fn maps_move_with_the_text_put_into_the_source() {
     let source = "x=1;\nf(\u{e9}+y)";
