@@ -512,13 +512,15 @@ fn tls_servers_choose_contexts_by_name_and_clients_resume_sessions() {
         const {assert,tls}=__omapp,net=__omapp.module.createRequire()('net');
         const der=pem=>Buffer.from(pem.replace(/-----[^-]+-----|\s/g,''),'base64');
         const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)));
-        const get=(port,options)=>new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1',rejectUnauthorized:false,...options},()=>{let text='';socket.on('data',data=>text+=data).on('end',()=>resolve({socket,text}));}).on('error',reject);});
+        const get=(port,options)=>new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1',rejectUnauthorized:false,...options},()=>{let text='';const raw=socket.getPeerCertificate().raw;socket.on('data',data=>text+=data).on('end',()=>resolve({socket,text,raw}));}).on('error',reject);});
         const server=tls.createServer({key,cert},socket=>socket.end(String(socket.servername)));
         server.addContext('*.test',{key:extraKey,cert:extraCert});
         const port=await listen(server);
         const named=await get(port,{servername:'extra.test'}),plain=await get(port,{servername:'localhost'}),odd=await get(port,{servername:'not a name'});
-        assert.deepStrictEqual([named.text,named.socket.getPeerCertificate().raw.equals(der(extraCert)),named.socket._secure.chain.length],['extra.test',true,1]);
-        assert.deepStrictEqual([plain.text,plain.socket.getPeerCertificate().raw.equals(der(cert)),odd.text],['localhost',true,'false']);
+        assert.deepStrictEqual([named.text,named.raw.equals(der(extraCert)),named.socket._secure.chain.length],['extra.test',true,1]);
+        assert.deepStrictEqual([plain.text,plain.raw.equals(der(cert)),odd.text],['localhost',true,'false']);
+        const certs=await new Promise(resolve=>{const socket=tls.connect({port,host:'127.0.0.1',servername:'localhost',ca:cert},()=>{const peer=socket.getPeerCertificate(true);resolve([socket.authorized,peer.subject.CN,peer.issuerCertificate===peer,peer.nistCurve,peer.bits,socket.getPeerX509Certificate().subject,socket.getCertificate(),socket.getX509Certificate()]);socket.destroy();});});
+        assert.deepStrictEqual(certs,[true,'localhost',true,'P-256',256,'CN=localhost',{},undefined]);
         let session;
         const first=await new Promise(resolve=>{const socket=tls.connect({port,host:'127.0.0.1',rejectUnauthorized:false});socket.on('session',value=>session=value).resume().on('close',()=>resolve(socket));});
         const second=await get(port,{session});

@@ -563,7 +563,7 @@
   node.util.types.isProxy = value => value !== globalThis && isProxy(value);
   const bytes = globalThis.__omappBytes;
   delete globalThis.__omappBytes;
-  const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes, each));
+  const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes, each, io));
   const http = once(() => installHTTP(stream(), events.EventEmitter, netModule(), installHTTPS, node));
   const clientRequest = once(() => class ClientRequest extends http().FetchRequest {
     constructor(options) {

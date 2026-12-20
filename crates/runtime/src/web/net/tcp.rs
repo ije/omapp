@@ -680,9 +680,8 @@ fn secure_event(
   error: Option<&str>,
   certs: &[CertificateDer<'_>],
 ) -> Payload {
-  let cert = certs.first().map_or(&[][..], |cert| cert.as_ref());
   let modern = session.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
-  let mut event = json!({
+  let event = json!({
       "kind": "secure",
       "protocol": if modern { "TLSv1.3" } else { "TLSv1.2" },
       "cipher": session.negotiated_cipher_suite().map(|suite| u16::from(suite.suite())),
@@ -692,19 +691,6 @@ fn secure_event(
       "group": session.negotiated_key_exchange_group().map(|group| u16::from(group.name())),
       "sizes": certs.iter().map(|cert| cert.len()).collect::<Vec<_>>(),
   });
-  for (name, algorithm) in [
-    ("fingerprint", &ring::digest::SHA1_FOR_LEGACY_USE_ONLY),
-    ("fingerprint256", &ring::digest::SHA256),
-  ] {
-    let digest = ring::digest::digest(algorithm, cert);
-    event[name] = digest
-      .as_ref()
-      .iter()
-      .map(|byte| format!("{byte:02X}"))
-      .collect::<Vec<_>>()
-      .join(":")
-      .into();
-  }
   let bytes: Vec<u8> = certs.iter().flat_map(|cert| cert.iter().copied()).collect();
   Payload::with_bytes(event, "bytes", bytes)
 }
@@ -1395,20 +1381,6 @@ impl State {
         Ok(Value::Null)
       }
       // `tls.checkServerIdentity()`: the reason why a certificate is not valid for a host name, or null.
-      "name" => {
-        let cert = CertificateDer::from(crate::web::bytes(&args[0])?);
-        let host = args[1].as_str().context("Expected host name")?;
-        let name = ServerName::try_from(host.to_owned())?;
-        Ok(
-          match webpki::EndEntityCert::try_from(&cert)?.verify_is_valid_for_subject_name(&name) {
-            Ok(()) => Value::Null,
-            Err(webpki::Error::CertNotValidForName(context)) => {
-              json!(altnames(host, &name, &context.presented))
-            }
-            Err(_) => json!(altnames(host, &name, &[])),
-          },
-        )
-      }
       // A new certificate and key for the next connections of a TLS server.
       "secure" => {
         let tls = crate::web::server_tls(&args[1])?;

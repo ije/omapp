@@ -1,4 +1,4 @@
-globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) => {
+globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each, io) => {
   const sockets = new Map(), servers = new Map();
   // As in Node.js, the text of an ERR_* error names its code.
   const named = { value() { return `${this.name} [${this.code}]: ${this.message}`; }, writable: true, configurable: true };
@@ -494,7 +494,33 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const standardName = 'TLS_' + (cipher >> 8 === 0x13 ? '' : `ECDHE_${[0xc02f, 0xc030, 0xcca8].includes(cipher) ? 'RSA' : 'ECDSA'}_WITH_`) + ([0x1301, 0xc02b, 0xc02f].includes(cipher) ? 'AES_128_GCM_SHA256' : [0x1302, 0xc02c, 0xc030].includes(cipher) ? 'AES_256_GCM_SHA384' : 'CHACHA20_POLY1305_SHA256');
       return { name: protocol === 'TLSv1.3' ? standardName : standardName.slice(4).replace('_WITH_', '_').replace(/AES_(\d+)/, 'AES$1').replace('POLY1305_SHA256', 'POLY1305').replaceAll('_', '-'), standardName, version: protocol };
     }
-    getPeerCertificate() { const { raw, fingerprint, fingerprint256 } = this._secure ?? {}; return raw ? { raw, fingerprint, fingerprint256 } : {}; }
+    getPeerCertificate(detailed) {
+      if (this.destroyed) return null;
+      const chain = this._secure?.chain;
+      if (!chain?.length) return {};
+      const certs = chain.map(der => io().certificateDetails(der));
+      if (!detailed) return certs[0];
+      // As in Node.js, the chain goes on to a root of the trust store, and a root is its own issuer.
+      const { X509Certificate } = io().crypto, x509 = new X509Certificate(chain.at(-1));
+      if (!x509.checkIssued(x509)) {
+        const text = [].concat(this._settings.ca ?? rootCertificates).join('\n');
+        if (trust?.[0] !== text) trust = [text, text.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g)?.map(pem => new X509Certificate(pem)) ?? []];
+        const root = trust[1].find(root => x509.checkIssued(root) && root.checkIssued(root));
+        if (root) certs.push(root.toLegacyObject());
+      }
+      for (let i = 1; i < certs.length; i++) certs[i - 1].issuerCertificate = certs[i];
+      const last = certs.at(-1);
+      if (last.issuer && Object.entries(last.issuer).join() === Object.entries(last.subject).join()) last.issuerCertificate = last;
+      return certs[0];
+    }
+    getCertificate() { if (this.destroyed) return null; const der = this._localCert(); return der ? io().certificateDetails(der) : {}; }
+    getPeerX509Certificate() { const der = this._secure?.chain[0]; return der && new (io().crypto.X509Certificate)(der); }
+    getX509Certificate() { const der = this._localCert(); return der && new (io().crypto.X509Certificate)(der); }
+    _localCert() {
+      if (!this._secure) return;
+      const text = this._tlsServer ? this._localPem ?? this._tlsServer._tls.cert : this._settings.cert, base64 = text && /-----BEGIN CERTIFICATE-----([^-]+)-----END/.exec(text)?.[1];
+      return base64 && Buffer.from(base64, 'base64');
+    }
     // The session is a name for sessions that this process keeps.
     getSession() { return this._session; }
     isSessionReused() { return !!this._secure?.resumed; }
@@ -550,13 +576,15 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         if (socket.destroyed) return;
         if (error) { socket.destroy(error); return; }
         const settings = context?.context ?? context;
-        try { call('web.tcp.hello', socket._socket, settings ? { cert: pem(settings.cert), key: pem(settings.key), alpn: this._tls.alpn, sni: true } : null); } catch (error) { socket.destroy(error); }
+        try { if (settings) socket._localPem = pem(settings.cert); call('web.tcp.hello', socket._socket, settings ? { cert: socket._localPem, key: pem(settings.key), alpn: this._tls.alpn, sni: true } : null); } catch (error) { socket.destroy(error); }
       };
       if (this._sni) this._sni(name, done); else done(null, this._contexts.findLast(([pattern]) => pattern.test(name))?.[1]);
     }
   }
   class SecureContext { constructor(options) { this.context = options; } }
   // The system roots load on first use, as the bundle reads each named export of `node:tls` when it loads.
+  // The parsed certificates of the last trust list that getPeerCertificate(true) searched.
+  let trust;
   const rootCertificates = new Proxy([], Object.fromEntries([...['set', 'defineProperty', 'deleteProperty'].map(trap => [trap, () => false]), ...['get', 'has', 'ownKeys', 'getOwnPropertyDescriptor'].map(trap => [trap, (_, ...args) => {
     roots ??= Object.freeze(call('web.tcp.roots', 'system'));
     const value = Reflect[trap](roots, ...args);
@@ -614,7 +642,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     },
     checkServerIdentity(hostname, cert) {
       hostname = String(hostname).replace(/^\[|\]$/g, '');
-      const reason = cert?.raw ? call('web.tcp.name', cert.raw, hostname) : altnames(hostname, cert ?? {});
+      const reason = altnames(hostname, cert ?? {});
       if (reason) return Object.assign(fail('ERR_TLS_CERT_ALTNAME_INVALID', `Hostname/IP does not match certificate's altnames: ${reason}`, Error), { reason, host: hostname, cert });
     },
     DEFAULT_MIN_VERSION: 'TLSv1.2', DEFAULT_MAX_VERSION: 'TLSv1.3', DEFAULT_ECDH_CURVE: 'auto', CLIENT_RENEG_LIMIT: 3, CLIENT_RENEG_WINDOW: 600,

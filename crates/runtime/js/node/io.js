@@ -1779,11 +1779,15 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     // A peer certificate may hold a key type that omapp does not read.
     let key; try { key = keys.get(certKey(cert)); } catch {}
     const access = infoAccess(cert), get = name => certFields[name](cert);
-    const result = { subject: nameObject(cert.subject), issuer: nameObject(cert.issuer), subjectaltname: get('subjectAltName'), infoAccess: access && access.reduce((all, [kind, text]) => { (all[kind] ??= []).push(text); return all; }, { __proto__: null }), ca: get('ca') };
-    if (!key);
-    else if (key.kind.startsWith('rsa')) Object.assign(result, { modulus: key.n.toString('hex').toUpperCase(), exponent: '0x' + bigOf(key.e).toString(16), pubkey: Buffer.from(cert.key.raw), bits: bits(key) });
-    else Object.assign(result, { pubkey: Buffer.from(key.x), bits: key.kind === 'ec' ? curves[key.curve][2] * 8 - (key.curve === 'P-521' ? 7 : 0) : undefined });
-    return Object.assign(result, { valid_from: get('validFrom'), valid_to: get('validTo'), fingerprint: get('fingerprint'), fingerprint256: get('fingerprint256'), fingerprint512: get('fingerprint512'), ext_key_usage: get('keyUsage'), serialNumber: get('serialNumber'), raw: Buffer.from(cert.raw), ...(key?.kind === 'ec' ? { asn1Curve: curves[key.curve][1], nistCurve: key.curve } : {}) });
+    const rsa = key?.kind.startsWith('rsa'), ec = key?.kind === 'ec';
+    // As in Node.js, the object has every field, and the ones that do not apply are undefined.
+    return {
+      subject: nameObject(cert.subject), issuer: nameObject(cert.issuer), subjectaltname: get('subjectAltName'), infoAccess: access && access.reduce((all, [kind, text]) => { (all[kind] ??= []).push(text); return all; }, { __proto__: null }), ca: get('ca'),
+      modulus: rsa ? key.n.toString('hex').toUpperCase() : undefined, exponent: rsa ? '0x' + bigOf(key.e).toString(16) : undefined,
+      pubkey: key && Buffer.from(rsa ? cert.key.raw : key.x), bits: rsa ? bits(key) : ec ? curves[key.curve][2] * 8 - (key.curve === 'P-521' ? 7 : 0) : undefined,
+      valid_from: get('validFrom'), valid_to: get('validTo'), fingerprint: get('fingerprint'), fingerprint256: get('fingerprint256'), fingerprint512: get('fingerprint512'), ext_key_usage: get('keyUsage'), serialNumber: get('serialNumber'), raw: Buffer.from(cert.raw),
+      asn1Curve: ec ? curves[key.curve][1] : undefined, nistCurve: ec ? key.curve : undefined,
+    };
   };
   class X509Certificate {
     constructor(buffer) {

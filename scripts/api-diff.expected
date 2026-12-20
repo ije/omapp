@@ -292,13 +292,10 @@ node tls.Server# getTicketKeys
 node tls.Server# setTicketKeys
 node tls.TLSSocket# enableTrace
 node tls.TLSSocket# exportKeyingMaterial
-node tls.TLSSocket# getCertificate
 node tls.TLSSocket# getFinished
 node tls.TLSSocket# getPeerFinished
-node tls.TLSSocket# getPeerX509Certificate
 node tls.TLSSocket# getSharedSigalgs
 node tls.TLSSocket# getTLSTicket
-node tls.TLSSocket# getX509Certificate
 node tls.TLSSocket# setKeyCert
 node tls.TLSSocket# setMaxSendFragment
 node tls.TLSSocket# setSession

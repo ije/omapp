@@ -122,7 +122,6 @@ fail test-stream-pipeline.js
 fail test-stream-writable-samecb-singletick.js
 fail test-timers-immediate-queue-throw.js
 fail test-timers-reset-process-domain-on-throw.js
-fail test-tls-0-dns-altname.js
 fail test-tls-add-context.js
 fail test-tls-addca.js
 fail test-tls-alert-handling.js
@@ -202,7 +201,6 @@ fail test-tls-multi-pfx.js
 fail test-tls-multiple-cas-as-string.js
 fail test-tls-name-constraints-cn.js
 fail test-tls-no-cert-required.js
-fail test-tls-no-rsa-key.js
 fail test-tls-no-sslv23.js
 fail test-tls-ocsp-callback.js
 fail test-tls-off-thread-cert-loading-disabled.js
@@ -210,8 +208,6 @@ fail test-tls-off-thread-cert-loading-system.js
 fail test-tls-off-thread-cert-loading.js
 fail test-tls-options-boolean-check.js
 fail test-tls-passphrase.js
-fail test-tls-peer-certificate-encoding.js
-fail test-tls-peer-certificate-multi-keys.js
 fail test-tls-peer-certificate-repeated-reads.js
 fail test-tls-peer-certificate.js
 fail test-tls-pfx-authorizationerror.js
@@ -235,7 +231,6 @@ fail test-tls-set-ciphers-error.js
 fail test-tls-set-ciphers.js
 fail test-tls-set-default-ca-certificates-append-https-request.js
 fail test-tls-set-default-ca-certificates-basic.js
-fail test-tls-set-default-ca-certificates-error.js
 fail test-tls-set-default-ca-certificates-extra-override.js
 fail test-tls-set-default-ca-certificates-mixed-types.js
 fail test-tls-set-default-ca-certificates-precedence-bundled.js
@@ -244,7 +239,6 @@ fail test-tls-set-default-ca-certificates-recovery.js
 fail test-tls-set-default-ca-certificates-reset-https-request.js
 fail test-tls-set-secure-context.js
 fail test-tls-set-sigalgs.js
-fail test-tls-sni-case-insensitive.js
 fail test-tls-sni-context-ca-only.js
 fail test-tls-sni-context-renegotiate.js
 fail test-tls-sni-option.js
