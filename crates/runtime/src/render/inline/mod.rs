@@ -1044,7 +1044,7 @@ pub(crate) fn content_image<'a>(tag: &str, style: &'a Style) -> Option<&'a str> 
     })
 }
 
-fn atomic_tag(tag: &str) -> bool {
+pub(crate) fn atomic_tag(tag: &str) -> bool {
   matches!(
     tag,
     "img"

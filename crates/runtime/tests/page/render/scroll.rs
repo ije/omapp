@@ -492,7 +492,7 @@ fn drawable_elements_nest_scroll_and_go_to_workers_and_textures() {
         "<body style='margin:0;background:white;height:2000px'>\
                  <canvas id=c width=200 height=100 content=drawable style='display:block;width:200px;height:100px'>\
                  <div id=outer drawable style='width:60px;height:40px;background:rgb(255,0,0)'>\
-                 <span id=inner drawable style='width:20px;height:10px;margin:5px;background:rgb(0,0,255)'></span></div></canvas>\
+                 <span id=inner drawable style='display:inline-block;width:20px;height:10px;margin:5px;background:rgb(0,0,255)'></span></div></canvas>\
                  <canvas id=d width=100 height=50 content=drawable style='display:block;width:100px;height:50px'>\
                  <p id=para drawable style='margin:0;width:30px;height:20px;background:rgb(0,128,0)'></p></canvas>\
                  <style>@keyframes fade { to { opacity: 0 } }</style>\

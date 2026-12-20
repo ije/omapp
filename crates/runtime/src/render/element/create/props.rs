@@ -116,6 +116,17 @@ pub(super) fn props(
         if sizeless
           || value.starts_with("calc-size(auto")
             && (node.tag == "img" || crate::render::layout::cull::replaced(&node.tag)) => {}
+      // Like Chrome, an inline box that is not replaced has no width or height.
+      Prop::WIDTH
+      | Prop::HEIGHT
+      | Prop::MIN_WIDTH
+      | Prop::MAX_WIDTH
+      | Prop::MIN_HEIGHT
+      | Prop::MAX_HEIGHT
+        if display == Display::Inline
+          && !node.tag.starts_with('#')
+          && !crate::render::inline::atomic_tag(&node.tag)
+          && crate::render::inline::content_image(&node.tag, style).is_none() => {}
       // A cell of a table fills its column, and its width sizes the column.
       Prop::WIDTH if grid_parent && style::role(styles, id) == style::CELL => {}
       Prop::WIDTH

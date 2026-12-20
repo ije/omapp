@@ -6024,3 +6024,34 @@ fn columns_without_a_height_take_the_flex_bases_of_their_items_like_chrome() {
     assert_eq!(rects[id], rect, "{id} {text}");
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn inline_boxes_without_text_take_no_width_or_height_like_chrome() {
+  // Tailwind icons like `<a class=flex><span class="w-6 h-6"></span></a>` give an empty inline box a size.
+  let page = "<body style='margin:0'><style>.w{width:300px}s{width:24px;height:24px;background:black}</style>\
+    <div class=w><div id=a style='display:flex'><a id=a0><s id=a1></s></a></div></div>\
+    <div class=w><div id=b><s id=b1 style='padding:2px'></s></div></div>\
+    <div class=w><div id=c style='display:flex'><s id=c1></s></div></div>\
+    <div class=w><div id=d><img id=d1 style='width:24px;height:24px'></div></div>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,300,0"),
+    ("a1", "0,0,0,0"),
+    ("b1", "0,-2,4,23"),
+    ("c1", "0,0,24,24"),
+    ("d1", "0,0,24,24"),
+  ] {
+    assert_eq!(rects[id], rect, "{id} {text}");
+  }
+}
