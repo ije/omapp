@@ -1447,6 +1447,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (expected instanceof RegExp) { if (!expected.test(String(error))) fail(error, expected, message, operator, `The input did not match the regular expression ${expected}. Input:\n\n${inspect(String(error))}\n`); return; }
     for (const name of Object.keys(expected)) { const want = expected[name], got = error?.[name]; if (want instanceof RegExp && typeof got === 'string' ? !want.test(got) : !deepEqual(got, want, true)) fail(error, expected, message, operator, differ(`Expected values to be strictly deep-equal (property ${name}):`, got, want)); }
   };
+  // As in Node.js, an error that does not match `expected` goes to the caller.
+  const unwanted = (error, expected, message, operator, kind) => {
+    if (typeof expected === 'string') { message = expected; expected = undefined; }
+    if (typeof expected === 'function' && !(expected.prototype !== undefined && error instanceof expected) && (expected === Error || Error.isPrototypeOf(expected) || expected.call({}, error) !== true)) throw error;
+    fail(error, expected, `Got unwanted ${kind}${message ? `: ${message}` : '.'}\nActual message: "${error?.message}"`, operator);
+  };
   const assert = (value, message) => assert.ok(value, message);
   Object.assign(assert, {
     AssertionError,
@@ -1465,8 +1471,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     doesNotMatch(value, regexp, message) { if (typeof value !== 'string' || regexp.test(value)) fail(value, regexp, message, 'doesNotMatch', `The input was expected to not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     throws(fn, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { fn(); } catch (error) { matches(error, expected, message, 'throws'); return; } fail(undefined, expected, message, 'throws', `Missing expected exception${expected?.name ? ` (${expected.name})` : ''}.`, false); },
     async rejects(input, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { await (typeof input === 'function' ? input() : input); } catch (error) { matches(error, expected, message, 'rejects'); return; } fail(undefined, expected, message, 'rejects', `Missing expected rejection${expected?.name ? ` (${expected.name})` : ''}.`, false); },
-    doesNotThrow(fn, expected, message) { if (typeof expected === 'string') message = expected; try { fn(); } catch (error) { fail(error, expected, message, 'doesNotThrow', `Got unwanted exception.\nActual message: "${error?.message}"`, false); } },
-    async doesNotReject(input, expected, message) { if (typeof expected === 'string') message = expected; try { await (typeof input === 'function' ? input() : input); } catch (error) { fail(error, expected, message, 'doesNotReject', `Got unwanted rejection.\nActual message: "${error?.message}"`, false); } },
+    doesNotThrow(fn, expected, message) { try { fn(); } catch (error) { unwanted(error, expected, message, 'doesNotThrow', 'exception'); } },
+    async doesNotReject(input, expected, message) { try { await (typeof input === 'function' ? input() : input); } catch (error) { unwanted(error, expected, message, 'doesNotReject', 'rejection'); } },
     ifError(value) { if (value !== null && value !== undefined) throw value instanceof Error ? value : new AssertionError({ message: `ifError got unwanted exception: ${inspect(value)}`, actual: value, expected: null, operator: 'ifError' }); },
   });
   const strict = (value, message) => assert.ok(value, message);
