@@ -1562,6 +1562,8 @@ fn node_core_modules() {
         assert.strictEqual(util.inspect(Buffer.from('hi')),'<Buffer 68 69>');
         assert.throws(()=>assert.deepStrictEqual({a:1},{a:'1'}),{code:'ERR_ASSERTION'});
         await assert.rejects(Promise.reject(new TypeError('x')),TypeError);
+        const typeError=()=>{throw new TypeError('abc');};for(const expected of [new TypeError('abd'),new RangeError('abc'),{name:'TypeError',foo:undefined}])assert.throws(()=>assert.throws(typeError,expected),{code:'ERR_ASSERTION'});
+        assert.throws(typeError,new TypeError('abc'));assert.throws(()=>assert.throws(typeError,{}),{code:'ERR_INVALID_ARG_VALUE'});assert.throws(()=>assert.throws('fn'),{code:'ERR_INVALID_ARG_TYPE'});
         assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},RangeError),TypeError);assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},()=>false),TypeError);
         assert.throws(()=>assert.doesNotThrow(()=>{throw new TypeError('x');},TypeError,'m'),{code:'ERR_ASSERTION',message:'Got unwanted exception: m\nActual message: "x"'});await assert.rejects(assert.doesNotReject(Promise.reject(new TypeError('x')),RangeError),TypeError);
         assert.deepStrictEqual(JSON.stringify(util.parseArgs({args:['--foo','-','-f','-x'],options:{foo:{type:'string',short:'f',multiple:true}},strict:false}).values),'{"foo":["-","-x"]}');

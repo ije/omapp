@@ -1462,7 +1462,11 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       return;
     }
     if (expected instanceof RegExp) { if (!expected.test(String(error))) fail(error, expected, message, operator, `The input did not match the regular expression ${expected}. Input:\n\n${inspect(String(error))}\n`); return; }
-    for (const name of Object.keys(expected)) { const want = expected[name], got = error?.[name]; if (want instanceof RegExp && typeof got === 'string' ? !want.test(got) : !deepEqual(got, want, true)) fail(error, expected, message, operator, differ(`Expected values to be strictly deep-equal (property ${name}):`, got, want)); }
+    // As in Node.js, an Error compares its name and message too, and each key must be in the error.
+    const keys = Object.keys(expected), object = error !== null && (typeof error === 'object' || typeof error === 'function');
+    if (expected instanceof Error) keys.push('name', 'message');
+    else if (!keys.length) throw Object.assign(new TypeError(`The argument 'error' may not be an empty object. Received ${inspect(expected)}`), { code: 'ERR_INVALID_ARG_VALUE' });
+    for (const name of keys) { const want = expected[name], got = error?.[name]; if (want instanceof RegExp && typeof got === 'string' ? !want.test(got) : !object || !(name in error) || !deepEqual(got, want, true)) fail(error, expected, message, operator, differ(`Expected values to be strictly deep-equal (property ${name}):`, got, want)); }
   };
   // As in Node.js, an error that does not match `expected` goes to the caller.
   const unwanted = (error, expected, message, operator, kind) => {
@@ -1486,9 +1490,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     partialDeepStrictEqual(actual, expected, message) { if (!partialEqual(actual, expected)) fail(actual, expected, message, 'partialDeepStrictEqual', differ('Expected values to be partially and strictly deep-equal:', actual, expected)); },
     match(value, regexp, message) { if (typeof value !== 'string' || !regexp.test(value)) fail(value, regexp, message, 'match', `The input did not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     doesNotMatch(value, regexp, message) { if (typeof value !== 'string' || regexp.test(value)) fail(value, regexp, message, 'doesNotMatch', `The input was expected to not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
-    throws(fn, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { fn(); } catch (error) { matches(error, expected, message, 'throws'); return; } fail(undefined, expected, message, 'throws', `Missing expected exception${expected?.name ? ` (${expected.name})` : ''}.`, false); },
+    throws(fn, expected, message) { if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn); if (typeof expected === 'string') { message = expected; expected = undefined; } try { fn(); } catch (error) { matches(error, expected, message, 'throws'); return; } fail(undefined, expected, message, 'throws', `Missing expected exception${expected?.name ? ` (${expected.name})` : ''}.`, false); },
     async rejects(input, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { await (typeof input === 'function' ? input() : input); } catch (error) { matches(error, expected, message, 'rejects'); return; } fail(undefined, expected, message, 'rejects', `Missing expected rejection${expected?.name ? ` (${expected.name})` : ''}.`, false); },
-    doesNotThrow(fn, expected, message) { try { fn(); } catch (error) { unwanted(error, expected, message, 'doesNotThrow', 'exception'); } },
+    doesNotThrow(fn, expected, message) { if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn); try { fn(); } catch (error) { unwanted(error, expected, message, 'doesNotThrow', 'exception'); } },
     async doesNotReject(input, expected, message) { try { await (typeof input === 'function' ? input() : input); } catch (error) { unwanted(error, expected, message, 'doesNotReject', 'rejection'); } },
     ifError(value) { if (value !== null && value !== undefined) throw value instanceof Error ? value : new AssertionError({ message: `ifError got unwanted exception: ${inspect(value)}`, actual: value, expected: null, operator: 'ifError' }); },
   });
