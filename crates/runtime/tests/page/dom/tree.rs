@@ -752,6 +752,7 @@ fn dom_api_edges_like_chrome() {
     r#"
         const $ = id => document.getElementById(id), el = tag => document.createElement(tag);
         check('token list keys are its indexes', () => (d => (d.className = 'a b', Object.keys(d.classList).join() === '0,1' && JSON.stringify(d.classList) === '{"0":"a","1":"b"}'))(el('div')));
+        check('replaceChildren keeps the children when a node is invalid', () => (d => { d.append('k'); try { d.replaceChildren(document.body); } catch (e) { return e.name === 'HierarchyRequestError' && d.childNodes.length === 1; } })($('h').appendChild(el('div'))));
         check('classList.supports throws', () => { try { el('div').classList.supports('x'); } catch (e) { return e instanceof TypeError; } });
         check('UIEvent view', () => new UIEvent('x').view === null && new MouseEvent('m', { view: window }).view === window);
         const st = el('div'); st.style.color = 'red'; st.style.width = '1px'; st.style.color = 'blue';

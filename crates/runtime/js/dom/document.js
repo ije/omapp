@@ -509,6 +509,8 @@ class ParentNode {
   }
   replaceChildren(...children) {
     const nodes = convert(children);
+    // As in the standard, an invalid node throws before the children go.
+    if (this.nodeType !== 9) for (const node of nodes) checkInsert(this, node, null, false);
     // As in the standard, the nodes first leave their old parents, which observers see.
     if (observers.size && !quiet)
       for (const node of nodes)
