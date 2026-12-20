@@ -640,7 +640,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
   main.eval("__omapp.ipcMain.handle('wait',()=>new Promise(()=>{}));const receive=__omappBridgeReceive;__omappBridgeReceive=(...message)=>{globalThis.lastMessage=message;return receive(...message)};", "test").unwrap();
-  preload.eval("__omapp.contextBridge.exposeInMainWorld('desktop',{value:()=>7,callback:fn=>fn(),fail:()=>Promise.reject(0),wait:()=>__omapp.ipcRenderer.invoke('wait')});", "test").unwrap();
+  preload.eval("__omapp.contextBridge.exposeInMainWorld('desktop',{value:()=>7,callback:fn=>fn(),fail:()=>Promise.reject(0),twice:p=>p.then(v=>v*2),wait:()=>__omapp.ipcRenderer.invoke('wait')});", "test").unwrap();
   let exposed: serde_json::Value = serde_json::from_str(
     host.borrow().bridge[&1]["desktop"].value[0]
       .as_str()
@@ -675,7 +675,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
   assert!(page.eval("(()=>{try{desktop.callback(()=>{throw Error('callback failed')})}catch(e){return e.message}})()","test").unwrap().ends_with("callback failed"));
   page
     .eval(
-      "globalThis.rejected='pending';desktop.fail().then(()=>rejected='wrong',e=>rejected=e)",
+      "globalThis.rejected='pending';desktop.fail().then(()=>rejected='wrong',e=>rejected=e);globalThis.doubled=0;desktop.twice(Promise.resolve(4)).then(v=>doubled=v)",
       "test",
     )
     .unwrap();
@@ -684,6 +684,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
     page.tick().unwrap();
   }
   assert_eq!(page.eval("rejected", "test").unwrap(), "0");
+  assert_eq!(page.eval("doubled", "test").unwrap(), "8");
   page
     .eval(
       "globalThis.result='pending';desktop.wait().then(v=>result=v,e=>result=e.message)",

@@ -131,7 +131,12 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       const capability=functions.get(extra);
       if(!capability||capability.recipient!==sender)throw new Error('Bridge callback is unavailable to this context');
       if(capability.once)functions.delete(extra);
-      try{return['value',...encode(hooks.inContext?hooks.inContext(capability.context,capability.action,undefined,value()):capability.action(...value()),sender,false)];}catch(error){return['thrown',...encode(error,sender,false)];}
+      let result;
+      try{result=hooks.inContext?hooks.inContext(capability.context,capability.action,undefined,value()):capability.action(...value());if(!(result instanceof Promise))return['value',...encode(result,sender,false)];}catch(error){return['thrown',...encode(error,sender,false)];}
+      // A promise answers later with a reply to the call, as an invoke does, so the caller makes no call back for it.
+      const done=(ok,value)=>{let message;try{message=[ok?'value':'thrown',...encode(value,sender,false)];}catch(error){message=['thrown',...encode(error,sender,false)];}reply(sender,id,message);};
+      result.then(value=>done(true,value),error=>done(false,error));
+      return['pending'];
     }
     if(kind!=='invoke'||role!=='main')throw new Error('Unknown bridge message');
     enqueue(()=>{const result=invoke(sender,id,extra,value);if(result[0]!=='pending')reply(sender,id,result);});
