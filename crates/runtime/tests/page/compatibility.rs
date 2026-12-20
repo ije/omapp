@@ -419,6 +419,7 @@ fn node_stream_helpers_match_node() {
         const {path,util,fs,os}=__omapp,env=path.join(os.tmpdir(),`omapp-env-${process.pid}`);
         assert.deepStrictEqual([['a/b/c.js','a/**/*.js'],['a/.b/c.js','a/**/*.js'],['.x','*'],['a/b','a/{b,c}'],['A/b','a/b'],['a\\b','a/b'],['abc','a?c'],['a/b/','a/*']].map(([file,glob])=>[path.posix.matchesGlob(file,glob),path.win32.matchesGlob(file,glob)].join()),['true,true','false,false','false,false','true,true','false,false','false,true','true,true','true,true']);
         fs.writeFileSync(env,'A=1\nexport B = two words # c\nC="x\\ny"\nD=\'s q\'\n# skip\nF="multi\nline"\nKEPT=nope\nG=\n');
+        assert.deepStrictEqual(util.parseEnv('A=1\r\nB=2\rC=3'),{__proto__:null,A:'1',B:'2C=3'});
         assert.deepStrictEqual(util.parseEnv(fs.readFileSync(env,'utf8')),{__proto__:null,A:'1',B:'two words',C:'x\ny',D:'s q',F:'multi\nline',G:'',KEPT:'nope'});
         const site=(function named(){return util.getCallSites(1)[0];})();assert.deepStrictEqual([site.functionName,typeof site.scriptName,site.lineNumber>0],['named','string',true]);
         process.env.KEPT='old';process.loadEnvFile(env);assert.deepStrictEqual([process.env.KEPT,process.env.B],['old','two words']);fs.rmSync(env);

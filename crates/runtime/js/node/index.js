@@ -1194,10 +1194,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       Object.defineProperty(constructor, 'super_', { value: parent, writable: true, configurable: true }); Object.setPrototypeOf(constructor.prototype, parent.prototype); },
     isDeepStrictEqual: (a, b, skipPrototype) => deepEqual(a, b, skipPrototype ? 'skip' : true),
     isPartialDeepStrictEqual: (actual, expected) => partialEqual(actual, expected),
-    // The rules of Node.js: `export` prefixes, `#` comments, and quoted values that can span lines. Double quotes expand `\n`.
+    // The rules of Node.js: drop each \r, `export` prefixes, `#` comments, and quoted values that can span lines. Double quotes expand `\n`.
     parseEnv(content) {
       if (typeof content !== 'string') throw Object.assign(new TypeError(`The "content" argument must be of type string. Received ${inspect(content)}`), { code: 'ERR_INVALID_ARG_TYPE' });
-      const text = content.replace(/\r\n?/g, '\n'), out = { __proto__: null };
+      const text = content.replaceAll('\r', ''), out = { __proto__: null };
       for (let at = 0; at < text.length;) {
         let end = text.indexOf('\n', at); if (end < 0) end = text.length;
         const equal = text.indexOf('=', at);
