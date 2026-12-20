@@ -600,6 +600,31 @@ fn audio_params_clamp_and_periodic_waves_check_their_arrays() {
   );
 }
 
+// Offline rendering makes no sound.
+#[test]
+fn offline_audio_mixes_down_and_checks_its_calls_like_chrome() {
+  let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
+  let script = "(async () => {
+        const error = fn => { try { fn(); return 'none'; } catch (e) { return e.name; } };
+        const context = new OfflineAudioContext(1, 64, 48000), source = context.createBufferSource(), buffer = context.createBuffer(2, 64, 48000), states = [];
+        buffer.getChannelData(0).fill(1);
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.start();
+        context.onstatechange = () => states.push(context.state);
+        const data = (await context.startRendering()).getChannelData(0), again = await context.startRendering().then(() => 'none', e => e.name);
+        const other = new OfflineAudioContext(1, 64, 48000), gain = other.createGain(), wave = other.createPeriodicWave([0, 1], [0, 0]);
+        globalThis.result = [data[0], data[63], states.join(' '), again, gain.connect(gain.gain) === undefined, new OscillatorNode(other, { periodicWave: wave }).type,
+          error(() => other.createOscillator().start(-1)), error(() => { const osc = other.createOscillator(); osc.start(); osc.stop(-1); }),
+          error(() => new OfflineAudioContext(1, 0, 48000)), error(() => new OfflineAudioContext({ length: 1 })), error(() => new OfflineAudioContext(33, 1, 48000))].join();
+    })(); 'started'";
+  assert_eq!(engine.eval(script, "media-test").unwrap(), "started");
+  assert_eq!(
+    wait(&engine, "globalThis.result ?? 'pending'"),
+    "0.5,0.5,running closed,InvalidStateError,true,custom,RangeError,RangeError,NotSupportedError,TypeError,NotSupportedError"
+  );
+}
+
 #[test]
 fn web_audio_renders_oscillators_filters_and_automation_like_chrome() {
   let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);

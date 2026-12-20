@@ -149,7 +149,7 @@ class AudioNode extends EventTarget {
   connect(target) {
     if (target instanceof AudioNode) this._outputs.add(target);
     this.context._wire();
-    return target;
+    return target instanceof AudioNode ? target : undefined;
   }
   disconnect(target) {
     if (target === undefined) this._outputs.clear();
@@ -349,11 +349,13 @@ class AudioScheduledSourceNode extends AudioNode {
   start(when = 0) {
     if (this._start !== undefined)
       throw new DOMException('The source has already started', 'InvalidStateError');
+    if (+when < 0) throw new RangeError('The start time is negative');
     this._start = Math.max(+when, this.context.currentTime);
     this.context._schedule(this);
   }
   stop(when = 0) {
     if (this._start === undefined) throw new DOMException('The source has not started', 'InvalidStateError');
+    if (+when < 0) throw new RangeError('The stop time is negative');
     this._stop = Math.max(+when, this._start);
     this._audio?._close();
     this._audio = null;
@@ -456,7 +458,9 @@ class OscillatorNode extends AudioScheduledSourceNode {
     this._type = 'sine';
     this.frequency = new AudioParam(context, 440, -context.sampleRate / 2, context.sampleRate / 2);
     this.detune = new AudioParam(context, 0, -detuneMax, detuneMax);
-    audioOptions(this, options);
+    const wave = options?.periodicWave;
+    audioOptions(this, wave ? { ...options, type: 'sine' } : options);
+    if (wave) this.setPeriodicWave(wave);
   }
   get type() {
     return this._type;
@@ -977,9 +981,11 @@ class AudioContext extends EventTarget {
       if (depth > 64) return;
       if (node instanceof AudioDestinationNode) {
         heard = true;
-        const at = Math.round((start - begin) * rate);
+        const at = Math.round((start - begin) * rate),
+          // A stereo path mixes down to mono as the speaker layouts of the spec say.
+          mono = count === 1 && channels.length === 2 && channels[0].map((value, i) => (value + channels[1][i]) / 2);
         mix.forEach((data, c) => {
-          const input = channels[Math.min(c, channels.length - 1)];
+          const input = mono || channels[Math.min(c, channels.length - 1)];
           for (let i = Math.max(0, -at); i < input.length && at + i < data.length; i++)
             data[at + i] += input[i];
         });
@@ -1006,6 +1012,13 @@ class OfflineAudioContext extends AudioContext {
   constructor(channels, length, sampleRate) {
     const options =
       typeof channels === 'object' ? channels : { numberOfChannels: channels, length, sampleRate };
+    if (options?.length === undefined || options.sampleRate === undefined)
+      throw new TypeError('OfflineAudioContext needs a length and a sample rate');
+    const count = options.numberOfChannels ?? 1;
+    if (
+      !(count >= 1 && count <= 32 && options.length >= 1 && options.sampleRate >= 3000 && options.sampleRate <= 768000)
+    )
+      throw new DOMException('The channel count, length or sample rate is not supported', 'NotSupportedError');
     super(options);
     this.length = options.length >>> 0;
     this._channels = options.numberOfChannels ?? 1;
@@ -1020,6 +1033,9 @@ class OfflineAudioContext extends AudioContext {
     if (source instanceof OscillatorNode || source.buffer) this._pending.push(source);
   }
   startRendering() {
+    if (this._rendered)
+      return Promise.reject(new DOMException('The context has already rendered', 'InvalidStateError'));
+    this._rendered = true;
     const sources = this._pending,
       end = this.length / this.sampleRate;
     this._pending = [];
@@ -1032,13 +1048,19 @@ class OfflineAudioContext extends AudioContext {
       sampleRate: this.sampleRate
     });
     buffer._data = this._mix(sources, ends, 0, this.length, this._channels)[0];
-    this.state = 'closed';
+    // As in Chrome, the context runs, then closes, and then the buffer comes.
+    this.state = 'running';
     const event = Object.assign(new Event('complete'), { renderedBuffer: buffer });
-    setTimeout(() => {
-      sources.forEach(source => source._ended());
-      this.dispatchEvent(event);
-    });
-    return Promise.resolve(buffer);
+    return new Promise(resolve =>
+      setTimeout(() => {
+        this.dispatchEvent(new Event('statechange'));
+        this.state = 'closed';
+        this.dispatchEvent(new Event('statechange'));
+        sources.forEach(source => source._ended());
+        this.dispatchEvent(event);
+        resolve(buffer);
+      })
+    );
   }
 }
 internal.__omappHandlers(AudioScheduledSourceNode.prototype, ['ended']);
