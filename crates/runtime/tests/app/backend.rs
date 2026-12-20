@@ -515,7 +515,10 @@ fn indexeddb_keys_indexes_cursors_and_transactions() {
         const valued=store.openCursor(),keyed=store.openKeyCursor();
         await req(valued);await req(keyed);
         assert(valued.result instanceof IDBCursorWithValue&&valued.result.value.name==='Ann'&&!(keyed.result instanceof IDBCursorWithValue)&&!('value' in keyed.result),'IDBCursorWithValue');
-        assert(name(()=>valued.result.continue(1))==='DataError'&&name(()=>keyed.result.update({}))==='ReadOnlyError'&&name(()=>valued.result.advance(0))==='TypeError','Cursor errors');
+        assert(name(()=>valued.result.continue(1))==='DataError'&&name(()=>keyed.result.update({}))==='ReadOnlyError'&&name(()=>valued.result.advance(0))==='TypeError'&&name(()=>valued.result.advance(0.5))==='TypeError','Cursor errors');
+        assert((await walk(store.openCursor(),cursor=>cursor.advance(1.9))).join()==='1:1,2:2,10:10,11:11','advance() takes the integer part');
+        const changed=new IDBVersionChangeEvent('versionchange',{oldVersion:'1',newVersion:'2'});
+        assert(changed.oldVersion===1&&changed.newVersion===2&&new IDBVersionChangeEvent('x',null).newVersion===null,'IDBVersionChangeEvent init');
         await done(tx);
         tx=db.transaction('people','readwrite');completed=done(tx);
         const editing=tx.objectStore('people').index('name').openCursor();

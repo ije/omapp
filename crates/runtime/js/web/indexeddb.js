@@ -178,7 +178,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
 
   class IDBVersionChangeEvent extends Event {
     #oldVersion; #newVersion;
-    constructor(type, init = {}) { super(type, init); this.#oldVersion = Number(init.oldVersion ?? 0); this.#newVersion = init.newVersion ?? null; }
+    constructor(type, init) { super(type, init); init ??= {}; this.#oldVersion = Number(init.oldVersion ?? 0); this.#newVersion = init.newVersion == null ? null : Number(init.newVersion); }
     get oldVersion() { return this.#oldVersion; }
     get newVersion() { return this.#newVersion; }
   }
@@ -596,8 +596,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     }
     _go(count) { this._got = false; this._request._pending(); this._tx._request(this._source, () => this._iterate(count), this._request); }
     advance(count) {
-      count = Number(count);
-      if (!Number.isInteger(count) || count <= 0 || count > 0xffffffff) throw new TypeError('The count must be a positive integer');
+      count = Math.trunc(Number(count));
+      if (!(count > 0 && count <= 0xffffffff)) throw new TypeError('The count must be a positive integer');
       this._ready();
       if (!this._got) throw fail('InvalidStateError', 'The cursor is moving or has ended');
       this._go(count);
