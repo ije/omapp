@@ -214,7 +214,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   class Interface extends EventEmitter {
     #rest = []; #cr = false; #decoder = new StringDecoder('utf8'); #questions = []; #prompt;
     #data = chunk => {
-      const lines = ((this.#cr ? '\r' : '') + (typeof chunk === 'string' ? chunk : this.#decoder.write(chunk))).split(/\r\n|\n|\r(?!$)/);
+      const lines = ((this.#cr ? '\r' : '') + (typeof chunk === 'string' ? chunk : this.#decoder.write(chunk))).split(/\r\n|\n|\r(?!$)|\u2028|\u2029/);
       let last = lines.pop();
       this.#cr = last.endsWith('\r');
       if (this.#cr) last = last.slice(0, -1);
