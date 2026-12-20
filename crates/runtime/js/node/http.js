@@ -204,7 +204,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     write(chunk,encoding,callback){
       if(typeof encoding==='function'){callback=encoding;encoding=undefined;}
       // A write in the same turn as end() also emits an error. Later writes only fail the callback.
-      if(this.writableEnded){const error=fail(Error,'ERR_STREAM_WRITE_AFTER_END','write after end');const live=this._ending&&!this.destroyed;process.nextTick(()=>{callback?.(error);if(live)this.emit('error',error);});return false;}
+      if(this.writableEnded){const error=fail(Error,'ERR_STREAM_WRITE_AFTER_END','write after end');const live=this._ending&&!this._late&&!this.destroyed;process.nextTick(()=>{callback?.(error);if(live)this.emit('error',error);});return false;}
       if(!this._header&&!this.destroyed)this._implicitHeader();
       this._count(chunk,encoding,false);
       // As in Node.js, the writes of one tick leave as one chunk, with the head, in one socket write.
@@ -215,7 +215,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(typeof chunk==='function'){callback=chunk;chunk=null;}else if(typeof encoding==='function'){callback=encoding;encoding=null;}
       if(this.writableEnded){if(chunk)this.write(chunk,encoding,callback);else if(callback)if(this.writableFinished)process.nextTick(callback,fail(Error,'ERR_STREAM_ALREADY_FINISHED','Cannot call end after a stream was finished'));else this.once('finish',()=>callback(null));return this;}
       if(!this._header){this._length=chunk==null?0:typeof chunk==='string'?Buffer.byteLength(chunk,encoding||'utf8'):chunk.byteLength;this._implicitHeader();}
-      this._count(chunk,encoding,true);this._ending=true;
+      this._count(chunk,encoding,true);this._ending=true;if(this.req)process.nextTick(()=>{this._late=true;});
       super.end(chunk,encoding,callback);return this;
     }
     // The checks of `strictContentLength` and `rejectNonStandardBodyWrites`.
@@ -271,7 +271,6 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       // Wait for the socket before reporting finish. A peer can close while the last write is pending.
       if(tail||!this._sent||!this._header){
         const head=this._sent?'':this._header;this._sent=true;
-        if(this.req)process.nextTick(()=>{this._ending=false;});
         this.socket.write(head+tail,'latin1',done);
       }else done();
     }
@@ -385,7 +384,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
           return false;
         }
         for(const name in this._listeners)socket.removeListener(name,this._listeners[name]);
-        server._remove(this);this._state='done';socket.readableFlowing=null;req.complete=true;req.push(null);
+        server._remove(this);this._state='done';socket.readableFlowing=null;socket.parser=null;req.complete=true;req.push(null);
         if(server.listenerCount(event))server.emit(event,req,socket,rest);else socket.destroy();
         return true;
       }
@@ -412,6 +411,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
         socket.unref?.();if(server.keepAliveTimeout&&socket.setTimeout){socket.setTimeout(server.keepAliveTimeout+server.keepAliveTimeoutBuffer);this._kept=true;}
       });
       if(chunked)this._state='size';else{this._left=+(headers['content-length']??0);this._state='body';}
+      // As in Node.js, optimizeEmptyRequests gives a request without body headers as ended and dumped.
+      if(server._options.optimizeEmptyRequests&&headers['content-length']===undefined&&headers['transfer-encoding']===undefined){req._dumped=req.complete=true;Object.assign(req._readableState,{ended:true,endEmitted:true,destroyed:true,closed:true,closeEmitted:true});}
       if(server.maxRequestsPerSocket>0&&this._requests>server.maxRequestsPerSocket){server.emit('dropRequest',req,socket);res.writeHead(503);res.end();}
       else if(minor&&server.requireHostHeader&&headers.host===undefined){res.writeHead(400,['Connection','close']);res.end();}
       else if(headers.expect!==undefined&&minor){
@@ -424,7 +425,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(this._state==='body'&&!this._left)this._complete();
       return false;
     }
-    _complete(){const req=this._incoming;this._since=this._size=0;req.complete=true;req.push(null);if(this._state!=='done')this._state=this._upgrade?'done':'status';}
+    _complete(){const req=this._incoming;this._since=this._size=0;req.complete=true;if(!req._dumped||!req._readableState.ended)req.push(null);if(this._state!=='done')this._state=this._upgrade?'done':'status';}
     _upgraded(){
       const socket=this.socket,rest=this._buffer;this._buffer=null;
       for(const name in this._listeners)socket.removeListener(name,this._listeners[name]);
@@ -450,6 +451,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(typeof options!=='object'||Array.isArray(options))throw typeError('options','of type object',options);
       const requestTimeout=options.requestTimeout??300000,headersTimeout=options.headersTimeout??Math.min(60000,requestTimeout);
       if(requestTimeout>0&&headersTimeout>requestTimeout)throw fail(RangeError,'ERR_OUT_OF_RANGE',`The value of "headersTimeout" is out of range. It must be <= requestTimeout. Received ${headersTimeout}`);
+      if(options.optimizeEmptyRequests!==undefined&&typeof options.optimizeEmptyRequests!=='boolean')throw typeError('options.optimizeEmptyRequests','of type boolean',options.optimizeEmptyRequests);
       if(options.shouldUpgradeCallback!==undefined&&typeof options.shouldUpgradeCallback!=='function')throw typeError('options.shouldUpgradeCallback','of type function',options.shouldUpgradeCallback);
       super({allowHalfOpen:true,...options});
       headerOptions(this,options);
@@ -493,6 +495,14 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
   class Agent extends EventEmitter {
     constructor(options){
       super();
+      // As in Node.js, the first 'keylog' listener makes the sockets forward their 'keylog' events.
+      const keylog=name=>{
+        if(name!=='keylog')return;
+        this.removeListener('newListener',keylog);const agent=this;
+        this._onKeylog=function(line){agent.emit('keylog',line,this);};
+        for(const set of [this.freeSockets,this.sockets])for(const key in set)for(const socket of set[key])socket.on('keylog',this._onKeylog);
+      };
+      this.on('newListener',keylog);
       const o=this.options={__proto__:null,...options},buffer=o.agentKeepAliveTimeoutBuffer;
       if(o.noDelay===undefined)o.noDelay=true;
       o.path=null;
@@ -552,6 +562,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
         const onTimeout=()=>{for(const key in this.freeSockets)if(this.freeSockets[key].includes(socket))return socket.destroy();};
         const onRemove=()=>{onClose();socket.removeListener('close',onClose);socket.removeListener('free',onFree);socket.removeListener('timeout',onTimeout);socket.removeListener('agentRemove',onRemove);};
         socket.on('free',onFree);socket.on('close',onClose);socket.on('timeout',onTimeout);socket.on('agentRemove',onRemove);
+        if(this._onKeylog)socket.on('keylog',this._onKeylog);
         callback(null,socket);
       };
       const socket=this.createConnection(options,done);if(socket)done(null,socket);
@@ -647,7 +658,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       });
     }
     _listenTimeout(){if(this.timeoutCb)return;this.timeoutCb=emitRequestTimeout;if(this.socket)this.socket.once('timeout',emitRequestTimeout);else this.on('socket',socket=>socket.once('timeout',emitRequestTimeout));}
-    _detach(){const socket=this.socket;for(const name in this._listeners)socket.removeListener(name,this._listeners[name]);if(this.timeoutCb)socket.removeListener('timeout',emitRequestTimeout);this._released=true;}
+    // As in Node.js, a socket that a request leaves has no parser.
+    _detach(){const socket=this.socket;socket.parser=null;for(const name in this._listeners)socket.removeListener(name,this._listeners[name]);if(this.timeoutCb)socket.removeListener('timeout',emitRequestTimeout);this._released=true;}
     _start(line){
       const match=/^HTTP\/(1\.[01]|0\.9) (\d{3})(?: (.*))?$/.exec(line);
       if(!match)return !line.startsWith('HTTP/')?parseError('HPE_INVALID_CONSTANT','Expected HTTP/, RTSP/ or ICE/'):/^HTTP\/1\.[01] /.test(line)?parseError('HPE_INVALID_STATUS','Invalid status code'):parseError('HPE_INVALID_VERSION',/^HTTP\/\d\./.test(line)?'Invalid HTTP version':'Expected dot');
@@ -689,7 +701,9 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       this.res._detachSignal();
       if(this.timeoutCb)socket.removeListener('timeout',emitRequestTimeout);socket.removeListener('timeout',responseOnTimeout);
       this._ended=true;
-      if(!this.shouldKeepAlive||this._buffer||socket.readableLength||socket.destroyed){this._detach();socket.destroy();this.destroy();}
+      if(this._buffer||socket.readableLength||socket.destroyed){this._detach();socket.destroy();this.destroy();}
+      // As in Node.js, a socket that is not kept alive ends. A net socket closes when its end is written (destroySoon), other streams only end.
+      else if(!this.shouldKeepAlive){this._detach();socket.on('error',()=>{});socket.resume();socket.end();if(socket instanceof net.api.Socket)if(socket.writableFinished)socket.destroy();else socket.once('finish',()=>socket.destroy());this.destroy();}
       else if(this.writableFinished&&!this.res.aborted)this._free();
     }
     // The socket goes back to the agent on the next tick, after the `end` listeners of the user.
