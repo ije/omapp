@@ -1231,6 +1231,24 @@ fn form_values_steps_and_checks_like_chrome() {
 }
 
 #[test]
+fn enter_activates_input_buttons_like_chrome() {
+  checked_page(
+    "<body><form id=f><input id=t><input type=button id=b><input type=submit id=s1><input type=submit id=s2><input type=reset id=r></form><input type=button id=lone></body>",
+    r#"
+        const $ = id => document.getElementById(id), log = [];
+        document.addEventListener('click', e => log.push('click:' + e.target.id), true);
+        document.addEventListener('submit', e => { log.push('submit:' + e.submitter?.id); e.preventDefault(); }, true);
+        const enter = id => { $(id).focus(); __omappDispatch('keydown', [], { key: 'Enter', code: 'Enter', keyCode: 13 }); __omappDispatch('keyup', [], { key: 'Enter', code: 'Enter', keyCode: 13 }); return log.splice(0).join(); };
+        check('button', () => enter('b') === 'click:b');
+        check('second submit button', () => enter('s2') === 'click:s2,submit:s2');
+        check('reset button', () => enter('r') === 'click:r');
+        check('button outside a form', () => enter('lone') === 'click:lone');
+        check('text field submits with the default button', () => enter('t') === 'click:s1,submit:s1');
+        "#,
+  );
+}
+
+#[test]
 fn text_controls_commit_change_on_blur_and_enter_and_forms_submit() {
   checked_page(
     "<html><body><form id='f'><input id='i' name='q' value='start' required pattern='[a-z]+'><textarea id='t' name='t'>hello</textarea><input type='email' id='e' name='e'><button id='go'>Go</button><button id='clear' type='reset'>Reset</button></form><input id='other'></body></html>",

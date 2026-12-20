@@ -714,7 +714,7 @@ const nativeEvent = (name, ids, data) => {
         return false;
       }
     }
-    if (event.key === 'Enter' && plain && tag === 'input') {
+    if (event.key === 'Enter' && plain && tag === 'input' && !/^(button|submit|reset|image)$/.test(type)) {
       if (editable(target))
         dispatch(
           target,
