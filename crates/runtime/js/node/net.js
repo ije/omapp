@@ -445,6 +445,18 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   const groups = { 23: ['prime256v1', 256], 24: ['secp384r1', 384], 29: ['X25519', 253] };
   let defaultCA = null, roots, extra;
   const unsupported = what => fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', `TLS ${what} are not supported`, Error);
+  // The option checks of `createSecureContext()` and `createServer()` in Node.js. A server also checks that its key matches its certificate.
+  const secure = (options, server) => {
+    for (const name of ['ciphers', 'passphrase', ...server ? ['ecdhCurve'] : []]) if (options[name] != null && typeof options[name] !== 'string') throw argType(`options.${name}`, 'of type string', options[name]);
+    for (const name of ['minVersion', 'maxVersion']) if (options[name] != null && !['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'].includes(options[name])) throw fail('ERR_TLS_INVALID_PROTOCOL_VERSION', `${options[name]} is not a valid TLS protocol version`);
+    if (server) {
+      for (const name of ['handshakeTimeout', 'sessionTimeout']) if (options[name] !== undefined && typeof options[name] !== 'number') throw argType(`options.${name}`, 'of type number', options[name]);
+      if (options.ticketKeys !== undefined && !ArrayBuffer.isView(options.ticketKeys)) throw argType('options.ticketKeys', 'an instance of Buffer, TypedArray, or DataView', options.ticketKeys);
+      if (options.ticketKeys?.byteLength !== undefined && options.ticketKeys.byteLength !== 48) throw invalid('options.ticketKeys', options.ticketKeys, 'must be exactly 48 bytes');
+    }
+    if (options.pfx) throw unsupported('PFX certificates');
+    if (options.cert && options.key && typeof options.passphrase !== 'string') call('web.tcp.secure', null, { cert: pem(options.cert), key: pem(options.key) });
+  };
   class TLSSocket extends Socket {
     constructor(socket, options = {}) {
       const settings = options.secureContext?.context ?? options;
@@ -461,10 +473,16 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       this._write = (chunk, encoding, callback) => { if (this._verified) write(chunk, encoding, callback); else { this._written = callback; this._held = () => write(chunk, encoding, callback); } };
       this._final = callback => { if (this._verified) final(callback); else this._held = () => final(callback); };
       if (!socket) return;
-      if (socket._socket === undefined) throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
-      this._socket = socket._socket; this._handle = new Handle(this); this._address = socket._address; socket._upgrade = this; this.once('close', () => socket.destroy());
-      // The socket of a TLS server starts TLS by itself, before it reads.
-      if (!options.isServer) call('web.tcp.tls', this._socket, this._settings);
+      const attach = () => {
+        this._socket = socket._socket; this._handle = new Handle(this); this._address = socket._address; socket._upgrade = this; this.connecting = false;
+        // The socket of a TLS server starts TLS by itself, before it reads.
+        if (!options.isServer) call('web.tcp.tls', this._socket, this._settings);
+      };
+      this.once('close', () => socket.destroy());
+      if (socket._socket !== undefined) attach();
+      // As in Node.js, a `net.Socket` that is not connected yet gets TLS when it connects.
+      else if (socket instanceof Socket && !socket.destroyed) { this.connecting = true; socket.once('connect', attach).once('error', error => this.destroy(error)); }
+      else throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
     }
     connect(...args) { this._opened = () => call('web.tcp.tls', this._socket, this._settings); return super.connect(...args); }
     getProtocol() { return this._secure?.protocol ?? null; }
@@ -496,9 +514,10 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     constructor(options, listener) {
       if (typeof options === 'function') { listener = options; options = {}; }
       options ??= {};
-      if ((options.secureContext?.context ?? options).pfx) throw unsupported('PFX certificates');
-      super(options);
+      if (options === null || typeof options !== 'object') throw argType('options', 'of type object', options);
       const settings = options.secureContext?.context ?? options;
+      secure(settings, true);
+      super(options);
       this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols) };
       if (listener) this.on('secureConnection', listener);
       this.on('connection', socket => {
@@ -516,12 +535,12 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   }
   class SecureContext { constructor(options) { this.context = options; } }
   // The system roots load on first use, as the bundle reads each named export of `node:tls` when it loads.
-  const rootCertificates = new Proxy([], Object.fromEntries(['get', 'has', 'ownKeys', 'getOwnPropertyDescriptor'].map(trap => [trap, (_, ...args) => {
+  const rootCertificates = new Proxy([], Object.fromEntries([...['set', 'defineProperty', 'deleteProperty'].map(trap => [trap, () => false]), ...['get', 'has', 'ownKeys', 'getOwnPropertyDescriptor'].map(trap => [trap, (_, ...args) => {
     roots ??= Object.freeze(call('web.tcp.roots', 'system'));
     const value = Reflect[trap](roots, ...args);
     // The empty array behind the proxy keeps a writable length, so no other descriptor can be fixed.
     return trap === 'getOwnPropertyDescriptor' && value ? args[0] === 'length' ? { ...value, writable: true } : { ...value, configurable: true } : value;
-  }])));
+  }])]));
   const altnames = (hostname, cert) => {
     const names = String(cert.subjectaltname ?? '').split(', ').filter(Boolean), ip = call('web.tcp.ip', hostname);
     const match = pattern => { pattern = pattern.toLowerCase(); const host = hostname.toLowerCase(); return pattern === host || pattern.startsWith('*.') && host.endsWith(pattern.slice(1)) && !host.slice(0, -pattern.length + 1).includes('.'); };
@@ -534,12 +553,16 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     TLSSocket, Server: callable(TLSServer),
     connect(...args) {
       const callback = typeof args.at(-1) === 'function' ? args.pop() : undefined, options = { ...args.slice(1).find(value => value !== null && typeof value === 'object'), ...normalize(args)[0] };
+      if ('checkServerIdentity' in options && typeof options.checkServerIdentity !== 'function') throw argType('options.checkServerIdentity', 'of type function', options.checkServerIdentity);
+      if (options.servername && call('web.tcp.ip', options.servername)) throw invalid('options.servername', options.servername, 'must not be an IP address, as RFC 6066 forbids it');
+      secure(options.secureContext?.context ?? options);
       const socket = new TLSSocket(options.socket, options);
       if (callback) socket.once('secureConnect', callback);
       if (!options.socket) socket.connect(options); else if (options.timeout) socket.setTimeout(options.timeout);
       return socket;
     },
-    createServer: (options, listener) => new TLSServer(options, listener), SecureContext, createSecureContext: (options = {}) => new SecureContext(options), rootCertificates,
+    createServer: (options, listener) => new TLSServer(options, listener), SecureContext, createSecureContext: (options = {}) => { secure(options); return new SecureContext(options); },
+    get rootCertificates() { return rootCertificates; },
     getCACertificates(type = 'default') {
       if (typeof type !== 'string') throw argType('type', 'of type string', type);
       if (!['default', 'system', 'bundled', 'extra'].includes(type)) throw invalid('type', type);
@@ -554,11 +577,18 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     getCiphers: () => ciphers.map(name => name.toLowerCase()).sort(), DEFAULT_CIPHERS: ciphers.join(':'), getCertificateCompressionAlgorithms: () => [],
     convertALPNProtocols(protocols, out) {
       if (Array.isArray(protocols)) out.ALPNProtocols = Buffer.concat(protocols.map((name, index) => {
-        const bytes = Buffer.from(name);
+        const bytes = Buffer.from(String(name));
         if (bytes.length > 255) throw fail('ERR_OUT_OF_RANGE', `The byte length of the protocol at index ${index} exceeds the maximum length. It must be <= 255. Received ${bytes.length}`, RangeError);
+        if (!bytes.length) throw invalid(`protocols[${index}]`, name, 'must be a non-empty string');
         return Buffer.concat([Buffer.of(bytes.length), bytes]);
       }));
-      else if (ArrayBuffer.isView(protocols)) out.ALPNProtocols = Buffer.from(protocols.buffer.slice(protocols.byteOffset, protocols.byteOffset + protocols.byteLength));
+      else if (ArrayBuffer.isView(protocols)) {
+        const bytes = Buffer.from(protocols.buffer.slice(protocols.byteOffset, protocols.byteOffset + protocols.byteLength));
+        let at = 0;
+        while (at < bytes.length && bytes[at] && at + bytes[at] < bytes.length) at += bytes[at] + 1;
+        if (at !== bytes.length) throw invalid('protocols', protocols, 'must be in the wire format of ALPN');
+        out.ALPNProtocols = bytes;
+      }
     },
     checkServerIdentity(hostname, cert) {
       hostname = String(hostname).replace(/^\[|\]$/g, '');

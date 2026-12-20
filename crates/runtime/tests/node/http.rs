@@ -1004,14 +1004,23 @@ fn tls_and_https_servers_take_pem_keys() {
         await new Promise(resolve=>old.listen(0,'127.0.0.1',resolve));
         assert.deepStrictEqual(await new Promise((resolve,reject)=>{const socket=tls.connect({port:old.address().port,host:'127.0.0.1',rejectUnauthorized:false},()=>socket.on('data',data=>resolve([socket.authorized,`${data}`]))).on('error',reject);}),[false,'v1']);
         await assert.rejects(new Promise((resolve,reject)=>tls.connect({port:old.address().port,host:'127.0.0.1',ca:v1},resolve).on('error',reject)));
+        const raw=new (__omapp.module.createRequire()('net').Socket)(),late=tls.connect({socket:raw,rejectUnauthorized:false});
+        raw.connect(old.address().port,'127.0.0.1');
+        assert.strictEqual(`${await new Promise((resolve,reject)=>late.on('data',resolve).on('error',reject))}`,'v1');
         old.close();
-        assert.throws(()=>tls.createServer({key:extraKey,cert:v1}).listen(0));
+        assert.throws(()=>tls.createServer({key:extraKey,cert:v1}),/key values mismatch/);
         const web=https.createServer({key,cert},(req,res)=>res.end(`${req.socket.encrypted} ${req.url}`));
         await new Promise(resolve=>web.listen(0,'127.0.0.1',resolve));
         const body=await new Promise((resolve,reject)=>https.get({host:'127.0.0.1',port:web.address().port,path:'/a?b',ca:cert},res=>{let text='';res.on('data',chunk=>text+=chunk).on('end',()=>resolve(text));}).on('error',reject));
         assert.strictEqual(body,'true /a?b');
         web.close();
         assert.throws(()=>tls.createServer({pfx:'x'}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        assert.throws(()=>tls.createSecureContext({key:extraKey,cert}),/key values mismatch/);
+        assert.throws(()=>tls.createServer({ciphers:1}),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.throws(()=>tls.createSecureContext({minVersion:'x'}),{code:'ERR_TLS_INVALID_PROTOCOL_VERSION'});
+        assert.throws(()=>tls.connect({port:1,servername:'127.0.0.1'}),{code:'ERR_INVALID_ARG_VALUE'});
+        assert.throws(()=>tls.convertALPNProtocols(Buffer.from([2,0x61]),{}),{code:'ERR_INVALID_ARG_VALUE'});
+        assert.throws(()=>{'use strict';tls.rootCertificates[0]=0;},TypeError);
     "#),
   );
 }

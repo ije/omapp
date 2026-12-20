@@ -257,7 +257,15 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
   );
   if let Err(error) = certified.keys_match() {
     let spki = certified.end_entity_cert().ok().and_then(version1);
-    if spki.is_none() || spki != certified.key.public_key() {
+    // The OpenSSL text that Node.js gives.
+    if matches!(
+      error,
+      rustls::Error::InconsistentKeys(rustls::InconsistentKeys::KeyMismatch)
+    ) || spki.is_some() && spki != certified.key.public_key()
+    {
+      bail!("error:05800074:x509 certificate routines::key values mismatch");
+    }
+    if spki.is_none() {
       return Err(error.into());
     }
   }

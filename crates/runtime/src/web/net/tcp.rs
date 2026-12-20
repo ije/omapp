@@ -1222,10 +1222,8 @@ impl State {
       // A new certificate and key for the next connections of a TLS server.
       "secure" => {
         let tls = crate::web::server_tls(&args[1])?;
-        if let Some(server) = self
-          .servers
-          .get_mut(&args[0].as_u64().context("Expected server ID")?)
-        {
+        // With no server, this only checks the certificate and key.
+        if let Some(server) = args[0].as_u64().and_then(|id| self.servers.get_mut(&id)) {
           server.tls = Some(tls);
         }
         Ok(Value::Null)
