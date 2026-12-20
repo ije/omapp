@@ -53,12 +53,39 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
 
   const handlers = new Map(), standard = [];
   const key = scheme => String(scheme).toLowerCase();
+  // The callback forms that Electron deprecated for `handle()`. They answer the same requests. `free` takes any response.
+  const answer = async (kind, request, result) => {
+    if (result == null || result.error != null) throw new Error(`net::ERR_${{ [-3]: 'ABORTED', [-6]: 'FILE_NOT_FOUND', [-10]: 'ACCESS_DENIED' }[result?.error] ?? 'FAILED'}`);
+    const plain = typeof result !== 'object' || result instanceof Uint8Array || typeof result.pipe === 'function';
+    const options = plain ? { [kind === 'file' ? 'path' : kind === 'http' ? 'url' : 'data']: result } : result, headers = new Headers();
+    for (const [name, value] of Object.entries(options.headers ?? {})) for (const item of [].concat(value)) headers.append(name, String(item));
+    if (options.url !== undefined) return fetch(options.url, { method: options.method ?? request.method, headers: request.headers, ...(options.referrer && { referrer: options.referrer }), body: options.uploadData?.data ?? (/^(GET|HEAD)$/.test(request.method) ? undefined : await request.arrayBuffer()) });
+    let body = options.data;
+    if (options.path !== undefined) body = await __omapp.fs.promises.readFile(String(options.path));
+    else if (typeof body?.pipe === 'function') { const source = body; body = new ReadableStream({ async start(controller) { try { for await (const chunk of source) controller.enqueue(typeof chunk === 'string' ? Buffer.from(chunk) : chunk); controller.close(); } catch (error) { controller.error(error); } } }); }
+    else if (options.mimeType && !headers.has('content-type')) headers.set('content-type', `${options.mimeType}${options.charset ? `; charset=${options.charset}` : ''}`);
+    return new Response(body ?? null, { status: options.statusCode ?? 200, headers });
+  };
+  const legacy = (kind, scheme, handler) => {
+    try {
+      protocol.handle(scheme, async request => {
+        const body = /^(GET|HEAD)$/.test(request.method) ? null : Buffer.from(await request.clone().arrayBuffer());
+        const details = { url: request.url, method: request.method, referrer: request.referrer === 'about:client' ? '' : request.referrer, headers: Object.fromEntries(request.headers), ...(body && { uploadData: [{ type: 'rawData', bytes: body }] }) };
+        return answer(kind, request, await new Promise(resolve => handler(details, resolve)));
+      });
+      return true;
+    } catch { return false; }
+  };
+  const builtin = scheme => /^(https?|wss?|file|data|blob|about)$/.test(key(scheme));
+  const legacyProtocol = { isProtocolRegistered: scheme => handlers.has(key(scheme)) && !builtin(scheme), isProtocolIntercepted: scheme => handlers.has(key(scheme)) && builtin(scheme), unregisterProtocol: scheme => handlers.delete(key(scheme)), uninterceptProtocol: scheme => handlers.delete(key(scheme)) };
+  for (const kind of ['', 'File', 'Buffer', 'String', 'Http', 'Stream']) legacyProtocol[`register${kind}Protocol`] = legacyProtocol[`intercept${kind}Protocol`] = (scheme, handler) => legacy(kind.toLowerCase() || 'free', scheme, handler);
   const protocol = Object.freeze({
     registerSchemesAsPrivileged(schemes) { if (ready()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready'); for (const { scheme, privileges } of schemes) { if (typeof scheme !== 'string') throw new TypeError('Expected a scheme'); if (privileges?.standard) standard.push(scheme); } },
     getStandardSchemes: () => [...standard],
     handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); scheme = key(scheme); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); },
     unhandle(scheme) { if (!handlers.delete(key(scheme))) throw new Error(`Failed to unregister protocol: ${scheme}`); },
     isProtocolHandled: scheme => handlers.has(key(scheme)),
+    ...legacyProtocol,
   });
   const handled = input => { const url = typeof input === 'string' ? input : input?.url ?? String(input), scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase(); return scheme ? handlers.get(scheme) : undefined; };
 

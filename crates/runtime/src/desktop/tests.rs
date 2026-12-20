@@ -1871,6 +1871,16 @@ fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
     result.push(s.getPreloads().length, preload === result[18]);
     protocol.handle('text', request => new Response('request ' + request.url));
     result.push(await net.fetch('text://a/b', { bypassCustomProtocolHandlers: true }).then(() => 'fetched', () => 'bypassed'), await new Promise((resolve, reject) => { const request = net.request('text://a/c'); request.on('response', response => { let data = ''; response.on('data', chunk => data += chunk); response.on('end', () => resolve(response.statusCode + ' ' + data)); }); request.on('error', reject); request.end(); }));
+    protocol.unhandle('text');
+    result.push(protocol.registerStringProtocol('old', (request, callback) => callback({ data: request.method + ' ' + request.uploadData[0].bytes, mimeType: 'text/plain' })), protocol.registerFileProtocol('old', () => {}), protocol.isProtocolRegistered('old'), protocol.interceptBufferProtocol('https', (request, callback) => callback(Buffer.from(request.url))), protocol.isProtocolIntercepted('https'), protocol.isProtocolRegistered('https'));
+    for (const [url, init] of [['old://x', { method: 'POST', body: 'data' }], ['https://example.com/']]) { const response = await net.fetch(url, init); result.push(response.headers.get('content-type') + ' ' + await response.text()); }
+    protocol.registerStreamProtocol('stream', (request, callback) => callback({ statusCode: 201, headers: { 'x-a': 'b' }, data: { pipe() {}, async *[Symbol.asyncIterator]() { yield 'a'; yield 'b'; } } }));
+    protocol.registerStringProtocol('fail', (request, callback) => callback({ error: -6 }));
+    const streamed = await net.fetch('stream://x');
+    result.push(streamed.status, streamed.headers.get('x-a'), await streamed.text(), await net.fetch('fail://y').catch(error => error.message), protocol.unregisterProtocol('old'), protocol.uninterceptProtocol('https'), protocol.isProtocolHandled('https'));
+    let seen; protocol.handle('post', request => { seen = request.text().then(body => [request.method, request.headers.get('x-a'), body].join()); return new Response('<p>ok</p>'); });
+    new __omapp.BrowserWindow().loadURL('post://x', { extraHeaders: 'X-A: b\n', postData: [{ type: 'rawData', bytes: Buffer.from('body') }] }).catch(() => {});
+    result.push(await seen);
     globalThis.result = JSON.stringify(result);
   }).catch(error => globalThis.result = String(error))"#;
   let desktop = app(code, &[], std::path::PathBuf::new());
@@ -1879,7 +1889,7 @@ fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
   }
   assert_eq!(
     desktop.js().eval("result", "test").unwrap(),
-    r#"["Failed to register protocol: text",true,"text/plain","text://a/b","text/plain;charset=UTF-8","handled",false,"Failed to unregister protocol: text","undefined","one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported",0,true,"bypassed","200 request text://a/c"]"#
+    r#"["Failed to register protocol: text",true,"text/plain","text://a/b","text/plain;charset=UTF-8","handled",false,"Failed to unregister protocol: text","function","one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported",0,true,"bypassed","200 request text://a/c",true,false,true,true,true,false,"text/plain POST data","null https://example.com/",201,"b","ab","net::ERR_FILE_NOT_FOUND",true,true,false,"POST,b,body"]"#
   );
 }
 

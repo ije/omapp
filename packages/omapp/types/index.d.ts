@@ -393,9 +393,12 @@ export interface LoadFileOptions {
 }
 
 export interface LoadURLOptions {
+  /** Ignored. */
   httpReferrer?: string
   userAgent?: string
+  /** Only the handlers of `protocol.handle()` get the headers and the data, as a POST request. */
   extraHeaders?: string
+  postData?: ({ type: 'rawData'; bytes: Buffer } | { type: 'file'; filePath: string; offset?: number; length?: number; modificationTime?: number })[]
 }
 
 /**
@@ -1299,7 +1302,52 @@ export interface Protocol {
   unhandle(scheme: string): void
   isProtocolHandled(scheme: string): boolean
   getStandardSchemes(): string[]
+  // Deprecated forms of `handle()`, with the same limits. They return false when the scheme has a handler.
+  registerStringProtocol(scheme: string, handler: ProtocolHandler<string>): boolean
+  registerBufferProtocol(scheme: string, handler: ProtocolHandler<Buffer>): boolean
+  registerFileProtocol(scheme: string, handler: ProtocolHandler<string>): boolean
+  registerHttpProtocol(scheme: string, handler: ProtocolHandler<never>): boolean
+  registerStreamProtocol(scheme: string, handler: ProtocolHandler<NodeJS.ReadableStream>): boolean
+  interceptStringProtocol(scheme: string, handler: ProtocolHandler<string>): boolean
+  interceptBufferProtocol(scheme: string, handler: ProtocolHandler<Buffer>): boolean
+  interceptFileProtocol(scheme: string, handler: ProtocolHandler<string>): boolean
+  interceptHttpProtocol(scheme: string, handler: ProtocolHandler<never>): boolean
+  interceptStreamProtocol(scheme: string, handler: ProtocolHandler<NodeJS.ReadableStream>): boolean
+  unregisterProtocol(scheme: string): boolean
+  uninterceptProtocol(scheme: string): boolean
+  isProtocolRegistered(scheme: string): boolean
+  isProtocolIntercepted(scheme: string): boolean
 }
+
+export interface ProtocolRequest {
+  url: string
+  method: string
+  referrer: string
+  headers: Record<string, string>
+  uploadData?: { type: 'rawData'; bytes: Buffer }[]
+  /** Always undefined, as main starts the requests. */
+  initiatorOrigin?: string
+}
+
+/** File responses get no MIME type from the file name. */
+export interface ProtocolResponse {
+  /** A net error code, like -2, fails the request. */
+  error?: number
+  statusCode?: number
+  headers?: Record<string, string | string[]>
+  mimeType?: string
+  charset?: string
+  data?: string | Buffer | NodeJS.ReadableStream | null
+  path?: string
+  url?: string
+  method?: string
+  referrer?: string
+  uploadData?: { contentType: string; data: string | Buffer }
+  /** Ignored. */
+  session?: Session | null
+}
+
+export type ProtocolHandler<Plain> = (request: ProtocolRequest, callback: (response?: Plain | ProtocolResponse) => void) => void
 
 export declare const protocol: Protocol
 

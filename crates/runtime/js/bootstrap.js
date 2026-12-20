@@ -890,7 +890,11 @@
       const data = /^data:text\/html(;[^,]*)?,(.*)$/is.exec(url);
       if (data) return this._load('load', /;base64/i.test(data[1] ?? '') ? node.Buffer.from(data[2], 'base64').toString() : decodeURIComponent(data[2]), url);
       const handler = electron.handled(url);
-      if (handler) return Promise.resolve(handler(new Request(url))).then(response => response.text()).then(html => this._load('load', html, url));
+      if (handler) {
+        const headers = new Headers(), body = options?.postData && node.Buffer.concat(options.postData.map(item => item.type === 'file' ? fs.readFileSync(item.filePath).subarray(item.offset ?? 0, item.length > 0 ? (item.offset ?? 0) + item.length : undefined) : node.Buffer.from(item.bytes)));
+        for (const line of String(options?.extraHeaders ?? '').split('\n')) { const at = line.indexOf(':'); if (at > 0) headers.append(line.slice(0, at).trim(), line.slice(at + 1).trim()); }
+        return Promise.resolve(handler(new Request(url, { method: body ? 'POST' : 'GET', headers, body }))).then(response => response.text()).then(html => this._load('load', html, url));
+      }
       const failure = loadError(-301, 'ERR_DISALLOWED_URL_SCHEME', url);
       this.emit('did-fail-load', event(), failure.errno, failure.code, url, true, info.pid, 1);
       return Promise.reject(failure);
