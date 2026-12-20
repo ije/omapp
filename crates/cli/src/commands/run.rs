@@ -576,12 +576,19 @@ impl App {
       });
     }
     let process = cmd.spawn()?;
+    // The app took the terminal in `pre_exec`, so the CLI is in the background here and blocks SIGTTOU.
     #[cfg(unix)]
     if foreground {
       let pid = process.id() as i32;
       unsafe {
+        let mut ttou: libc::sigset_t = std::mem::zeroed();
+        let mut old = ttou;
+        libc::sigemptyset(&mut ttou);
+        libc::sigaddset(&mut ttou, libc::SIGTTOU);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &ttou, &mut old);
         libc::setpgid(pid, pid);
         libc::tcsetpgrp(0, pid);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
       }
     }
     #[cfg(windows)]
@@ -610,20 +617,42 @@ impl App {
   }
 
   // Wakes the loop when the app ends. The wait does not reap the app, so `try_wait` still gets its status.
+  // When the app stops, as with Ctrl+Z, the CLI stops too, so the shell sees the job stop. It continues the app
+  // when the shell continues it.
   fn on_exit(&self, wake: std::sync::mpsc::Sender<Wake>) {
     let pid = self.process.id();
+    #[cfg(unix)]
+    let foreground = self.foreground;
     let _ = std::thread::Builder::new()
       .name("omapp-app-wait".into())
       .spawn(move || {
         #[cfg(unix)]
         unsafe {
           let mut info: libc::siginfo_t = std::mem::zeroed();
-          libc::waitid(
+          while libc::waitid(
             libc::P_PID,
             pid as libc::id_t,
             &mut info,
-            libc::WEXITED | libc::WNOWAIT,
-          );
+            libc::WEXITED | libc::WSTOPPED | libc::WNOWAIT,
+          ) == 0
+            && info.si_code == libc::CLD_STOPPED
+          {
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WSTOPPED);
+            let mut ttou: libc::sigset_t = std::mem::zeroed();
+            let mut old = ttou;
+            libc::sigemptyset(&mut ttou);
+            libc::sigaddset(&mut ttou, libc::SIGTTOU);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &ttou, &mut old);
+            if foreground {
+              libc::tcsetpgrp(0, libc::getpgrp());
+            }
+            libc::kill(libc::getpid(), libc::SIGTSTP);
+            if foreground {
+              libc::tcsetpgrp(0, pid as i32);
+            }
+            libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+            libc::kill(-(pid as i32), libc::SIGCONT);
+          }
         }
         #[cfg(windows)]
         unsafe {
