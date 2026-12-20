@@ -17,6 +17,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     if(size===word.length&&(partial&&!text.includes(' ')||METHODS.includes(word)))return null;
     return Object.assign(parseError('HPE_INVALID_METHOD','Invalid method encountered'),{bytesParsed:size});
   };
+  const chunkExtensions=16384,chunkOverflow=()=>parseError('HPE_CHUNK_EXTENSIONS_OVERFLOW','Chunk extensions overflow');
   const headerOverflow=bytesParsed=>Object.assign(parseError('HPE_HEADER_OVERFLOW','Header overflow'),{bytesParsed});
   const headerOptions=(target,{maxHeaderSize:size,uniqueHeaders})=>{
     if(size!==undefined){
@@ -71,7 +72,9 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       if(end<0){
         if(state==='status'&&!this._server&&!'HTTP/'.startsWith(data.toString('latin1',at,at+5)))return this._fail(parseError('HPE_INVALID_CONSTANT','Expected HTTP/, RTSP/ or ICE/'));
         if(state==='status'&&this._server){const error=methodError(data.toString('latin1',at,at+16).replace(/\r$/,''),true);if(error)return this._fail(error);}
-        if(!limited&&state!=='trailers'&&data.length-at>1024)return this._fail(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));
+        // Chunk extensions have a limit of 16 KB, as in Node.js.
+        if(state==='size'&&data.length-at>1024){const ext=data.indexOf(59,at);if(ext<0||ext-at>16)return this._fail(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));if(data.length-ext>chunkExtensions)return this._fail(chunkOverflow());}
+        else if(!limited&&state!=='trailers'&&data.length-at>1024)return this._fail(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));
         this._buffer=data.subarray(at);return;
       }
       if(end===at||data[end-1]!==13)return this._fail(parseError('HPE_CR_EXPECTED',state==='status'?'Missing expected CR after response line':'Missing expected CR after header value'));
@@ -91,7 +94,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
         if((lenient?/[\0\n\r]/:/[\0-\x08\n-\x1f\x7f]/).test(value))return this._fail(value.includes('\r')?parseError('HPE_LF_EXPECTED','Missing expected LF after header value'):parseError('HPE_INVALID_HEADER_TOKEN','Invalid header value char'));
         list.push(name,value);
       }
-      else if(state==='size'){if(!/^[\da-f]{1,15}(?:;.*)?$/i.test(line))return this._fail(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));const size=parseInt(line,16);if(size){this._left=size;this._state='data';}else{this._state='trailers';this._size=0;}}
+      else if(state==='size'){if(line.length-line.indexOf(';')>chunkExtensions&&line.includes(';'))return this._fail(chunkOverflow());if(!/^[\da-f]{1,15}(?:;.*)?$/i.test(line))return this._fail(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));const size=parseInt(line,16);if(size){this._left=size;this._state='data';}else{this._state='trailers';this._size=0;}}
       else{if(line)return this._fail(parseError('HPE_STRICT','Expected LF after chunk data'));this._state='size';}
       if(limited&&this._size>=limit)return this._fail(headerOverflow(end-1));
     }
@@ -121,11 +124,14 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     _dump(){if(!this._dumped){this._dumped=true;this.removeAllListeners('data');this.resume();}}
     _read(){if(this._resume)return this._resume();if(!this._body){this.complete=true;this.push(null);return;}this._reader??=this._body.getReader();this._reader.read().then(({value,done})=>{if(done){this.complete=true;this.push(null);}else this.push(value);},error=>this.destroy(error?.message==='Request ended'?undefined:error));}
     // As in Node.js, the error reaches only `error` listeners that exist on the next tick.
-    _destroy(error,callback){this._reader?.cancel(error).catch(()=>{});if(!this.readableEnded||!this.complete){this.aborted=true;this.emit('aborted');this._abortSignal();}this._abort?.();if(error==null&&!this.aborted)callback();else process.nextTick(()=>callback(this.listenerCount('error')?error:undefined));}
+    _destroy(error,callback){this._reader?.cancel(error).catch(()=>{});if(!this.readableEnded||!this.complete){this.aborted=true;this.emit('aborted');this._abortSignal();}this._abort?.(error);if(error==null&&!this.aborted)callback();else process.nextTick(()=>callback(this.listenerCount('error')?error:undefined));}
   }
   class OutgoingMessage extends stream.Writable {
     constructor(options){super({decodeStrings:false,...options});Object.assign(this,{[kHeaders]:null,sendDate:false,socket:null,shouldKeepAlive:true,useChunkedEncodingByDefault:true,chunkedEncoding:false,_hasBody:true,_header:'',_last:false});}
     get connection(){return this.socket;}set connection(socket){this.socket=socket;}
+    // As in Node.js, destroy(error) sets `errored` but emits no 'error'.
+    _destroy(error,done){this.socket?.destroy(error);done();}
+    get errored(){return this._writableState.errored??undefined;}
     get socket(){return this._socket;}set socket(socket){this._socket=socket;}
     get headersSent(){return !!this._header;}
     get finished(){return this.writableEnded;}
@@ -294,7 +300,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     }
     assignSocket(socket){if(socket._httpMessage)throw fail(Error,'ERR_HTTP_SOCKET_ASSIGNED','Socket already assigned');socket._httpMessage=this;this.socket=socket;this.emit('socket',socket);const waiting=this._waiting;this._waiting=null;waiting?.();}
     detachSocket(socket){if(socket._httpMessage===this)socket._httpMessage=null;this.socket=null;}
-    _destroy(error,done){if(!this.writableFinished||error)this.socket?.destroy(error);done(error);}
+    _destroy(error,done){if(!this.writableFinished||error)this.socket?.destroy(error);done();}
   }
   Object.assign(ServerResponse.prototype,{statusCode:200,statusMessage:undefined});
   // The socket of an upgrade whose request has a body. Its data starts after the body.
@@ -315,10 +321,12 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     _destroy(error,callback){this._socket.destroy(error);callback(error);}
   }
   // The state of one connection of a server: the request it parses and the response that it waits for.
+  const socketEncoding=()=>{throw fail(Error,'ERR_HTTP_SOCKET_ENCODING','Changing the socket encoding is not allowed per RFC7230 Section 3.');};
   class Connection {
     constructor(server,socket){
       Object.assign(this,{_server:server,socket,_state:'status',_size:0,_buffer:null,_left:0,_incoming:null,_res:null,_queue:[],_since:Date.now(),_kept:false,_requests:0});
       server._add(this);
+      socket.setEncoding=socketEncoding;
       this._listeners={
         data:data=>{this._since||=Date.now();this._data=data;if(this._error)this.destroy(parseError(this._error.code,this._error.message.slice(13)));else this._parse(data);this._data=null;if(this._upgrade&&this._state==='done')this._upgraded();
           // A pipelined request that starts in the same chunk gets its own timeouts.
@@ -373,7 +381,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       res.once('finish',()=>{
         req._detachSignal();if(!req._consuming)req._dump();
         res.detachSocket(socket);this._res=this._queue.shift()??null;
-        if(res._last||!server.listening&&!this._res){
+        if(res._last||server._closing&&!server.listening&&!this._res){
           // More data can arrive before the socket finishes closing.
           socket.removeListener('data',this._listeners.data);
           socket.removeListener('end',this._listeners.end);
@@ -432,7 +440,15 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     // The check of the request timeouts runs only while the server has connections.
     _add(connection){if(!this._check)this._check=setInterval(()=>{const now=Date.now();for(const connection of this._active)if(connection._since&&(this.headersTimeout&&(connection._state==='status'||connection._state==='header')&&now-connection._since>this.headersTimeout||this.requestTimeout&&now-connection._since>this.requestTimeout))connection.destroy(fail(Error,'ERR_HTTP_REQUEST_TIMEOUT','Request timeout'));},this.connectionsCheckingInterval).unref();this._active.add(connection);}
     _remove(connection){if(this._active.delete(connection)&&!this._active.size){clearInterval(this._check);this._check=null;}}
-    close(callback){clearInterval(this._check);this._check=null;super.close(callback);this.closeIdleConnections();return this;}
+    // As in Node.js, a rejected async request handler answers 500 when it can.
+    [EventEmitter.captureRejectionSymbol](error,event,...args){
+      if(event!=='request')return super[EventEmitter.captureRejectionSymbol]?super[EventEmitter.captureRejectionSymbol](error,event,...args):this.emit('error',error);
+      const res=args[1];
+      if(res.headersSent||res.writableEnded)return res.destroy();
+      for(const name of res.getHeaderNames())res.removeHeader(name);
+      res.statusCode=500;res.end(STATUS_CODES[500]);
+    }
+    close(callback){clearInterval(this._check);this._check=null;this._closing=true;super.close(callback);this.closeIdleConnections();return this;}
     closeAllConnections(){for(const connection of this._active)connection.socket.destroy();}
     // A finished response can still be in the socket, so that socket ends after its writes.
     closeIdleConnections(){for(const{_state,_buffer,_res,socket}of this._active)if(_state==='status'&&!_buffer&&!_res)if(socket.writableLength)socket.end();else socket.destroy();}
@@ -580,7 +596,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
         this._data=data;this._parse(data);this._data=null;
         // Bytes after a complete response must start another one, as llhttp reads them.
         if(this._state==='done'&&this._buffer&&this.res?.complete&&!this.res.upgrade&&!'HTTP/'.startsWith(this._buffer.toString('latin1',0,9).replace(/^[\r\n]+/,'').slice(0,5))){this._buffer=null;this._fail(parseError('HPE_INVALID_CONSTANT','Expected HTTP/, RTSP/ or ICE/'));}
-      },close:()=>this._closed(),error(error){this._hadError=req._hadError=true;req.emit('error',error);this.removeListener('data',req._listeners.data);this.destroy();}};
+      },close:()=>this._closed(),error(error){this._hadError=req._hadError=true;req._error??=error;req.emit('error',error);this.removeListener('data',req._listeners.data);this.destroy();}};
       const connect={__proto__:null,...options,path:options.socketPath};delete connect.signal;
       if(agent)agent.addRequest(this,connect);
       else{let created=false;const done=(error,socket)=>{if(!created){created=true;this.onSocket(socket,error);}};const socket=options.createConnection(connect,done);if(socket)done(null,socket);}
@@ -588,11 +604,14 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     get path(){return this._path;}
     set path(value){const path=String(value);if(invalidPath.test(path))throw fail(TypeError,'ERR_UNESCAPED_CHARACTERS','Request path contains unescaped characters');this._path=path;}
     onSocket(socket,error){
+      this._assigned=true;
       if(socket&&!error){socket._httpMessage=this;socket.on('error',this._listeners.error);}
       process.nextTick(()=>{
         if(this.destroyed||error){
           if(socket)if(!error&&this.agent&&!socket.destroyed){socket.removeListener('error',this._listeners.error);socket.emit('free');}else socket.destroy();
           if(error&&!this.destroyed)this.destroy(error);
+          // A request destroyed before it had a socket fails when it gets one.
+          else if(this._hangUp){this._hangUp=false;this.emit('error',fail(Error,'ECONNRESET','socket hang up'));}
           return;
         }
         this.socket=socket;
@@ -634,7 +653,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
       else if(length!==undefined&&te===undefined)this._left=+length;
       else{this._left=Infinity;this.shouldKeepAlive=false;}
       if(this._state==='status')this._state='body';
-      res._resume=()=>socket.resume();res._abort=()=>{if(!res.complete)socket.destroy();};
+      res._resume=()=>socket.resume();res._abort=error=>{if(!res.complete)socket.destroy(error);};
       res.once('end',()=>this._responseEnd());
       this.once('finish',()=>{if(this.shouldKeepAlive&&this._ended&&!this.destroyed)this._free();});
       socket.on('timeout',this._listeners.timeout=responseOnTimeout);
@@ -663,7 +682,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     _closed(){
       const res=this.res;
       if(res&&this._left===Infinity&&this._state!=='done')this._complete();
-      else if(res&&!res.complete)res.destroy(fail(Error,'ECONNRESET','aborted'));
+      else if(res&&!res.complete)res.destroy(Object.assign(new Error('aborted',this._error?{cause:this._error}:undefined),{code:'ECONNRESET'}));
       this.destroy();
     }
     // A parse error, as Node.js reports it: on the request, with the bytes of the chunk.
@@ -677,7 +696,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS, { typeError, 
     _destroy(error,done){
       this.res?._dump();
       if(this.writableFinished&&this.res?.complete)return done(null);
-      if(!error&&!this.res&&!this._hadError&&(!this.aborted||this.socket))error=fail(Error,'ECONNRESET','socket hang up');
+      if(!error&&!this.res&&!this._hadError)if(this.socket||this._assigned&&!this.aborted)error=fail(Error,'ECONNRESET','socket hang up');else if(!this.aborted&&!this._assigned)this._hangUp=true;
+      if(error)this._error??=error;
       done(error);if(!this._released)this.socket?.destroy();
     }
     abort(){if(this.aborted)return;this.aborted=true;process.nextTick(()=>this.emit('abort'));this.destroy();}

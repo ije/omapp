@@ -398,9 +398,9 @@ fn agents_emit_free_and_remove_sockets_like_node() {
         await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
         const agent=new http.Agent({keepAlive:true}),seen=[];
         agent.on('free',(socket,options)=>seen.push(['free',options.host,socket._httpMessage!==null]));
-        await new Promise(resolve=>http.get({host:'127.0.0.1',port:server.address().port,agent},res=>{res.socket.once('free',()=>seen.push(['socket',res.socket._httpMessage!==null]));res.resume();res.on('end',resolve);}));
+        await new Promise(resolve=>http.get({host:'127.0.0.1',port:server.address().port,agent},res=>{const socket=res.socket;socket.once('free',()=>seen.push(['socket',socket._httpMessage!==null]));res.resume();res.on('end',resolve);}));
         while(!Object.keys(agent.freeSockets).length)await new Promise(resolve=>setTimeout(resolve,5));
-        assert.deepStrictEqual(seen,[['free','127.0.0.1',true],['socket',true]]);
+        assert.deepStrictEqual(seen,[['free','127.0.0.1',false],['socket',false]]);
         const [name]=Object.keys(agent.freeSockets),socket=agent.freeSockets[name][0];
         agent.removeSocket(socket,{host:'127.0.0.1',port:server.address().port});
         assert.deepStrictEqual(Object.keys(agent.freeSockets),[]);socket.destroy();server.close();
@@ -1010,6 +1010,68 @@ fn worker_threads_have_the_globals_of_node_workers() {
         assert.deepStrictEqual([limited.resourceLimits,threads.resourceLimits,threads.getEnvironmentData('k')],[{},{},{a:1}]);
         assert.deepStrictEqual(Object.keys(perf_hooks.eventLoopUtilization()),['idle','active','utilization']);
         assert.strictEqual(typeof perf_hooks.timerify,'function');
+    "#,
+  );
+}
+
+#[test]
+fn servers_upgrade_requests_with_a_body_and_reject_smuggled_framing() {
+  run(
+    r#"
+        const {assert,http}=__omapp,net=__omapp.module.createRequire()('net');
+        const server=http.createServer({shouldUpgradeCallback:req=>req.headers.upgrade==='test'},(req,res)=>{req.resume();res.end('plain');});
+        server.on('upgrade',(req,socket,head)=>{let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>socket.on('data',data=>socket.end(`${body}|${head}${data}`)));});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const send=text=>new Promise(resolve=>{const socket=net.connect(server.address().port,'127.0.0.1',()=>socket.end(text));let data='';socket.on('data',chunk=>data+=chunk);socket.on('close',()=>resolve(data));});
+        const upgraded=await send('POST / HTTP/1.1\r\nHost: a\r\nConnection: upgrade\r\nUpgrade: test\r\nContent-Length: 4\r\n\r\nbodyafter');
+        assert.strictEqual(upgraded,'body|after');
+        const other=await send('GET / HTTP/1.1\r\nHost: a\r\nConnection: upgrade, close\r\nUpgrade: other\r\n\r\n');
+        assert.ok(other.endsWith('plain'));
+        const smuggled=await send('POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: x\r\n\r\n1\r\nA\r\n0\r\n\r\n');
+        assert.strictEqual(smuggled,'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+        const errors=[];server.on('clientError',(error,socket)=>{errors.push([error.code,error.bytesParsed]);socket.destroy();});
+        await send('GEX / HTTP/1.1\r\n\r\n');
+        assert.deepStrictEqual(errors,[['HPE_INVALID_METHOD',2]]);
+        server.close();
+    "#,
+  );
+}
+
+#[test]
+fn keep_alive_agents_time_out_requests_and_drop_free_sockets_that_get_data() {
+  run(
+    r#"
+        const {assert,http}=__omapp,net=__omapp.module.createRequire()('net');let count=0,sockets=[];
+        const server=net.createServer(socket=>{sockets.push(socket);socket.on('data',()=>{if(++count===1)socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');});});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const agent=new http.Agent({keepAlive:true}),port=server.address().port;
+        await new Promise(resolve=>http.get({host:'127.0.0.1',port,agent},res=>{res.resume();res.on('end',resolve);}));
+        while(!Object.keys(agent.freeSockets).length)await new Promise(resolve=>setTimeout(resolve,5));
+        const [free]=Object.values(agent.freeSockets)[0];
+        sockets[0].write('junk');
+        await new Promise(resolve=>free.on('close',resolve));
+        assert.deepStrictEqual(Object.keys(agent.freeSockets),[]);
+        const error=await new Promise(resolve=>{const req=http.get({host:'127.0.0.1',port,agent,timeout:20});req.on('timeout',()=>req.destroy());req.on('error',resolve);});
+        assert.strictEqual(error.code,'ECONNRESET');
+        agent.destroy();for(const socket of sockets)socket.destroy();server.close();
+    "#,
+  );
+}
+
+#[test]
+fn http_exports_validate_headers_and_mask_websocket_frames() {
+  run(
+    r#"
+        const {assert,http}=__omapp;
+        assert.deepStrictEqual([http.isValidHeaderName('x-a'),http.isValidHeaderName('a b'),http.isValidHeaderValue('a\tb'),http.isValidHeaderValue('a\nb')],[true,false,true,false]);
+        const data=Buffer.from('hello'),mask=Buffer.from([1,2,3,4]),out=Buffer.alloc(5);
+        http.websocketMask(data,mask,out,0,5);http.websocketUnmask(out,mask);
+        assert.strictEqual(out.toString(),'hello');
+        const res=new http.ServerResponse({method:'GET',headers:{}});
+        assert.throws(()=>res.getHeader(1),{code:'ERR_INVALID_ARG_TYPE'});
+        const message=new http.OutgoingMessage(),error=new Error('x');let errors=0;message.on('error',()=>errors++);
+        message.destroy(error);await new Promise(resolve=>message.on('close',resolve));
+        assert.deepStrictEqual([message.errored,errors],[error,0]);
     "#,
   );
 }
