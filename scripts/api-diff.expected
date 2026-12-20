@@ -280,14 +280,9 @@ node perf_hooks PerformanceResourceTiming
 node perf_hooks createSlidingWindowHistogram
 node perf_hooks importHistogram
 node process binding
-node process execve
 node process mainModule
 node process moduleLoadList
 node process noProcessWarnings
-node readline.Interface# clearLine
-node readline.Interface# setupHistoryManager
-node readline/promises.Interface# clearLine
-node readline/promises.Interface# setupHistoryManager
 node stream/web ReadableStreamTee
 node stream/web.TextDecoderStream# readable
 node stream/web.TextDecoderStream# writable
@@ -367,9 +362,6 @@ node worker_threads.Worker# getHeapSnapshot
 node worker_threads.Worker# getHeapStatistics
 node worker_threads.Worker# startCpuProfile
 node worker_threads.Worker# startHeapProfile
-node worker_threads.Worker# stderr
-node worker_threads.Worker# stdin
-node worker_threads.Worker# stdout
 node zlib ZipBuffer
 node zlib ZipEntry
 node zlib ZipFile
