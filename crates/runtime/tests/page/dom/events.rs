@@ -2524,6 +2524,13 @@ fn dispatch_resets_targets_and_follows_window_event_and_activation_rules() {
         const touch = new Touch({ identifier: 1, target: document.body, clientX: 5 }), touches = new TouchEvent('touchstart', { touches: [touch] }).touches;
         same([touches.item(0) === touch, String(touches), touch.pageX, 'ontouchstart' in window], [true, '[object TouchList]', 5, false], 'Touch and TouchEvent without touch handlers');
         same([new DeviceOrientationEvent('x', { alpha: 3 }).beta, new DeviceMotionEvent('x').acceleration, document.createEvent('DeviceMotionEvent').interval], [null, null, 0], 'device events');
+        const caps = ['OFF', 'on', 'Words', 'bogus', ''].map(value => { const el = document.createElement('div'); el.setAttribute('autocapitalize', value); return el.autocapitalize; });
+        same([...caps, document.createElement('div').autocapitalize, new PointerEvent('pointerdown').persistentDeviceId], ['none', 'sentences', 'words', 'sentences', '', '', 0], 'autocapitalize and persistentDeviceId');
+        const outer = document.body.appendChild(document.createElement('div'));
+        outer.dir = 'rtl';
+        const middle = outer.attachShadow({ mode: 'open' }).appendChild(document.createElement('div')), deep = middle.attachShadow({ mode: 'open' }).appendChild(document.createElement('span'));
+        same([deep.matches(':dir(rtl)'), middle.matches(':dir(rtl)'), deep.closest(':dir(ltr)')], [true, true, null], ':dir() in scripts crosses nested shadow roots');
+        outer.remove();
         same([webkitURL === URL, Object.keys(window).includes('webkitURL'), URL.length, URLSearchParams.length, URLSearchParams.prototype.delete.length], [true, false, 1, 0, 1], 'URL lengths and webkitURL');
         "#,
   );

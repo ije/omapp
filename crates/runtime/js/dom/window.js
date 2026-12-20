@@ -204,7 +204,7 @@ for (const tag of ['a', 'area', 'link'])
   // with fallback, `C` clamped unsigned long (`default,min,max`), `d` double, `D` double above zero. A number
   // after the kind is the default.
   const table = [
-    ['', 'title lang accessKey autocapitalize inert:b autofocus:b dir:edir enterKeyHint:ehint'],
+    ['', 'title lang accessKey inert:b autofocus:b dir:edir enterKeyHint:ehint'],
     ['', 'inputMode:emode'],
     ['a', 'href:u target download ping rel hreflang type referrerPolicy:ereferrer coords charset name rev'],
     ['a', 'shape'],
@@ -397,6 +397,19 @@ for (const tag of ['a', 'area', 'link'])
         Object.defineProperty(proto, name, descriptor);
       }
     }
+  // As in Chrome, `off` gives `none`, `on` and invalid values give `sentences`.
+  Object.defineProperty(HTMLElement.prototype, 'autocapitalize', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      const value = this._m.attrs.get('autocapitalize')?.toLowerCase();
+      if (!value) return '';
+      return value === 'off' || value === 'none' ? 'none' : value === 'words' || value === 'characters' ? value : 'sentences';
+    },
+    set(value) {
+      HTMLElement.prototype.setAttribute.call(this, 'autocapitalize', value);
+    }
+  });
   for (const tag of ['a', 'title', 'script'])
     Object.defineProperty(htmlTypes.get(tag).prototype, 'text', {
       configurable: true,

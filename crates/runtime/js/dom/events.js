@@ -380,7 +380,8 @@ class PointerEvent extends MouseEvent {
       altitudeAngle: altitudeAngle ?? Math.PI / 2,
       azimuthAngle: azimuthAngle ?? 0,
       pointerType: options.pointerType ?? '',
-      isPrimary: options.isPrimary ?? false
+      isPrimary: options.isPrimary ?? false,
+      persistentDeviceId: options.persistentDeviceId ?? 0
     });
   }
   getCoalescedEvents() {
