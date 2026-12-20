@@ -80,6 +80,15 @@ void installCloneBench(JSGlobalObject* global)
   auto plain = global->getDirect(vm, Identifier::fromString(vm, "__omappPlainJSON"_s));
   if (plain)
     global->putDirect(vm, Identifier::fromString(vm, "benchPlainJSON"_s), plain);
+  auto graph = Identifier::fromString(vm, "__omappGraph"_s);
+  auto readGraph = Identifier::fromString(vm, "__omappReadGraph"_s);
+  if (getenv("OMAPP_BENCH_NO_GRAPH")) {
+    global->putDirect(vm, graph, jsUndefined());
+    global->putDirect(vm, readGraph, jsUndefined());
+  } else if (auto encode = global->getDirect(vm, graph)) {
+    global->putDirect(vm, Identifier::fromString(vm, "benchGraph"_s), encode);
+    global->putDirect(vm, Identifier::fromString(vm, "benchReadGraph"_s), global->getDirect(vm, readGraph));
+  }
   auto add = [&](ASCIILiteral name, NativeFunction function) {
     global->putDirectNativeFunction(vm, global, Identifier::fromString(vm, name), 1, function,
       ImplementationVisibility::Public, NoIntrinsic, static_cast<unsigned>(PropertyAttribute::DontEnum));

@@ -1,9 +1,17 @@
 """Run the clone benchmark with a temporary build of omapp's JSC (Apple Silicon)."""
+import argparse
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--compare', action='store_true', help='also run without the native graph codec')
+parser.add_argument('--runs', type=int, default=1, help='runs per codec with the same library')
+args = parser.parse_args()
+if args.runs < 1:
+  parser.error('--runs must be positive')
 
 here = Path(__file__).resolve().parent
 root = here.parents[1]
@@ -58,4 +66,16 @@ with tempfile.TemporaryDirectory(prefix='omapp-jsc-clone-', dir=tmp) as folder:
 
   env = dict(os.environ, OMAPP_JSC_LIBRARY=str(library), OMAPP_RUNTIME=str(release / 'omapp-runtime'),
              OMAPP_BENCH_ROOT=str(root))
-  raise SystemExit(subprocess.run([release / 'omapp', 'run', here / 'main.js'], cwd=root, env=env).returncode)
+  for i in range(args.runs):
+    modes = ['baseline', 'selective'] if args.compare else ['selective']
+    if i % 2:
+      modes.reverse()
+    for mode in modes:
+      if mode == 'baseline':
+        env['OMAPP_BENCH_NO_GRAPH'] = '1'
+      else:
+        env.pop('OMAPP_BENCH_NO_GRAPH', None)
+      print('BEGIN', mode, i + 1, flush=True)
+      status = subprocess.run([release / 'omapp', 'run', here / 'main.js'], cwd=root, env=env).returncode
+      if status:
+        raise SystemExit(status)

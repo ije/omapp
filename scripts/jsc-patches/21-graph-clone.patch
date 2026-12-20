@@ -1,0 +1,190 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -29,6 +29,8 @@
+ 
+ #include "APICast.h"
+ #include "CallFrame.h"
++#include "CloneDeserializerBase.h"
++#include "CloneSerializerBase.h"
+ #include "DeferredWorkTimer.h"
+ #include "WaiterListManager.h"
+ #include "InitializeThreading.h"
+@@ -43,6 +45,7 @@
+ #include "StackVisitor.h"
+ #include "StrongInlines.h"
+ #include "TopExceptionScope.h"
++#include "TypedArrayInlines.h"
+ #include "VMInlines.h"
+ #include "Watchdog.h"
+ #include <wtf/text/StringBuilder.h>
+@@ -293,6 +296,133 @@ JSC_DEFINE_HOST_FUNCTION(omappPlainJSON, (JSGlobalObject* global, CallFrame* fra
+     return JSValue::encode(jsString(vm, text.toString()));
+ }
+ 
++namespace {
++
++class OmappGraphSerializer final : public CloneSerializerBase<OmappGraphSerializer> {
++    HashSet<JSObject*> m_dates;
++    unsigned m_references { 0 };
++    bool m_collection { false };
++
++public:
++    OmappGraphSerializer(JSGlobalObject* global, Vector<uint8_t>& data)
++        : CloneSerializerBase(global, data)
++    {
++        write(currentVersion());
++    }
++
++    using CloneSerializerBase::serialize;
++    bool dumpDerivedTerminal(JSObject*, SerializationReturnCode&) { return false; }
++    bool allowsSharedMemorySerialization() { return false; }
++    bool allowsWasmModuleSerialization() { return false; }
++
++    void didWriteReference() { ++m_references; }
++    bool selected() const { return m_collection || m_references >= 8; }
++
++    bool accepts(JSValue value)
++    {
++        // Bound speculative work on ordinary mixed records. Count actual reference tags, not visits.
++        if (!selected() && (m_buffer.size() >= 1024 || (value.isString() && asString(value)->length() > 1024)))
++            return false;
++        if (!value.isObject())
++            return true;
++
++        auto* object = asObject(value);
++        auto* structure = object->structure();
++        auto* global = m_lexicalGlobalObject;
++        switch (object->type()) {
++        case FinalObjectType: {
++            if (structure->hasPolyProto() || !structure->canPerformFastPropertyEnumeration() || structure->hasNonReifiedStaticProperties())
++                return false;
++            JSValue prototype = structure->storedPrototype();
++            return prototype.isNull() || prototype == global->objectPrototype();
++        }
++        case ArrayType:
++            return global->isOriginalArrayStructure(structure);
++        case JSMapType:
++            m_collection = true;
++            return structure == global->mapStructure();
++        case JSSetType:
++            m_collection = true;
++            return structure == global->setStructure();
++        case JSDateType:
++            // JSC stores Dates by value. Only the fallback can preserve an alias to a Date.
++            return structure == global->dateStructure() && m_dates.add(object).isNewEntry;
++        case ArrayBufferType: {
++            auto* buffer = uncheckedDowncast<JSArrayBuffer>(object)->impl();
++            return !buffer->isShared() && !buffer->isDetached() && !buffer->isResizableOrGrowableShared() && buffer->byteLength() <= 16384;
++        }
++        default:
++            return isTypedArrayTypeIncludingDataView(object->type());
++        }
++    }
++};
++
++class OmappGraphDeserializer final : public CloneDeserializerBase<OmappGraphDeserializer> {
++public:
++    OmappGraphDeserializer(JSGlobalObject* global, std::span<const uint8_t> data)
++        : CloneDeserializerBase(global, global, data, { })
++    {
++    }
++
++    bool isTagExposed(SerializationTag tag)
++    {
++        return (tag >= ArrayTag && tag <= DateTag) || tag == StringTag || tag == EmptyStringTag
++            || tag == BigIntTag || tag == ObjectReferenceTag || tag == SetObjectTag || tag == MapObjectTag
++            || tag == ArrayBufferTag || tag == ArrayBufferViewTag;
++    }
++    JSValue readDerivedTerminal(SerializationTag) { return { }; }
++
++    EncodedJSValue decode()
++    {
++        auto scope = DECLARE_THROW_SCOPE(m_lexicalGlobalObject->vm());
++        if (readAndStoreVersion() && m_majorVersion == CurrentMajorVersion && m_minorVersion == CurrentMinorVersion) {
++            auto result = deserialize();
++            RETURN_IF_EXCEPTION(scope, { });
++            if (result.code == SerializationReturnCode::SuccessfullyCompleted && m_data.empty())
++                return JSValue::encode(result.value);
++        }
++        return throwVMTypeError(m_lexicalGlobalObject, scope, "Invalid clone data"_s);
++    }
++};
++
++} // anonymous namespace
++
++JSC_DEFINE_HOST_FUNCTION(omappGraph, (JSGlobalObject* global, CallFrame* frame))
++{
++    JSValue value = frame->argument(0);
++    if (!value.isObject())
++        return JSValue::encode(jsUndefined());
++    auto type = value.asCell()->type();
++    if (type != FinalObjectType && type != ArrayType && type != JSMapType && type != JSSetType)
++        return JSValue::encode(jsUndefined());
++
++    VM& vm = global->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    Vector<uint8_t> data;
++    {
++        OmappGraphSerializer serializer(global, data);
++        auto code = serializer.serialize(value);
++        RETURN_IF_EXCEPTION(scope, { });
++        if (code != SerializationReturnCode::SuccessfullyCompleted || !serializer.selected())
++            return JSValue::encode(jsUndefined());
++    }
++    if (frame->argument(1).isTrue())
++        RELEASE_AND_RETURN(scope, OmappGraphDeserializer(global, data.span()).decode());
++    auto buffer = ArrayBuffer::tryCreate(data.span());
++    if (!buffer)
++        return throwVMError(global, scope, createOutOfMemoryError(global));
++    return JSValue::encode(JSArrayBuffer::create(vm, global->arrayBufferStructure(ArrayBufferSharingMode::Default), WTF::move(buffer)));
++}
++
++JSC_DEFINE_HOST_FUNCTION(omappReadGraph, (JSGlobalObject* global, CallFrame* frame))
++{
++    auto scope = DECLARE_THROW_SCOPE(global->vm());
++    auto* bytes = dynamicDowncast<JSUint8Array>(frame->argument(0));
++    if (!bytes || bytes->isShared() || bytes->isDetached() || bytes->isResizableOrGrowableShared())
++        return throwVMTypeError(global, scope, "Expected clone bytes"_s);
++    RELEASE_AND_RETURN(scope, OmappGraphDeserializer(global, bytes->typedSpan()).decode());
++}
++
+ JSGlobalContextRef JSGlobalContextCreateInGroup(JSContextGroupRef group, JSClassRef globalObjectClass)
+ {
+     JSC::initialize();
+@@ -305,6 +435,10 @@ JSGlobalContextRef JSGlobalContextCreateInGroup(JSContextGroupRef group, JSClass
+         JSGlobalObject* globalObject = JSAPIGlobalObject::create(vm.get(), JSAPIGlobalObject::createStructure(vm.get(), jsNull()));
+         globalObject->putDirectNativeFunction(vm.get(), globalObject, Identifier::fromString(vm.get(), "__omappPlainJSON"_s),
+             1, omappPlainJSON, ImplementationVisibility::Public, NoIntrinsic, static_cast<unsigned>(PropertyAttribute::DontEnum));
++        globalObject->putDirectNativeFunction(vm.get(), globalObject, Identifier::fromString(vm.get(), "__omappGraph"_s),
++            2, omappGraph, ImplementationVisibility::Public, NoIntrinsic, static_cast<unsigned>(PropertyAttribute::DontEnum));
++        globalObject->putDirectNativeFunction(vm.get(), globalObject, Identifier::fromString(vm.get(), "__omappReadGraph"_s),
++            1, omappReadGraph, ImplementationVisibility::Public, NoIntrinsic, static_cast<unsigned>(PropertyAttribute::DontEnum));
+ #if ENABLE(REMOTE_INSPECTOR)
+         globalObject->setInspectable(JSRemoteInspectorGetInspectionEnabledByDefault());
+ #endif
+diff --git a/Source/JavaScriptCore/runtime/CloneSerializerBase.h b/Source/JavaScriptCore/runtime/CloneSerializerBase.h
+--- a/Source/JavaScriptCore/runtime/CloneSerializerBase.h
++++ b/Source/JavaScriptCore/runtime/CloneSerializerBase.h
+@@ -203,6 +203,8 @@ protected:
+ 
+         // Handle duplicate references
+         if (found != m_objectPoolMap.end()) {
++            if constexpr (requires(Derived& d) { d.didWriteReference(); })
++                static_cast<Derived*>(this)->didWriteReference();
+             write(ObjectReferenceTag);
+             ASSERT(found->value < m_objectPoolMap.size());
+             writeObjectIndex(found->value);
+@@ -410,6 +412,12 @@ protected:
+         // Derived will still be an incomplete type
+         static_assert(StructuredCloneSerializerHandler<Derived>,
+             "Derived class must satisfy StructuredCloneSerializerHandler");
++        if constexpr (requires(Derived& d) { d.accepts(value); }) {
++            if (!static_cast<Derived*>(this)->accepts(value)) {
++                code = SerializationReturnCode::DataCloneError;
++                return true;
++            }
++        }
+         auto scope = DECLARE_THROW_SCOPE(m_lexicalGlobalObject->vm());
+         if (value.isNull()) {
+             write(NullTag);

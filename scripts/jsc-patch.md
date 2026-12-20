@@ -194,3 +194,10 @@ The links of a tree node are checked pointers. A watchdog timer of the run loop 
 | File | Place | Reason |
 |---|---|---|
 | `API/JSContextRef.cpp` | `omappPlainJSON`, `JSGlobalContextCreateInGroup` | Write plain clone data as JSON from direct property slots and dense array elements. Return `undefined` without running user code when the clone needs the graph codec. The runtime saves the function and removes it from the global object at startup. |
+
+## 21-graph-clone
+
+| File | Place | Reason |
+|---|---|---|
+| `runtime/CloneSerializerBase.h` | `dumpIfTerminal`, `writeObjectReferenceIfDupe` | Let a serializer reject values before reading properties and count references as it writes them. |
+| `API/JSContextRef.cpp` | `omappGraph`, `omappReadGraph`, `JSGlobalContextCreateInGroup` | Use native binary data for Maps, Sets and graphs with many repeated references. Stop early on other graphs and fall back without calling getters. Decode only the current format and supported tags. The runtime removes both functions from the global object at startup. |

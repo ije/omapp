@@ -844,6 +844,13 @@ fn ipc_values_follow_structured_clone() {
             v.nested[0] === null && v.nested[2] === -1 && !(4 in v.nested) && v.nested[5].h;
         });
         __omapp.assert.strictEqual(reads, 2);
+        const map = new Map(), bytes = new Uint8Array([3, 4]);
+        map.set(map, new Set([map, bytes, bytes.subarray(1)]));
+        __omapp.ipcRenderer.invoke('echo', map).then(copy => {
+          const [self, full, tail] = copy.get(copy);
+          globalThis.graphOK = self === copy && full.buffer !== bytes.buffer &&
+            full.buffer === tail.buffer && tail.byteOffset === 1 && tail[0] === 4;
+        });
     "#, "test").unwrap();
   for _ in 0..3 {
     main.tick().unwrap();
@@ -860,6 +867,7 @@ fn ipc_values_follow_structured_clone() {
   }
   assert_eq!(preload.eval("full", "test").unwrap(), "true");
   assert_eq!(preload.eval("records", "test").unwrap(), "true");
+  assert_eq!(preload.eval("graphOK", "test").unwrap(), "true");
   assert_eq!(
     preload.eval("plainId === 1 && mixedOnce", "test").unwrap(),
     "true"
@@ -2863,6 +2871,21 @@ fn structured_clone_follows_chrome() {
         assert.ok(plain.text === data.text && plain.n === data.n && plain.values !== data.values && plain.values[2] === 1.5);
         const shared = {{ x: 1 }}, aliases = structuredClone([shared, shared]);
         assert.ok(aliases[0] !== shared && aliases[0] === aliases[1]);
+        assert.ok(!('__omappGraph' in globalThis) && !('__omappReadGraph' in globalThis));
+        const many = Array(5000).fill(shared);
+        const repeated = await new Promise(resolve => {{ echo.once('message', resolve); echo.postMessage(many); }});
+        assert.ok(repeated[0] !== shared && repeated.every(item => item === repeated[0] && item.x === 1));
+        const set = new Set([1n, new Date(5)]);
+        set.add(set);
+        const cloned = structuredClone(set);
+        assert.ok(cloned.has(cloned) && cloned.has(1n) && [...cloned][1].getTime() === 5);
+        const date = new Date(8), lateGetter = {{ get n() {{ return ++reads; }} }};
+        const graph = new Map([[lateGetter, lateGetter], [date, date]]);
+        const returned = await new Promise(resolve => {{ echo.once('message', resolve); echo.postMessage(graph); }});
+        const [key, when] = returned.keys();
+        assert.ok(reads === 4 && key.n === 4 && returned.get(key) === key && returned.get(when) === when);
+        const dates = structuredClone(new Map([[date, date]]));
+        assert.strictEqual([...dates.keys()][0], dates.values().next().value);
         const numbers = structuredClone([0, -0, NaN, Infinity, -Infinity, , undefined]);
         assert.ok(Object.is(numbers[1], -0) && Number.isNaN(numbers[2]) && numbers[3] === Infinity &&
           numbers[4] === -Infinity && !(5 in numbers) && 6 in numbers && numbers[6] === undefined);

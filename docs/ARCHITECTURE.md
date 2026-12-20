@@ -170,11 +170,11 @@ A frame does its work in this order, as in Chrome:
 
 IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone, in [worker.js](../crates/runtime/js/web/worker.js).
 
-- A value crosses as JSON text, and each side parses it one time. Rust carries the text and never parses it.
-- A page and its preload share a thread and a VM, so their messages skip Rust: the receiver gets the same text string, which no context can change, and copies of the buffers.
-- [JSC](../scripts/jsc-patches/20-plain-json.patch) writes plain data directly as JSON. It reads data slots without calling getters or `toJSON`. If a value needs a getter, has a repeated object, or would lose information in JSON, JSC discards the partial text. Only the JavaScript encoder calls getters, once per field.
-- The JavaScript encoder writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
-- A local `structuredClone()` parses plain JSON or reads the lists and nodes directly. The decoder also reads older graph formats in IndexedDB.
+- Rust carries the JSON envelope and buffers between JavaScript contexts without parsing them. A page and its preload share a thread and a VM, so they pass the same immutable text and copies of the buffers directly.
+- [JSC](../scripts/jsc-patches/20-plain-json.patch) first tries to write plain data directly as JSON. Both native encoders read data slots without calling getters or `toJSON`. Only the JavaScript encoder calls getters, once per field.
+- For live messages and local clones, [JSC's binary serializer](../scripts/jsc-patches/21-graph-clone.patch) looks for a Map, a Set or eight repeated object references in the first 1 KiB of output. It counts references as it writes. A binary message uses the JSON number `1` and one buffer. All other envelopes are objects.
+- The JavaScript codec handles other graphs, unsupported types, explicit transfers and contexts that have marked uncloneable objects. It writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
+- A local `structuredClone()` parses plain JSON, decodes the JSC bytes in place or reads the lists and nodes directly. History and IndexedDB keep the JSON formats so saved values remain readable across JSC versions. The decoder also reads older graph formats in IndexedDB.
 - Binary buffers travel beside the text. A transferred `ArrayBuffer` moves to a worker without a copy, and a `SharedArrayBuffer` shares its memory.
 
 A `BroadcastChannel` and the `storage` event use subscriber lists for the whole process. A change sets a flag on each other subscriber and wakes its thread. Contexts without a subscription do not wake.
