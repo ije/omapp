@@ -2018,6 +2018,33 @@ fn absolute_boxes_in_fieldsets_take_the_box_below_the_legend_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_block_fieldsets_far_below_the_window_keep_their_legend_on_the_border_like_chrome() {
+  // Far boxes in the fieldset can become spacers in later frames, but the legend stays on the border. Numbers from
+  // Chrome on the same page.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('fieldset.html');
+            await draw(3);
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "fieldset.html",
+      "<!doctype html><body class=w style='margin:8px;font:14px/20px Helvetica'><div style='height:700px'></div>\
+           <fieldset id=f style='width:150px;display:inline-block'><legend id=l>Legend</legend><span id=s>text</span>\
+           </fieldset></body>",
+    )],
+  );
+  let rects = rects(&text);
+  assert_eq!(rects["f"], "2,700,175,55.65", "{text}");
+  assert_eq!(rects["l"], "14.5,700,50.72,20", "{text}");
+  // Chrome places the text at 726.9.
+  assert_eq!(rects["s"], "14.5,726.8,22.57,16", "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn subgrids_share_tracks_with_nested_tables_like_chrome() {
   let text = run_hidden(
     &format!(

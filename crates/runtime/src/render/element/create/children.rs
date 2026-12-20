@@ -281,7 +281,9 @@ pub(super) fn children(
             }
             // Warning: a block spacer loses a nested table's intrinsic widths when its outer row moves, and the
             // overflow of the boxes in it, which a scroll container around it reaches.
-            if dom.layout.cull.woke.contains(&child)
+            // The legend sits on the border of its fieldset, out of the flow that a spacer stands for.
+            if Some(child) == legend
+              || dom.layout.cull.woke.contains(&child)
               || build.tree.overflows(child)
               || role == style::CELL && style::table_box(style::role(styles, child))
             {
