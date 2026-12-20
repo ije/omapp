@@ -9,6 +9,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     if (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer) return new Uint8Array(value);
     throw new TypeError('Expected an ArrayBuffer or a view');
   };
+  // A BufferSource, as in Chrome: an ArrayBuffer of any realm, or a view on one, and no SharedArrayBuffer.
+  const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+  const plainBuffer = value => { try { bufferLength.call(value); return true; } catch { return false; } };
+  const bufferSource = value => {
+    if (ArrayBuffer.isView(value) && plainBuffer(value.buffer)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (plainBuffer(value)) return new Uint8Array(value);
+    throw new TypeError('Expected an ArrayBuffer or a view');
+  };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
   globalThis.__omappBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
   const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14, ValidationError: 16 };
@@ -494,11 +502,11 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         const name = String(value).toUpperCase();
         if (!['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'].includes(name)) throw new DOMException('Unsupported digest algorithm', 'NotSupportedError');
         // A buffer that the algorithm getters detached has no bytes.
-        const data = (input?.buffer ?? input)?.detached ? new Uint8Array(0) : bytes(input);
+        const data = (input?.buffer ?? input)?.detached ? new Uint8Array(0) : bufferSource(input);
         return codec.digest(name.replace('-', '').toLowerCase(), data).buffer;
       },
     }),
-  });
+  }, plainBuffer, bufferSource);
   delete globalThis.__omappCrypto;
   // Header guards: 0 none, 1 request, 2 request-no-cors, 3 response, 4 immutable. As in undici, Node.js code has no
   // forbidden header names.

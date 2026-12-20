@@ -215,6 +215,32 @@ fn gcm_tags_must_be_complete() {
 }
 
 #[test]
+fn crypto_rejects_what_node_rejects() {
+  run(
+    r#"
+        const { crypto } = __omapp;
+        const assert = (condition, message) => { if (!condition) throw Error(message); };
+        const code = action => { try { action(); } catch (error) { return error.code; } };
+        const data = Buffer.from('data'), ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+        const sig = crypto.sign('sha256', data, ec.privateKey);
+        assert(crypto.verify('sha256', data, ec.publicKey, sig), 'DER signature');
+        assert(!crypto.verify('sha256', data, ec.publicKey, Buffer.concat([sig, Buffer.of(0)])), 'DER signature with trailing data');
+        assert(code(() => crypto.sign('shake256', data, ec.privateKey)) === 'ERR_OSSL_INVALID_DIGEST', 'ECDSA with SHAKE');
+        assert(code(() => crypto.sign('sha256', data, { key: ec.privateKey, context: Buffer.alloc(1) })) === 'ERR_CRYPTO_OPERATION_FAILED', 'context');
+        assert(code(() => crypto.createCipheriv('aes-128-gcm', Buffer.alloc(16), Buffer.alloc(129))) === 'ERR_CRYPTO_INVALID_IV', 'long GCM IV');
+        assert(code(() => crypto.createDiffieHellman(Buffer.from([23]), 5).generateKeys()) === 'ERR_CRYPTO_OPERATION_FAILED', 'small DH prime');
+        const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 }), { sharedKey, ciphertext } = crypto.encapsulate(rsa.publicKey);
+        assert(crypto.decapsulate(rsa.privateKey, ciphertext).equals(sharedKey) && ciphertext.length === 128, 'RSA KEM');
+        assert(code(() => crypto.decapsulate(rsa.privateKey, Buffer.alloc(128))) === 'ERR_CRYPTO_OPERATION_FAILED', 'RSA KEM with zero');
+        const secret = crypto.createSecretKey(Buffer.alloc(16, 1)), copy = structuredClone({ secret, key: ec.privateKey });
+        assert(copy.secret.equals(secret) && copy.key.equals(ec.privateKey) && copy.key !== ec.privateKey, 'KeyObject clone');
+        const aes = secret.toCryptoKey('AES-GCM', false, ['encrypt']);
+        assert(aes instanceof CryptoKey && aes.algorithm.length === 128 && crypto.KeyObject.from(ec.publicKey.toCryptoKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify'])).equals(ec.publicKey), 'toCryptoKey');
+    "#,
+  );
+}
+
+#[test]
 fn piped_sources_wait_for_every_destination() {
   run(
     r#"

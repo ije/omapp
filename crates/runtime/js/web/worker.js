@@ -146,6 +146,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else if (extend && (node = extend(value)) !== undefined);
       else if (type === 'function') uncloneable();
       else if (globalThis.CryptoKey && value instanceof CryptoKey) node = ['crypto', cryptoCodec.encode(value)];
+      else if (internal.__omappKeyObjects?.is(value)) node = ['keyobject', internal.__omappKeyObjects.encode(value)];
       else if (globalThis.ImageBitmap && value instanceof ImageBitmap) { const [width, height, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['bitmap', width, height, visit(bytes.buffer)]; }
       else if (globalThis.ElementImage && value instanceof ElementImage) { const [size, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['element', size, visit(bytes.buffer)]; }
       else if (globalThis.OffscreenCanvas && value instanceof OffscreenCanvas) { if (!transfer?.includes(value)) throw new DOMException('An OffscreenCanvas must be transferred', 'DataCloneError'); node = ['offscreen', ...value._wire()]; }
@@ -205,6 +206,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const node = wire.nodes[id]; let result;
       switch (node[0]) {
         case 'crypto': result = cryptoCodec.decode(node[1]); break;
+        case 'keyobject': if (!internal.__omappKeyObjects) throw new DOMException('Invalid clone data', 'DataCloneError'); result = internal.__omappKeyObjects.decode(node[1]); break;
         case 'bitmap': result = ImageBitmap._revive(node[1], node[2], new Uint8Array(visit(node[3]))); break;
         case 'offscreen': result = OffscreenCanvas._revive(node[1], node[2], node[3]); break;
         case 'element': result = ElementImage._revive(node[1], new Uint8Array(visit(node[2]))); break;
@@ -314,7 +316,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     }
   }
   const info = call('web.worker.info'), sharedScope = typeof info.name === 'string', parentPort = info.main || sharedScope ? null : new Endpoint();
-  const data = decode(info.data && parse(info.data), () => call('web.worker.buffers')), started = info.node ? data : [data], environment = started[1] ?? new Map();
+  // Decoded on first use: a KeyObject in the data needs node:crypto, which loads after this module.
+  let started;
+  const startData = () => started ??= (data => info.node ? data : [data])(decode(info.data && parse(info.data), () => call('web.worker.buffers'))), environment = () => startData()[1] ??= new Map();
   if (parentPort) {
     parentPort.postMessage = (value, options) => { call('web.worker.post', 0, ...message(value, options)); };
     parentPort.close = () => call('web.worker.close');
@@ -358,7 +362,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const start = (text, bundled = false) => {
         if (this._closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this.threadId = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment, this.resourceLimits] : options.workerData));
+        this.threadId = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this.resourceLimits] : options.workerData));
         workers.set(this.threadId, this);
         for (const message of this._queue.splice(0)) call('web.worker.send', this.threadId, ...message);
       };
@@ -590,8 +594,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       for (const port of remotes.values()) if (port._referenced && port._started) return true;
       return false;
     },
-    api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, workerData: started[0] ?? null, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), resourceLimits: started[2] ?? {},
-      setEnvironmentData: (key, value) => { if (value === undefined) environment.delete(key); else environment.set(key, value); }, getEnvironmentData: key => environment.get(key),
+    api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, get workerData() { return startData()[0] ?? null; }, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), get resourceLimits() { return startData()[2] ?? {}; },
+      setEnvironmentData: (key, value) => { if (value === undefined) environment().delete(key); else environment().set(key, value); }, getEnvironmentData: key => environment().get(key),
       receiveMessageOnPort: port => port._pending?.length ? { message: port._next()[0] } : undefined },
   };
 };

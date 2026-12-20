@@ -541,9 +541,10 @@
   const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect));
   const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each));
   let ioMade;
-  const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, buffer: node.buffer, typeError: node.typeError, rangeError: node.rangeError, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, cryptoKey: internal.__omappNodeCrypto.keyData, inspect, codec }));
+  const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, buffer: node.buffer, typeError: node.typeError, rangeError: node.rangeError, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, cryptoKey: internal.__omappNodeCrypto.keyData, importKey: internal.__omappNodeCrypto.importKey, inspect, codec }));
   // Do not initialize crypto through io() just for this check. No KeyObject can exist before crypto loads.
   node.util.types.isKeyObject = value => ioMade !== undefined && ioMade.isKeyObject(value);
+  internal.__omappKeyObjects = { is: node.util.types.isKeyObject, encode: value => ioMade.keyWire.encode(value), decode: value => io().keyWire.decode(value), equal: (a, b) => ioMade?.keyWire.equal(a, b) };
   node.util.types.isProxy = value => value !== globalThis && isProxy(value);
   const bytes = globalThis.__omappBytes;
   delete globalThis.__omappBytes;

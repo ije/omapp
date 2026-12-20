@@ -1,7 +1,7 @@
 'use strict';
 globalThis.__omappInspect = (() => {
   // Kept here: apps may replace Object.keys, and inspect must still work, as in Node.js.
-  const objectKeys = Object.keys, custom = Symbol.for('nodejs.util.inspect.custom');
+  const objectKeys = Object.keys, custom = Symbol.for('nodejs.util.inspect.custom'), internal = globalThis.__omappInternal;
   const tag = value => Object.prototype.toString.call(value).slice(8, -1);
   const boxed = new Set(['Number', 'String', 'Boolean', 'BigInt', 'Symbol']);
   const meta = { '\b': '\\b', '\t': '\\t', '\n': '\\n', '\f': '\\f', '\r': '\\r', "'": "\\'", '\\': '\\\\' };
@@ -392,6 +392,7 @@ globalThis.__omappInspect = (() => {
     if (a instanceof Error && (a.message !== b.message || a.name !== b.name)) return false;
     // As in Node.js, URLs compare their href, and the values of weak collections and promises can't be compared.
     if (kind === 'URL' && a.href !== b.href || kind === 'WeakMap' || kind === 'WeakSet' || kind === 'Promise') return false;
+    if (kind === 'KeyObject' && !internal?.__omappKeyObjects?.equal(a, b)) return false;
     if (boxed.has(kind)) { const x = unbox(a), y = unbox(b); if (x?.[0] !== y?.[0] || !Object.is(x?.[1], y?.[1])) return false; }
     if (ArrayBuffer.isView(a) || kind === 'ArrayBuffer') {
       if (a.byteLength !== b.byteLength) return false;

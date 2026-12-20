@@ -152,11 +152,8 @@ node constants defaultCoreCipherList
 node crypto argon2
 node crypto argon2Sync
 node crypto createMac
-node crypto decapsulate
-node crypto encapsulate
 node crypto getMacs
 node crypto parsePKCS12
-node crypto.KeyObject# toCryptoKey
 node dgram.Socket# addMembership
 node dgram.Socket# addSourceSpecificMembership
 node dgram.Socket# address

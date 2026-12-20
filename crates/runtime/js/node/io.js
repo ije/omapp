@@ -1,4 +1,4 @@
-globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buffer, typeError, rangeError, stream, EventEmitter, StringDecoder, webcrypto, cryptoKey, inspect, codec }) => {
+globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buffer, typeError, rangeError, stream, EventEmitter, StringDecoder, webcrypto, cryptoKey, importKey, inspect, codec }) => {
   // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so own byte arrays pass as they are.
   // Kept values stay fixed views: a length-tracking view would follow later resizes. Empty ones may be detached.
   const input = (value, encoding, kept) => typeof value === 'string' ? Buffer.from(value, encoding) : ArrayBuffer.isView(value) ? (!kept && value instanceof Uint8Array && value.length && (Object.getPrototypeOf(value) === Buffer.prototype || Object.getPrototypeOf(value) === Uint8Array.prototype) ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) : value instanceof ArrayBuffer ? new Uint8Array(value) : (() => { throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView'), { code: 'ERR_INVALID_ARG_TYPE' }); })();
@@ -351,7 +351,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (this.#key.length !== found[1]) throw Object.assign(new RangeError('Invalid key length'), { code: 'ERR_CRYPTO_INVALID_KEYLEN' });
       const mode = this.#mode;
       this.#iv = iv === null && mode === 'ecb' ? Buffer.alloc(0) : input(iv, undefined, true);
-      if (mode === 'gcm' ? !this.#iv.length : this.#iv.length !== (mode === 'ecb' ? 0 : mode === 'chacha20-poly1305' ? 12 : 16)) throw Object.assign(new TypeError('Invalid initialization vector'), { code: 'ERR_CRYPTO_INVALID_IV' });
+      if (mode === 'gcm' ? !this.#iv.length || this.#iv.length > 128 : this.#iv.length !== (mode === 'ecb' ? 0 : mode === 'chacha20-poly1305' ? 12 : 16)) throw Object.assign(new TypeError('Invalid initialization vector'), { code: 'ERR_CRYPTO_INVALID_IV' });
       const length = options?.authTagLength;
       if (length !== undefined && !(Number.isInteger(length) && (decrypt ? length === 16 : mode === 'chacha20-poly1305' ? length >= 1 && length <= 16 : tagLengths(length)))) throw invalidTag(length);
       this.#tagLength = length ?? 16;
@@ -589,6 +589,10 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     constructor(type, data) { if (type !== token && ['secret', 'public', 'private'].includes(type)) throw typeError('handle', 'of type object', data); if (type !== token) fail('ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${typeof type === 'string' ? `'${type}'` : type}`, TypeError); keys.set(this, data); }
     get [Symbol.toStringTag]() { return 'KeyObject'; }
     get type() { return slots(this).type; }
+    toCryptoKey(algorithm, extractable, usages) {
+      const data = slots(this), format = data.type === 'secret' ? 'raw' : data.type === 'public' ? 'spki' : 'pkcs8';
+      return importKey(format, data.type === 'secret' ? data.key : encode(data, format), algorithm, extractable, usages);
+    }
     equals(other) {
       const a = keys.get(this), b = keys.get(other) ?? fail('ERR_INVALID_ARG_TYPE', 'The "otherKeyObject" argument must be an instance of KeyObject', TypeError);
       return a.type === b.type && (a.type === 'secret' ? a.key.length === b.key.length && codec.equal(a.key, b.key) : encode(a, a.type === 'public' ? 'spki' : 'pkcs8').equals(encode(b, b.type === 'public' ? 'spki' : 'pkcs8')));
@@ -737,14 +741,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private', label);
     for (const option of ['padding', 'saltLength']) if (opts[option] !== undefined && opts[option] !== opts[option] >> 0) fail('ERR_INVALID_ARG_VALUE', `The property 'options.${option}' is invalid. Received ${inspect(opts[option])}`, TypeError);
     let name = 'sha256';
-    if (algorithm != null) try { name = digest(String(algorithm).replace(/^ecdsa-with-/i, '')); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError); }
+    if (algorithm != null) try { name = digest(String(algorithm)); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError); }
     const bytes = input(data, 'utf8'), sig = verify ? input(signed) : null;
     let kind = value.kind;
+    // Contexts need OpenSSL 3.2, and omapp reports OpenSSL 3.0.
+    if (opts.context?.byteLength) fail('ERR_CRYPTO_OPERATION_FAILED', 'Context parameter is unsupported');
     if (kind === 'ec') {
-      // The EC crates sign and verify the r and s of IEEE P1363. A DER signature is changed here.
+      if (name.startsWith('shake')) fail('ERR_OSSL_INVALID_DIGEST', 'error:1C80007A:Provider routines::invalid digest');
+      // The EC crates sign and verify the r and s of IEEE P1363. A DER signature is changed here, and must be strict DER as with OpenSSL.
       const size = curves[value.curve][2], der1363 = opts.dsaEncoding !== 'ieee-p1363';
       let raw = sig;
-      if (verify && der1363) { try { const [[, r], [, s]] = items(der(raw)[1]); raw = r.length <= size + 1 && s.length <= size + 1 ? Buffer.concat([pad(trim(r), size), pad(trim(s), size)]) : null; } catch { raw = null; } }
+      if (verify && der1363) { try { const [[, r], [, s]] = items(der(raw)[1]); raw = r.length <= size + 1 && s.length <= size + 1 && tlv(0x30, int(r), int(s)).equals(raw) ? Buffer.concat([pad(trim(r), size), pad(trim(s), size)]) : null; } catch { raw = null; } }
       if (verify && raw?.length !== 2 * size) return false;
       const result = call('web.crypto.' + (verify ? 'verify' : 'sign'), 'ECDSA', verify ? new Uint8Array(0) : value.d, value.x, signing[name] ? bytes : hashOf(name, bytes), raw ?? new Uint8Array(0), signing[name]?.[0] ?? 'none', value.curve);
       if (verify) return result;
@@ -753,12 +760,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     if (kind === 'x25519') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
     if (kind === 'ed25519') {
-      // Ed25519ctx needs OpenSSL 3.2, and omapp reports OpenSSL 3.0.
-      if (opts.context?.byteLength) fail(undefined, 'Context parameter is unsupported');
+      if (algorithm != null) fail('ERR_OSSL_INVALID_DIGEST', 'error:1C80007A:Provider routines::invalid digest');
       const empty = new Uint8Array(0), args = [kind, verify ? empty : value.d, value.x, bytes, verify ? sig : empty, 'SHA-256', null];
       return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
     }
     const k = Math.ceil(bits(value) / 8);
+    if (name.startsWith('shake')) fail('ERR_OSSL_DIGEST_NOT_ALLOWED', 'error:1C8000AE:Provider routines::digest not allowed');
     if (verify && sig.length !== k) return false;
     // `saltLength` -1 is the digest length, and -2 the longest salt for a signature and any salt for a verification.
     // An rsa-pss key signs only with PSS, with the digest and the shortest salt of its parameters.
@@ -771,7 +778,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       const hashed = hashOf(name, bytes), h = hashed.length, emBits = bits(value) - 1, emLen = Math.ceil(emBits / 8), mask = 0xff >> (8 * emLen - emBits), mgf = pss?.mgf1 ?? name;
       const sLen = salt === -1 ? h : salt >= 0 ? salt : verify ? -1 : emLen - h - 2;
       if (!verify) {
-        if (emLen < h + sLen + 2) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
+        if (sLen < 0 || emLen < h + sLen + 2) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
         const random = fill(Buffer.alloc(sLen)), H = hashOf(name, Buffer.concat([Buffer.alloc(8), hashed, random])), db = Buffer.alloc(emLen - h - 1);
         db[db.length - sLen - 1] = 1; random.copy(db, db.length - sLen);
         xor(db, mgf1(mgf, H, db.length))[0] &= mask;
@@ -807,7 +814,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     static { signed = (self, key, value) => signature(self.#algorithm, Buffer.concat(self.#chunks), key, value, value === undefined ? 'privateKey' : 'key'); }
     constructor(algorithm, o) {
       if (typeof algorithm !== 'string') throw typeError('algorithm', 'of type string', algorithm);
-      try { digest(algorithm.replace(/^ecdsa-with-/i, '')); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest', TypeError); }
+      try { digest(algorithm); } catch { fail('ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest', TypeError); }
       super(o); this.#algorithm = algorithm;
     }
     _write(chunk, encoding, callback) { this.update(chunk, encoding); callback(); }
@@ -832,6 +839,15 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   class Sign extends Signer { sign(key, encoding) { return encoded(signed(this, key), encoding); } }
   class Verify extends Signer { verify(key, value, encoding) { return signed(this, key, typeof value === 'string' ? Buffer.from(value, encoding) : value); } }
+  const kem = (callback, key, want, ciphertext, run, message) => {
+    if (key === null || (typeof key !== 'object' && typeof key !== 'string')) throw typeError('key', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey', key);
+    if (want === 'private' && !ArrayBuffer.isView(ciphertext) && !(ciphertext instanceof ArrayBuffer)) throw typeError('ciphertext', 'an instance of ArrayBuffer, Buffer, TypedArray, or DataView', ciphertext);
+    if (callback !== undefined && typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+    const value = load(key, want), bytes = ciphertext && Buffer.from(input(ciphertext));
+    const job = () => { if (value.kind !== 'rsa') fail('ERR_CRYPTO_OPERATION_FAILED', message); try { return run(value, bytes); } catch { fail('ERR_CRYPTO_OPERATION_FAILED', message); } };
+    if (callback === undefined) return job();
+    later(callback, job);
+  };
   const later = (callback, run) => { let result, failure = null; try { result = run(); } catch (error) { failure = error; } queueMicrotask(() => failure ? callback(failure) : callback(null, ...(Array.isArray(result) ? result : [result]))); };
   // The modulus length and public exponent of an RSA key, checked before the slow generation.
   const rsaArgs = (type, o) => {
@@ -957,8 +973,10 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       dhState = (self, prime, generator, bits) => { self.#p = prime; self.#g = generator; self.#bits = bits; };
       dhKeys = (self, d, x) => { if (d !== undefined) self.#d = d; if (x !== undefined) self.#x = x; };
     }
-    generateKeys(encoding) { this.#d ??= dhKey(this.#p, this.#bits); this.#x = modpow(this.#g, this.#d, this.#p); return encoded(Buffer.from(this.#x), encoding); }
-    computeSecret(key, inputEncoding, outputEncoding) { return encoded(dhSecret(this.#p, () => this.#d ?? fail('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation computeSecret'), input(key, inputEncoding)), outputEncoding); }
+    // As OpenSSL 3, which uses no prime under 512 bits.
+    generateKeys(encoding) { if (this.#small()) fail('ERR_CRYPTO_OPERATION_FAILED', 'Key generation failed'); this.#d ??= dhKey(this.#p, this.#bits); this.#x = modpow(this.#g, this.#d, this.#p); return encoded(Buffer.from(this.#x), encoding); }
+    #small() { return !this.#p.length || this.#p.length * 8 - Math.clz32(this.#p[0]) + 24 < 512; }
+    computeSecret(key, inputEncoding, outputEncoding) { if (this.#small()) fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to compute shared secret'); return encoded(dhSecret(this.#p, () => this.#d ?? fail('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation computeSecret'), input(key, inputEncoding)), outputEncoding); }
     getPrime(encoding) { return encoded(Buffer.from(this.#p), encoding); }
     getGenerator(encoding) { return encoded(Buffer.from(this.#g), encoding); }
     getPublicKey(encoding) { return encoded(Buffer.from(this.#x ?? fail('ERR_CRYPTO_INVALID_STATE', 'No public key - did you forget to generate one?')), encoding); }
@@ -1042,7 +1060,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (a.kind !== b.kind || (a.kind !== 'ec' && a.kind !== 'x25519' && a.kind !== 'dh')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', `Incompatible key types for Diffie-Hellman: ${a.kind} and ${b.kind}`);
     if (a.curve !== b.curve || (a.kind === 'dh' && (!a.prime.equals(b.prime) || !a.generator.equals(b.generator)))) fail('ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS', 'error:1C8000CB:Provider routines::mismatching domain parameters');
     if (a.kind === 'dh') return dhSecret(a.prime, () => a.d, b.x);
-    try { return output(call('web.crypto.ecdh', a.curve ?? 'X25519', a.d, b.x)); } catch { fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to derive the shared secret'); }
+    try { return output(call('web.crypto.ecdh', a.curve ?? 'X25519', a.d, b.x)); } catch { fail('ERR_OSSL_FAILED_DURING_DERIVATION', 'error:1C8000A4:Provider routines::failed during derivation'); }
   };
   // RSA encryption with OAEP (the default) or PKCS #1 v1.5, and the private key encryption of PKCS #1 v1.5 signatures.
   const rsaCipher = (decrypt, privateOp) => (key, data) => {
@@ -1050,15 +1068,22 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     for (const name of ['oaepHash', 'mgf1Hash']) if (opts[name] !== undefined && typeof opts[name] !== 'string') throw typeError(`key.${name}`, 'of type string', opts[name]);
     if (opts.oaepLabel !== undefined && typeof opts.oaepLabel !== 'string' && !ArrayBuffer.isView(opts.oaepLabel) && !(opts.oaepLabel instanceof ArrayBuffer)) throw typeError('key.oaepLabel', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', opts.oaepLabel);
     if (value.kind !== 'rsa') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
-    const padding = opts.padding ?? (decrypt === privateOp ? 4 : 1), bytes = Buffer.from(input(data, opts.encoding)), k = Math.ceil(bits(value) / 8);
-    if (padding !== 1 && padding !== 3 && (padding !== 4 || decrypt !== privateOp)) fail('ERR_OSSL_RSA_UNKNOWN_PADDING_TYPE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
+    const padding = opts.padding ?? (decrypt === privateOp ? 4 : 1);
+    const k = Math.ceil(bits(value) / 8);
+    let bytes = Buffer.from(input(data, opts.encoding));
+    if (padding !== 1 && padding !== 3 && (padding !== 4 || decrypt !== privateOp)) fail('ERR_OSSL_ILLEGAL_OR_UNSUPPORTED_PADDING_MODE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
     if (padding === 3) {
+      // As OpenSSL, a decryption takes a shorter input as a number, and a longer one is greater than the modulus.
+      if (decrypt && bytes.length > k) fail('ERR_OSSL_RSA_DATA_GREATER_THAN_MOD_LEN', 'error:0200006C:rsa routines::data greater than mod len');
+      if (decrypt && bytes.length) bytes = pad(bytes, k);
       if (bytes.length !== k) fail(bytes.length > k ? 'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE' : 'ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE', `error:0200006${bytes.length > k ? 'E' : 'F'}:rsa routines::data too ${bytes.length > k ? 'large' : 'small'} for key size`);
       try { return rsaRaw(value, privateOp, bytes); } catch { fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS', 'error:02000084:rsa routines::data too large for modulus'); }
     }
     if (padding === 4) {
       const hash = String(opts.oaepHash ?? 'sha1').toLowerCase(), mgf = opts.mgf1Hash === undefined ? hash : String(opts.mgf1Hash).toLowerCase(), label = opts.oaepLabel ? input(opts.oaepLabel) : new Uint8Array(0);
       if (!hashes.includes(hash) || !hashes.includes(mgf)) fail('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used');
+      if (hash.startsWith('shake')) fail('ERR_OSSL_RSA_INVALID_LENGTH', 'error:020000B5:rsa routines::invalid length');
+      if (mgf.startsWith('shake')) fail('ERR_OSSL_EVP_PROVIDER_ASYM_CIPHER_FAILURE', 'error:030000E8:digital envelope routines::provider asym cipher failure');
       if (!signing[hash] || mgf !== hash) return oaep(value, decrypt, bytes, hash, mgf, label);
     }
     if (!decrypt && bytes.length > k - (padding === 4 ? 2 * signing[String(opts.oaepHash ?? 'sha1').toLowerCase()][1] + 2 : 11)) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
@@ -1213,9 +1238,9 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     try {
       const [{ value }] = nodes(raw), [tbs, algorithm, signature] = nodes(value), fields = nodes(tbs.value), versioned = fields[0].tag === 0xa0;
       const version = versioned ? nodes(fields[0].value)[0].value : Buffer.of(0);
-      const [serial, , issuer, validity, subject, key, ...rest] = fields.slice(versioned ? 1 : 0), [from, to] = nodes(validity.value), [id, parameters] = nodes(algorithm.value);
+      const [serial, inner, issuer, validity, subject, key, ...rest] = fields.slice(versioned ? 1 : 0), [from, to] = nodes(validity.value), [id, parameters] = nodes(algorithm.value);
       const extensions = rest.find(({ tag }) => tag === 0xa3);
-      cert = { raw, tbs, version, serial: serial.value, issuer, subject, key, from: certTime(from), to: certTime(to), algorithm: oidText(id.value), parameters: parameters?.raw, signature: signature.value.subarray(1),
+      cert = { raw, tbs, inner: inner.raw, outer: algorithm.raw, version, serial: serial.value, issuer, subject, key, from: certTime(from), to: certTime(to), algorithm: oidText(id.value), parameters: parameters?.raw, signature: signature.value.subarray(1),
         extensions: extensions ? nodes(nodes(extensions.value)[0].value).map(({ value }) => { const parts = nodes(value); return { oid: oidText(parts[0].value), critical: parts.length === 3 && parts[1].value[0] !== 0, value: parts.at(-1).value }; }) : [] };
     } catch (error) { if (error.code && error.code !== 'ERR_OSSL_UNSUPPORTED') throw error; fail('ERR_OSSL_ASN1_WRONG_TAG', 'error:0680007B:asn1 encoding routines::wrong tag'); }
     if (cert.version.length > 1 || cert.version[0] > 2) fail('ERR_OSSL_X509_INVALID_VERSION', 'error:05800088:x509 certificate routines::invalid version');
@@ -1249,6 +1274,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (!pattern.startsWith('*.')) return pattern === host;
     const dot = host.indexOf('.');
     return dot > 0 && host.slice(dot) === pattern.slice(1) && pattern.split('.').length > 2;
+  };
+  // The details of tls getPeerCertificate() and X509Certificate.toLegacyObject().
+  const legacyOf = cert => {
+    // A peer certificate may hold a key type that omapp does not read.
+    let key; try { key = keys.get(certKey(cert)); } catch {}
+    const access = infoAccess(cert), get = name => certFields[name](cert);
+    const result = { subject: nameObject(cert.subject), issuer: nameObject(cert.issuer), subjectaltname: get('subjectAltName'), infoAccess: access && access.reduce((all, [kind, text]) => { (all[kind] ??= []).push(text); return all; }, { __proto__: null }), ca: get('ca') };
+    if (!key);
+    else if (key.kind.startsWith('rsa')) Object.assign(result, { modulus: key.n.toString('hex').toUpperCase(), exponent: '0x' + bigOf(key.e).toString(16), pubkey: Buffer.from(cert.key.raw), bits: bits(key) });
+    else Object.assign(result, { pubkey: Buffer.from(key.x), bits: key.kind === 'ec' ? curves[key.curve][2] * 8 - (key.curve === 'P-521' ? 7 : 0) : undefined });
+    return Object.assign(result, { valid_from: get('validFrom'), valid_to: get('validTo'), fingerprint: get('fingerprint'), fingerprint256: get('fingerprint256'), fingerprint512: get('fingerprint512'), ext_key_usage: get('keyUsage'), serialNumber: get('serialNumber'), raw: Buffer.from(cert.raw), ...(key?.kind === 'ec' ? { asn1Curve: curves[key.curve][1], nistCurve: key.curve } : {}) });
   };
   class X509Certificate {
     constructor(buffer) {
@@ -1291,18 +1327,19 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     verify(key) {
       if (keys.get(key)?.type !== 'public') fail('ERR_INVALID_ARG_VALUE', `The argument 'pkey' must be a public key. Received ${inspect(key)}`, TypeError);
-      const cert = certOf(this), [, hash] = signatureIds[cert.algorithm] ?? [];
-      try { return signature(hash ?? null, cert.tbs.raw, key, cert.signature); } catch { return false; }
+      // As OpenSSL: the two algorithm fields must be the same, and the algorithm must be one of the key type.
+      const cert = certOf(this), kind = keys.get(key).kind, id = cert.algorithm;
+      if (!signatureIds[id] || !cert.inner.equals(cert.outer)) return false;
+      if (id.startsWith('1.2.840.113549.1.1.') ? kind !== (id.endsWith('.10') ? 'rsa-pss' : 'rsa') && !(id.endsWith('.10') && kind === 'rsa') : id.startsWith('1.2.840.10045.4.') ? kind !== 'ec' : kind !== 'ed25519') return false;
+      try {
+        if (!id.endsWith('.10')) return signature(signatureIds[id][1], cert.tbs.raw, key, cert.signature);
+        const pss = pssOf(cert.parameters && der(cert.parameters)) ?? {};
+        return pss.mgf1 === pss.hash && signature(pss.hash, cert.tbs.raw, { key, padding: 6, saltLength: pss.salt }, cert.signature);
+      } catch { return false; }
     }
     toString() { return pemOf(certOf(this)); }
     toJSON() { return pemOf(certOf(this)); }
-    toLegacyObject() {
-      const cert = certOf(this), key = keys.get(certKey(cert)), access = infoAccess(cert), get = name => certFields[name](cert);
-      const result = { subject: nameObject(cert.subject), issuer: nameObject(cert.issuer), subjectaltname: get('subjectAltName'), infoAccess: access && access.reduce((all, [kind, text]) => { (all[kind] ??= []).push(text); return all; }, { __proto__: null }), ca: get('ca') };
-      if (key.kind.startsWith('rsa')) Object.assign(result, { modulus: key.n.toString('hex').toUpperCase(), exponent: '0x' + bigOf(key.e).toString(16), pubkey: Buffer.from(cert.key.raw), bits: bits(key) });
-      else Object.assign(result, { pubkey: Buffer.from(key.x), bits: key.kind === 'ec' ? curves[key.curve][2] * 8 - (key.curve === 'P-521' ? 7 : 0) : undefined });
-      return Object.assign(result, { valid_from: get('validFrom'), valid_to: get('validTo'), fingerprint: get('fingerprint'), fingerprint256: get('fingerprint256'), fingerprint512: get('fingerprint512'), ext_key_usage: get('keyUsage'), serialNumber: get('serialNumber'), raw: Buffer.from(cert.raw), ...(key.kind === 'ec' ? { asn1Curve: curves[key.curve][1], nistCurve: key.curve } : {}) });
-    }
+    toLegacyObject() { return legacyOf(certOf(this)); }
     [Symbol.for('nodejs.util.inspect.custom')](depth, options, inspect) {
       const cert = certOf(this), names = ['subject', 'subjectAltName', 'issuer', 'infoAccess', 'validFrom', 'validTo', 'validFromDate', 'validToDate', 'fingerprint', 'fingerprint256', 'fingerprint512', 'keyUsage', 'serialNumber', 'signatureAlgorithm', 'signatureAlgorithmOid'];
       return `X509Certificate ${inspect(Object.fromEntries(names.map(name => [name, certFields[name](cert)])), { ...options, depth })}`;
@@ -1396,6 +1433,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
       later(callback, () => isPrime(bytes));
     },
+    // RSASVE of NIST SP 800-56B, the only KEM of OpenSSL 3.0.
+    encapsulate: (key, callback) => kem(callback, key, 'public', null, value => {
+      const k = Math.ceil(bits(value) / 8), n = bigOf(value.n), z = Buffer.alloc(k);
+      do { fill(z); z[0] &= 0xff >> (8 * k - bits(value)); } while (!(bigOf(z) > 1n && bigOf(z) < n - 1n));
+      return { sharedKey: z, ciphertext: pad(rsaRaw(value, false, z), k) };
+    }, 'Encapsulation failed'),
+    decapsulate: (key, ciphertext, callback) => kem(callback, key, 'private', ciphertext, (value, bytes) => {
+      const k = Math.ceil(bits(value) / 8), c = bigOf(bytes);
+      if (bytes.length !== k || !(c > 1n && c < bigOf(value.n) - 1n)) throw 0;
+      return pad(rsaRaw(value, true, bytes), k);
+    }, 'Decapsulation failed'),
     diffieHellman: (o, callback) => { if (callback === undefined) return diffieHellman(o); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); later(callback, () => diffieHellman(o)); },
     publicEncrypt: rsaCipher(false, false), privateDecrypt: rsaCipher(true, true), privateEncrypt: rsaCipher(false, true), publicDecrypt: rsaCipher(true, false),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
@@ -1492,5 +1540,16 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = (type, o) => new Promise((resolve, reject) => crypto.generateKeyPair(type, o, (error, publicKey, privateKey) => error ? reject(error) : resolve({ publicKey, privateKey })));
   // As in Node.js, the deprecated names are not enumerable.
   for (const name of ['pseudoRandomBytes', 'prng', 'rng']) Object.defineProperty(crypto, name, { value: deprecatedRandom, writable: true, configurable: true });
-  return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto, isKeyObject: value => keys.has(value) };
+  const keyEquals = KeyObject.prototype.equals;
+  return {
+    get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto, isKeyObject: value => keys.has(value),
+    // A KeyObject goes to other threads as its DER or secret bytes.
+    keyWire: {
+      equal: (a, b) => keys.has(a) && keys.has(b) && keyEquals.call(a, b),
+      encode: key => { const data = keys.get(key); return [data.type, (data.type === 'secret' ? data.key : encode(data, data.type === 'public' ? 'spki' : 'pkcs8')).toString('base64')]; },
+      decode: ([type, bytes]) => { const key = Buffer.from(bytes, 'base64'); return wrap(type === 'secret' ? { type, key } : load({ key, format: 'der', type: type === 'public' ? 'spki' : 'pkcs8' }, type)); },
+    },
+    // The parsed certificate in the form of tls getPeerCertificate(), from DER bytes.
+    certificateDetails: der => legacyOf(parseCert(Buffer.from(der))),
+  };
 };

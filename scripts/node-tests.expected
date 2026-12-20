@@ -19,14 +19,10 @@ fail test-crypto-domain.js
 fail test-crypto-domains.js
 fail test-crypto-ec-jwk-coordinates.js
 fail test-crypto-eddsa-variants.js
-fail test-crypto-encap-decap.js
 fail test-crypto-getcipherinfo.js
-fail test-crypto-job-error-parity.js
-fail test-crypto-kem-shared-key.js
 fail test-crypto-key-objects-messageport.js
 fail test-crypto-key-objects-raw.js
 fail test-crypto-key-objects.js
-fail test-crypto-key-reuse-concurrent.js
 fail test-crypto-key-store.js
 fail test-crypto-keygen-async-dsa-key-object.js
 fail test-crypto-keygen-async-dsa.js
@@ -39,7 +35,6 @@ fail test-crypto-keygen-invalid-parameter-encoding-ec.js
 fail test-crypto-keygen-raw.js
 fail test-crypto-keygen.js
 fail test-crypto-keyobject-clone-transfer.js
-fail test-crypto-keyobject-hidden-slots.js
 fail test-crypto-mac-errors.js
 fail test-crypto-no-algorithm.js
 fail test-crypto-pkcs12.js
@@ -49,7 +44,6 @@ fail test-crypto-rsa-dsa.js
 fail test-crypto-rsa-multiprime-jwk.js
 fail test-crypto-rsa-pkcs1-public-key.js
 fail test-crypto-sign-verify.js
-fail test-crypto-subtle-cross-realm.js
 fail test-crypto-verify-failure.js
 fail test-crypto-x509-chain-snapshot.js
 fail test-crypto-x509-name-non-string.js
