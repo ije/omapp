@@ -886,6 +886,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   for (const key of ['method', 'url', 'headers', 'destination', 'referrer', 'referrerPolicy', 'mode', 'credentials', 'cache', 'redirect', 'integrity', 'keepalive', 'isReloadNavigation', 'isHistoryNavigation', 'signal', 'duplex']) Object.defineProperty(Request.prototype, key, { get() { return requests.get(this)[key]; }, enumerable: true, configurable: true });
   class Response extends Body {
     constructor(body = null, init = {}) {
+      init ??= {};
       super(); const status = Number(init.status ?? 200), statusText = String(init.statusText ?? '');
       if (!Number.isInteger(status) || status < 200 || status > 599) throw new RangeError('Invalid response status');
       if (/[^\t\x20-\x7E\x80-\xFF]/.test(statusText)) throw new TypeError('Invalid status text');
@@ -907,6 +908,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     static json(data, init = {}) {
       const text = JSON.stringify(data); if (text === undefined) throw new TypeError('Value is not JSON serializable');
+      init ??= {};
       const headers = new Headers(init.headers); if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       return new Response(text, { ...init, headers });
     }

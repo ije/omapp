@@ -233,6 +233,7 @@ globalThis.testStep = 'start';
   assert(!directBody.bodyUsed, 'lock alone is not disturbance'); await rejects(() => directBody.text(), 'TypeError');
   await bodyReader.read(); bodyReader.releaseLock(); assert(directBody.bodyUsed, 'direct reader disturbance');
   assert((await Response.json({ a: 1 }).json()).a === 1, 'Response.json');
+  assert(new Response(null, null).status === 200 && Response.json(1, null).status === 200, 'null ResponseInit');
   await rejects(() => new Response('x', { status: 204 }), 'TypeError');
   const head = new Headers([['z', '1'], ['X', ' a '], ['x', 'b'], ['set-cookie', 'one'], ['set-cookie', 'two']]);
   assert(head.get('x') === 'a, b' && head.getSetCookie().length === 2 && [...head.keys()].join() === 'set-cookie,set-cookie,x,z', 'Headers');
