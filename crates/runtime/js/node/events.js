@@ -139,14 +139,20 @@
     } else emitter.addEventListener(name, success, { once: true });
     signal?.addEventListener('abort', aborted, { once: true });
   });
-  const on = (emitter, name, { signal, close = [] } = {}) => {
+  // Over `highWaterMark` waiting events, the emitter pauses until fewer than `lowWaterMark` wait.
+  const on = (emitter, name, options = {}) => {
+    const { signal, close = [] } = options, high = options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER, low = options.lowWaterMark ?? options.lowWatermark ?? 1;
+    for (const [key, value] of [['highWaterMark', high], ['lowWaterMark', low]]) {
+      if (typeof value !== 'number') throw invalid('options.' + key, 'of type number', value);
+      if (!Number.isInteger(value) || value < 1) throw Object.assign(new RangeError(`The value of "options.${key}" is out of range. It must be ${Number.isInteger(value) ? '>= 1 && <= 9007199254740991' : 'an integer'}. Received ${value}`), { code: 'ERR_OUT_OF_RANGE' });
+    }
     if (signal?.aborted) throw abortError(signal);
     const events = typeof emitter.on === 'function', queue = [], waiters = [];
-    let failed = null, done = false;
+    let failed = null, done = false, paused = false;
     const listen = (event, listener) => events ? emitter.on(event, listener) : emitter.addEventListener(event, listener);
     const unlisten = (event, listener) => events ? emitter.removeListener(event, listener) : emitter.removeEventListener(event, listener);
-    const push = (...args) => { if (waiters.length) waiters.shift().resolve({ value: args, done: false }); else queue.push(args); };
-    const finish = () => { if (done) return; done = true; unlisten(name, push); if (events && name !== 'error') unlisten('error', fail); for (const event of close) unlisten(event, finish); signal?.removeEventListener('abort', aborted); for (const waiter of waiters.splice(0)) waiter.resolve({ value: undefined, done: true }); };
+    const push = (...args) => { if (waiters.length) waiters.shift().resolve({ value: args, done: false }); else if (queue.push(args) > high && !paused) { paused = true; emitter.pause(); } };
+    const finish = () => { paused = false; if (done) return; done = true; unlisten(name, push); if (events && name !== 'error') unlisten('error', fail); for (const event of close) unlisten(event, finish); signal?.removeEventListener('abort', aborted); for (const waiter of waiters.splice(0)) waiter.resolve({ value: undefined, done: true }); };
     const fail = error => { if (waiters.length) waiters.shift().reject(error); else failed = error; finish(); };
     const aborted = () => fail(abortError(signal));
     listen(name, push);
@@ -155,13 +161,14 @@
     signal?.addEventListener('abort', aborted, { once: true });
     return {
       next() {
-        if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+        if (queue.length) { const value = queue.shift(); if (paused && queue.length < low) { paused = false; emitter.resume(); } return Promise.resolve({ value, done: false }); }
         if (failed) { const error = failed; failed = null; return Promise.reject(error); }
         return done ? Promise.resolve({ value: undefined, done: true }) : new Promise((resolve, reject) => waiters.push({ resolve, reject }));
       },
       return() { finish(); return Promise.resolve({ value: undefined, done: true }); },
       throw(error) { fail(error); return Promise.reject(error); },
       [Symbol.asyncIterator]() { return this; },
+      [Symbol.for('nodejs.watermarkData')]: { get size() { return queue.length; }, get low() { return low; }, get high() { return high; }, get isPaused() { return paused; } },
     };
   };
   let targetListeners = () => [];

@@ -30,7 +30,8 @@ const MODULES = {
   http: /^test-http[-.]/,
   net: /^test-net[-.]/,
   tls: /^test-tls[-.]/,
-  crypto: /^test-crypto[-.]/
+  crypto: /^test-crypto[-.]/,
+  readline: /^test-readline[-.]/
 }
 const RULES = [
   ['internals', /--expose[-_]internals|internalBinding|process\.binding\(|require\('internal\//],

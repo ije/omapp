@@ -224,53 +224,536 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   let zlibMade;
 
-  class Interface extends EventEmitter {
-    #rest = []; #cr = false; #decoder = new StringDecoder('utf8'); #questions = []; #prompt;
-    #data = chunk => {
-      const lines = ((this.#cr ? '\r' : '') + (typeof chunk === 'string' ? chunk : this.#decoder.write(chunk))).split(/\r\n|\n|\r(?!$)|\u2028|\u2029/);
-      let last = lines.pop();
-      this.#cr = last.endsWith('\r');
-      if (this.#cr) last = last.slice(0, -1);
-      if (lines.length) { lines[0] = this.#rest.join('') + lines[0]; this.#rest = []; }
-      if (last) this.#rest.push(last);
-      for (const line of lines) this.#line(line);
-    };
-    #end = () => { const rest = this.#rest.join('') + (this.#cr ? '\r' : '') + this.#decoder.end(); this.#rest = []; this.#cr = false; if (rest) this.#line(rest.replace(/\r$/, '')); this.close(); };
-    constructor(input, output, _completer, terminal) {
-      super();
-      const options = input?.input ? input : { input, output, terminal };
-      Object.assign(this, { input: options.input, output: options.output, terminal: !!options.terminal, line: '', closed: false });
-      this.#prompt = options.prompt ?? '> ';
-      this.input.on('data', this.#data);
-      this.input.on('end', this.#end);
-      options.signal?.addEventListener('abort', () => this.close(), { once: true });
+  // readline as in Node.js: emitKeypressEvents() decodes the keys of a raw terminal, and an Interface on a terminal edits the line.
+  const kKeypress = Symbol('keypress-decoder'), kEscape = Symbol('escape-decoder'), kSawKeyPress = Symbol('_sawKeyPress'), kQuestion = Symbol('kQuestion'), kQuestionCancel = Symbol('kQuestionCancel');
+  const charLengthAt = (text, i) => text.length <= i ? 1 : text.codePointAt(i) >= 0x10000 ? 2 : 1;
+  const charLengthLeft = (text, i) => i <= 0 ? 0 : (i > 1 && text.codePointAt(i - 2) >= 0x10000) || text.codePointAt(i - 1) >= 0x10000 ? 2 : 1;
+  const keyNames = Object.fromEntries('f1 [P OP [11~ [[A,f2 [Q OQ [12~ [[B,f3 [R OR [13~ [[C,f4 [S OS [14~ [[D,f5 [15~ [[E,f6 [17~,f7 [18~,f8 [19~,f9 [20~,f10 [21~,f11 [23~,f12 [24~,paste-start [200~,paste-end [201~,up [A OA,down [B OB,right [C OC,left [D OD,clear [E OE,end [F OF [4~ [8~,home [H OH [1~ [7~,insert [2~,delete [3~,pageup [5~ [[5~,pagedown [6~ [[6~,up+shift [a,down+shift [b,right+shift [c,left+shift [d,clear+shift [e,insert+shift [2$,delete+shift [3$,pageup+shift [5$,pagedown+shift [6$,home+shift [7$,end+shift [8$,up+ctrl Oa,down+ctrl Ob,right+ctrl Oc,left+ctrl Od,clear+ctrl Oe,insert+ctrl [2^,delete+ctrl [3^,pageup+ctrl [5^,pagedown+ctrl [6^,home+ctrl [7^,end+ctrl [8^,tab+shift [Z'.split(',').flatMap(entry => { const [name, ...list] = entry.split(' '); return list.map(code => [code, name]); }));
+  // Takes one character at a time, and '' when the escape timeout ends a sequence.
+  function* emitKeys(stream) {
+    for (;;) {
+      let ch = yield, s = ch, escaped = false;
+      const key = { sequence: null, name: undefined, ctrl: false, meta: false, shift: false };
+      if (ch === '\x1b') { escaped = true; s += (ch = yield); if (ch === '\x1b') s += (ch = yield); }
+      if (escaped && (ch === 'O' || ch === '[')) {
+        let code = ch, modifier = 0;
+        if (ch === 'O') {
+          s += (ch = yield);
+          if (ch >= '0' && ch <= '9') { modifier = (ch >> 0) - 1; s += (ch = yield); }
+          code += ch;
+        } else {
+          s += (ch = yield);
+          if (ch === '[') { code += ch; s += (ch = yield); }
+          // Reads just enough for `\x1b[24;5~` (code [24~, modifier 5) or `\x1b[1;5H` (code [H, modifier 5).
+          const start = s.length - 1;
+          if (ch >= '0' && ch <= '9') { s += (ch = yield); if (ch >= '0' && ch <= '9') { s += (ch = yield); if (ch >= '0' && ch <= '9') s += (ch = yield); } }
+          if (ch === ';') { s += (ch = yield); if (ch >= '0' && ch <= '9') s += yield; }
+          const cmd = s.slice(start);
+          let match;
+          if ((match = /^(?:(\d\d?)(?:;(\d))?([~^$])|(\d{3}~))$/.exec(cmd))) { if (match[4]) code += match[4]; else { code += match[1] + match[3]; modifier = (match[2] || 1) - 1; } }
+          else if ((match = /^((\d;)?(\d))?([A-Za-z])$/.exec(cmd))) { code += match[4]; modifier = (match[3] || 1) - 1; }
+          else code += cmd;
+        }
+        Object.assign(key, { ctrl: !!(modifier & 4), meta: !!(modifier & 10), shift: !!(modifier & 1), code });
+        const [name, flag] = (keyNames[code] ?? 'undefined').split('+');
+        key.name = name;
+        if (flag) key[flag] = true;
+      } else if (ch === '\r' || ch === '\n' || ch === '\t' || ch === '\b' || ch === '\x7f' || ch === '\x1b' || ch === ' ') {
+        key.name = { '\r': 'return', '\n': 'enter', '\t': 'tab', '\b': 'backspace', '\x7f': 'backspace', '\x1b': 'escape', ' ': 'space' }[ch];
+        key.meta = escaped;
+      } else if (!escaped && ch <= '\x1a') { key.name = String.fromCharCode(ch.charCodeAt(0) + 96); key.ctrl = true; }
+      else if (/^[0-9A-Za-z]$/.test(ch)) { key.name = ch.toLowerCase(); key.shift = /^[A-Z]$/.test(ch); key.meta = escaped; }
+      else if (escaped) { key.name = ch.length ? undefined : 'escape'; key.meta = true; }
+      key.sequence = s;
+      if (s.length !== 0 && (key.name !== undefined || escaped)) stream.emit('keypress', escaped ? undefined : s, key);
+      else if (charLengthAt(s, 0) === s.length) stream.emit('keypress', s, key);
     }
-    #line(line) { const answer = this.#questions.shift(); if (answer) answer(line); else this.emit('line', line); }
-    close() { if (this.closed) return; this.closed = true; this.input.off('data', this.#data); this.input.off('end', this.#end); this.input.pause?.(); this.emit('close'); }
-    pause() { this.input.pause?.(); this.emit('pause'); return this; }
-    resume() { this.input.resume?.(); this.emit('resume'); return this; }
+  }
+  const emitKeypressEvents = (stream, iface = {}) => {
+    if (stream[kKeypress]) return;
+    stream[kKeypress] = new StringDecoder('utf8');
+    (stream[kEscape] = emitKeys(stream)).next();
+    const { escapeCodeTimeout = 500 } = iface;
+    let timer;
+    const onData = data => {
+      if (stream.listenerCount('keypress') > 0) {
+        const text = stream[kKeypress].write(data);
+        if (!text) return;
+        clearTimeout(timer);
+        iface[kSawKeyPress] = charLengthAt(text, 0) === text.length;
+        iface.isCompletionEnabled = false;
+        let length = 0;
+        for (const ch of text) {
+          length += ch.length;
+          if (length === text.length) iface.isCompletionEnabled = true;
+          try {
+            stream[kEscape].next(ch);
+            if (length === text.length && ch === '\x1b') timer = setTimeout(() => stream[kEscape].next(''), escapeCodeTimeout);
+          } catch (error) { (stream[kEscape] = emitKeys(stream)).next(); throw error; }
+        }
+      } else { stream.removeListener('data', onData); stream.on('newListener', onListener); }
+    };
+    const onListener = name => { if (name === 'keypress') { stream.on('data', onData); stream.removeListener('newListener', onListener); } };
+    if (stream.listenerCount('keypress') > 0) stream.on('data', onData); else stream.on('newListener', onListener);
+  };
+  const lineEnding = /\r?\n|\r(?!\n)|\u2028|\u2029/g, controls = /\u001B\][\s\S]*?(?:\u0007|\u001B\\|\u009C)|[\u001B\u009B][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]/g;
+  // The terminal width of a character, near the ICU one of Node.js.
+  const wide = /\p{Emoji_Presentation}|[\u1100-\u115f\u2329\u232a\u2630-\u2637\u268a-\u268f\u2e80-\u303e\u3041-\u3247\u3250-\u4dff\u4e00-\ua4c6\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6b\uff01-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe4}\u{16ff0}-\u{16ff6}\u{17000}-\u{18cd5}\u{18cff}-\u{18d1e}\u{18d80}-\u{18df2}\u{1aff0}-\u{1b122}\u{1b132}\u{1b150}-\u{1b152}\u{1b155}\u{1b164}-\u{1b167}\u{1b170}-\u{1b2fb}\u{1d300}-\u{1d376}\u{1f200}-\u{1f202}\u{1f210}-\u{1f23b}\u{1f240}-\u{1f248}\u{1f250}\u{1f251}\u{1f260}-\u{1f265}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]/u;
+  const narrow = /(?!\u00ad)[\p{Mn}\p{Me}\p{Cf}\p{Cc}]/u;
+  const charWidth = ch => ch < '\u0300' ? (ch >= ' ' && ch !== '\x7f' && !(ch >= '\x80' && ch < '\xa0') ? 1 : 0) : wide.test(ch) ? 2 : narrow.test(ch) ? 0 : 1;
+  const textWidth = text => { let width = 0; for (const ch of text.replace(controls, '')) width += charWidth(ch); return width; };
+  const abortError = (message = 'The operation was aborted', cause) => Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { name: 'AbortError', code: 'ABORT_ERR' });
+  const closedError = () => Object.assign(new Error('readline was closed'), { code: 'ERR_USE_AFTER_CLOSE' });
+  const invalid = (name, value) => Object.assign(new TypeError(`The argument '${name}' is invalid. Received ${inspect(value)}`), { code: 'ERR_INVALID_ARG_VALUE' });
+  const send = (stream, data) => { if (stream != null && data) stream.write(data); };
+  class History {
+    #rl; #size; #dedupe;
+    constructor(rl, o) {
+      if (o.history !== undefined && !Array.isArray(o.history)) throw typeError('history', 'an instance of Array', o.history);
+      if (o.size !== undefined && (typeof o.size !== 'number' || !(o.size >= 0))) throw typeof o.size !== 'number' ? typeError('size', 'of type number', o.size) : rangeError('size', '>= 0', o.size);
+      this.#rl = rl; this.#size = o.size ?? rl.historySize ?? 30; this.#dedupe = o.removeHistoryDuplicates || false;
+      this.history = o.history ?? []; this.index = -1;
+    }
+    get size() { return this.#size; }
+    get isFlushing() { return false; }
+    addHistory() {
+      const line = this.#rl.line, history = this.history;
+      if (line.length === 0) return '';
+      if (this.#size === 0 || line.trim().length === 0) return line;
+      if (history.length === 0 || history[0] !== line) {
+        if (this.#dedupe) { const at = history.indexOf(line); if (at !== -1) history.splice(at, 1); }
+        history.unshift(line);
+        if (history.length > this.#size) history.pop();
+      }
+      this.index = -1;
+      // A listener can remove the line from the history, a password for example.
+      const added = history[0];
+      this.#rl.emit('history', history);
+      return added;
+    }
+    canNavigateToNext() { return this.index > -1 && this.history.length > 0; }
+    canNavigateToPrevious() { return this.history.length !== this.index && this.history.length > 0; }
+    #find(step, search = '') {
+      const history = this.history;
+      let index = this.index + step;
+      while (index >= 0 && index < history.length && (!history[index].startsWith(search) || this.#rl.line === history[index])) index += step;
+      this.index = index;
+      return index === -1 || index === history.length ? search : history[index];
+    }
+    navigateToNext(search) { return this.canNavigateToNext() ? this.#find(-1, search || '') : null; }
+    navigateToPrevious(search) { return this.canNavigateToPrevious() ? this.#find(1, search || '') : null; }
+  }
+  const historyFields = Object.fromEntries([['history', 'history', true], ['historyIndex', 'index', true], ['historySize', 'size'], ['isFlushing', 'isFlushing']].map(([name, field, writable]) => [name, { enumerable: true, configurable: true, get() { return this.historyManager[field]; }, ...writable ? { set(value) { this.historyManager[field] = value; } } : {} }]));
+  class Interface extends EventEmitter {
+    #prompt = '> '; #oldPrompt; #question = null; #buffer; #decoder; #previousKey = null; #sawReturnAt = 0; #search = null; #lines;
+    #undo = []; #redo = []; #kills = []; #killAt = 0; #yanking = false; #reject;
+    constructor(input, output, completer, terminal) {
+      super();
+      Object.assign(this, { isCompletionEnabled: true, escapeCodeTimeout: 500, tabSize: 8 });
+      this[kSawKeyPress] = false;
+      let crlfDelay, prompt = '> ', signal, history;
+      if (input?.input) {
+        const o = input;
+        ({ output, completer, terminal, signal, crlfDelay } = o);
+        if (o.tabSize !== undefined) {
+          if (typeof o.tabSize !== 'number') throw typeError('tabSize', 'of type number', o.tabSize);
+          if (!Number.isInteger(o.tabSize)) throw rangeError('tabSize', 'an integer', o.tabSize);
+          if (o.tabSize < 1 || o.tabSize > 4294967295) throw rangeError('tabSize', '>= 1 && <= 4294967295', o.tabSize);
+          this.tabSize = o.tabSize;
+        }
+        if (o.prompt !== undefined) prompt = o.prompt;
+        if (o.escapeCodeTimeout !== undefined) { if (!Number.isFinite(o.escapeCodeTimeout)) throw invalid('input.escapeCodeTimeout', this.escapeCodeTimeout); this.escapeCodeTimeout = o.escapeCodeTimeout; }
+        if (signal && !(signal instanceof AbortSignal)) throw typeError('options.signal', 'an instance of AbortSignal', signal);
+        history = { size: o.historySize, history: o.history, removeHistoryDuplicates: o.removeHistoryDuplicates };
+        input = o.input;
+      }
+      this.setupHistoryManager(history ?? input);
+      if (completer !== undefined && typeof completer !== 'function') throw invalid('completer', completer);
+      if (terminal === undefined && output != null) terminal = !!output.isTTY;
+      Object.assign(this, { line: '', output, input, crlfDelay: crlfDelay ? Math.max(100, crlfDelay) : 100, completer });
+      this.setPrompt(prompt);
+      this.terminal = !!terminal;
+      const onError = error => this.emit('error', error);
+      input.on('error', onError);
+      if (!this.terminal) {
+        const onData = data => this._normalWrite(data), onEnd = () => { if (typeof this.#buffer === 'string' && this.#buffer.length > 0) this.emit('line', this.#buffer); this.close(); };
+        input.on('data', onData).on('end', onEnd);
+        this.once('close', () => input.removeListener('data', onData).removeListener('error', onError).removeListener('end', onEnd));
+        this.#decoder = new StringDecoder('utf8');
+      } else {
+        const onKeypress = (s, key) => {
+          this._ttyWrite(s, key);
+          // Half of a surrogate pair shows once the line is drawn again.
+          const ch = key?.sequence?.codePointAt(0);
+          if (ch >= 0xd800 && ch <= 0xdfff) this._refreshLine();
+        };
+        const onEnd = () => { if (typeof this.line === 'string' && this.line.length > 0) this.emit('line', this.line); this.close(); }, onResize = () => this._refreshLine();
+        emitKeypressEvents(input, this);
+        input.on('keypress', onKeypress).on('end', onEnd);
+        this._setRawMode(true);
+        this.cursor = 0;
+        output?.on('resize', onResize);
+        this.once('close', () => { input.removeListener('keypress', onKeypress).removeListener('error', onError).removeListener('end', onEnd); output?.removeListener('resize', onResize); });
+      }
+      if (signal) {
+        const onAbort = () => this.close();
+        if (signal.aborted) globalThis.process.nextTick(onAbort);
+        else { signal.addEventListener('abort', onAbort); this.once('close', () => signal.removeEventListener('abort', onAbort)); }
+      }
+      this.line = '';
+      input.resume();
+    }
     get columns() { return this.output?.columns || Infinity; }
-    // Without line editing the cursor is at the end of the prompt and the line. Each character counts as one column.
-    getCursorPos() { const offset = (this.#prompt + this.line).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').length, columns = this.columns; return { rows: Math.floor(offset / columns), cols: offset % columns }; }
+    get _prompt() { return this.#prompt; }
+    get _oldPrompt() { return this.#oldPrompt; }
+    get _questionCallback() { return this.#question; }
+    get _previousKey() { return this.#previousKey; }
+    get _sawReturnAt() { return this.#sawReturnAt; }
+    get _line_buffer() { return this.#buffer; }
+    get _decoder() { return this.#decoder; }
+    get _sawKeyPress() { return this[kSawKeyPress]; }
     setPrompt(prompt) { this.#prompt = prompt; }
     getPrompt() { return this.#prompt; }
-    prompt() { this.output?.write(this.#prompt); }
-    question(query, options, callback) { callback = typeof options === 'function' ? options : callback; if (this.closed) throw Object.assign(new Error('readline was closed'), { code: 'ERR_USE_AFTER_CLOSE' }); this.output?.write(query); this.#questions.push(callback); }
-    write(data) { if (!this.closed) this.#data(String(data)); }
-    // As in Node.js, lines queue from this call on, not from the first next().
+    setupHistoryManager(o) { this.historyManager = new History(this, o); if (o.onHistoryFileLoaded) o.onHistoryFileLoaded(null, this); Object.defineProperties(this, historyFields); }
+    prompt(preserveCursor) {
+      if (this.paused) this.resume();
+      if (this.terminal && globalThis.process.env.TERM !== 'dumb') { if (!preserveCursor) this.cursor = 0; this._refreshLine(); }
+      else this._writeToOutput(this.#prompt);
+    }
+    close() { if (this.closed) return; this.pause(); if (this.terminal) this._setRawMode(false); this.closed = true; this.emit('close'); }
+    pause() { if (this.closed) throw closedError(); if (this.paused) return; this.input.pause(); this.paused = true; this.emit('pause'); return this; }
+    resume() { if (this.closed) throw closedError(); if (!this.paused) return; this.input.resume(); this.paused = false; this.emit('resume'); return this; }
+    write(data, key) { if (this.closed) throw closedError(); if (this.paused) this.resume(); if (this.terminal) this._ttyWrite(data, key); else this._normalWrite(data); }
+    clearLine() { this._moveCursor(Infinity); this._writeToOutput('\r\n'); this.line = ''; this.cursor = 0; this.prevRows = 0; }
+    getCursorPos() { return this._getDisplayPos(this.#prompt + this.line.slice(0, this.cursor)); }
+    _getCursorPos() { return this.getCursorPos(); }
+    [kQuestion](query, callback, reject) {
+      if (this.closed) throw closedError();
+      this.#reject = reject;
+      if (this.#question) this.prompt();
+      else { this.#oldPrompt = this.#prompt; this.setPrompt(query); this.#question = callback; this.prompt(); }
+    }
+    [kQuestionCancel]() { if (this.#question) { this.#question = null; this.setPrompt(this.#oldPrompt); this.clearLine(); } }
+    _setRawMode(mode) { const was = this.input.isRaw; if (typeof this.input.setRawMode === 'function') this.input.setRawMode(mode); return was; }
+    _onLine(line) {
+      const callback = this.#question;
+      if (!callback) return this.emit('line', line);
+      this.#question = null; this.setPrompt(this.#oldPrompt); callback(line);
+    }
+    _writeToOutput(text) { if (typeof text !== 'string') throw typeError('stringToWrite', 'of type string', text); this.output?.write(text); }
+    _addHistory() { return this.historyManager.addHistory(); }
+    _refreshLine() {
+      const end = this._getDisplayPos(this.#prompt + this.line), cursor = this.getCursorPos(), output = this.output;
+      if (this.prevRows > 0) send(output, codes.moveCursor(0, -this.prevRows));
+      send(output, codes.cursorTo(0));
+      send(output, '\x1b[0J');
+      this._writeToOutput(this.#prompt + this.line);
+      if (end.cols === 0) this._writeToOutput(' ');
+      send(output, codes.cursorTo(cursor.cols));
+      if (end.rows > cursor.rows) send(output, codes.moveCursor(0, cursor.rows - end.rows));
+      this.prevRows = cursor.rows;
+    }
+    _normalWrite(data) {
+      if (data === undefined) return;
+      let text = this.#decoder.write(data);
+      if (this.#sawReturnAt && Date.now() - this.#sawReturnAt <= this.crlfDelay) { if (text.codePointAt(0) === 10) text = text.slice(1); this.#sawReturnAt = 0; }
+      if (!text) return;
+      const lines = /[\r\u2028\u2029]/.test(text) ? text.split(lineEnding) : text.split('\n'), last = lines.length - 1;
+      if (last === 0) { this.#buffer = (this.#buffer || '') + text; return; }
+      this.#sawReturnAt = text.endsWith('\r') ? Date.now() : 0;
+      const first = (this.#buffer || '') + lines[0];
+      this.#buffer = lines[last];
+      this._onLine(first);
+      for (let i = 1; i < last; i++) this._onLine(lines[i]);
+    }
+    #edit() { if (this.#undo.push({ text: this.line, cursor: this.cursor }) > 2048) this.#undo.shift(); }
+    _insertString(c) {
+      this.#edit();
+      const tail = this.cursor < this.line.length;
+      if (!this.isCompletionEnabled) {
+        this.line = tail ? this.line.slice(0, this.cursor) + c + this.line.slice(this.cursor) : this.line + c;
+        this.cursor += c.length;
+        return this._writeToOutput(c);
+      }
+      if (tail) { this.line = this.line.slice(0, this.cursor) + c + this.line.slice(this.cursor); this.cursor += c.length; return this._refreshLine(); }
+      const before = this.getCursorPos();
+      this.line += c; this.cursor += c.length;
+      if (before.rows < this.getCursorPos().rows) this._refreshLine(); else this._writeToOutput(c);
+    }
+    async _tabComplete(again) {
+      this.pause();
+      let value;
+      try { value = await this.completer(this.line.slice(0, this.cursor)); }
+      catch (error) { this._writeToOutput(`Tab completion error: ${inspect(error)}`); return; }
+      finally { this.resume(); }
+      this._tabCompleter(again, value);
+    }
+    _tabCompleter(again, { 0: completions, 1: completeOn }) {
+      if (!completions || completions.length === 0) return;
+      const sorted = completions.filter(item => item !== '').sort(), min = sorted[0] ?? '', max = sorted.at(-1) ?? '';
+      let prefix = min;
+      for (let i = 0; i < min.length; i++) if (min[i] !== max[i]) { prefix = min.slice(0, i); break; }
+      if (prefix.startsWith(completeOn) && prefix.length > completeOn.length) return this._insertString(prefix.slice(completeOn.length));
+      if (!completeOn.startsWith(prefix)) {
+        this.line = this.line.slice(0, this.cursor - completeOn.length) + prefix + this.line.slice(this.cursor);
+        this.cursor = this.cursor - completeOn.length + prefix.length;
+        return this._refreshLine();
+      }
+      if (!again) return;
+      this.#edit();
+      const widths = completions.map(textWidth), width = Math.max(...widths) + 2;
+      let columns = Math.floor(this.columns / width) || 1, out = '\r\n', index = 0, space = 0;
+      if (columns === Infinity) columns = 1;
+      completions.forEach((item, i) => {
+        if (item === '' || index === columns) { out += '\r\n'; index = 0; space = 0; } else out += ' '.repeat(space);
+        if (item !== '') { out += item; space = width - widths[i]; index++; } else out += '\r\n';
+      });
+      if (index !== 0) out += '\r\n\r\n';
+      this._writeToOutput(out);
+      this._refreshLine();
+    }
+    #wordLeft() { return /^\s*(?:[^\w\s]+|\w+)?/.exec([...this.line.slice(0, this.cursor)].reverse().join(''))[0].length; }
+    _wordLeft() { if (this.cursor > 0) this._moveCursor(-this.#wordLeft()); }
+    _wordRight() { if (this.cursor < this.line.length) this._moveCursor(/^(?:\s+|[^\w\s]+|\w+)\s*/.exec(this.line.slice(this.cursor))[0].length); }
+    _deleteLeft() {
+      if (this.cursor <= 0 || this.line.length <= 0) return;
+      this.#edit();
+      const size = charLengthLeft(this.line, this.cursor);
+      this.line = this.line.slice(0, this.cursor - size) + this.line.slice(this.cursor);
+      this.cursor -= size;
+      this._refreshLine();
+    }
+    _deleteRight() {
+      if (this.cursor >= this.line.length) return;
+      this.#edit();
+      this.line = this.line.slice(0, this.cursor) + this.line.slice(this.cursor + charLengthAt(this.line, this.cursor));
+      this._refreshLine();
+    }
+    _deleteWordLeft() {
+      if (this.cursor <= 0) return;
+      this.#edit();
+      const leading = this.line.slice(0, this.cursor - this.#wordLeft());
+      this.line = leading + this.line.slice(this.cursor);
+      this.cursor = leading.length;
+      this._refreshLine();
+    }
+    _deleteWordRight() {
+      if (this.cursor >= this.line.length) return;
+      this.#edit();
+      const trailing = this.line.slice(this.cursor);
+      this.line = this.line.slice(0, this.cursor) + trailing.slice(/^(?:\s+|\W+|\w+)\s*/.exec(trailing)[0].length);
+      this._refreshLine();
+    }
+    #kill(text) { if (!text || text === this.#kills[0]) return; this.#kills.unshift(text); this.#killAt = 0; if (this.#kills.length > 32) this.#kills.pop(); }
+    _deleteLineLeft() { this.#edit(); const text = this.line.slice(0, this.cursor); this.line = this.line.slice(this.cursor); this.cursor = 0; this.#kill(text); this._refreshLine(); }
+    _deleteLineRight() { this.#edit(); const text = this.line.slice(this.cursor); this.line = this.line.slice(0, this.cursor); this.#kill(text); this._refreshLine(); }
+    _line() {
+      const line = this._addHistory();
+      this.#undo = []; this.#redo = [];
+      this.clearLine();
+      this._onLine(line);
+    }
+    #history(next) {
+      const manager = this.historyManager;
+      if (!(next ? manager.canNavigateToNext() : manager.canNavigateToPrevious())) return;
+      this.#edit();
+      this.line = next ? manager.navigateToNext(this.#search) : manager.navigateToPrevious(this.#search);
+      this.cursor = this.line.length;
+      this._refreshLine();
+    }
+    _historyNext() { this.#history(true); }
+    _historyPrev() { this.#history(false); }
+    _getDisplayPos(text) {
+      const columns = this.columns;
+      let offset = 0, rows = 0;
+      for (const ch of text.replace(controls, '')) {
+        if (ch === '\n') { rows += Math.ceil(offset / columns) || 1; offset = 0; continue; }
+        if (ch === '\t') { offset += this.tabSize - (offset % this.tabSize); continue; }
+        const width = charWidth(ch);
+        if (width === 2 && (offset + 1) % columns === 0) offset++;
+        offset += width;
+      }
+      const cols = offset % columns;
+      return { cols, rows: rows + (offset - cols) / columns };
+    }
+    _moveCursor(dx) {
+      if (dx === 0) return;
+      const before = this.getCursorPos();
+      this.cursor = Math.min(Math.max(this.cursor + dx, 0), this.line.length);
+      const after = this.getCursorPos();
+      if (before.rows === after.rows) send(this.output, codes.moveCursor(after.cols - before.cols, 0)); else this._refreshLine();
+    }
+    #restore(from, to) {
+      if (!from.length) return;
+      to.push({ text: this.line, cursor: this.cursor });
+      ({ text: this.line, cursor: this.cursor } = from.pop());
+      this._refreshLine();
+    }
+    _ttyWrite(s, key) {
+      const previous = this.#previousKey;
+      key ||= {};
+      this.#previousKey = key;
+      if (!key.meta || key.name !== 'y') this.#yanking = false;
+      // Up and down find the history lines that start with the text before the cursor.
+      if ((key.name === 'up' || key.name === 'down') && !key.ctrl && !key.meta && !key.shift) this.#search ??= this.line.slice(0, this.cursor);
+      else if (this.#search !== null) { this.#search = null; if (this.history.length === this.historyIndex) this.historyIndex = -1; }
+      if (typeof key.sequence === 'string') {
+        const code = key.sequence.codePointAt(0);
+        if (code === 0x1f) return this.#restore(this.#undo, this.#redo);
+        if (code === 0x1e) return this.#restore(this.#redo, this.#undo);
+      }
+      if (key.name === 'escape') return;
+      const process = globalThis.process;
+      if (key.ctrl && key.shift) {
+        if (key.name === 'backspace') this._deleteLineLeft(); else if (key.name === 'delete') this._deleteLineRight();
+      } else if (key.ctrl) {
+        switch (key.name) {
+          case 'c':
+            if (this.listenerCount('SIGINT') > 0) this.emit('SIGINT');
+            else { this.close(); this.#reject?.(abortError('Aborted with Ctrl+C')); }
+            break;
+          case 'h': this._deleteLeft(); break;
+          case 'd':
+            if (this.cursor === 0 && this.line.length === 0) { this.close(); this.#reject?.(abortError('Aborted with Ctrl+D')); }
+            else if (this.cursor < this.line.length) this._deleteRight();
+            break;
+          case 'u': this._deleteLineLeft(); break;
+          case 'k': this._deleteLineRight(); break;
+          case 'a': this._moveCursor(-Infinity); break;
+          case 'e': this._moveCursor(Infinity); break;
+          case 'b': this._moveCursor(-charLengthLeft(this.line, this.cursor)); break;
+          case 'f': this._moveCursor(charLengthAt(this.line, this.cursor)); break;
+          case 'l': send(this.output, codes.cursorTo(0, 0)); send(this.output, '\x1b[0J'); this._refreshLine(); break;
+          case 'n': this._historyNext(); break;
+          case 'p': this._historyPrev(); break;
+          case 'y': if (this.#kills.length) { this.#yanking = true; this._insertString(this.#kills[this.#killAt]); } break;
+          case 'z':
+            if (process.platform === 'win32') break;
+            if (this.listenerCount('SIGTSTP') > 0) { this.emit('SIGTSTP'); break; }
+            process.once('SIGCONT', () => {
+              if (!this.paused) { this.pause(); this.emit('SIGCONT'); }
+              this._setRawMode(true);
+              this._refreshLine();
+            });
+            this._setRawMode(false);
+            process.kill(process.pid, 'SIGTSTP');
+            break;
+          case 'w': case 'backspace': this._deleteWordLeft(); break;
+          case 'delete': this._deleteWordRight(); break;
+          case 'left': this._wordLeft(); break;
+          case 'right': this._wordRight(); break;
+        }
+      } else if (key.meta) {
+        switch (key.name) {
+          case 'b': this._wordLeft(); break;
+          case 'f': this._wordRight(); break;
+          case 'd': case 'delete': this._deleteWordRight(); break;
+          case 'backspace': this._deleteWordLeft(); break;
+          case 'y':
+            if (this.#yanking && this.#kills.length > 1) {
+              const last = this.#kills[this.#killAt];
+              this.#killAt = (this.#killAt + 1) % this.#kills.length;
+              const text = this.#kills[this.#killAt], head = this.line.slice(0, this.cursor - last.length);
+              this.line = head + text + this.line.slice(this.cursor);
+              this.cursor = head.length + text.length;
+              this._refreshLine();
+            }
+            break;
+        }
+      } else {
+        if (this.#sawReturnAt && key.name !== 'enter') this.#sawReturnAt = 0;
+        switch (key.name) {
+          case 'return': this.#sawReturnAt = Date.now(); this._line(); break;
+          case 'enter': if (this.#sawReturnAt === 0 || Date.now() - this.#sawReturnAt > this.crlfDelay) this._line(); this.#sawReturnAt = 0; break;
+          case 'backspace': this._deleteLeft(); break;
+          case 'delete': this._deleteRight(); break;
+          case 'left': this._moveCursor(-charLengthLeft(this.line, this.cursor)); break;
+          case 'right': this._moveCursor(charLengthAt(this.line, this.cursor)); break;
+          case 'home': this._moveCursor(-Infinity); break;
+          case 'end': this._moveCursor(Infinity); break;
+          case 'up': this._historyPrev(); break;
+          case 'down': this._historyNext(); break;
+          case 'tab':
+            if (typeof this.completer === 'function' && this.isCompletionEnabled) { this._tabComplete(previous?.name === 'tab'); break; }
+          // falls through
+          default:
+            if (typeof s === 'string' && s) {
+              let at = 0, match;
+              for (lineEnding.lastIndex = 0; (match = lineEnding.exec(s)) !== null;) {
+                this._insertString(s.slice(at, match.index));
+                at = lineEnding.lastIndex;
+                this._line();
+                lineEnding.lastIndex = at;
+              }
+              this._insertString(s.slice(at));
+            }
+        }
+      }
+    }
+    #lineStream;
     [Symbol.asyncIterator]() {
-      const forward = error => this.emit('error', error), lines = EventEmitter.on(this, 'line', { close: ['close'] });
-      this.input.on('error', forward);
-      return (async function* (rl) {
-        try { for await (const [line] of lines) yield line; }
-        finally { rl.input.off('error', forward); rl.close(); }
-      })(this);
+      if (this.#lineStream) return this.#lineStream;
+      const events = EventEmitter.on(this, 'line', { close: ['close'], highWaterMark: 1024 });
+      return this.#lineStream = { __proto__: events, next: () => events.next().then(result => result.done ? result : { value: result.value[0], done: false }) };
+    }
+    [Symbol.dispose]() { this.close(); }
+  }
+  class ReadlineInterface extends Interface {
+    constructor(input, output, completer, terminal) {
+      // The legacy completer takes a callback, so a function of another length gives its result at once.
+      if (input?.input && typeof input.completer === 'function' && input.completer.length !== 2) { const { completer } = input; input.completer = (v, callback) => callback(null, completer(v)); }
+      else if (typeof completer === 'function' && completer.length !== 2) { const plain = completer; completer = (v, callback) => callback(null, plain(v)); }
+      super(input, output, completer, terminal);
+    }
+    question(query, options, callback) {
+      callback = typeof options === 'function' ? options : callback;
+      const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
+      if (signal) {
+        if (signal.aborted) return;
+        const onAbort = () => this[kQuestionCancel](), done = callback;
+        signal.addEventListener('abort', onAbort);
+        callback = answer => { signal.removeEventListener('abort', onAbort); return done?.(answer); };
+      }
+      if (typeof callback === 'function') this[kQuestion](query, callback);
+    }
+    _tabComplete(again) {
+      this.pause();
+      this.completer(this.line.slice(0, this.cursor), (error, value) => {
+        this.resume();
+        if (error) return this._writeToOutput(`Tab completion error: ${inspect(error)}`);
+        this._tabCompleter(again, value);
+      });
     }
   }
+  ReadlineInterface.prototype.question[Symbol.for('nodejs.util.promisify.custom')] = function question(query, options) {
+    const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
+    if (signal?.aborted) return Promise.reject(abortError(undefined, signal.reason));
+    return new Promise((resolve, reject) => {
+      let callback = resolve;
+      if (signal) {
+        const onAbort = () => reject(abortError(undefined, signal.reason));
+        signal.addEventListener('abort', onAbort);
+        callback = answer => { signal.removeEventListener('abort', onAbort); resolve(answer); };
+      }
+      this.question(query, options, callback);
+    });
+  };
   class PromiseInterface extends Interface {
-    question(query, options = {}) { return new Promise((resolve, reject) => { if (options.signal?.aborted) return reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' })); super.question(query, resolve); }); }
+    question(query, options = {}) {
+      return new Promise((resolve, reject) => {
+        let callback = resolve;
+        const signal = options?.signal;
+        if (signal) {
+          if (signal.aborted) return reject(abortError(undefined, signal.reason));
+          const onAbort = () => { this[kQuestionCancel](); reject(abortError(undefined, signal.reason)); };
+          signal.addEventListener('abort', onAbort);
+          callback = answer => { signal.removeEventListener('abort', onAbort); resolve(answer); };
+        }
+        this[kQuestion](query, callback, reject);
+      });
+    }
   }
-  const terminal = (stream, data, callback) => { if (!stream) { callback?.(); return true; } return stream.write(data, callback); };
+  const terminal = (stream, data, callback) => { if (stream == null || !data) { if (typeof callback === 'function') globalThis.process.nextTick(callback, null); return true; } return stream.write(data, callback); };
   class Readline {
     #stream; #auto; #todo = [];
     constructor(stream, { autoCommit = false } = {}) { this.#stream = stream; this.#auto = autoCommit; }
@@ -283,13 +766,13 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     rollback() { this.#todo = []; return this; }
   }
   const readline = {
-    Interface, createInterface: (...args) => new Interface(...args),
+    Interface: new Proxy(ReadlineInterface, { apply: (target, self, args) => new target(...args) }), createInterface: function createInterface(input, output, completer, terminal) { return new ReadlineInterface(input, output, completer, terminal); },
     clearLine: (stream, direction, callback) => terminal(stream, codes.clearLine(direction), callback),
     clearScreenDown: (stream, callback) => terminal(stream, '\x1b[0J', callback),
     cursorTo: (stream, x, y, callback) => { if (typeof y === 'function') { callback = y; y = undefined; } return terminal(stream, codes.cursorTo(x, y), callback); },
     moveCursor: (stream, dx, dy, callback) => terminal(stream, codes.moveCursor(dx, dy), callback),
-    emitKeypressEvents() {},
-    promises: { Interface: PromiseInterface, Readline, createInterface: (...args) => new PromiseInterface(...args) },
+    emitKeypressEvents,
+    promises: { Interface: PromiseInterface, Readline, createInterface: function createInterface(input, output, completer, terminal) { return new PromiseInterface(input, output, completer, terminal); } },
   };
 
   const hashes = ['md5', 'ripemd160', 'sha1', 'sha224', 'sha256', 'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512', 'sha384', 'sha512', 'sha512-256', 'shake128', 'shake256'];

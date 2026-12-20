@@ -1721,6 +1721,39 @@ fn node_console_process_workers_fs_and_sqlite_extras() {
 }
 
 #[test]
+fn node_readline_keys_and_terminal_line_editing() {
+  run(
+    r#"
+        const {assert,events,readline,stream}=__omapp;
+        const keys = new stream.PassThrough(), seen = [];
+        readline.emitKeypressEvents(keys, { escapeCodeTimeout: 20 });
+        keys.on('keypress', (s, key) => seen.push([s, key.name, key.ctrl, key.meta, key.shift]));
+        keys.write('aB\x03\x1b[1;5C\x1bb\x1b[200~'); keys.write(Buffer.from([0xe4, 0xb8])); keys.write(Buffer.from([0xad]));
+        keys.write('\x1b'); await new Promise(resolve => setTimeout(resolve, 60));
+        assert.deepStrictEqual(seen, [['a', 'a', false, false, false], ['B', 'b', false, false, true], ['\x03', 'c', true, false, false], [undefined, 'right', true, false, false], [undefined, 'b', false, true, false], [undefined, 'paste-start', false, false, false], ['\u4e2d', undefined, false, false, false], [undefined, 'escape', false, true, false]]);
+        class Input extends events.EventEmitter { resume() {} pause() {} }
+        const input = new Input(), written = [], output = { columns: 80, write: text => { written.push(text); return true; }, on() {}, removeListener() {} };
+        const rl = readline.createInterface({ input, output, terminal: true, prompt: '> ', historySize: 2 }), lines = [], signals = [];
+        rl.on('line', line => lines.push(line)).on('SIGINT', () => signals.push('SIGINT')).on('SIGTSTP', () => signals.push('SIGTSTP'));
+        input.emit('data', 'abc\x1b[D\x1b[DX\r');
+        input.emit('data', 'one two\x17\x01Z\x05!\r');
+        input.emit('data', '\x1b[A'); assert.strictEqual(rl.line, 'Zone !');
+        input.emit('data', '\x1b[A\r');
+        input.emit('data', 'xy\x15\x03\x1a');
+        assert.deepStrictEqual(lines, ['aXbc', 'Zone !', 'aXbc']); assert.deepStrictEqual(rl.history, ['aXbc', 'Zone !']); assert.deepStrictEqual(signals, ['SIGINT', 'SIGTSTP']);
+        assert.ok(written.includes('\x1b[1G') && written.includes('\x1b[0J'));
+        rl.question('name? ', answer => lines.push('answer ' + answer)); input.emit('data', 'Bob\r'); assert.strictEqual(lines.at(-1), 'answer Bob');
+        rl.close();
+        const quiet = new Input(), asked = readline.promises.createInterface({ input: quiet, output, terminal: true }), question = asked.question('? ');
+        quiet.emit('data', '\x03');
+        await assert.rejects(question, { name: 'AbortError', message: 'Aborted with Ctrl+C' }); assert.ok(asked.closed);
+        const lined = []; for await (const line of readline.createInterface({ input: stream.Readable.from(['a\rb\u2028c\r', '\nd']) })) lined.push(line);
+        assert.deepStrictEqual(lined, ['a', 'b', 'c', 'd']);
+    "#,
+  );
+}
+
+#[test]
 fn node_zlib_options_and_errors() {
   run(
     r#"
