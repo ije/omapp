@@ -176,8 +176,13 @@ class HTMLImageElement extends HTMLElement {
   }
 }
 HTMLImageElement.prototype._density = 1;
-// A `data:` URL goes through fetch(), which decodes it as browsers do.
+// A plain base64 `data:` URL is decoded here, and other `data:` URLs go through fetch(), which decodes them as browsers do.
 const resource = async (source, kind) => {
+  if (source.startsWith('data:')) {
+    const comma = source.indexOf(',');
+    if (source.lastIndexOf(';base64', comma) === comma - 7 && source.indexOf('%', comma) < 0)
+      return Uint8Array.fromBase64(source.slice(comma + 1));
+  }
   if (/^(app|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
   const response = await fetch(source);
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
