@@ -2084,10 +2084,12 @@ impl LayoutTree<'_> {
                 .width;
               width + margins
             };
-            let width = match item.subgrid[0] {
-              true => (size - margins).max(0.),
-              false => (size - margins).maybe_clamp(least, most).max(0.),
-            };
+            // Like Chrome, a cell fills its column, whose width took the min and max widths of the cell.
+            let width =
+              match item.subgrid[0] || table.is_some() && item.flags & GridItem::CAPTION == 0 {
+                true => (size - margins).max(0.),
+                false => (size - margins).maybe_clamp(least, most).max(0.),
+              };
             // A subgrid of columns is as tall as its rows on the parent's columns. The items of a subgrid of rows
             // give the rows their heights.
             if item.subgrid[0] {
@@ -2843,7 +2845,7 @@ impl LayoutTree<'_> {
         true => Some((area - margins).max(0.)),
         false => known.map(|height| height.maybe_clamp(least.height, most.height).max(0.)),
       };
-      let inner = match item.subgrid[0] {
+      let inner = match item.subgrid[0] || table.is_some() && !caption {
         true => (width - margin.left - margin.right).max(0.),
         false => (width - margin.left - margin.right)
           .maybe_clamp(least.width, most.width)

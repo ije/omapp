@@ -6055,3 +6055,34 @@ fn inline_boxes_without_text_take_no_width_or_height_like_chrome() {
     assert_eq!(rects[id], rect, "{id} {text}");
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn table_cells_fill_their_columns_whatever_their_max_width_like_chrome() {
+  // Tailwind `max-w-24 truncate` on a cell: the max width limits what the cell gives its column, not the cell.
+  let page = "<body style='margin:0;font:16px/20px Helvetica'><style>.w{width:400px}</style>\
+    <div class=w><table style='width:376px;border-collapse:collapse'><tr><td id=a1 style='max-width:96px;overflow:hidden;\
+    white-space:nowrap;text-overflow:ellipsis'>A very long name that truncates</td><td id=a2>Owner</td></tr></table></div>\
+    <div class=w><table><tr><td id=b1 style='width:50px;max-width:20px'>x</td><td id=b2>y</td></tr></table></div>\
+    <div class=w><table><tr><td id=c1 style='width:50px;min-width:80px'>x</td><td>y</td></tr></table></div>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await draw();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a1", "0,0,250.45,22"),
+    ("a2", "250.45,0,125.55,22"),
+    ("b1", "2,2,22,22"),
+    ("b2", "26,2,10,22"),
+    ("c1", "2,2,82,22"),
+  ] {
+    assert_eq!(rects[id], rect, "{id} {text}");
+  }
+}

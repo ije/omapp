@@ -374,9 +374,17 @@ pub(super) fn item(cx: &Cx, fr: &Frame, mut el: renderer::Node, natural: bool) -
           _ => renderer::CellWidth::Auto,
         }
       }
+      // Like Chrome, the min and max widths of the cell limit the width it gives its column.
       Some(value) => units
         .resolve(value, 0.)
         .map_or(renderer::CellWidth::Auto, |width| {
+          let limit = |prop| {
+            (style.get(prop))
+              .filter(|value| !value.contains('%'))
+              .and_then(|value| units.resolve(value, 0.))
+          };
+          let width = (limit(Prop::MAX_WIDTH)).map_or(width, |most| width.min(most));
+          let width = (limit(Prop::MIN_WIDTH)).map_or(width, |least| width.max(least));
           renderer::CellWidth::Px((width.max(0.) + side()).to_bits())
         }),
       None => renderer::CellWidth::Auto,
