@@ -872,13 +872,13 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   class Dir {
     #entries;
     constructor(path, entries) { this.path = path; this.#entries = entries; }
-    readSync() { return this.#entries.shift() ?? null; }
-    read(callback) { const entry = this.readSync(); if (callback) queueMicrotask(() => callback(null, entry)); else return Promise.resolve(entry); }
-    closeSync() { this.#entries = []; }
-    close(callback) { this.closeSync(); if (callback) queueMicrotask(() => callback(null)); else return Promise.resolve(); }
-    async *[Symbol.asyncIterator]() { for (let entry; (entry = this.readSync());) yield entry; }
-    [Symbol.dispose]() { this.closeSync(); }
-    [Symbol.asyncDispose]() { return this.close(); }
+    readSync() { if (!this.#entries) throw error(Error, 'ERR_DIR_CLOSED', 'Directory handle was closed'); return this.#entries.shift() ?? null; }
+    read(callback) { if (!callback) { try { return Promise.resolve(this.readSync()); } catch (error) { return Promise.reject(error); } } const entry = this.readSync(); queueMicrotask(() => callback(null, entry)); }
+    closeSync() { if (!this.#entries) throw error(Error, 'ERR_DIR_CLOSED', 'Directory handle was closed'); this.#entries = null; }
+    close(callback) { let failed = null; try { this.closeSync(); } catch (error) { if (!callback) return Promise.reject(error); failed = error; } if (callback) queueMicrotask(() => callback(failed)); else return Promise.resolve(); }
+    async *[Symbol.asyncIterator]() { try { for (let entry; (entry = this.readSync());) yield entry; } finally { if (this.#entries) this.closeSync(); } }
+    [Symbol.dispose]() { if (this.#entries) this.closeSync(); }
+    [Symbol.asyncDispose]() { return this.#entries ? this.close() : Promise.resolve(); }
   }
   files.Dir = Dir;
   files.opendirSync = (value, o) => new Dir(pathArg(value), files.readdirSync(value, { ...options(o), withFileTypes: true }));
