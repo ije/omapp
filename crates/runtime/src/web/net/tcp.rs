@@ -26,7 +26,9 @@ enum Command {
   Write(Vec<u8>),
   End,
   NoDelay(bool),
-  KeepAlive(bool, u64),
+  // Enable, then the delay and the interval in seconds, and the probe count.
+  KeepAlive(bool, u64, Option<u64>, Option<u32>),
+  Tos(u32),
   // Closes with a TCP RST.
   Reset,
   Tls(Box<Upgrade>),
@@ -88,31 +90,15 @@ impl ServerCertVerifier for Checked {
       CertificateError::Revoked => ("CERT_REVOKED", "certificate revoked".into()),
       CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
         let presented = match &error {
-          CertificateError::NotValidForNameContext { presented, .. } => presented
-            .iter()
-            .map(|name| {
-              name
-                .replace("DnsName(\"", "DNS:")
-                .replace("IpAddress(", "IP Address:")
-                .trim_end_matches(['"', ')'])
-                .to_owned()
-            })
-            .collect::<Vec<_>>()
-            .join(", "),
-          _ => String::new(),
-        };
-        let target = match server_name {
-          ServerName::IpAddress(_) => {
-            format!("IP: {} is not in the cert's list: ", server_name.to_str())
-          }
-          _ => format!(
-            "Host: {}. is not in the cert's altnames: ",
-            server_name.to_str()
-          ),
+          CertificateError::NotValidForNameContext { presented, .. } => presented.as_slice(),
+          _ => &[],
         };
         (
           "ERR_TLS_CERT_ALTNAME_INVALID",
-          format!("Hostname/IP does not match certificate's altnames: {target}{presented}"),
+          format!(
+            "Hostname/IP does not match certificate's altnames: {}",
+            altnames(server_name, presented)
+          ),
         )
       }
       CertificateError::UnknownIssuer if intermediates.is_empty() && own(end_entity) => (
@@ -164,6 +150,31 @@ impl ServerCertVerifier for Checked {
     self.verifier.supported_verify_schemes()
   }
 }
+// The reason of ERR_TLS_CERT_ALTNAME_INVALID, as Node.js words it.
+fn altnames(server_name: &ServerName<'_>, presented: &[String]) -> String {
+  let presented = presented
+    .iter()
+    .map(|name| {
+      name
+        .replace("DnsName(\"", "DNS:")
+        .replace("IpAddress(", "IP Address:")
+        .trim_end_matches(['"', ')'])
+        .to_owned()
+    })
+    .collect::<Vec<_>>()
+    .join(", ");
+  match server_name {
+    ServerName::IpAddress(_) => format!(
+      "IP: {} is not in the cert's list: {presented}",
+      server_name.to_str()
+    ),
+    _ => format!(
+      "Host: {}. is not in the cert's altnames: {presented}",
+      server_name.to_str()
+    ),
+  }
+}
+
 trait Transport: AsyncRead + AsyncWrite + Send + Unpin + 'static {
   fn control(&self) -> std::io::Result<socket2::Socket>;
   fn address(&self) -> Value;
@@ -247,7 +258,7 @@ fn failure((error, syscall, mut details): Failure) -> Value {
 }
 
 async fn run(
-  mut stream: Accepted,
+  (mut stream, extra): (Accepted, Value),
   mut pending: Option<Box<Upgrade>>,
   mut commands: mpsc::UnboundedReceiver<Command>,
   mut paused: watch::Receiver<bool>,
@@ -261,7 +272,7 @@ async fn run(
     sent
   };
   let io = |syscall| move |error| (error, syscall, json!({}));
-  if !events(json!({"kind":"connect","address":stream.address()}).into()).await {
+  if !events(json!({"kind":"connect","address":stream.address(),"attempted":extra}).into()).await {
     return Ok(());
   }
   // A tunnel has no socket of its own to set options on.
@@ -432,14 +443,36 @@ async fn run(
               .as_ref()
               .map(|control| control.set_tcp_nodelay(value));
           }
-          Command::KeepAlive(value, delay) => {
+          Command::KeepAlive(value, delay, interval, count) => {
             let Some(control) = &control else { continue };
             let _ = control.set_keepalive(value);
-            if value && delay > 0 {
-              let _ = control.set_tcp_keepalive(
-                &socket2::TcpKeepalive::new().with_time(Duration::from_millis(delay)),
-              );
+            if value {
+              let mut keepalive = socket2::TcpKeepalive::new();
+              if delay > 0 {
+                keepalive = keepalive.with_time(Duration::from_secs(delay));
+              }
+              if let Some(interval) = interval {
+                keepalive = keepalive.with_interval(Duration::from_secs(interval));
+              }
+              #[cfg(not(windows))]
+              if let Some(count) = count {
+                keepalive = keepalive.with_retries(count);
+              }
+              #[cfg(windows)]
+              let _ = count;
+              let _ = control.set_tcp_keepalive(&keepalive);
             }
+          }
+          Command::Tos(value) => {
+            let Some(control) = &control else { continue };
+            #[cfg(not(windows))]
+            if let Ok(address) = control.local_addr()
+              && address.is_ipv6()
+            {
+              let _ = control.set_tclass_v6(value);
+              continue;
+            }
+            let _ = control.set_tos_v4(value);
           }
           Command::Reset => {
             let _ = control
@@ -473,6 +506,8 @@ fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8
       "cipher": session.negotiated_cipher_suite().map(|suite| u16::from(suite.suite())),
       "alpn": session.alpn_protocol().map(String::from_utf8_lossy),
       "error": error,
+      "resumed": session.handshake_kind() == Some(rustls::HandshakeKind::Resumed),
+      "group": session.negotiated_key_exchange_group().map(|group| u16::from(group.name())),
   });
   for (name, algorithm) in [
     ("fingerprint", &ring::digest::SHA1_FOR_LEGACY_USE_ONLY),
@@ -491,6 +526,9 @@ fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8
 }
 
 type Accepted = Box<dyn Transport>;
+// A stream that opens, and the fields that it adds to its `connect` event.
+type Opening =
+  std::pin::Pin<Box<dyn std::future::Future<Output = Result<(Accepted, Value), Failure>> + Send>>;
 // Bytes read but not yet taken by the reader in JavaScript. Reads stop at READ_AHEAD, so a paused socket stops reading.
 type Unread = (AtomicUsize, tokio::sync::Notify);
 const READ_AHEAD: usize = 256 << 10;
@@ -550,18 +588,13 @@ pub(crate) struct State {
 impl State {
   fn start(
     &mut self,
-    future: impl std::future::Future<Output = Result<Accepted, Failure>> + Send + 'static,
+    future: impl std::future::Future<Output = Result<(Accepted, Value), Failure>> + Send + 'static,
   ) -> Result<u64> {
     // Boxed, so the task below is compiled once for all kinds of sockets.
-    let future: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>> = Box::pin(future);
+    let future: Opening = Box::pin(future);
     self.spawn(future, None, false)
   }
-  fn spawn(
-    &mut self,
-    future: std::pin::Pin<Box<dyn std::future::Future<Output = Result<Accepted, Failure>> + Send>>,
-    pending: Option<Box<Upgrade>>,
-    paused: bool,
-  ) -> Result<u64> {
+  fn spawn(&mut self, future: Opening, pending: Option<Box<Upgrade>>, paused: bool) -> Result<u64> {
     let (commands, incoming) = mpsc::unbounded_channel();
     let (paused, pausing) = watch::channel(paused);
     let unread = Arc::new(Unread::default());
@@ -659,7 +692,7 @@ impl State {
         stream.set_nonblocking(true)?;
         let id = self.start(async move {
           tokio::net::UnixStream::from_std(stream)
-            .map(|stream| Box::new(stream) as Accepted)
+            .map(|stream| (Box::new(stream) as Accepted, Value::Null))
             .map_err(|error| (error, "connect", json!({})))
         })?;
         Ok(json!(id))
@@ -671,7 +704,7 @@ impl State {
             #[cfg(unix)]
             return tokio::net::UnixStream::connect(path)
               .await
-              .map(|stream| Box::new(stream) as Accepted)
+              .map(|stream| (Box::new(stream) as Accepted, Value::Null))
               .map_err(|error| (error, "connect", json!({"address":path})));
             // While all instances are busy (ERROR_PIPE_BUSY), the server makes the next one. libuv waits 30 s too.
             #[cfg(windows)]
@@ -679,7 +712,7 @@ impl State {
               let deadline = std::time::Instant::now() + Duration::from_secs(30);
               loop {
                 match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
-                  Ok(pipe) => return Ok(Box::new(pipe) as Accepted),
+                  Ok(pipe) => return Ok((Box::new(pipe) as Accepted, Value::Null)),
                   Err(error)
                     if error.raw_os_error() == Some(231)
                       && std::time::Instant::now() < deadline =>
@@ -691,6 +724,7 @@ impl State {
               }
             }
           }
+          use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
           let host = options["host"].as_str().unwrap_or("localhost");
           let port = options["port"]
             .as_u64()
@@ -708,53 +742,114 @@ impl State {
           let local = options["localAddress"].as_str().filter(|ip| !ip.is_empty());
           let bind_error = |error| (error, "bind", json!({"address":local,"port":local_port}));
           let local = local
-            .map(|ip| ip.parse::<std::net::IpAddr>())
+            .map(|ip| ip.parse::<IpAddr>())
             .transpose()
             .map_err(|_| bind_error(std::io::ErrorKind::InvalidInput.into()))?;
-          let mut last = lookup();
-          for address in tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|_| lookup())?
-          {
-            if matches!(family, Some(4 | 6)) && address.is_ipv4() != (family == Some(4)) {
-              continue;
-            }
-            let result = if local.is_some() || local_port != 0 {
-              use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-              if local.is_some_and(|ip| ip.is_ipv4() != address.is_ipv4()) {
-                last = bind_error(std::io::ErrorKind::InvalidInput.into());
-                continue;
+          // The addresses of a `lookup` function of JavaScript, or of the system.
+          let mut addresses: Vec<SocketAddr> = match options["addresses"].as_array() {
+            Some(list) => list
+              .iter()
+              .filter_map(|ip| ip.as_str()?.parse().ok())
+              .map(|ip| SocketAddr::new(ip, port))
+              .collect(),
+            None => tokio::net::lookup_host((host, port))
+              .await
+              .map_err(|_| lookup())?
+              .filter(|address| {
+                !matches!(family, Some(4 | 6)) || address.is_ipv4() == (family == Some(4))
+              })
+              .collect(),
+          };
+          // With `autoSelectFamily`, as in Node.js, the families take turns, from the family of the first address, and
+          // each attempt but the last has a time limit. Without it, only the first address is tried.
+          let limit = options["attempt"].as_u64().map(Duration::from_millis);
+          if limit.is_some() && !addresses.is_empty() {
+            let mut unique = Vec::new();
+            for address in addresses {
+              if !unique.contains(&address) {
+                unique.push(address);
               }
-              let (socket, any) = if address.is_ipv4() {
-                (TcpSocket::new_v4(), IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+            }
+            let first = unique[0].is_ipv4();
+            let (mut same, mut other): (Vec<_>, Vec<_>) = unique
+              .into_iter()
+              .partition(|address| address.is_ipv4() == first);
+            same.reverse();
+            other.reverse();
+            addresses = Vec::new();
+            while !same.is_empty() || !other.is_empty() {
+              addresses.extend(same.pop());
+              addresses.extend(other.pop());
+            }
+          } else {
+            addresses.truncate(1);
+          }
+          let count = addresses.len();
+          let names = |list: &[SocketAddr]| -> Vec<String> {
+            list
+              .iter()
+              .map(|address| format!("{}:{}", address.ip(), address.port()))
+              .collect()
+          };
+          let mut errors = Vec::new();
+          for (index, address) in addresses.iter().copied().enumerate() {
+            let attempt = async {
+              if local.is_some() || local_port != 0 {
+                if local.is_some_and(|ip| ip.is_ipv4() != address.is_ipv4()) {
+                  return Err(bind_error(std::io::ErrorKind::InvalidInput.into()));
+                }
+                let (socket, any) = if address.is_ipv4() {
+                  (TcpSocket::new_v4(), IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+                } else {
+                  (TcpSocket::new_v6(), IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+                };
+                let socket = socket.map_err(bind_error)?;
+                let source = SocketAddr::new(local.unwrap_or(any), local_port);
+                socket.bind(source).map_err(|error| {
+                  (
+                    error,
+                    "bind",
+                    json!({"address":source.ip(),"port":local_port}),
+                  )
+                })?;
+                socket.connect(address).await
               } else {
-                (TcpSocket::new_v6(), IpAddr::V6(Ipv6Addr::UNSPECIFIED))
-              };
-              let socket = socket.map_err(bind_error)?;
-              let source = SocketAddr::new(local.unwrap_or(any), local_port);
-              socket.bind(source).map_err(|error| {
+                TcpStream::connect(address).await
+              }
+              .map_err(|error| {
                 (
-                  error,
-                  "bind",
-                  json!({"address":source.ip(),"port":local_port}),
-                )
-              })?;
-              socket.connect(address).await
-            } else {
-              TcpStream::connect(address).await
-            };
-            match result {
-              Ok(stream) => return Ok(Box::new(stream) as Accepted),
-              Err(error) => {
-                last = (
                   error,
                   "connect",
                   json!({"address":address.ip().to_string(),"port":port}),
                 )
+              })
+            };
+            let result = match limit {
+              Some(limit) if index + 1 < count => {
+                match tokio::time::timeout(limit, attempt).await {
+                  Ok(result) => result,
+                  Err(_) => continue,
+                }
               }
+              _ => attempt.await,
+            };
+            match result {
+              Ok(stream) => {
+                let attempted = (count > 1).then(|| names(&addresses[..=index]));
+                return Ok((Box::new(stream) as Accepted, json!(attempted)));
+              }
+              Err(error) => errors.push(error),
             }
           }
-          Err(last)
+          if count > 1 {
+            let list: Vec<_> = errors.into_iter().map(failure).collect();
+            return Err((
+              std::io::ErrorKind::TimedOut.into(),
+              "connect",
+              json!({"errors":list,"attempted":names(&addresses)}),
+            ));
+          }
+          Err(errors.pop().unwrap_or_else(lookup))
         })?;
         Ok(json!(id))
       }
@@ -765,10 +860,71 @@ impl State {
           .transpose()?;
         let runtime = crate::web::network()?;
         let _guard = runtime.enter();
-        let (listener, address, bound) = if let Some(path) = options["path"].as_str() {
+        let named = |address: std::net::SocketAddr| json!({"address":address.ip().to_string(),"family":if address.is_ipv4(){"IPv4"}else{"IPv6"},"port":address.port()});
+        let (listener, address, bound) = if let Some(fd) = options["fd"].as_i64() {
+          // A listening socket that the process inherited. A copy, so closing the server leaves the descriptor to its owner.
           #[cfg(unix)]
           {
-            match tokio::net::UnixListener::bind(path) {
+            use std::os::fd::FromRawFd;
+            let adopt = || -> std::io::Result<_> {
+              let copy = unsafe { libc::fcntl(fd as i32, libc::F_DUPFD_CLOEXEC, 64) };
+              if copy < 0 {
+                return Err(std::io::Error::last_os_error());
+              }
+              let socket = unsafe { socket2::Socket::from_raw_fd(copy) };
+              let local = socket.local_addr()?;
+              socket.listen(511)?;
+              socket.set_nonblocking(true)?;
+              Ok(match local.as_socket() {
+                Some(address) => (
+                  Listener::Tcp(tokio::net::TcpListener::from_std(socket.into())?),
+                  named(address),
+                  Some(crate::web::Listening::new(address)),
+                ),
+                None => (
+                  Listener::Unix(
+                    tokio::net::UnixListener::from_std(socket.into())?,
+                    String::new(),
+                  ),
+                  json!({"path":local.as_pathname().map_or(String::new(), |path| path.to_string_lossy().into())}),
+                  None,
+                ),
+              })
+            };
+            match adopt() {
+              Ok(adopted) => adopted,
+              Err(error) => return Ok(json!({"error":failure((error, "listen", json!({})))})),
+            }
+          }
+          #[cfg(windows)]
+          {
+            let _ = fd;
+            return Ok(
+              json!({"error":failure((std::io::ErrorKind::Unsupported.into(), "listen", json!({})))}),
+            );
+          }
+        } else if let Some(path) = options["path"].as_str() {
+          #[cfg(unix)]
+          {
+            let bound = tokio::net::UnixListener::bind(path).and_then(|listener| {
+              use std::os::unix::fs::PermissionsExt;
+              // `readableAll` and `writableAll` add the read and write rights for all users, as libuv does.
+              let mode = if options["readableAll"] == true {
+                0o444
+              } else {
+                0
+              } | if options["writableAll"] == true {
+                0o222
+              } else {
+                0
+              };
+              if mode != 0 {
+                let rights = std::fs::metadata(path)?.permissions().mode() | mode;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(rights))?;
+              }
+              Ok(listener)
+            });
+            match bound {
               Ok(listener) => (
                 Listener::Unix(listener, path.into()),
                 json!({"path":path}),
@@ -803,7 +959,41 @@ impl State {
         } else {
           let host = options["host"].as_str().unwrap_or("0.0.0.0");
           let port = u16::try_from(options["port"].as_u64().unwrap_or(0))?;
-          let listener = match std::net::TcpListener::bind((host, port)) {
+          let backlog = options["backlog"]
+            .as_i64()
+            .filter(|&backlog| backlog > 0)
+            .unwrap_or(511) as i32;
+          let bind = || -> std::io::Result<std::net::TcpListener> {
+            let mut last = None;
+            for address in std::net::ToSocketAddrs::to_socket_addrs(&(host, port))? {
+              let socket = socket2::Socket::new(
+                socket2::Domain::for_address(address),
+                socket2::Type::STREAM,
+                None,
+              )?;
+              #[cfg(unix)]
+              socket.set_reuse_address(true)?;
+              // As in libuv, only some systems balance connections between sockets on one port.
+              if options["reusePort"] == true {
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                socket.set_reuse_port(true)?;
+                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+                return Err(std::io::ErrorKind::Unsupported.into());
+              }
+              if address.is_ipv6() && options["ipv6Only"] == true {
+                socket.set_only_v6(true)?;
+              }
+              match socket
+                .bind(&address.into())
+                .and_then(|()| socket.listen(backlog))
+              {
+                Ok(()) => return Ok(socket.into()),
+                Err(error) => last = Some(error),
+              }
+            }
+            Err(last.unwrap_or_else(|| std::io::ErrorKind::AddrNotAvailable.into()))
+          };
+          let listener = match bind() {
             Ok(listener) => listener,
             Err(error) => {
               return Ok(
@@ -815,7 +1005,7 @@ impl State {
           listener.set_nonblocking(true)?;
           (
             Listener::Tcp(tokio::net::TcpListener::from_std(listener)?),
-            json!({"address":address.ip().to_string(),"family":if address.is_ipv4(){"IPv4"}else{"IPv6"},"port":address.port()}),
+            named(address),
             Some(crate::web::Listening::new(address)),
           )
         };
@@ -902,7 +1092,7 @@ impl State {
         }
         Ok(Value::Null)
       }
-      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "reset" | "tls" => {
+      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "tos" | "reset" | "tls" => {
         let socket = self
           .connections
           .get(&args[0].as_u64().context("Expected socket ID")?)
@@ -921,6 +1111,7 @@ impl State {
             return Ok(Value::Null);
           }
           "noDelay" => Command::NoDelay(args[1] == true),
+          "tos" => Command::Tos(args[1].as_u64().unwrap_or(0) as u32),
           "tls" => {
             let options = &args[1];
             let verifier: Arc<dyn ServerCertVerifier> = match options["ca"].as_str() {
@@ -962,11 +1153,80 @@ impl State {
             )?;
             Command::Tls(Box::new(Upgrade::Connect(Arc::new(config), name, checked)))
           }
-          _ => Command::KeepAlive(args[1] == true, args[2].as_u64().unwrap_or(0)),
+          _ => Command::KeepAlive(
+            args[1] == true,
+            args[2].as_u64().unwrap_or(0),
+            args[3].as_u64(),
+            args[4].as_u64().map(|count| count as u32),
+          ),
         };
         // A task that ended has queued its error and close events, which tell the socket.
         let _ = socket.commands.send(command);
         Ok(Value::Null)
+      }
+      // `tls.checkServerIdentity()`: the reason why a certificate is not valid for a host name, or null.
+      "name" => {
+        let cert = CertificateDer::from(crate::web::bytes(&args[0])?);
+        let host = args[1].as_str().context("Expected host name")?;
+        let name = ServerName::try_from(host.to_owned())?;
+        Ok(
+          match webpki::EndEntityCert::try_from(&cert)?.verify_is_valid_for_subject_name(&name) {
+            Ok(()) => Value::Null,
+            Err(webpki::Error::CertNotValidForName(context)) => {
+              json!(altnames(&name, &context.presented))
+            }
+            Err(_) => json!(altnames(&name, &[])),
+          },
+        )
+      }
+      // A new certificate and key for the next connections of a TLS server.
+      "secure" => {
+        let tls = crate::web::server_tls(&args[1])?;
+        if let Some(server) = self
+          .servers
+          .get_mut(&args[0].as_u64().context("Expected server ID")?)
+        {
+          server.tls = Some(tls);
+        }
+        Ok(Value::Null)
+      }
+      // The root certificates of the system, or the ones of NODE_EXTRA_CA_CERTS, in PEM.
+      "roots" => {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let certs: Vec<Vec<u8>> = if args[0] == "extra" {
+          std::env::var_os("NODE_EXTRA_CA_CERTS")
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|pem| {
+              CertificateDer::pem_slice_iter(&pem)
+                .flatten()
+                .map(|cert| cert.to_vec())
+                .collect()
+            })
+            .unwrap_or_default()
+        } else {
+          rustls_native_certs::load_native_certs()
+            .certs
+            .into_iter()
+            .map(|cert| cert.to_vec())
+            .collect()
+        };
+        Ok(json!(
+          certs
+            .iter()
+            .map(|der| {
+              let text = STANDARD.encode(der);
+              let lines: Vec<_> = text
+                .as_bytes()
+                .chunks(64)
+                .map(String::from_utf8_lossy)
+                .collect();
+              format!(
+                "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+                lines.join("\n")
+              )
+            })
+            .collect::<Vec<_>>()
+        ))
       }
       "destroy" => {
         self
@@ -994,7 +1254,7 @@ impl State {
         for (server, stream, tls, paused) in accepted {
           let address = stream.address();
           let socket = self.spawn(
-            Box::pin(async { Ok(stream) }),
+            Box::pin(async { Ok((stream, Value::Null)) }),
             tls.map(|config| Box::new(Upgrade::Accept(config))),
             paused,
           )?;

@@ -263,7 +263,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
   const exec=(command,options,callback)=>{if(typeof options==='function'){callback=options;options={};}return execFile(command,[],{...options,shell:typeof options?.shell==='string'?options.shell:true},callback,command);};
   const execSync=(command,options={})=>execFileSync(command,[],{...options,shell:typeof options.shell==='string'?options.shell:true},command);
   const custom=Symbol.for('nodejs.util.promisify.custom');
-  for(const run of [exec,execFile])run[custom]=(...args)=>{let child;const promise=new Promise((resolve,reject)=>{child=run(...args,(error,stdout,stderr)=>error?reject(Object.assign(error,{stdout,stderr})):resolve({stdout,stderr}));});promise.child=child;return promise;};
+  for(const run of [exec,execFile])run[custom]={[run.name]:(...args)=>{let child;const promise=new Promise((resolve,reject)=>{child=run(...args,(error,stdout,stderr)=>error?reject(Object.assign(error,{stdout,stderr})):resolve({stdout,stderr}));});promise.child=child;return promise;}}[run.name];
   const fork = (modulePath, args, options) => {
     if (modulePath instanceof URL || /^file:/.test(modulePath)) modulePath = globalThis.__omapp.url.fileURLToPath(modulePath);
     if (typeof modulePath !== 'string') throw Object.assign(new TypeError('The "modulePath" argument must be of type string or an instance of URL'), { code: 'ERR_INVALID_ARG_TYPE' });

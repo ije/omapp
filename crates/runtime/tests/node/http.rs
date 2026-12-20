@@ -969,8 +969,9 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
 #[test]
 fn tls_and_https_servers_take_pem_keys() {
   run(
-    &(format!("const cert=`{CERT}`,key=Buffer.from(`{KEY}`);")
-      + r#"
+    &(format!(
+      "const cert=`{CERT}`,key=Buffer.from(`{KEY}`),extraCert=`{EXTRA_CERT}`,extraKey=`{EXTRA_KEY}`;"
+    ) + r#"
         const {assert,https,tls}=__omapp,seen=[],client=[];
         const server=tls.createServer({key,cert,ALPNProtocols:['echo']},socket=>{seen.push(socket.encrypted,socket.alpnProtocol,socket.getProtocol());socket.on('data',data=>socket.end('echo:'+data));});
         server.on('tlsClientError',error=>seen.push('client error'));
@@ -981,6 +982,13 @@ fn tls_and_https_servers_take_pem_keys() {
         await new Promise(resolve=>{const socket=tls.connect({port,host:'127.0.0.1'});socket.on('error',()=>resolve());});
         await new Promise(resolve=>setTimeout(resolve,50));
         assert.deepStrictEqual([seen,client],[[true,'echo','TLSv1.3','client error'],[true,'echo']]);
+        const wire={};tls.convertALPNProtocols(['echo'],wire);
+        const info=await new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1',ca:cert,ALPNProtocols:wire.ALPNProtocols},()=>{const peer=socket.getPeerCertificate();resolve([socket.alpnProtocol,socket.getEphemeralKeyInfo().type,socket.isSessionReused(),tls.checkServerIdentity('localhost',peer),tls.checkServerIdentity('evil.test',peer)?.code]);socket.destroy();}).on('error',reject);});
+        assert.deepStrictEqual(info,['echo','ECDH',false,undefined,'ERR_TLS_CERT_ALTNAME_INVALID']);
+        server.setSecureContext({key:extraKey,cert:extraCert});
+        tls.setDefaultCACertificates([extraCert]);
+        assert.strictEqual(await new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1'},()=>{resolve(socket.authorized);socket.destroy();}).on('error',reject);}),true);
+        assert.deepStrictEqual([tls.getCACertificates('extra').length,tls.getCACertificates().length,Array.isArray(tls.rootCertificates)],[1,1,true]);
         server.close();
         const web=https.createServer({key,cert},(req,res)=>res.end(`${req.socket.encrypted} ${req.url}`));
         await new Promise(resolve=>web.listen(0,'127.0.0.1',resolve));

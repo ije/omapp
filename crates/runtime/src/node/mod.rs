@@ -163,6 +163,7 @@ const ERRNO: &[(&str, i32)] = &[
   ("ENOTCONN", libc::ENOTCONN),
   ("ENOTDIR", libc::ENOTDIR),
   ("ENOTEMPTY", libc::ENOTEMPTY),
+  ("ENOTSOCK", libc::ENOTSOCK),
   ("ENOTSUP", libc::ENOTSUP),
   ("EPERM", libc::EPERM),
   ("EPIPE", libc::EPIPE),

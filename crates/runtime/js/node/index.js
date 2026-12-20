@@ -1045,7 +1045,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (typeof fn !== 'function') throw Object.assign(new TypeError('The "original" argument must be of type function'), { code: 'ERR_INVALID_ARG_TYPE' });
     if (fn[promisify.custom]) return fn[promisify.custom];
     const promised = function(...args) { return new Promise((resolve, reject) => fn.call(this, ...args, (error, ...values) => error ? reject(error) : resolve(values[0]))); };
-    return Object.defineProperty(promised, promisify.custom, { value: promised });
+    // As in Node.js, the result has the prototype and the own properties of the original, like its name.
+    Object.setPrototypeOf(promised, Object.getPrototypeOf(fn));
+    Object.defineProperty(promised, promisify.custom, { value: promised });
+    return Object.defineProperties(promised, Object.getOwnPropertyDescriptors(fn));
   };
   promisify.custom = Symbol.for('nodejs.util.promisify.custom');
   const tag = value => Object.prototype.toString.call(value).slice(8, -1);
