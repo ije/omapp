@@ -964,7 +964,19 @@ export declare class WebContents extends EventEmitter<WebContentsEvents> {
   insertCSS(css: string, options?: { cssOrigin?: 'user' | 'author' }): Promise<string>
   /** Opens only bundled pages and local files. Open other URLs with `shell.openExternal()`. */
   setWindowOpenHandler(handler: ((details: HandlerDetails) => WindowOpenHandlerResponse) | null): void
+  undo(): void
+  redo(): void
+  delete(): void
+  selectAll(): void
+  unselect(): void
+  replace(text: string): void
+  /** Does nothing: with no spell checker, no word is misspelled. */
   replaceMisspelling(text: string): void
+  // For a `WebContentsView`, these throw on Windows and Linux, where a page script can't paste.
+  cut(): void
+  copy(): void
+  paste(): void
+  pasteAndMatchStyle(): void
   /** Finds text in the text nodes that show, and highlights the matches. A `WebContentsView` page needs the CSS Custom Highlight API to show them. */
   findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
@@ -1066,16 +1078,6 @@ export interface BrowserWindowWebContents extends WebContents {
   getType(): 'window'
   /** Runs in the page, though page code can't run strings itself. */
   executeJavaScript(code: string, userGesture?: boolean): Promise<any>
-  undo(): void
-  redo(): void
-  cut(): void
-  copy(): void
-  paste(): void
-  pasteAndMatchStyle(): void
-  delete(): void
-  selectAll(): void
-  unselect(): void
-  replace(text: string): void
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
   /** Sends ports to the preload, where they arrive in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void

@@ -105,6 +105,10 @@ const OPERATIONS: &[Group] = operations! {
     "setIcon" => "app.icon", Native, Absent, Absent;
     "setMenu" => "app.dockMenu", Native, Absent, Absent;
   }
+  "WebContentsView" {
+    "cut copy paste pasteAndMatchStyle" => "", Native, Throw, Throw;
+    "undo redo delete selectAll unselect replace replaceMisspelling insertText" => "", Native, Native, Native;
+  }
   "View" {
     "setBackgroundColor setBorderRadius setBackgroundBlur setLayout" => "", Ignore, Ignore, Ignore;
   }

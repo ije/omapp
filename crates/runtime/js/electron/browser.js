@@ -221,7 +221,16 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     postMessage() {}
     insertText(text) { return this.executeJavaScript(`Document.prototype.execCommand.call(document,'insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
     send() {}
+    // These run in the page, with the same code on each system. Page scripts can't paste, so the clipboard commands use WKWebView.
+    #exec(command) { this.executeJavaScript(`Document.prototype.execCommand.call(document,'${command}')`).catch(() => {}); }
+    #clipboard(name, selector) { if (!__platformAvailable('WebContentsView.copy')) throw Error(`webContents.${name}` + __platformErrorSuffix); call('browser.command', this.id, 'edit', selector); }
+    undo() { this.#exec('undo'); } redo() { this.#exec('redo'); } delete() { this.#exec('delete'); } selectAll() { this.#exec('selectAll'); }
+    // As in Chrome, a text field keeps its focus and its caret moves to the end of the selection.
+    unselect() { this.executeJavaScript("{const field=document.activeElement;if(typeof field?.selectionEnd==='number')field.setSelectionRange(field.selectionEnd,field.selectionEnd);else getSelection().removeAllRanges()}").catch(() => {}); }
+    replace(text) { this.insertText(text); }
+    // There is no spell checker, so no word is misspelled.
     replaceMisspelling() {}
+    cut() { this.#clipboard('cut', 'cut:'); } copy() { this.#clipboard('copy', 'copy:'); } paste() { this.#clipboard('paste', 'paste:'); } pasteAndMatchStyle() { this.#clipboard('pasteAndMatchStyle', 'pasteAsPlainText:'); }
     getURL() { return this.#url; }
     getTitle() { return this.#title; }
     isLoading() { return this.#loading; }

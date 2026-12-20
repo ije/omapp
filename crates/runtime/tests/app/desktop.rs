@@ -572,6 +572,46 @@ fn base_windows_show_web_contents_views() {
 
 #[test]
 #[ignore = "requires a window server"]
+fn web_contents_view_edit_methods_follow_electron() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BaseWindow, WebContentsView } = __omapp;
+        const wait = () => new Promise(resolve => setTimeout(resolve, 100));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const base = new BaseWindow({ width: 320, height: 240, show: false });
+            const view = new WebContentsView(), contents = view.webContents, log = [];
+            base.contentView.addChildView(view);
+            view.setBounds({ x: 0, y: 0, width: 320, height: 240 });
+            await contents.loadURL('data:text/html,<input id=i value=abc>');
+            const step = async run => { run(); await wait(); log.push(await contents.executeJavaScript('[i.value, i.selectionStart, i.selectionEnd].join()')); };
+            await contents.executeJavaScript('i.focus(); i.setSelectionRange(3, 3)');
+            await step(() => contents.insertText('def'));
+            await step(() => contents.selectAll());
+            await step(() => contents.replace('xyz'));
+            await step(() => { contents.selectAll(); contents.delete(); });
+            await step(() => contents.undo());
+            await step(() => contents.redo());
+            await step(() => { contents.insertText('ab'); contents.selectAll(); contents.unselect(); });
+            await step(() => contents.replaceMisspelling('q'));
+            const text = log.join('|');
+            base.close();
+            // WebKit on macOS undoes the replace and the delete in one step, where Chrome undoes one edit.
+            const undone = process.platform === 'darwin' ? 'abcdef,0,6' : log[4];
+            if (text !== `abcdef,6,6|abcdef,0,6|xyz,3,3|,0,0|${undone}|,0,0|ab,2,2|ab,2,2`) throw Error('Edit ' + text);
+            console.log('EDIT_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(main, "<body></body>");
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("EDIT_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires a window server"]
 fn web_request_listeners_cancel_redirect_and_change_page_requests() {
   use std::io::{Read, Write};
   let _windows = window_lock();

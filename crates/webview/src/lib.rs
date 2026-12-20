@@ -469,6 +469,13 @@ impl Browser {
       }
       "visible" => ensure!(arguments.is_boolean(), "Expected visibility boolean"),
       "appearance" => ensure!(arguments.is_string(), "Expected appearance string"),
+      "edit" => ensure!(
+        matches!(
+          arguments.as_str(),
+          Some("copy:" | "cut:" | "paste:" | "pasteAsPlainText:")
+        ),
+        "Unknown edit command"
+      ),
       "decide" => ensure!(
         arguments["id"].is_u64() && arguments["allow"].is_boolean(),
         "Expected navigation decision"

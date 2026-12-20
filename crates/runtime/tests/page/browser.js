@@ -158,6 +158,11 @@ globalThis.browserTestsDone = false;
   const thrown = await results[1].catch(error => error);
   assert(thrown.name === 'TypeError' && thrown.message === 'inner', 'executeJavaScript rejects with the page error');
   calls.length = 0;
+  try {
+    contents.copy(); contents.pasteAndMatchStyle();
+    assert(calls.map(args => args[3]).join() === 'copy:,pasteAsPlainText:' && calls.every(args => args[2] === 'edit'), 'Clipboard edits use the native commands on macOS');
+  } catch (error) { assert(/^webContents\.copy\(\) is not supported on (win32|linux)$/.test(error.message), 'Clipboard edits throw: ' + error.message); }
+  calls.length = 0;
   contents.openDevTools();
   other.webContents.toggleDevTools();
   assert(calls.length === 0 && !other.webContents.isDevToolsOpened(), 'DevTools methods do nothing');

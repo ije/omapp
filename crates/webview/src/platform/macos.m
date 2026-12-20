@@ -267,6 +267,8 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     else if ([op isEqualToString:@"reload"]) [view reload];
     else if ([op isEqualToString:@"stop"]) [view stopLoading];
     else if ([op isEqualToString:@"focus"]) [view.window makeFirstResponder:view];
+    // The clipboard commands of the Edit menu act on the selection of the page.
+    else if ([op isEqualToString:@"edit"]) [view tryToPerform:NSSelectorFromString(args) with:nil];
     else if ([op isEqualToString:@"visible"]) {
         owner.visible = [args boolValue];
         view.hidden = !owner.visible || view.frame.size.width <= 0 || view.frame.size.height <= 0;

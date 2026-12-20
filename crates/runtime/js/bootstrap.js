@@ -951,7 +951,8 @@
     getUserAgent() { return call('web.userAgent', this.#page().win); }
     setUserAgent(agent) { call('web.userAgent', this.#page().win, String(agent)); }
     stop() {}
-    replaceMisspelling(text) { this.replace(text); }
+    // There is no spell checker, so no word is misspelled.
+    replaceMisspelling() {}
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
     reload() {
       const { url, resource, html } = this.#page();
