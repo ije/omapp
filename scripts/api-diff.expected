@@ -3,10 +3,6 @@ electron Session# getAllExtensions
 electron Session# getExtension
 electron Session# loadExtension
 electron Session# removeExtension
-electron TouchBar init
-electron TouchBar kMaxEventTargetListeners
-electron TouchBar kMaxEventTargetListenersWarned
-electron TouchBar usingDomains
 electron WebContents# attachToIframe
 electron WebContents# clone
 electron WebContents# detachFromOuterFrame
@@ -23,8 +19,6 @@ node async_hooks asyncWrapProviders
 node async_hooks.AsyncLocalStorage# name
 node async_hooks.AsyncLocalStorage# withScope
 node buffer resolveObjectURL
-node buffer.Blob# textStream
-node buffer.File# textStream
 node child_process.ChildProcess# spawn
 node cluster Worker
 node cluster isMaster
