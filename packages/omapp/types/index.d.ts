@@ -189,6 +189,10 @@ export interface App extends EventEmitter<AppEvents> {
   setAccessibilitySupportEnabled(enabled: boolean): void
   getAccessibilitySupportFeatures(): string[]
   setAccessibilitySupportFeatures(features: string[]): void
+  // Windows only. Jump lists are not supported: `setUserTasks()` returns false and `setJumpList()` returns `error`.
+  setUserTasks?(tasks: object[]): boolean
+  setJumpList?(categories: object[] | null): 'ok' | 'error' | 'invalidSeparatorError' | 'fileTypeRegistrationError' | 'customCategoryAccessDeniedError'
+  getJumpListSettings?(): { minItems: number; removedItems: object[] }
   // These do nothing.
   configureHostResolver(options: object): void
   disableDomainBlockingFor3DAPIs(): void
@@ -337,10 +341,7 @@ export interface BaseWindowConstructorOptions {
 }
 
 export interface BrowserWindowConstructorOptions extends BaseWindowConstructorOptions {
-  webPreferences?: WebPreferences & {
-    /** Runs in the bundled pages of the window, after the `package.json` preload. The build must read the path from the code, like `path.join(__dirname, 'preload.ts')`. */
-    preload?: string
-  }
+  webPreferences?: WebPreferences
 }
 
 /** The page events (`page-title-updated`, `ready-to-show` and the HTML full screen) fire only on a `BrowserWindow`. */
@@ -410,7 +411,8 @@ export declare class BaseWindow extends EventEmitter<BrowserWindowEvents> {
   /** Does nothing. */
   static clearPersistedState(name: string): void
   readonly id: number
-  readonly contentView: View
+  /** Setting it is `setContentView()`. */
+  contentView: View
   getContentView(): View
   /** Moves the views of the window to `view`, which must have no parent. */
   setContentView(view: View): void
@@ -610,21 +612,87 @@ export declare class View extends EventEmitter<ViewEvents> {
   setLayout(layout: object): void
 }
 
+/**
+ * The `webPreferences` of a `BrowserWindow`. Pages always run isolated, with the Node.js APIs only in preloads.
+ * In development, a security key that asks for less security logs a warning.
+ */
 export interface WebPreferences {
+  /** Runs in the bundled pages of the window, after the `package.json` preload. The build must read the path from the code, like `path.join(__dirname, 'preload.ts')`. */
+  preload?: string
   accessibleTitle?: string
+  /** The zoom of the window. */
+  zoomFactor?: number
+  /** `alert()`, `confirm()` and `prompt()` return at once, as if dismissed. */
+  disableDialogs?: boolean
+  nodeIntegration?: false
+  nodeIntegrationInWorker?: false
+  nodeIntegrationInSubFrames?: false
+  contextIsolation?: true
+  /** Preloads always have the Node.js APIs, so `false` changes nothing. */
+  sandbox?: boolean
+  webSecurity?: true
+  allowRunningInsecureContent?: false
+  experimentalFeatures?: false
+  /** `<webview>` is not supported: use an `<iframe>` or a `WebContentsView`. */
+  webviewTag?: false
+  // Ignored, with a warning in development: pages use the default session.
+  partition?: string
+  session?: Session
+  // Ignored, with a warning in development for a value other than the default of Electron.
+  additionalArguments?: string[]
+  javascript?: boolean
+  images?: boolean
+  textAreasAreResizable?: boolean
+  offscreen?: boolean | { useSharedTexture?: boolean; sharedTexturePixelFormat?: string; deviceScaleFactor?: number }
+  navigateOnDragDrop?: boolean
+  safeDialogs?: boolean
+  safeDialogsMessage?: string
+  enablePreferredSizeMode?: boolean
+  imageAnimationPolicy?: 'animate' | 'animateOnce' | 'noAnimation'
+  defaultFontFamily?: { standard?: string; serif?: string; sansSerif?: string; monospace?: string; cursive?: string; fantasy?: string; math?: string }
+  defaultFontSize?: number
+  defaultMonospaceFontSize?: number
+  minimumFontSize?: number
+  enableBlinkFeatures?: string
+  disableBlinkFeatures?: string
+  // Ignored, as they only tune Chromium or name features that omapp doesn't have.
+  devTools?: boolean
+  backgroundThrottling?: boolean
+  autoplayPolicy?: 'no-user-gesture-required' | 'user-gesture-required' | 'document-user-activation-required'
+  spellcheck?: boolean
+  webgl?: boolean
+  plugins?: boolean
+  transparent?: boolean
+  scrollBounce?: boolean
+  defaultEncoding?: string
+  v8CacheOptions?: 'none' | 'code' | 'bypassHeatCheck' | 'bypassHeatCheckAndEagerCompile'
+  focusOnNavigation?: boolean
+  disableHtmlFullscreenWindowResize?: boolean
+  enableWebSQL?: boolean
+  enableDeprecatedPaste?: boolean
+  disableWakeLocks?: boolean
+}
+
+/** The `webPreferences` of a `WebContentsView`. Other keys, and other values of the security keys, throw an error. */
+export interface WebContentsViewWebPreferences {
   partition?: string
   javascript?: boolean
   /** Accepted for compatibility. */
   devTools?: boolean
   nodeIntegration?: false
+  nodeIntegrationInWorker?: false
+  nodeIntegrationInSubFrames?: false
   contextIsolation?: true
   sandbox?: true
   webSecurity?: true
+  allowRunningInsecureContent?: false
+  experimentalFeatures?: false
+  webviewTag?: false
 }
 
 /** Shows a page in the system web view (WKWebView, WebView2 or WebKitGTK) above the window. */
 export declare class WebContentsView extends View {
-  constructor(options?: { webPreferences?: WebPreferences; webContents?: WebContentsViewWebContents })
+  constructor(options?: { webPreferences?: WebContentsViewWebPreferences; webContents?: WebContentsViewWebContents })
   readonly webContents: WebContentsViewWebContents
 }
 
@@ -663,6 +731,32 @@ export interface ContextMenuParams {
   misspelledWord: string
   dictionarySuggestions: string[]
   inputFieldType: string
+  /** The bounds of the selected text in the document, or zeros. */
+  selectionRect: Rectangle
+  frameCharset: string
+  /** Always `default`. */
+  referrerPolicy: string
+  /** The type of the form control under the mouse, as Chromium names it, like `input-text`, `text-area` or `select-one`. */
+  formControlType: string
+  /** Always false: spell checking is not supported. */
+  spellcheckEnabled: boolean
+  menuSourceType: 'none' | 'mouse' | 'keyboard' | 'touch' | 'touchMenu' | 'longPress' | 'longTap' | 'touchHandle' | 'stylus' | 'adjustSelection' | 'adjustSelectionReset'
+  /** Picture in picture, printing and rotation are always false. */
+  mediaFlags: {
+    inError: boolean
+    isPaused: boolean
+    isMuted: boolean
+    canSave: boolean
+    hasAudio: boolean
+    isLooping: boolean
+    isControlsVisible: boolean
+    canToggleControls: boolean
+    canPrint: boolean
+    canRotate: boolean
+    canShowPictureInPicture: boolean
+    isShowingPictureInPicture: boolean
+    canLoop: boolean
+  }
   editFlags: {
     canUndo: boolean
     canRedo: boolean
@@ -823,6 +917,15 @@ export declare class WebContents extends EventEmitter<WebContentsEvents> {
   readonly mainFrame: WebFrameMain
   readonly focusedFrame: WebFrameMain | null
   readonly navigationHistory: NavigationHistory
+  // Deprecated as in Electron, which warns once for each: use `navigationHistory`.
+  canGoBack(): boolean
+  canGoForward(): boolean
+  canGoToOffset(offset: number): boolean
+  goBack(): void
+  goForward(): void
+  goToIndex(index: number): void
+  goToOffset(offset: number): void
+  clearHistory(): void
   readonly hostWebContents: BrowserWindowWebContents | null
   readonly devToolsWebContents: WebContents | null
   readonly debugger: Debugger
@@ -1151,6 +1254,10 @@ export declare class Session extends EventEmitter<{
   /** Throws: use `webPreferences.preload` or a `<script type="preload">`. */
   registerPreloadScript(script: object): string
   unregisterPreloadScript(id: string): void
+  /** @deprecated Use `getPreloadScripts()`. */
+  getPreloads(): []
+  /** @deprecated Throws for a list that is not empty, as `registerPreloadScript()`. */
+  setPreloads(preloads: string[]): void
   /** Rejects. */
   getBlobData(identifier: string): Promise<Buffer>
   getCacheSize(): Promise<number>
@@ -1195,7 +1302,8 @@ export interface Protocol {
 export declare const protocol: Protocol
 
 export declare const net: {
-  fetch(input: string | Request, init?: RequestInit): Promise<Response>
+  /** The handlers of `protocol.handle()` answer, unless `bypassCustomProtocolHandlers` is true. */
+  fetch(input: string | Request, init?: RequestInit & { bypassCustomProtocolHandlers?: boolean }): Promise<Response>
   request(options: string | ClientRequestConstructorOptions): import('node:http').ClientRequest
   isOnline(): boolean
   readonly online: boolean
@@ -1215,14 +1323,18 @@ export interface ClientRequestConstructorOptions {
   port?: number
   path?: string
   redirect?: 'follow' | 'error'
+  /** Skips the handlers of `protocol.handle()`. */
+  bypassCustomProtocolHandlers?: boolean
 }
 
 // IPC
 
 export interface IpcMainEvent extends Event {
+  type: 'frame'
   /** Only preload scripts send messages, so this is the web contents of a `BrowserWindow`. */
   sender: BrowserWindowWebContents
-  senderFrame: { url: string; processId: number; routingId: number; send(channel: string, ...args: any[]): void }
+  /** The main frame of `sender`. */
+  senderFrame: WebFrameMain
   processId: number
   frameId: number
   ports: MessagePortMain[]
@@ -1332,6 +1444,8 @@ export declare class NativeImage {
   toPNG(): Buffer
   toJPEG(quality: number): Buffer
   toBitmap(): Buffer
+  /** @deprecated Use `toBitmap()`. */
+  getBitmap(): Buffer
   toDataURL(): string
   resize(options: { width?: number; height?: number; quality?: 'good' | 'better' | 'best' }): NativeImage
   crop(rect: Rectangle): NativeImage
@@ -1467,6 +1581,12 @@ export interface TrayEvents {
   drop: [event: TrayClickEvent]
   'drop-files': [event: TrayClickEvent, files: string[]]
   'drop-text': [event: TrayClickEvent, text: string]
+  /** Windows and Linux. */
+  'middle-click': [event: TrayClickEvent, bounds: Rectangle]
+  // Windows only.
+  'balloon-show': []
+  'balloon-click': []
+  'balloon-closed': []
 }
 
 /** Use an empty string for a title-only tray. */
@@ -1487,8 +1607,8 @@ export declare class Tray extends EventEmitter<TrayEvents> {
   setContextMenu(menu: Menu | null): void
   popUpContextMenu(menu?: Menu, position?: Point): void
   closeContextMenu(): void
-  // These do nothing.
-  displayBalloon(options: object): void
+  // These show a notification of the shell on Windows, and do nothing elsewhere.
+  displayBalloon(options: { icon?: string | NativeImage; iconType?: 'none' | 'info' | 'warning' | 'error' | 'custom'; title: string; content: string; largeIcon?: boolean; noSound?: boolean; respectQuietTime?: boolean }): void
   removeBalloon(): void
   focus(): void
 }

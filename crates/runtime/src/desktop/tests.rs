@@ -331,7 +331,7 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'app:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'app:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],defaultFontSize:20,images:true,zoomFactor:2}})})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -353,10 +353,20 @@ fn ignored_web_preferences_warn_once() {
   assert_eq!(desktop.views[&4].script.as_deref(), Some("script-0.js"));
   assert!(
     warns[3].contains("additionalArguments is not supported")
-      && warns[4].contains("zoomFactor is not supported")
+      && warns[4].contains("defaultFontSize is not supported")
       && warns[5].contains("option type is not supported")
       && warns[6].contains("option simpleFullscreen is not supported"),
     "{warns:?}"
+  );
+  assert_eq!(
+    desktop
+      .js()
+      .eval(
+        "__omapp.BrowserWindow.getAllWindows().at(-1).webContents.getZoomFactor()",
+        "test"
+      )
+      .unwrap(),
+    "2"
   );
 }
 
@@ -1114,6 +1124,59 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
 }
 
 #[test]
+fn context_menu_params_follow_electron() {
+  let dir = tempfile::tempdir().unwrap();
+  let page = "<p id=p>hello world</p><input id=i type=tel><textarea id=t></textarea><select id=s multiple></select><button id=b>b</button><audio id=a loop></audio>";
+  std::fs::write(dir.path().join("index.html"), page).unwrap();
+  let code = "globalThis.menus=[];__omapp.app.whenReady().then(() => { const win = new __omapp.BrowserWindow(); win.webContents.on('context-menu', (_, params) => menus.push([params.formControlType, params.selectionText, params.frameCharset, params.referrerPolicy, params.mediaType, params.mediaFlags.isLooping, params.mediaFlags.canLoop].join())); win.loadFile('index.html'); });";
+  let mut desktop = app(code, &[], dir.path().to_path_buf());
+  let page = desktop.views[&1].renderer.clone().unwrap();
+  let ids = page
+    .eval(
+      "const range=document.createRange();range.selectNodeContents(p);getSelection().addRange(range);JSON.stringify([p,i,t,s,b,a].map(node=>node._id))",
+      "test",
+    )
+    .unwrap();
+  for id in serde_json::from_str::<Vec<usize>>(&ids).unwrap() {
+    let path = serde_json::json!([id]).to_string();
+    page
+      .call(
+        "__omappDispatch",
+        &[
+          "\"pointerdown\"",
+          &path,
+          r#"{"clientX":1,"clientY":1,"button":2,"buttons":2,"detail":1}"#,
+        ],
+      )
+      .unwrap();
+  }
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    desktop.js().eval("menus.join(';')", "test").unwrap(),
+    "none,hello world,UTF-8,default,none,false,false;input-telephone,hello world,UTF-8,default,none,false,false;text-area,hello world,UTF-8,default,none,false,false;select-multiple,hello world,UTF-8,default,none,false,false;submit-button,hello world,UTF-8,default,none,false,false;none,hello world,UTF-8,default,audio,true,true"
+  );
+}
+
+#[test]
+fn disabled_dialogs_of_pages_return_the_dismissed_value() {
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
+  let code = "__omapp.app.whenReady().then(() => new __omapp.BrowserWindow({ webPreferences: { disableDialogs: true } }).loadFile('index.html'));";
+  let desktop = app(code, &[], dir.path().to_path_buf());
+  crate::host::context::NATIVE.set(Some(|_, _| panic!("no dialog")));
+  let page = desktop.views[&1].renderer.clone().unwrap();
+  assert_eq!(
+    page
+      .eval(
+        "JSON.stringify([alert('hi'),confirm('yes'),prompt('name','x')])",
+        "test"
+      )
+      .unwrap(),
+    "[null,false,null]"
+  );
+}
+
+#[test]
 fn dialogs_without_a_message_box_warn_once_and_return_the_dismissed_value() {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
@@ -1752,6 +1815,12 @@ fn navigation_history_follows_documents_and_page_entries() {
     eval(state),
     r#"[2,4,true,true,["file:///a.html A","file:///b.html ","file:///b.html#x ","file:///b.html#y "]]"#
   );
+  assert_eq!(
+    eval(
+      "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};[wc.canGoBack(),wc.canGoForward(),wc.canGoToOffset(-2),wc.canGoToOffset(-3),wc.canGoBack(),warns.length]+''"
+    ),
+    "true,true,true,false,true,3"
+  );
   let commands = serde_json::Value::from(desktop.commands());
   assert_eq!(commands[0][3], "history.go(-1)");
   assert_eq!(commands[1][0], "loadFile");
@@ -1797,6 +1866,11 @@ fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
     result.push(menu.getItemCount(), menu.getIndexOfCommandId(item.commandId), item.getDefaultRoleAccelerator(), item.userAccelerator);
     let preload; try { s.registerPreloadScript({ type: 'frame', filePath: '/preload.js' }); } catch (error) { preload = error.message; }
     result.push(preload, s.getPreloadScripts().length, s.spellCheckerEnabled, s.addWordToSpellCheckerDictionary('word'), await s.extensions.loadExtension('/x').catch(error => error.message));
+    s.setPreloads([]);
+    try { s.setPreloads(['/preload.js']); } catch (error) { preload = error.message; }
+    result.push(s.getPreloads().length, preload === result[18]);
+    protocol.handle('text', request => new Response('request ' + request.url));
+    result.push(await net.fetch('text://a/b', { bypassCustomProtocolHandlers: true }).then(() => 'fetched', () => 'bypassed'), await new Promise((resolve, reject) => { const request = net.request('text://a/c'); request.on('response', response => { let data = ''; response.on('data', chunk => data += chunk); response.on('end', () => resolve(response.statusCode + ' ' + data)); }); request.on('error', reject); request.end(); }));
     globalThis.result = JSON.stringify(result);
   }).catch(error => globalThis.result = String(error))"#;
   let desktop = app(code, &[], std::path::PathBuf::new());
@@ -1805,7 +1879,7 @@ fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
   }
   assert_eq!(
     desktop.js().eval("result", "test").unwrap(),
-    r#"["Failed to register protocol: text",true,"text/plain","text://a/b","text/plain;charset=UTF-8","handled",false,"Failed to unregister protocol: text","undefined","one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported"]"#
+    r#"["Failed to register protocol: text",true,"text/plain","text://a/b","text/plain;charset=UTF-8","handled",false,"Failed to unregister protocol: text","undefined","one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported",0,true,"bypassed","200 request text://a/c"]"#
   );
 }
 
