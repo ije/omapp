@@ -102,6 +102,7 @@ fn node_buffer_matches_node() {
           `ERR_INVALID_ARG_TYPE The "list[0]" argument must be an instance of Buffer or Uint8Array. Received type string ('a')`,'ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be >= 0 && <= 2. Received 5','ERR_INVALID_ARG_TYPE The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received type number (5)','ERR_INVALID_ARG_TYPE The "value" argument must be one of type number or string or an instance of Buffer or Uint8Array. Received an instance of Object',
         ]);
         assert.deepStrictEqual([transcode(Buffer.from('a€é'),'utf8','ascii').toString('hex'),transcode(Buffer.from('a€é'),'utf8','latin1').toString('hex'),transcode(Buffer.from('a€é'),'utf8','ucs2').toString('hex'),transcode(Buffer.from([0xe9,0x41]),'ascii','utf8').toString('hex')],['613f3f','613fe9','6100ac20e900','efbfbd41']);
+        assert.deepStrictEqual([Buffer.from('abcab').indexOf('b',-0.5),Buffer.from('abcab').lastIndexOf('a',1.5),Buffer.from('abc').indexOf('',1.5),Buffer.from('abc').indexOf(99,-0.5)],[1,0,1,2]);
         assert.strictEqual(code(()=>transcode(Buffer.from('a'),'utf8','hex')),'U_ILLEGAL_ARGUMENT_ERROR Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]');
         assert.deepStrictEqual(Buffer.copyBytesFrom(new Uint16Array([1,2,3]),1,1),Buffer.from([2,0]));
         const statics=[];for(const key in Buffer)statics.push(key);assert.ok(['from','alloc','isBuffer','byteLength','concat','of','copyBytesFrom'].every(key=>statics.includes(key)),statics.join());

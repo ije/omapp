@@ -38,7 +38,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const offsetOf = (value, name, max) => { if (value === undefined) return; value = Number.isInteger(value) ? value : +value >= Number.MIN_SAFE_INTEGER && +value <= Number.MAX_SAFE_INTEGER ? Math.floor(+value) : 0; if (value < 0 || value > max) throw rangeError(name, max === Infinity ? '>= 0' : `>= 0 && <= ${max}`, value); return value; };
   const search = (buffer, value, offset, encoding, last) => {
     if (typeof offset === 'string') { encoding = offset; offset = undefined; }
-    offset = +Math.min(Math.max(offset, -0x80000000), 0x7fffffff);
+    offset = Math.trunc(Math.min(Math.max(offset, -0x80000000), 0x7fffffff));
     if (Number.isNaN(offset)) offset = last ? buffer.length : 0;
     if (offset < 0) offset += buffer.length;
     if (typeof value === 'number') return last ? (offset < 0 ? -1 : Uint8Array.prototype.lastIndexOf.call(buffer, value >>> 0 & 255, offset)) : Uint8Array.prototype.indexOf.call(buffer, value >>> 0 & 255, Math.max(offset, 0));
