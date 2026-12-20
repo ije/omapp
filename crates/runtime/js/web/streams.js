@@ -967,8 +967,9 @@
     }
     if (s !== w.stream) return P.reject(released());
     const state = s.state;
-    if (state === 'errored' || state === 'erroring') return P.reject(s.storedError);
+    if (state === 'errored') return P.reject(s.storedError);
     if (closeQueuedOrInFlight(s) || state === 'closed') return P.reject(new TypeError('The stream is closing or closed'));
+    if (state === 'erroring') return P.reject(s.storedError);
     const d = new Deferred();
     s.writeRequests.push(d);
     try { enqueueWithSize(c, chunk, size); } catch (error) { if (s.state === 'writable') wcError(c, error); return d.promise; }
