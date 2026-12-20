@@ -143,8 +143,11 @@ class FontFaceSet extends EventTarget {
       this._all().map(face => face.status === 'loading' && face.loaded.catch(() => {}))
     ).then(() => this);
   }
+  // The canvas parser reads the font shorthand, with its sizes in px.
   _match(font, text) {
-    const families = String(font)
+    const parsed = canvasParsed(canvasFonts, 'dom.canvasFont', String(font));
+    if (parsed === null) throw new DOMException(`Could not parse '${font}' as a font`, 'SyntaxError');
+    const families = parsed
         .replace(/^.*?\d+(?:\.\d+)?px\s+/, '')
         .split(',')
         .map(v => v.trim().replace(/^['"]|['"]$/g, '')),
@@ -168,7 +171,12 @@ class FontFaceSet extends EventTarget {
     ];
   }
   load(font, text = ' ') {
-    const [, , faces] = this._match(font, text);
+    let faces;
+    try {
+      faces = this._match(font, text)[2];
+    } catch (error) {
+      return Promise.reject(error);
+    }
     this.dispatchEvent(new Event('loading'));
     const result = Promise.all(faces.map(face => face.load()));
     result.then(

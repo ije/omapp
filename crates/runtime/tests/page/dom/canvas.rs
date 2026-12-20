@@ -903,3 +903,32 @@ fn canvas_styles_stay_live_and_check_their_values_like_chrome() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn images_fonts_and_cues_read_their_inputs_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const load = src => new Promise(resolve => { const image = new Image(); image.onload = () => resolve(image.naturalWidth); image.onerror = () => resolve('error'); image.src = src; });
+        same(await Promise.all([
+          "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='100%' height='100%'/></svg>",
+          'data:image/gif;BASE64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+          'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP%2F%2F%2FyH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+        ].map(load)), [10, 1, 1], 'data URLs');
+        const sized = ['100px', '50%', 'abc', '1.7', '-5'].map(width => { const image = new Image(); image.setAttribute('width', width); image.setAttribute('height', ' ' + width); return [image.width, image.height]; });
+        same(sized, [[100, 100], [50, 50], [0, 0], [1, 1], [0, 0]], 'size attributes');
+        await rejected(() => new Image().decode(), 'EncodingError');
+        const broken = new Image(); broken.src = 'data:image/png;base64,AAAA';
+        await rejected(() => broken.decode(), 'EncodingError');
+        const face = new FontFace('Late', 'url(data:font/woff2;base64,AAAA)');
+        document.fonts.add(face);
+        await document.fonts.load('bold 1em Late').catch(() => {});
+        same(face.status === 'unloaded', false, 'load reads the font shorthand');
+        await rejected(() => document.fonts.load('bogus'), 'SyntaxError');
+        let threw = ''; try { document.fonts.check('bogus'); } catch (error) { threw = error.name; } same(threw, 'SyntaxError', 'check');
+        const track = document.createElement('video').addTextTrack('subtitles'), first = new VTTCue(1, 2, 'a');
+        track.addCue(first); track.addCue(new VTTCue(2, 3, 'b')); first.startTime = 5; first.endTime = 6;
+        same([...track.cues].map(cue => cue.text), ['b', 'a'], 'cue order');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}

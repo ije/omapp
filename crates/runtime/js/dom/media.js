@@ -75,14 +75,17 @@ class HTMLImageElement extends HTMLElement {
   get naturalHeight() {
     return Math.floor((this._dimensions?.[1] ?? 0) / this._density);
   }
+  // Without a box, Chrome gives the integer at the start of the attribute, else the natural size.
   get width() {
-    return Number(this.getAttribute('width') ?? this.naturalWidth);
+    const value = int(this.getAttribute('width'));
+    return value >= 0 ? value : this.naturalWidth;
   }
   set width(value) {
     this.setAttribute('width', (value >>>= 0) > 2147483647 ? 0 : value);
   }
   get height() {
-    return Number(this.getAttribute('height') ?? this.naturalHeight);
+    const value = int(this.getAttribute('height'));
+    return value >= 0 ? value : this.naturalHeight;
   }
   set height(value) {
     this.setAttribute('height', (value >>>= 0) > 2147483647 ? 0 : value);
@@ -161,20 +164,20 @@ class HTMLImageElement extends HTMLElement {
     });
     return loading;
   }
+  // As in Chrome, an image without a source or that fails rejects with an EncodingError.
   decode() {
     if (!this._loading && (this.src || this.srcset)) this._loadImage();
-    return this._loading ?? Promise.resolve();
+    const failed = () => {
+      throw new DOMException('The source image cannot be decoded', 'EncodingError');
+    };
+    return (this._loading ?? Promise.resolve()).then(() => {
+      if (!this._source || this._bits & 32) failed();
+    }, failed);
   }
 }
 HTMLImageElement.prototype._density = 1;
+// A `data:` URL goes through fetch(), which decodes it as browsers do.
 const resource = async (source, kind) => {
-  if (source.startsWith('data:')) {
-    const comma = source.indexOf(','),
-      payload = source.slice(comma + 1);
-    return source.slice(0, comma).endsWith(';base64')
-      ? Uint8Array.fromBase64(payload)
-      : new TextEncoder().encode(decodeURIComponent(payload));
-  }
   if (/^(app|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
   const response = await fetch(source);
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
@@ -1027,7 +1030,9 @@ class TextTrack extends EventTarget {
     cue._track = null;
     this._changed();
   }
-  _changed() {
+  // A cue that changes its times moves to keep the list in order.
+  _changed(sort) {
+    if (sort) this._cues.sort((a, b) => a.startTime - b.startTime || b.endTime - a.endTime);
     if (this._cueList) fill(this._cueList, this._cues);
     if (this._mode !== 'disabled') this._media?._march();
   }
@@ -1050,14 +1055,14 @@ class TextTrackCue extends EventTarget {
   }
   set startTime(value) {
     this._start = +value;
-    this._track?._changed();
+    this._track?._changed(true);
   }
   get endTime() {
     return this._end;
   }
   set endTime(value) {
     this._end = +value;
-    this._track?._changed();
+    this._track?._changed(true);
   }
 }
 class VTTCue extends TextTrackCue {
