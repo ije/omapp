@@ -359,7 +359,8 @@
         if (typeof handle._onTimeout !== 'function') { remove(timer.id); handle._destroyed = true; return -2; }
         try { inContext(timer.context, handle._onTimeout, handle, handle._timerArgs ?? []); } catch (error) { fail(error); } finally { nesting = 0; }
         if (timers.get(timer.id) === timer) {
-          if (handle._repeat && handle._idleTimeout !== -1 && typeof handle._onTimeout === 'function') { const delay = Math.max(1, Math.trunc(handle._idleTimeout = handle._repeat)); handle._idleStart = clock(); schedule({ ...timer, delay, interval: delay, level: timer.level + 1, at: handle._idleStart + delay }); }
+          // As in Node.js, the next run counts from the start of the timer phase, so a slow callback adds no drift.
+          if (handle._repeat && handle._idleTimeout !== -1 && typeof handle._onTimeout === 'function') { const delay = Math.max(1, Math.trunc(handle._idleTimeout = handle._repeat)); handle._idleStart = now; schedule({ ...timer, delay, interval: delay, level: timer.level + 1, at: now + delay }); }
           else { remove(timer.id); spent.set(handle, timer); handle._destroyed = true; }
         }
         runTicks();

@@ -1206,6 +1206,22 @@ fn node_console_labels_tables_and_patches_match_node() {
 }
 
 #[test]
+fn node_intervals_count_from_the_start_of_their_run() {
+  run(
+    r#"
+        const {assert}=__omapp;
+        // A new timer has the time of now as its start.
+        const now=()=>{const timer=setTimeout(()=>{},1);clearTimeout(timer);return timer._idleStart;};
+        let begin,runs=0;
+        await new Promise(resolve=>{const timer=setInterval(()=>{
+            if(++runs===1){begin=now();const until=begin+20;while(now()<until);return;}
+            clearInterval(timer);assert.ok(timer._idleStart<=begin,`${timer._idleStart} > ${begin}`);resolve();
+        },5);});
+    "#,
+  );
+}
+
+#[test]
 fn node_timeout_refresh_restarts_a_fired_timer() {
   run(
     r#"
