@@ -26,11 +26,21 @@ fn parsed(state: &mut PageState, source: &Value) -> Result<Rc<[Selector]>> {
 // A cache for queries from `id`. In a shadow tree, `:host` matches its host.
 fn cache(doc: &Document, state: &PageState, id: usize) -> SelectorCache {
   let mut memo = SelectorCache::default();
-  let root = std::iter::successors(Some(id), |&at| doc.nodes[at].parent)
-    .last()
-    .unwrap_or(id);
-  if let Some(&host) = state.tree.hosts.get(&root) {
-    memo.set_hosts(&Rc::new([(root, host)].into_iter().collect()));
+  // Each shadow root above `id` with its host, so `:dir()` and `:lang()` reach the outer trees.
+  let mut hosts = rustc_hash::FxHashMap::default();
+  let mut at = id;
+  loop {
+    let root = std::iter::successors(Some(at), |&at| doc.nodes[at].parent)
+      .last()
+      .unwrap_or(at);
+    let Some(&host) = state.tree.hosts.get(&root) else {
+      break;
+    };
+    hosts.insert(root, host);
+    at = host;
+  }
+  if !hosts.is_empty() {
+    memo.set_hosts(&Rc::new(hosts));
   }
   memo
 }
