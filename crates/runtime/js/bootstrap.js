@@ -813,12 +813,16 @@
       }
       if (name === 'start') return;
       if (name === 'committed') {
-        page.url = data.url;
         const nav = data.navigation;
         page.resource = nav?.page ?? data.url;
+        // A `data:` URL loads as an HTML string, which the page sees as a reload of `app://app/`. It keeps its URL, and
+        // another one is a new entry, as in Electron.
+        const inline = data.url === 'app://app/' && /^data:/i.test(load?.url);
+        if (inline) data = { ...data, url: load.url };
+        page.url = data.url;
         if (page.traverse !== null) page.index = page.traverse;
         else if (nav?.type === 'traverse') page.index += nav.delta;
-        else if (nav ? nav.type === 'push' : page.history[page.index]?.url !== data.url) page.history.splice(++page.index, Infinity, null);
+        else if (nav && !inline ? nav.type === 'push' : page.history[page.index]?.url !== data.url) page.history.splice(++page.index, Infinity, null);
         page.history[page.index] = { url: data.url, title: '' };
         page.start = page.index - (nav?.index ?? 0);
         page.end = page.start + (nav?.length ?? 1) - 1;
@@ -925,8 +929,9 @@
           return true;
         },
         restore({ entries, index = entries.length - 1 }) {
-          if (!entries?.[index]) return Promise.reject(new Error('Invalid navigation entries'));
+          if (!Number.isInteger(index) || !entries?.[index]) return Promise.reject(new Error('Invalid index. Index must be a positive integer and within the bounds of the entries length.'));
           const data = page();
+          if (data.history.length) return Promise.reject(new Error('Cannot restore history on webContents that have previously loaded a page.'));
           data.history = entries.map(({ url, title = '' }) => ({ url: String(url), title: String(title) }));
           data.index = data.traverse = index;
           return contents.loadURL(data.history[index].url);

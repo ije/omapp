@@ -1837,6 +1837,62 @@ fn navigation_history_follows_documents_and_page_entries() {
 }
 
 #[test]
+fn navigation_history_of_data_urls_follows_electron() {
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();globalThis.wc=win.webContents;globalThis.h=wc.navigationHistory})";
+  let mut desktop = app(code, &[], std::path::PathBuf::new());
+  let mut step = |script: &str| {
+    desktop.js().eval(script, "test").unwrap();
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+    desktop
+      .js()
+      .eval(
+        "JSON.stringify([h.getActiveIndex(), h.getAllEntries().map(entry => entry.url + ' ' + entry.title), wc.getURL()])",
+        "test",
+      )
+      .unwrap()
+  };
+  let (a, b) = (
+    "data:text/html,<title>A</title>a",
+    "data:text/html,<title>B</title>b",
+  );
+  assert_eq!(
+    step(&format!("wc.loadURL('{a}')")),
+    format!(r#"[0,["{a} A"],"{a}"]"#)
+  );
+  assert_eq!(
+    step(&format!("wc.loadURL('{b}')")),
+    format!(r#"[1,["{a} A","{b} B"],"{b}"]"#)
+  );
+  assert_eq!(
+    step(&format!("wc.loadURL('{b}')")),
+    format!(r#"[1,["{a} A","{b} B"],"{b}"]"#)
+  );
+  assert_eq!(
+    step("h.goBack()"),
+    format!(r#"[0,["{a} A","{b} B"],"{a}"]"#)
+  );
+  assert_eq!(
+    step("wc.loadURL('data:text/html,c')"),
+    format!(r#"[1,["{a} A","data:text/html,c "],"data:text/html,c"]"#)
+  );
+  assert_eq!(
+    step("h.removeEntryAtIndex(0)"),
+    r#"[0,["data:text/html,c "],"data:text/html,c"]"#
+  );
+  assert_eq!(
+    step(
+      "h.restore({ entries: [{ url: 'data:text/html,d' }] }).catch(error => globalThis.failed = error.message)"
+    ),
+    r#"[0,["data:text/html,c "],"data:text/html,c"]"#
+  );
+  assert_eq!(
+    desktop.js().eval("failed", "test").unwrap(),
+    "Cannot restore history on webContents that have previously loaded a page."
+  );
+}
+
+#[test]
 fn app_proxy_gpu_and_sandbox_follow_electron() {
   let code = "globalThis.created=0;__omapp.app.on('session-created',()=>created++);__omapp.app.whenReady().then(async()=>{const {app,session}=__omapp;session.fromPartition('persist:one');session.fromPartition('persist:one');let sandbox;try{app.enableSandbox()}catch(error){sandbox=error.message}await app.setProxy({proxyRules:'http=a.test:81;b.test:82',proxyBypassRules:'<local>,skip.test'});const rules=await Promise.all(['http://example.com','https://example.com','http://intranet','https://x.skip.test','http://localhost'].map(url=>app.resolveProxy(url)));await app.setProxy({mode:'direct'});rules.push(await app.resolveProxy('http://example.com'));const pac=await app.setProxy({pacScript:'http://x/pac'}).catch(error=>error.message);await app.setProxy({mode:'system'});globalThis.result=JSON.stringify([created,sandbox,rules,pac,app.getGPUFeatureStatus().webgl,await app.getGPUInfo('none').catch(error=>error.message)])}).catch(error=>globalThis.result=String(error))";
   let desktop = app(code, &[], std::path::PathBuf::new());
