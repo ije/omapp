@@ -348,23 +348,41 @@ pub(crate) fn raw(json: String, buffers: Value) -> Value {
 }
 
 // The arguments of a bridge call: the items of a JSON array. A `$omappBytes` marker, or an array of them, becomes
-// its buffers. Strings become JavaScript strings with one copy, so the text of a message is not escaped.
-fn output(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Vec<Ptr> {
+// its buffers. Strings become JavaScript strings with one copy, so the text of a message is not escaped. Up to 8
+// items go in `stack`, where JSC's conservative scan keeps them alive. Others are protected in the returned Vec.
+fn output(
+  api: &JavaScriptCore,
+  ctx: Ptr,
+  payload: Payload,
+  stack: &mut [Ptr; 8],
+) -> Result<usize, Vec<Ptr>> {
   let Payload { value, mut buffers } = payload;
-  let Value::Array(items) = value else {
-    let value = result(api, ctx, Payload { value, buffers });
-    unsafe { (api.protect)(ctx, value) };
-    return vec![value];
-  };
-  items
-    .into_iter()
-    .map(|item| {
-      let value = argument(api, ctx, item, &mut buffers);
-      // Values kept in a heap Vec are invisible to JSC's stack scan.
+  let items = match value {
+    Value::Array(items) if items.len() <= stack.len() => {
+      let count = items.len();
+      for (slot, item) in stack.iter_mut().zip(items) {
+        *slot = argument(api, ctx, item, &mut buffers);
+      }
+      return Ok(count);
+    }
+    Value::Array(items) => items,
+    value => {
+      let value = result(api, ctx, Payload { value, buffers });
       unsafe { (api.protect)(ctx, value) };
-      value
-    })
-    .collect()
+      return Err(vec![value]);
+    }
+  };
+  Err(
+    items
+      .into_iter()
+      .map(|item| {
+        let value = argument(api, ctx, item, &mut buffers);
+        // Values kept in a heap Vec are invisible to JSC's stack scan.
+        unsafe { (api.protect)(ctx, value) };
+        value
+      })
+      .collect(),
+  )
 }
 
 fn marker(value: &Value) -> Option<u64> {
@@ -575,7 +593,12 @@ pub(crate) fn bridge(
   payload: Payload,
 ) -> Result<Ptr> {
   let mut error = ptr::null_mut();
-  let arguments = output(api, context, payload);
+  let mut stack = [ptr::null_mut(); 8];
+  let output = output(api, context, payload, &mut stack);
+  let arguments = match &output {
+    Ok(count) => &stack[..*count],
+    Err(protected) => protected.as_slice(),
+  };
   let result = api.timed(|| unsafe {
     (api.invoke)(
       context,
@@ -586,7 +609,7 @@ pub(crate) fn bridge(
       &mut error,
     )
   });
-  for &argument in &arguments {
+  for &argument in output.as_ref().err().into_iter().flatten() {
     unsafe { (api.unprotect)(context, argument) };
   }
   if !error.is_null() {
