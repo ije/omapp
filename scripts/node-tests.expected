@@ -42,7 +42,6 @@ fail test-crypto-rsa-dsa.js
 fail test-crypto-rsa-multiprime-jwk.js
 fail test-crypto-rsa-pkcs1-public-key.js
 fail test-crypto-sign-verify.js
-fail test-crypto-verify-failure.js
 fail test-crypto-x509-chain-snapshot.js
 fail test-crypto-x509-name-non-string.js
 fail test-crypto-x509-peer-chain.js
