@@ -818,10 +818,9 @@ impl State {
             return Ok(Value::Null);
           };
           let mut applied = Vec::with_capacity(wanted.len());
-          let mut paths = watcher.paths_mut();
           for (path, recursive) in &previous {
             if find(&wanted, path) != Some(*recursive) {
-              let _ = paths.remove(path);
+              let _ = watcher.unwatch(path);
             }
           }
           let mode = |recursive| {
@@ -836,12 +835,12 @@ impl State {
               applied.push((path, recursive));
               continue;
             }
-            match paths.add(&path, mode(recursive)) {
+            match watcher.watch(&path, mode(recursive)) {
               Ok(()) => applied.push((path, recursive)),
               Err(error) => {
                 // A failed change of mode keeps the old watch of the path.
                 if let Some(old) = find(&previous, &path).filter(|old| *old != recursive)
-                  && paths.add(&path, mode(old)).is_ok()
+                  && watcher.watch(&path, mode(old)).is_ok()
                 {
                   applied.push((path.clone(), old));
                 }
@@ -850,10 +849,6 @@ impl State {
             }
           }
           self.applied = applied;
-          if let Err(error) = paths.commit() {
-            self.applied.clear();
-            failed.push((std::path::PathBuf::new(), error.to_string()));
-          }
         }
         for (path, error) in failed {
           for (id, ..) in self

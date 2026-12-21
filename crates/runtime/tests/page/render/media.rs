@@ -268,6 +268,46 @@ fn animated_images_play_their_frames_and_plays_in_img_and_css() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn filtered_svg_gradients_keep_their_tile_seams_when_their_layer_moves() {
+  // The dither of an offset gradient starts again at each tile seam, which is 311 device pixels below the top
+  // of the SVG. The seam belongs to the layer, so the same pixels show after a move: a scroll of the page, a
+  // scroll around a fixed box, and a transform of a box with `will-change`.
+  let svg = "<svg width=390 height=300 style='display:block'>\
+             <linearGradient id=g x2=1 y2=1><stop stop-color='#123456'/><stop offset=1 stop-color='#f0a060'/></linearGradient>\
+             <filter id=f x=0 y=0 width=1 height=1><feOffset dx=2 dy=2 /></filter>\
+             <rect width=390 height=300 fill='url(#g)' filter='url(#f)'/></svg>";
+  let page = |style: &str| {
+    format!(
+      "<body style='margin:0;background:#fff;height:2000px'><div id=b style='{style}'>{svg}</div></body>"
+    )
+  };
+  run_hidden(
+    r#"const shot = async y => (await win.webContents.capturePage({ x: 0, y, width: 390, height: 160 })).toBitmap();
+        for (const [name, move, y] of [
+            ['page.html', 'scrollTo(0, 30)', 70],
+            ['fixed.html', 'scrollTo(0, 30)', 100],
+            ['moved.html', "b.style.transform = 'translateY(-30px)'", 70],
+        ]) {
+            await load(name);
+            await draw(2);
+            const before = await shot(100);
+            await run(move);
+            await draw(2);
+            if (Buffer.compare(before, await shot(y))) fail(name + ' drew other pixels after the move');
+        }"#,
+    &[
+      ("page.html", &page("margin-top:100px")),
+      ("fixed.html", &page("position:fixed;top:100px")),
+      (
+        "moved.html",
+        &page("margin-top:100px;will-change:transform"),
+      ),
+    ],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn images_far_from_the_view_draw_again_after_a_scroll_back() {
   use base64::Engine;
   let png =

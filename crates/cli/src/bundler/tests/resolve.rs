@@ -1277,6 +1277,44 @@ fn production_source_maps_point_to_source_lines() {
 }
 
 #[test]
+fn production_source_maps_keep_loader_sources_without_embedded_content() {
+  let dir = tempfile::tempdir().unwrap();
+  for (name, source) in [
+    ("package.json", r#"{"loaders":{".txt":"./loader.js"}}"#),
+    ("app.js", "import './input.txt'"),
+    ("input.txt", "globalThis.loaded = 1"),
+    (
+      "loader.js",
+      r#"export default {
+        load({content}) {
+          return {type: 'js', code: content, map: {version: 3, sources: [null, 'input.txt'], names: [], mappings: 'ACAA'}};
+        }
+      }"#,
+    ),
+  ] {
+    fs::write(dir.path().join(name), source).unwrap();
+  }
+  let files = compile_with_options(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    Options {
+      production: true,
+      maps: true,
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  let map = oxc_sourcemap::SourceMap::from_json_string(&files["app.js.map"]).unwrap();
+  assert!(
+    map
+      .get_source_view_tokens()
+      .any(|token| token.get_source() == Some("input.txt"))
+  );
+}
+
+#[test]
 fn production_source_maps_cover_pages_preloads_and_workers() {
   let dir = tempfile::tempdir().unwrap();
   for (name, source) in [
@@ -1328,7 +1366,10 @@ fn production_source_maps_cover_pages_preloads_and_workers() {
   for name in scripts {
     let map = oxc_sourcemap::SourceMap::from_json_string(&files[&format!("{name}.map")]).unwrap();
     assert!(
-      map.get_sources().any(|source| source.ends_with(".ts")),
+      map
+        .get_sources()
+        .flatten()
+        .any(|source| source.ends_with(".ts")),
       "{name}"
     );
   }

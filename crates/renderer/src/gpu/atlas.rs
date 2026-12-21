@@ -293,10 +293,24 @@ impl<B: PageStore> Atlas<B> {
     }
     self
       .get_or_insert_with(&key, &mut || {
+        let bytes = image.atlas_bytes();
+        let mut upload = size;
+        let plane = size.width as usize * size.height as usize * 4;
+        if bytes.len() >= plane * 2
+          && size.height <= self.pages.borrow().max_side() / 2
+          && image.stream().is_none()
+        {
+          upload.height *=
+            if bytes.len() == plane * 3 && size.height <= self.pages.borrow().max_side() / 3 {
+              3
+            } else {
+              2
+            };
+        }
         Ok(Some((
           Rect::new(Default::default(), size),
-          size,
-          Cow::Borrowed(image.bytes()),
+          upload,
+          Cow::Borrowed(bytes),
         )))
       })
       .map(|(tile, _)| tile)
@@ -1154,6 +1168,31 @@ mod tests {
       atlas.release([]);
       assert!(atlas.streams.borrow().is_empty());
     }
+  }
+
+  #[test]
+  fn precise_images_keep_fractional_rows_in_the_atlas_only() {
+    let atlas = Atlas::new(Fake::default());
+    let image = crate::RenderImage::new_precise(1, 1, vec![2, 5, 0, 8, 247, 214, 128, 119]);
+    assert_eq!(image.size(), Size::new(1, 1));
+    assert_eq!(image.bytes(), &[2, 5, 0, 8]);
+    let tile = atlas.insert_image(&image).unwrap();
+    assert_eq!(tile.rect.size, Size::new(1, 2));
+    let stub = image.without_bytes();
+    assert!(stub.bytes().is_empty());
+    assert_eq!(atlas.insert_image(&stub).unwrap().rect, tile.rect);
+    assert_eq!(image.into_bytes(), [2, 5, 0, 8]);
+
+    let fine =
+      crate::RenderImage::new_precise(1, 1, vec![2, 5, 0, 8, 247, 214, 128, 119, 1, 2, 3, 4]);
+    assert_eq!(
+      atlas.insert_image(&fine).unwrap().rect.size,
+      Size::new(1, 3)
+    );
+    assert_eq!(fine.into_bytes(), [2, 5, 0, 8]);
+
+    let tall = crate::RenderImage::new_precise(1, 8193, vec![0; 8193 * 8]);
+    assert_eq!(atlas.insert_image(&tall).unwrap().rect.size, tall.size());
   }
 
   #[test]

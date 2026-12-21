@@ -271,7 +271,7 @@ impl Window {
         accessibility: options
           .accessibility
           .as_ref()
-          .map(|handler| RefCell::new(handler.install(hwnd))),
+          .map(|handler| RefCell::new(handler.install(accesskit_windows::HWND(hwnd.0)))),
         callbacks,
         chromeless: options.titlebar_hidden || options.frameless,
         scale: Cell::new(scale),

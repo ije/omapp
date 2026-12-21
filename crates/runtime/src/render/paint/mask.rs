@@ -182,11 +182,11 @@ pub(crate) fn mask(
                     ),
                     (None, None) => return None,
                 };
-                let mut options = super::super::raster::svg::svg_options(false, &Default::default());
-                options.image_href_resolver.resolve_string = Box::new(move |href, _| {
+                let mut resolvers = super::super::raster::svg::svg_resolvers();
+                resolvers.image_href.resolve_string = Box::new(move |href, _, _| {
                     kinds.get(href.strip_prefix("omapp-mask:")?.parse::<usize>().ok()?)?.clone()
                 });
-                match usvg::Tree::from_str(&source, &options)
+                match usvg::Tree::from_str(&source, &Default::default(), &resolvers)
                     .map_err(anyhow::Error::from)
                     .and_then(|tree| {
                         super::super::raster::resvg::decoded(decoded, || {

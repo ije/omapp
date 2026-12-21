@@ -3,16 +3,12 @@
 
 // Based on https://github.com/fschutt/fastblur
 
-use super::ImageRefMut;
-
 const STEPS: usize = 5;
 
-pub fn apply(sigma_x: f64, sigma_y: f64, src: ImageRefMut) {
-  let boxes_horz = create_box_gauss(sigma_x as f32);
-  let boxes_vert = create_box_gauss(sigma_y as f32);
-  let width = src.width as usize;
+pub fn apply(sigma: f32, src: &mut tiny_skia::Pixmap) {
+  let width = src.width() as usize;
   let stride = width * 4;
-  let data: &mut [u8] = rgb::bytemuck::cast_slice_mut(src.data);
+  let data = src.data_mut();
   let mut back = vec![0; data.len()];
   let mut sums = vec![0; stride];
   let zero = vec![0; stride];
@@ -20,40 +16,33 @@ pub fn apply(sigma_x: f64, sigma_y: f64, src: ImageRefMut) {
 
   // Preserve fastblur's zero padding and round(sum * (1 / (2r + 1))). Use column sums and horizontal prefix sums
   // for vectorization.
-  for (box_size_horz, box_size_vert) in boxes_horz.iter().zip(boxes_vert.iter()) {
-    let radius = ((box_size_vert - 1) / 2) as usize;
+  for size in create_box_gauss(sigma) {
+    let radius = ((size - 1) / 2) as usize;
     if radius == 0 {
-      back.copy_from_slice(data);
-    } else {
-      let iarr = 1.0 / (radius + radius + 1) as f32;
-      sums.fill(0);
-      for row in data.chunks_exact(stride).take(radius) {
-        for (sum, &c) in sums.iter_mut().zip(row) {
-          *sum += c as i32;
-        }
+      continue;
+    }
+    let iarr = 1.0 / size as f32;
+    sums.fill(0);
+    for row in data.chunks_exact(stride).take(radius) {
+      for (sum, &c) in sums.iter_mut().zip(row) {
+        *sum += c as i32;
       }
-      for (y, out) in back.chunks_exact_mut(stride).enumerate() {
-        let add = data
-          .get((y + radius) * stride..(y + radius + 1) * stride)
-          .unwrap_or(&zero);
-        let sub = match y.checked_sub(radius) {
-          Some(y) => &data[y * stride..][..stride],
-          None => &zero,
-        };
-        for (((out, sum), &add), &sub) in out.iter_mut().zip(&mut sums).zip(add).zip(sub) {
-          *sum += add as i32;
-          *out = round(*sum as f32 * iarr) as u8;
-          *sum -= sub as i32;
-        }
+    }
+    for (y, out) in back.chunks_exact_mut(stride).enumerate() {
+      let add = data
+        .get((y + radius) * stride..(y + radius + 1) * stride)
+        .unwrap_or(&zero);
+      let sub = match y.checked_sub(radius) {
+        Some(y) => &data[y * stride..][..stride],
+        None => &zero,
+      };
+      for (((out, sum), &add), &sub) in out.iter_mut().zip(&mut sums).zip(add).zip(sub) {
+        *sum += add as i32;
+        *out = round(*sum as f32 * iarr) as u8;
+        *sum -= sub as i32;
       }
     }
 
-    let radius = ((box_size_horz - 1) / 2) as usize;
-    if radius == 0 {
-      data.copy_from_slice(&back);
-      continue;
-    }
-    let iarr = 1.0 / (radius + radius + 1) as f32;
     // `prefix[i]` sums the pixels before `clamp(i - span, 0, width)`, so the window of `x` is
     // `prefix[x + 2 * span + 1] - prefix[x]`. A radius past the width sums the whole row either way.
     let span = radius.min(width);

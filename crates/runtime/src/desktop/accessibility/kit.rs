@@ -89,10 +89,7 @@ impl std::fmt::Debug for Handler {
 
 #[cfg(windows)]
 impl renderer::native::Accessibility for Handler {
-  fn install(
-    &self,
-    hwnd: windows::Win32::Foundation::HWND,
-  ) -> renderer::native::SubclassingAdapter {
+  fn install(&self, hwnd: renderer::native::HWND) -> renderer::native::SubclassingAdapter {
     renderer::native::SubclassingAdapter::new(hwnd, self.clone(), self.clone())
   }
 }

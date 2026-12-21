@@ -2051,7 +2051,7 @@ fn finish(
 ) -> LayoutOutput {
   let mut output = LayoutOutput::from_sizes_and_baselines(
     size,
-    taffy::Rect::ZERO,
+    taffy::ScrollableOverflow::ZERO,
     if contain.suppresses_baseline() {
       Baselines::NONE
     } else {
@@ -2902,7 +2902,7 @@ impl LayoutPartialTree for LayoutTree<'_> {
     self.slots[usize::from(node)].taffy()
   }
 
-  fn resolve_calc_value(&self, handle: *const (), basis: f32) -> f32 {
+  fn resolve_calc_value(&self, handle: taffy::CalcHandle, basis: f32) -> f32 {
     crate::style::resolve_calc(handle, basis)
   }
 
@@ -3015,8 +3015,8 @@ impl LayoutTree<'_> {
 }
 
 impl CacheTree for LayoutTree<'_> {
-  fn cache_get(&mut self, node: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-    let slot = &mut self.slots[usize::from(node)];
+  fn cache_get(&self, node: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+    let slot = &self.slots[usize::from(node)];
     let relative = self.exact || slot.style.relative;
     let rigid =
       slot.flow_state & RIGID != 0 && !self.exact && input.run_mode == RunMode::ComputeSize;

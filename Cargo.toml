@@ -24,24 +24,24 @@ omapp-runtime = { version = "0.0.0", path = "crates/runtime" }
 
 [workspace.dependencies]
 accesskit = "0.25.2"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 base64 = "0.23.1"
-bbtree = "0.2.1"
+bbtree = "0.2.2"
 block2 = "0.6.2"
-cc = "1.11.1"
+cc = "1.15.0"
 core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 cpal = "0.18.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
-etagere = "0.3.0"
+etagere = "0.3.1"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
-libc = "0.2.191"
-libloading = "0.9.0"
+libc = "0.2.192"
+libloading = "0.9.1"
 miniz_oxide = "0.9.1"
 naga = "31.0.1"
-notify = "8.2.2"
+notify = "9.0.1"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSApplication",
@@ -82,21 +82,21 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace", "objc2"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
-pollster = "1.0.1"
+pollster = "1.0.3"
 raw-window-handle = "0.6.2"
 rustc-demangle = "0.1.28"
-rustc-hash = "2.1.3"
-serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
-sha2 = "0.11.1"
-swash = "0.2.10"
-taffy = { version = "0.15.1", default-features = false }
+rustc-hash = "2.1.5"
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+swash = "0.2.11"
+taffy = { version = "0.17.0", default-features = false }
 tempfile = "3.27.0"
 tiny-skia = "0.12.0"
-url = "2.5.8"
-usvg = { version = "0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "svgz"] }
+url = "2.5.9"
+usvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "svgz"] }
 wgpu = { version = "31.0.1", default-features = false }
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
@@ -107,24 +107,8 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # windows-core must match the types and macros in windows.
-windows-core = "0.62.2"
+windows-core = "0.101.0"
 xkbcommon = { version = "0.9.0", default-features = false }
-
-# Use the bundler's crates.io oxc dependencies for oxc_react_compiler.
-[patch."https://github.com/oxc-project/oxc"]
-oxc_allocator = "0.158.0"
-oxc_ast = "0.158.0"
-oxc_ast_macros = "0.158.0"
-oxc_ast_visit = "0.158.0"
-oxc_data_structures = "0.158.0"
-oxc_diagnostics = "0.158.0"
-oxc_ecmascript = "0.158.0"
-oxc_estree = "0.158.0"
-oxc_regular_expression = "0.158.0"
-oxc_semantic = "0.158.0"
-oxc_span = "0.158.0"
-oxc_str = "0.158.0"
-oxc_syntax = "0.158.0"
 
 # Rust apps copy the profiles from here to the end of the file.
 [profile.release]

@@ -1,986 +1,485 @@
 // Copyright 2018 the Resvg Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use std::rc::Rc;
-
-use rgb::{FromSlice, RGBA8};
-use tiny_skia::IntRect;
-use usvg::{ApproxEqUlps, ApproxZeroUlps};
-
 mod box_blur;
-mod color_matrix;
-mod component_transfer;
-mod composite;
-mod convolve_matrix;
-mod displacement_map;
+pub(super) mod color;
+pub(super) mod gaussian;
 mod iir_blur;
 mod lighting;
-mod morphology;
 mod turbulence;
 
-#[derive(Clone, Copy)]
-pub struct ImageRef<'a> {
-  data: &'a [RGBA8],
-  width: u32,
-  height: u32,
-}
-
-impl<'a> ImageRef<'a> {
-  #[inline]
-  pub fn new(width: u32, height: u32, data: &'a [RGBA8]) -> Self {
-    ImageRef {
-      data,
-      width,
-      height,
-    }
-  }
-
-  #[inline]
-  fn alpha_at(&self, x: u32, y: u32) -> i16 {
-    self.data[(self.width * y + x) as usize].a as i16
-  }
-}
-
-pub struct ImageRefMut<'a> {
-  data: &'a mut [RGBA8],
-  width: u32,
-  height: u32,
-}
-
-impl<'a> ImageRefMut<'a> {
-  #[inline]
-  pub fn new(width: u32, height: u32, data: &'a mut [RGBA8]) -> Self {
-    ImageRefMut {
-      data,
-      width,
-      height,
-    }
-  }
-
-  #[inline]
-  fn pixel_at(&self, x: u32, y: u32) -> RGBA8 {
-    self.data[(self.width * y + x) as usize]
-  }
-
-  #[inline]
-  fn pixel_at_mut(&mut self, x: u32, y: u32) -> &mut RGBA8 {
-    &mut self.data[(self.width * y + x) as usize]
-  }
-}
-
-#[derive(Debug)]
-pub(crate) enum Error {
-  InvalidRegion,
-  NoResults,
-}
-
-fn new_pixmap(width: u32, height: u32) -> Result<tiny_skia::Pixmap, Error> {
-  tiny_skia::Pixmap::new(width, height).ok_or(Error::InvalidRegion)
-}
-
-// Preserve resvg's f32 rounding across demultiply, map and multiply. Alpha 0 stays zero. Alpha 255 only maps.
-fn convert(pixmap: &mut tiny_skia::Pixmap, to: usvg::filter::ColorInterpolation) {
-  let table = match to {
-    usvg::filter::ColorInterpolation::SRGB => LINEAR_RGB_TO_SRGB_TABLE,
-    usvg::filter::ColorInterpolation::LinearRGB => SRGB_TO_LINEAR_RGB_TABLE,
-  };
-  for p in pixmap.data_mut().as_rgba_mut() {
-    match p.a {
-      0 => (p.r, p.g, p.b) = (0, 0, 0),
-      255 => {
-        p.r = table[p.r as usize];
-        p.g = table[p.g as usize];
-        p.b = table[p.b as usize];
-      }
-      a => {
-        let a = a as f32 / 255.0;
-        for c in [&mut p.r, &mut p.g, &mut p.b] {
-          *c = (table[(*c as f32 / a + 0.5) as u8 as usize] as f32 * a + 0.5) as u8;
-        }
-      }
-    }
-  }
-}
-
-fn multiply_alpha(data: &mut [RGBA8]) {
-  for p in data {
-    if p.a == 255 {
-      continue;
-    }
-    let a = p.a as f32 / 255.0;
-    p.b = (p.b as f32 * a + 0.5) as u8;
-    p.g = (p.g as f32 * a + 0.5) as u8;
-    p.r = (p.r as f32 * a + 0.5) as u8;
-  }
-}
-
-fn demultiply_alpha(data: &mut [RGBA8]) {
-  for p in data {
-    if p.a == 255 {
-      continue;
-    }
-    let a = p.a as f32 / 255.0;
-    p.b = (p.b as f32 / a + 0.5) as u8;
-    p.g = (p.g as f32 / a + 0.5) as u8;
-    p.r = (p.r as f32 / a + 0.5) as u8;
-  }
-}
-
-#[rustfmt::skip]
-const SRGB_TO_LINEAR_RGB_TABLE: &[u8; 256] = &[
-    0,   0,   0,   0,   0,   0,  0,    1,   1,   1,   1,   1,   1,   1,   1,   1,
-    1,   1,   2,   2,   2,   2,  2,    2,   2,   2,   3,   3,   3,   3,   3,   3,
-    4,   4,   4,   4,   4,   5,  5,    5,   5,   6,   6,   6,   6,   7,   7,   7,
-    8,   8,   8,   8,   9,   9,  9,   10,  10,  10,  11,  11,  12,  12,  12,  13,
-    13,  13,  14,  14,  15,  15,  16,  16,  17,  17,  17,  18,  18,  19,  19,  20,
-    20,  21,  22,  22,  23,  23,  24,  24,  25,  25,  26,  27,  27,  28,  29,  29,
-    30,  30,  31,  32,  32,  33,  34,  35,  35,  36,  37,  37,  38,  39,  40,  41,
-    41,  42,  43,  44,  45,  45,  46,  47,  48,  49,  50,  51,  51,  52,  53,  54,
-    55,  56,  57,  58,  59,  60,  61,  62,  63,  64,  65,  66,  67,  68,  69,  70,
-    71,  72,  73,  74,  76,  77,  78,  79,  80,  81,  82,  84,  85,  86,  87,  88,
-    90,  91,  92,  93,  95,  96,  97,  99, 100, 101, 103, 104, 105, 107, 108, 109,
-    111, 112, 114, 115, 116, 118, 119, 121, 122, 124, 125, 127, 128, 130, 131, 133,
-    134, 136, 138, 139, 141, 142, 144, 146, 147, 149, 151, 152, 154, 156, 157, 159,
-    161, 163, 164, 166, 168, 170, 171, 173, 175, 177, 179, 181, 183, 184, 186, 188,
-    190, 192, 194, 196, 198, 200, 202, 204, 206, 208, 210, 212, 214, 216, 218, 220,
-    222, 224, 226, 229, 231, 233, 235, 237, 239, 242, 244, 246, 248, 250, 253, 255,
-];
-
-#[rustfmt::skip]
-const LINEAR_RGB_TO_SRGB_TABLE: &[u8; 256] = &[
-    0,  13,  22,  28,  34,  38,  42,  46,  50,  53,  56,  59,  61,  64,  66,  69,
-    71,  73,  75,  77,  79,  81,  83,  85,  86,  88,  90,  92,  93,  95,  96,  98,
-    99, 101, 102, 104, 105, 106, 108, 109, 110, 112, 113, 114, 115, 117, 118, 119,
-    120, 121, 122, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136,
-    137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 148, 149, 150, 151,
-    152, 153, 154, 155, 155, 156, 157, 158, 159, 159, 160, 161, 162, 163, 163, 164,
-    165, 166, 167, 167, 168, 169, 170, 170, 171, 172, 173, 173, 174, 175, 175, 176,
-    177, 178, 178, 179, 180, 180, 181, 182, 182, 183, 184, 185, 185, 186, 187, 187,
-    188, 189, 189, 190, 190, 191, 192, 192, 193, 194, 194, 195, 196, 196, 197, 197,
-    198, 199, 199, 200, 200, 201, 202, 202, 203, 203, 204, 205, 205, 206, 206, 207,
-    208, 208, 209, 209, 210, 210, 211, 212, 212, 213, 213, 214, 214, 215, 215, 216,
-    216, 217, 218, 218, 219, 219, 220, 220, 221, 221, 222, 222, 223, 223, 224, 224,
-    225, 226, 226, 227, 227, 228, 228, 229, 229, 230, 230, 231, 231, 232, 232, 233,
-    233, 234, 234, 235, 235, 236, 236, 237, 237, 238, 238, 238, 239, 239, 240, 240,
-    241, 241, 242, 242, 243, 243, 244, 244, 245, 245, 246, 246, 246, 247, 247, 248,
-    248, 249, 249, 250, 250, 251, 251, 251, 252, 252, 253, 253, 254, 254, 255, 255,
-];
-
-#[inline]
-fn f32_bound(min: f32, val: f32, max: f32) -> f32 {
-  debug_assert!(min.is_finite());
-  debug_assert!(val.is_finite());
-  debug_assert!(max.is_finite());
-
-  if val > max {
-    max
-  } else if val < min {
-    min
-  } else {
-    val
-  }
-}
-
-#[derive(Clone)]
-struct Image {
-  image: Rc<tiny_skia::Pixmap>,
-
-  region: IntRect,
-
-  color_space: usvg::filter::ColorInterpolation,
-}
-
-impl Image {
-  fn from_image(image: tiny_skia::Pixmap, color_space: usvg::filter::ColorInterpolation) -> Self {
-    let (w, h) = (image.width(), image.height());
-    Image {
-      image: Rc::new(image),
-      region: IntRect::from_xywh(0, 0, w, h).unwrap(),
-      color_space,
-    }
-  }
-
-  fn into_color_space(self, color_space: usvg::filter::ColorInterpolation) -> Self {
-    if color_space != self.color_space {
-      let region = self.region;
-
-      let mut image = self.take();
-
-      convert(&mut image, color_space);
-
-      Image {
-        image: Rc::new(image),
-        region,
-        color_space,
-      }
-    } else {
-      self
-    }
-  }
-
-  fn take(self) -> tiny_skia::Pixmap {
-    Rc::try_unwrap(self.image).unwrap_or_else(|image| (*image).clone())
-  }
-
-  // Pad differently sized inputs at the top left: per-pixel filters need equal dimensions.
-  fn fit(self, width: u32, height: u32) -> Result<Self, Error> {
-    if self.width() == width && self.height() == height {
-      return Ok(self);
-    }
-    let mut pixmap = new_pixmap(width, height)?;
-    super::pixmap::copy_pixmap(&mut pixmap, self.as_ref(), 0, 0);
-    Ok(Image {
-      image: Rc::new(pixmap),
-      ..self
-    })
-  }
-
-  fn width(&self) -> u32 {
-    self.image.width()
-  }
-
-  fn height(&self) -> u32 {
-    self.image.height()
-  }
-
-  fn as_ref(&self) -> &tiny_skia::Pixmap {
-    &self.image
-  }
-}
-
-// `feImage` draws its nodes with `render`, the tree walk of the parent module.
-
 pub(super) fn apply(
-  filter: &usvg::filter::Filter,
-  ts: tiny_skia::Transform,
-  source: &mut tiny_skia::Pixmap,
-) {
-  let (width, height) = (source.width(), source.height());
-  let Some(empty) = tiny_skia::Pixmap::new(1, 1) else {
-    return;
+  filters: &[std::sync::Arc<usvg::filter::Filter>],
+  transform: tiny_skia::Transform,
+  pixmap: &mut tiny_skia::Pixmap,
+) -> Option<filtra::types::ColorInterpolation> {
+  use filtra::types::{
+    BlendMode, ColorChannel, ColorInterpolation, ColorMatrix, CompositeOperator, Filter, Input,
+    LightSource, Node, Primitive,
   };
-  let graphic = Rc::new(std::mem::replace(source, empty));
-  let result = apply_inner(filter, ts, graphic).and_then(|image| {
-    Ok(
-      image
-        .into_color_space(usvg::filter::ColorInterpolation::SRGB)
-        .fit(width, height)?
-        .take(),
-    )
-  });
-
-  match result {
-    Ok(pixmap) => *source = pixmap,
-    Err(error) => {
-      if let Some(pixmap) = tiny_skia::Pixmap::new(width, height) {
-        *source = pixmap;
-      }
-      if let Error::InvalidRegion = error {
-        log::warn!("Filter has an invalid region.");
-      }
-    }
-  }
-}
-
-fn apply_inner(
-  filter: &usvg::filter::Filter,
-  ts: usvg::Transform,
-  source: Rc<tiny_skia::Pixmap>,
-) -> Result<Image, Error> {
-  let source = &source;
-  let region = filter
-    .rect()
-    .transform(ts)
-    .map(|r| r.to_int_rect())
-    .ok_or(Error::InvalidRegion)?;
-
-  let mut results: Vec<(&str, Image)> = Vec::new();
-
-  for primitive in filter.primitives() {
-    let mut subregion = primitive
-      .rect()
-      .transform(ts)
-      .map(|r| r.to_int_rect())
-      .ok_or(Error::InvalidRegion)?;
-
-    if let usvg::filter::Kind::Offset(fe) = primitive.kind()
-      && let usvg::filter::Input::Reference(name) = fe.input()
-      && let Some((_, image)) = results.iter().rev().find(|(result, _)| *result == name)
+  let (width, height) = (pixmap.width(), pixmap.height());
+  let (sx, sy) = (transform.sx, transform.sy);
+  if let [filter] = filters
+    && filter
+      .nodes()
+      .iter()
+      .all(|n| n.subregion == Default::default())
+  {
+    let nodes = filter.nodes();
+    let pixels = pixmap.data_mut().as_chunks_mut::<4>().0;
+    if let [node] = nodes
+      && let Primitive::Turbulence(t) = &node.primitive
+      && sx > 0.
+      && sy > 0.
+      && t.base_frequency_x >= 0.
+      && t.base_frequency_y >= 0.
+      && (!t.stitch_tiles || (transform.tx == 0. && transform.ty == 0.))
     {
-      subregion = image.region;
+      turbulence::apply(t, pixels, width, transform);
+      if node.color_interpolation == ColorInterpolation::LinearRgb {
+        color::convert(pixels, false);
+      }
+      return None;
     }
-
-    let cs = primitive.color_interpolation();
-
-    let mut result = match primitive.kind() {
-      usvg::filter::Kind::Blend(fe) => {
-        let input1 = get_input(fe.input1(), region, source, &results)?;
-        let input2 = get_input(fe.input2(), region, source, &results)?;
-        apply_blend(fe, cs, region, input1, input2)
-      }
-      usvg::filter::Kind::DropShadow(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_drop_shadow(fe, cs, ts, input)
-      }
-      usvg::filter::Kind::Flood(fe) => apply_flood(fe, region),
-      usvg::filter::Kind::GaussianBlur(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_blur(fe, cs, ts, input)
-      }
-      usvg::filter::Kind::Offset(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_offset(fe, ts, input)
-      }
-      usvg::filter::Kind::Composite(fe) => {
-        let input1 = get_input(fe.input1(), region, source, &results)?;
-        let input2 = get_input(fe.input2(), region, source, &results)?;
-        apply_composite(fe, cs, region, input1, input2)
-      }
-      usvg::filter::Kind::Merge(fe) => apply_merge(fe, cs, region, source, &results),
-      usvg::filter::Kind::Tile(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_tile(input, region)
-      }
-      usvg::filter::Kind::Image(fe) => apply_image(fe, region, subregion, ts),
-      usvg::filter::Kind::ComponentTransfer(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_component_transfer(fe, cs, input)
-      }
-      usvg::filter::Kind::ColorMatrix(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_color_matrix(fe, cs, input)
-      }
-      usvg::filter::Kind::ConvolveMatrix(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_convolve_matrix(fe, cs, input)
-      }
-      usvg::filter::Kind::Morphology(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_morphology(fe, cs, ts, input)
-      }
-      usvg::filter::Kind::DisplacementMap(fe) => {
-        let input1 = get_input(fe.input1(), region, source, &results)?;
-        let input2 = get_input(fe.input2(), region, source, &results)?;
-        apply_displacement_map(fe, region, cs, ts, input1, input2)
-      }
-      usvg::filter::Kind::Turbulence(fe) => apply_turbulence(fe, region, cs, ts),
-      usvg::filter::Kind::DiffuseLighting(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_diffuse_lighting(fe, region, cs, ts, input)
-      }
-      usvg::filter::Kind::SpecularLighting(fe) => {
-        let input = get_input(fe.input(), region, source, &results)?;
-        apply_specular_lighting(fe, region, cs, ts, input)
-      }
-    }?;
-
-    if region != subregion {
-      let subregion2 = if let usvg::filter::Kind::Offset(..) = primitive.kind() {
-        region.translate_to(0, 0)
-      } else {
-        subregion.translate(-region.x(), -region.y())
-      }
-      .unwrap();
-
-      let color_space = result.color_space;
-
-      // Preserve resvg's four-band clearing, including its incomplete coverage when the subregion
-      // exceeds the region.
-      let mut pixmap = result.take();
-      let (w, h) = (pixmap.width() as i32, pixmap.height() as i32);
-      let span = |start: i32, end: i32, size: i32| {
-        start.clamp(0, size) as usize..end.clamp(0, size) as usize
-      };
-      let rows = [
-        span(0, subregion2.y(), h),
-        span(subregion2.bottom(), subregion2.bottom() + h, h),
-      ];
-      let columns = [
-        span(0, subregion2.x(), w),
-        span(subregion2.right(), subregion2.right() + w, w),
-      ];
-      for (y, row) in pixmap
-        .data_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .chunks_exact_mut(w as usize)
-        .enumerate()
-      {
-        if rows.iter().any(|rows| rows.contains(&y)) {
-          row.fill([0; 4]);
-          continue;
+    if gaussian::shadow(nodes, pixels, width as usize, sx, sy).is_some() {
+      return None;
+    }
+    if let [node] = nodes
+      && matches!(
+        node.inputs.as_slice(),
+        [Input::SourceGraphic | Input::SourceAlpha]
+      )
+      && node.color_interpolation == ColorInterpolation::Srgb
+      && (matches!(node.primitive,Primitive::DiffuseLighting(l) if l.kernel_unit_length.is_none())
+        || matches!(node.primitive,Primitive::SpecularLighting(l) if l.kernel_unit_length.is_none()))
+    {
+      lighting::apply(pixels, width as usize, transform, &node.primitive);
+      return None;
+    }
+    if let [node] = nodes
+      && node.inputs == [Input::SourceGraphic]
+    {
+      let linear = node.color_interpolation == ColorInterpolation::LinearRgb;
+      match &node.primitive {
+        Primitive::GaussianBlur(b)
+          if b.edge_mode == filtra::types::EdgeMode::None
+            && b.std_dev_x * sx <= 135.
+            && b.std_dev_y * sy <= 135. =>
+        {
+          if linear {
+            color::convert(pixels, true);
+          }
+          gaussian::apply(pixels, width as usize, b.std_dev_x * sx, b.std_dev_y * sy);
+          // A transformed blur is sampled before returning to sRGB.
+          return Some(node.color_interpolation);
         }
-        for columns in columns.clone() {
-          row[columns].fill([0; 4]);
+        Primitive::ColorMatrix(m)
+          if linear && matches!(m, ColorMatrix::Saturate(_) | ColorMatrix::HueRotate(_)) =>
+        {
+          // Keep the intermediate linear RGB values in floating point through the matrix.
+          let (sin, cos) = match m {
+            ColorMatrix::Saturate(s) => (0., *s),
+            ColorMatrix::HueRotate(a) => a.to_radians().sin_cos(),
+            _ => unreachable!(),
+          };
+          for p in pixels {
+            let alpha = f32::from(p[3]);
+            if alpha == 0. {
+              continue;
+            }
+            let [r, g, b] = [p[0], p[1], p[2]].map(|c| color::linear(f32::from(c) / alpha));
+            let luma = 0.213 * r + 0.715 * g + 0.072 * b;
+            let hue = [b - luma, 0.143 * r + 0.140 * g - 0.283 * b, luma - r];
+            for (i, c) in [r, g, b].into_iter().enumerate() {
+              let out = luma + cos * (c - luma) + sin * hue[i];
+              p[i] = (color::srgb(out.clamp(0., 1.)) * alpha).round() as u8;
+            }
+          }
+          return None;
         }
+        Primitive::ConvolveMatrix(k)
+          if !linear
+            && !k.preserve_alpha
+            && k.bias == 0.
+            && k.kernel_unit_length.is_none()
+            && (k.order_x, k.order_y, k.kernel.len()) == (3, 3, 9)
+            && sx > 0.
+            && sy > 0.
+            && k.target_x.unwrap_or(1) == 1
+            && k.target_y.unwrap_or(1) == 1 =>
+        {
+          // Accumulate normalized channels before rounding ties to even. Pad
+          // three scanlines so the inner loop has no edge-mode branches.
+          use filtra::types::EdgeMode;
+          let w = width as usize;
+          let sum = k.kernel.iter().map(|&v| f64::from(v)).sum::<f64>();
+          let divisor = k
+            .divisor
+            .filter(|d| d.is_finite() && *d != 0.)
+            .map(f64::from)
+            .unwrap_or(if sum == 0. { 1. } else { sum });
+          let kernel: [f32; 9] =
+            std::array::from_fn(|i| (f64::from(k.kernel[8 - i]) / divisor) as f32);
+          let mut rows = [(); 3].map(|_| vec![[0.; 4]; w + 2]);
+          let wrap = k.edge_mode == EdgeMode::Wrap;
+          let pad = k.edge_mode != EdgeMode::None;
+          let (left, right) = if wrap { (w, 1) } else { (1, w) };
+          let first = wrap.then(|| pixels[..w].to_vec());
+          let h = height as usize;
+          for i in 0..h + 2 {
+            rows.rotate_left(1);
+            let row = &mut rows[2];
+            let input = if i == 0 {
+              pad.then(|| {
+                if wrap {
+                  &pixels[pixels.len() - w..]
+                } else {
+                  &pixels[..w]
+                }
+              })
+            } else if i > h {
+              pad.then(|| first.as_deref().unwrap_or(&pixels[pixels.len() - w..]))
+            } else {
+              Some(&pixels[(i - 1) * w..i * w])
+            };
+            if let Some(input) = input {
+              for (out, p) in row[1..=w].iter_mut().zip(input) {
+                *out = p.map(|v| f32::from(v) * (1. / 255.));
+              }
+              if pad {
+                row[0] = row[left];
+                row[w + 1] = row[right];
+              }
+            } else {
+              row.fill([0.; 4]);
+            }
+            if i < 2 {
+              continue;
+            }
+            for (x, out) in pixels[(i - 2) * w..(i - 1) * w].iter_mut().enumerate() {
+              let mut sum = [0f32; 4];
+              for (j, &weight) in kernel.iter().enumerate() {
+                let sample = rows[j / 3][x + j % 3];
+                for c in 0..4 {
+                  sum[c] = sample[c].mul_add(weight, sum[c]);
+                }
+              }
+              *out = sum.map(|v| (v.min(sum[3]) * 255.).round_ties_even() as u8);
+            }
+          }
+          return None;
+        }
+        Primitive::ComponentTransfer(t) => {
+          use filtra::types::TransferFunction::*;
+          let tables = [&t.red, &t.green, &t.blue, &t.alpha].map(|func| {
+            std::array::from_fn::<_, 256, _>(|i| {
+              let x = i as f64 / 255.;
+              match func {
+                Linear { slope, intercept } => (slope * i as f32 + intercept * 255.) as u8,
+                Gamma {
+                  amplitude,
+                  exponent,
+                  offset,
+                } => {
+                  (255.
+                    * (f64::from(*amplitude) * x.powf(f64::from(*exponent)) + f64::from(*offset)))
+                    as u8
+                }
+                Table(v) if !v.is_empty() => {
+                  let p = x * (v.len() - 1) as f64;
+                  let k = p.floor() as usize;
+                  let a = f64::from(v[k]);
+                  let b = f64::from(v[(k + 1).min(v.len() - 1)]);
+                  ((a + p.fract() * (b - a)) * 255.) as u8
+                }
+                Discrete(v) if !v.is_empty() => {
+                  (v[((x * v.len() as f64) as usize).min(v.len() - 1)] * 255.) as u8
+                }
+                _ => i as u8,
+              }
+            })
+          });
+          let encode: [f32; 256] = std::array::from_fn(|i| {
+            if linear {
+              color::srgb(i as f32 / 255.)
+            } else {
+              i as f32 / 255.
+            }
+          });
+          for p in pixels {
+            let alpha = tables[3][p[3] as usize];
+            let div = f32::from(p[3].max(1));
+            for c in 0..3 {
+              let mut value = f32::from(p[c]) / div;
+              if linear {
+                value = color::linear(value);
+              }
+              let mapped = tables[c][(value * 255.).round().min(255.) as usize];
+              p[c] = (encode[mapped as usize] * f32::from(alpha)).round() as u8;
+            }
+            p[3] = alpha;
+          }
+          return None;
+        }
+        _ => {}
       }
-
-      result = Image {
-        image: Rc::new(pixmap),
-        region: subregion,
-        color_space,
+    }
+    if let [first, op] = nodes
+      && first.inputs == [Input::SourceGraphic]
+      && op.inputs == [Input::SourceGraphic, Input::Result(0)]
+      && let Primitive::Offset(offset) = first.primitive
+      && (offset.dx * sx).fract() == 0.
+      && (offset.dy * sy).fract() == 0.
+    {
+      let (x, y) = ((offset.dx * sx) as isize, (offset.dy * sy) as isize);
+      let (w, h) = (width as usize, height as usize);
+      // Traverse against the offset so a source pixel is never overwritten before its last read.
+      let mut combine = |blend: &mut dyn FnMut([u8; 4], [u8; 4]) -> [u8; 4]| {
+        for i in 0..pixels.len() {
+          let k = if y > 0 || y == 0 && x > 0 {
+            pixels.len() - 1 - i
+          } else {
+            i
+          };
+          let u = (k % w).wrapping_sub_signed(x);
+          let v = (k / w).wrapping_sub_signed(y);
+          let dst = if u < w && v < h {
+            pixels[v * w + u]
+          } else {
+            [0; 4]
+          };
+          pixels[k] = blend(pixels[k], dst);
+        }
+      };
+      match op.primitive {
+        Primitive::Composite(filtra::types::Composite {
+          operator: CompositeOperator::Arithmetic { k1, k2, k3, k4 },
+        }) if op.color_interpolation == ColorInterpolation::LinearRgb => {
+          let channel =
+            |a: f32, b: f32| (k1 / 255. * a * b + k2 * a + k3 * b + 255. * k4).round() as u8;
+          let table = color::table(false);
+          combine(&mut |src, dst| {
+            let (a, b) = (f32::from(src[3]), f32::from(dst[3]));
+            let alpha = channel(a, b);
+            let mut result = [alpha; 4];
+            for i in 0..3 {
+              let f = color::linear(f32::from(src[i]) / a.max(1.)) * a;
+              let g = color::linear(f32::from(dst[i]) / b.max(1.)) * b;
+              result[i] = table[alpha as usize][channel(f, g).min(alpha) as usize];
+            }
+            result
+          });
+          return None;
+        }
+        Primitive::Blend(b)
+          if op.color_interpolation == ColorInterpolation::Srgb
+            && b.mode == BlendMode::Difference
+            && !b.no_composite =>
+        {
+          combine(&mut |src, dst| {
+            let (s, d) = (src.map(u32::from), dst.map(u32::from));
+            std::array::from_fn(|i| {
+              let min = ((s[i] * d[3]).min(d[i] * s[3]) + 127) / 255;
+              (s[i] + d[i] - if i == 3 { min } else { 2 * min }) as u8
+            })
+          });
+          return None;
+        }
+        _ => {}
+      }
+    }
+  }
+  // Chrome's three box passes have width one below sqrt(2/pi) device pixels.
+  let sigma = |v: f32, scale: f32| {
+    if v * scale < std::f32::consts::FRAC_2_PI.sqrt() {
+      0.
+    } else {
+      v
+    }
+  };
+  let blur = |x, y| (sigma(x, sx), sigma(y, sy));
+  let mut pool = filtra::cpu::BufferPool::new(2);
+  for filter in filters {
+    // Keep the source pixels for nearest-neighbor sampling of a final sRGB map.
+    let mut nodes = filter.nodes();
+    let displacement = if let Some((last, inputs)) = nodes.split_last()
+      && let Primitive::DisplacementMap(map) = &last.primitive
+      && let [Input::SourceGraphic, Input::Result(i)] = last.inputs.as_slice()
+      && *i + 1 == inputs.len()
+      && filters.len() == 1
+      && last.color_interpolation == ColorInterpolation::Srgb
+      && last.subregion == Default::default()
+    {
+      nodes = inputs;
+      Some((map, pixmap.clone()))
+    } else {
+      None
+    };
+    let mut noise = false;
+    let mut adjust = displacement.is_some();
+    for node in nodes {
+      adjust |= match &node.primitive {
+        Primitive::DiffuseLighting(_) | Primitive::SpecularLighting(_) => true,
+        Primitive::Turbulence(_) => {
+          noise = true;
+          break;
+        }
+        Primitive::GaussianBlur(b) => blur(b.std_dev_x, b.std_dev_y) != (b.std_dev_x, b.std_dev_y),
+        Primitive::DropShadow(s) => blur(s.std_dev_x, s.std_dev_y) != (s.std_dev_x, s.std_dev_y),
+        _ => false,
       };
     }
 
-    results.push((primitive.result(), result));
-  }
-
-  results
-    .pop()
-    .map(|(_, image)| image)
-    .ok_or(Error::NoResults)
-}
-
-fn get_input(
-  input: &usvg::filter::Input,
-  region: IntRect,
-  source: &Rc<tiny_skia::Pixmap>,
-  results: &[(&str, Image)],
-) -> Result<Image, Error> {
-  match input {
-    usvg::filter::Input::SourceGraphic => Ok(Image {
-      image: source.clone(),
-      region,
-      color_space: usvg::filter::ColorInterpolation::SRGB,
-    }),
-    usvg::filter::Input::SourceAlpha => {
-      let mut image = (**source).clone();
-      for p in image.data_mut().as_rgba_mut() {
-        p.r = 0;
-        p.g = 0;
-        p.b = 0;
-      }
-
-      Ok(Image {
-        image: Rc::new(image),
-        region,
-        color_space: usvg::filter::ColorInterpolation::SRGB,
-      })
+    // Chrome samples noise half a user unit past the pixel center. Move the origin
+    // and compensate absolute coordinates so the rest of the graph stays put.
+    let (dx, dy) = if noise {
+      (0.5 + 0.5 / sx, 0.5 + 0.5 / sy)
+    } else {
+      (0., 0.)
+    };
+    let ts = filtra::Transform::new(sx, sy, transform.tx - dx * sx, transform.ty - dy * sy);
+    let pixels = filtra::cpu::PixmapMut::from_data(pixmap.data_mut(), width, height);
+    if !noise && !adjust {
+      run(filter, pixels, &mut pool, ts);
+      continue;
     }
-    usvg::filter::Input::Reference(name) => {
-      if let Some((_, image)) = results.iter().rev().find(|(result, _)| *result == name) {
-        Ok(image.clone())
-      } else {
-        log::warn!("Unknown filter primitive reference '{}'.", name);
-        get_input(&usvg::filter::Input::SourceGraphic, region, source, results)
+
+    let mut adjusted = Filter::new(filter.region);
+    adjusted.region.x += dx;
+    adjusted.region.y += dy;
+    // Lights are sampled at pixel centers, even when the noise origin moves.
+    let (lx, ly) = (dx - 0.5 / sx, dy - 0.5 / sy);
+    let light = |source: &mut LightSource| match source {
+      LightSource::Distant(_) => {}
+      LightSource::Point(p) => {
+        p.x += lx;
+        p.y += ly;
+      }
+      LightSource::Spot(p) => {
+        p.x += lx;
+        p.y += ly;
+        p.points_at_x += lx;
+        p.points_at_y += ly;
+      }
+    };
+    let encode_noise = displacement.is_none()
+      && filters.len() == 1
+      && noise
+      && matches!(nodes,[n] if n.color_interpolation==ColorInterpolation::LinearRgb);
+    for node in nodes {
+      let mut primitive = node.primitive.as_ref();
+      match &mut primitive {
+        Primitive::GaussianBlur(b) => (b.std_dev_x, b.std_dev_y) = blur(b.std_dev_x, b.std_dev_y),
+        Primitive::DropShadow(s) => (s.std_dev_x, s.std_dev_y) = blur(s.std_dev_x, s.std_dev_y),
+        Primitive::DiffuseLighting(l) => light(&mut l.light_source),
+        Primitive::SpecularLighting(l) => light(&mut l.light_source),
+        _ => {}
+      }
+      let mut subregion = node.subregion;
+      subregion.x = subregion.x.map(|x| x + dx);
+      subregion.y = subregion.y.map(|y| y + dy);
+      adjusted.push(Node {
+        primitive,
+        inputs: node.inputs.clone(),
+        subregion,
+        color_interpolation: if encode_noise {
+          ColorInterpolation::Srgb
+        } else {
+          node.color_interpolation
+        },
+      });
+    }
+    run(&adjusted, pixels, &mut pool, ts);
+
+    if encode_noise {
+      color::convert(pixmap.data_mut().as_chunks_mut::<4>().0, false);
+    }
+    if let Some((map, source)) = displacement {
+      let (w, h) = (width as usize, height as usize);
+      let src = source.data().as_chunks::<4>().0;
+      let pixels = pixmap.data_mut().as_chunks_mut::<4>().0;
+      for (y, row) in pixels.chunks_exact_mut(w).enumerate() {
+        for (x, p) in row.iter_mut().enumerate() {
+          // Chrome selects the lower source pixel on a tie, in either direction.
+          let sample = |pos: usize, channel: ColorChannel, scale: f32| {
+            let alpha = if channel == ColorChannel::A {
+              255
+            } else {
+              p[3].max(1)
+            } as f32;
+            let delta =
+              (2. * p[channel as usize] as f32 - alpha) * (0.5 * map.scale * scale) / alpha;
+            pos.wrapping_add_signed((delta - 0.5).ceil() as isize)
+          };
+          let u = sample(x, map.x_channel, sx);
+          let v = sample(y, map.y_channel, sy);
+          *p = if u < w && v < h {
+            src[v * w + u]
+          } else {
+            [0; 4]
+          };
+        }
       }
     }
   }
+  None
 }
 
-trait PixmapToImageRef<'a> {
-  fn as_image_ref(&'a self) -> ImageRef<'a>;
-  fn as_image_ref_mut(&'a mut self) -> ImageRefMut<'a>;
-}
-
-impl<'a> PixmapToImageRef<'a> for tiny_skia::Pixmap {
-  fn as_image_ref(&'a self) -> ImageRef<'a> {
-    ImageRef::new(self.width(), self.height(), self.data().as_rgba())
-  }
-
-  fn as_image_ref_mut(&'a mut self) -> ImageRefMut<'a> {
-    ImageRefMut::new(self.width(), self.height(), self.data_mut().as_rgba_mut())
-  }
-}
-
-fn apply_drop_shadow(
-  fe: &usvg::filter::DropShadow,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let (dx, dy) = scale_coordinates(fe.dx(), fe.dy(), ts);
-
-  let input = input.into_color_space(cs);
-  let mut pixmap = new_pixmap(input.width(), input.height())?;
-  let mut shadow_pixmap = input.as_ref().clone();
-
-  if let Some(std_dev) = resolve_std_dev(fe.std_dev_x().get(), fe.std_dev_y().get(), ts) {
-    blur_with(std_dev, &mut shadow_pixmap);
-  }
-
-  let color = tiny_skia::Color::from_rgba8(
-    fe.color().red,
-    fe.color().green,
-    fe.color().blue,
-    fe.opacity().to_u8(),
-  );
-  // Precompute the 256 alpha results: shadow colors depend only on alpha.
-  let mut table = new_pixmap(256, 1)?;
-  for (alpha, p) in table.pixels_mut().iter_mut().enumerate() {
-    let mut color = color;
-    color.apply_opacity(alpha as f32 / 255.0);
-    *p = color.premultiply().to_color_u8();
-  }
-  convert(&mut table, cs);
-  let table = table.pixels();
-  for p in shadow_pixmap.pixels_mut() {
-    *p = table[p.alpha() as usize];
-  }
-
-  super::pixmap::copy_pixmap(&mut pixmap, &shadow_pixmap, dx as i32, dy as i32);
-  super::pixmap::draw_over(&mut pixmap.as_mut(), input.as_ref().as_ref(), 0, 0, 1.0);
-
-  Ok(Image::from_image(pixmap, cs))
+fn run<I: std::borrow::Borrow<usvg::Group>>(
+  filter: &filtra::types::Filter<I>,
+  pixels: filtra::cpu::PixmapMut<'_>,
+  pool: &mut filtra::cpu::BufferPool,
+  ts: filtra::Transform,
+) {
+  filtra::apply(filter, pixels, pool, ts, |root, region, rect, data| {
+    let (width, height) = (rect.width(), rect.height());
+    let Some(mut target) = tiny_skia::PixmapMut::from_bytes(data, width, height) else {
+      return;
+    };
+    // usvg places feImage content relative to the top left of the filter subregion.
+    let x = region.x * ts.sx + ts.tx - rect.x0 as f32;
+    let y = region.y * ts.sy + ts.ty - rect.y0 as f32;
+    let transform = tiny_skia::Transform::from_row(ts.sx, 0., 0., ts.sy, x, y);
+    let bounds = tiny_skia::IntRect::from_xywh(0, 0, width, height).unwrap();
+    super::render_nodes(
+      root.borrow(),
+      bounds,
+      transform,
+      &mut target,
+      None,
+      Default::default(),
+    );
+  });
 }
 
 pub fn blur(pixmap: &mut tiny_skia::Pixmap, sigma: f32) {
-  if let Some(std_dev) = resolve_std_dev(sigma, sigma, usvg::Transform::identity()) {
-    blur_with(std_dev, pixmap);
+  if sigma >= 2. {
+    box_blur::apply(sigma, pixmap);
+  } else if sigma >= 0.05 {
+    iir_blur::apply(f64::from(sigma), pixmap);
   }
 }
 
-fn blur_with((x, y, boxed): (f64, f64, bool), pixmap: &mut tiny_skia::Pixmap) {
-  if boxed {
-    box_blur::apply(x, y, pixmap.as_image_ref_mut());
-  } else {
-    iir_blur::apply(x, y, pixmap.as_image_ref_mut());
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn component_transfer_takes_a_color_above_its_alpha() {
+    let tree = crate::render::raster::svg::svg_tree(
+      r#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1">
+        <filter id="f" color-interpolation-filters="sRGB">
+          <feComponentTransfer><feFuncR type="linear" slope="1"/></feComponentTransfer>
+        </filter>
+        <rect width="2" height="1" filter="url(#f)"/>
+      </svg>"#,
+      &Default::default(),
+    )
+    .unwrap();
+    // No valid premultiplied pixels: the color is above the alpha, also at alpha 0.
+    let mut pixmap = tiny_skia::Pixmap::new(2, 1).unwrap();
+    pixmap
+      .data_mut()
+      .copy_from_slice(&[101, 0, 0, 100, 255, 255, 255, 0]);
+    super::apply(tree.filters(), Default::default(), &mut pixmap);
+    assert_eq!(pixmap.data(), [100, 0, 0, 100, 0, 0, 0, 0]);
   }
-}
-
-fn apply_blur(
-  fe: &usvg::filter::GaussianBlur,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let Some(std_dev) = resolve_std_dev(fe.std_dev_x().get(), fe.std_dev_y().get(), ts) else {
-    return Ok(input);
-  };
-
-  let mut pixmap = input.into_color_space(cs).take();
-  blur_with(std_dev, &mut pixmap);
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_offset(
-  fe: &usvg::filter::Offset,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let (dx, dy) = scale_coordinates(fe.dx(), fe.dy(), ts);
-
-  if dx.approx_zero_ulps(4) && dy.approx_zero_ulps(4) {
-    return Ok(input);
-  }
-
-  let mut pixmap = new_pixmap(input.width(), input.height())?;
-  super::pixmap::copy_pixmap(&mut pixmap, input.as_ref(), dx as i32, dy as i32);
-
-  Ok(Image::from_image(pixmap, input.color_space))
-}
-
-fn apply_blend(
-  fe: &usvg::filter::Blend,
-  cs: usvg::filter::ColorInterpolation,
-  region: IntRect,
-  input1: Image,
-  input2: Image,
-) -> Result<Image, Error> {
-  let input1 = input1.into_color_space(cs);
-  let input2 = input2.into_color_space(cs);
-
-  let mut pixmap = input2.fit(region.width(), region.height())?.take();
-  draw(
-    &mut pixmap,
-    input1.as_ref(),
-    super::pixmap::convert_blend_mode(fe.mode()),
-  );
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_composite(
-  fe: &usvg::filter::Composite,
-  cs: usvg::filter::ColorInterpolation,
-  region: IntRect,
-  input1: Image,
-  input2: Image,
-) -> Result<Image, Error> {
-  use usvg::filter::CompositeOperator as Operator;
-
-  let input1 = input1.into_color_space(cs);
-  let input2 = input2.into_color_space(cs);
-
-  if let Operator::Arithmetic { k1, k2, k3, k4 } = fe.operator() {
-    let mut pixmap = new_pixmap(region.width(), region.height())?;
-    let input1 = input1.fit(region.width(), region.height())?;
-    let input2 = input2.fit(region.width(), region.height())?;
-
-    composite::arithmetic(
-      k1,
-      k2,
-      k3,
-      k4,
-      input1.as_ref().as_image_ref(),
-      input2.as_ref().as_image_ref(),
-      pixmap.as_image_ref_mut(),
-    );
-
-    return Ok(Image::from_image(pixmap, cs));
-  }
-
-  let mut pixmap = input2.fit(region.width(), region.height())?.take();
-
-  let blend_mode = match fe.operator() {
-    Operator::Over => tiny_skia::BlendMode::SourceOver,
-    Operator::In => tiny_skia::BlendMode::SourceIn,
-    Operator::Out => tiny_skia::BlendMode::SourceOut,
-    Operator::Atop => tiny_skia::BlendMode::SourceAtop,
-    Operator::Xor => tiny_skia::BlendMode::Xor,
-    Operator::Lighter => tiny_skia::BlendMode::Plus,
-    Operator::Arithmetic { .. } => tiny_skia::BlendMode::SourceOver,
-  };
-
-  draw(&mut pixmap, input1.as_ref(), blend_mode);
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn draw(
-  pixmap: &mut tiny_skia::Pixmap,
-  input: &tiny_skia::Pixmap,
-  blend_mode: tiny_skia::BlendMode,
-) {
-  if blend_mode == tiny_skia::BlendMode::SourceOver {
-    super::pixmap::draw_over(&mut pixmap.as_mut(), input.as_ref(), 0, 0, 1.0);
-  } else {
-    pixmap.draw_pixmap(
-      0,
-      0,
-      input.as_ref(),
-      &tiny_skia::PixmapPaint {
-        blend_mode,
-        ..tiny_skia::PixmapPaint::default()
-      },
-      tiny_skia::Transform::identity(),
-      None,
-    );
-  }
-}
-
-fn apply_merge(
-  fe: &usvg::filter::Merge,
-  cs: usvg::filter::ColorInterpolation,
-  region: IntRect,
-  source: &Rc<tiny_skia::Pixmap>,
-  results: &[(&str, Image)],
-) -> Result<Image, Error> {
-  let mut pixmap: Option<tiny_skia::Pixmap> = None;
-  for input in fe.inputs() {
-    let input = get_input(input, region, source, results)?.into_color_space(cs);
-    match &mut pixmap {
-      Some(pixmap) => draw(pixmap, input.as_ref(), tiny_skia::BlendMode::SourceOver),
-      None => pixmap = Some(input.fit(region.width(), region.height())?.take()),
-    }
-  }
-  let pixmap = match pixmap {
-    Some(pixmap) => pixmap,
-    None => new_pixmap(region.width(), region.height())?,
-  };
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_flood(fe: &usvg::filter::Flood, region: IntRect) -> Result<Image, Error> {
-  let c = fe.color();
-
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-  pixmap.fill(tiny_skia::Color::from_rgba8(
-    c.red,
-    c.green,
-    c.blue,
-    fe.opacity().to_u8(),
-  ));
-
-  Ok(Image::from_image(
-    pixmap,
-    usvg::filter::ColorInterpolation::SRGB,
-  ))
-}
-
-fn apply_tile(input: Image, region: IntRect) -> Result<Image, Error> {
-  let subregion = input.region.translate(-region.x(), -region.y()).unwrap();
-
-  let tile_pixmap = input
-    .image
-    .clone_rect(subregion)
-    .ok_or(Error::InvalidRegion)?;
-  let paint = tiny_skia::Paint {
-    shader: tiny_skia::Pattern::new(
-      tile_pixmap.as_ref(),
-      tiny_skia::SpreadMode::Repeat,
-      tiny_skia::FilterQuality::Bicubic,
-      1.0,
-      tiny_skia::Transform::from_translate(subregion.x() as f32, subregion.y() as f32),
-    ),
-    ..Default::default()
-  };
-
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-  let rect =
-    tiny_skia::Rect::from_xywh(0.0, 0.0, region.width() as f32, region.height() as f32).unwrap();
-  pixmap.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
-
-  Ok(Image::from_image(
-    pixmap,
-    usvg::filter::ColorInterpolation::SRGB,
-  ))
-}
-
-fn apply_image(
-  fe: &usvg::filter::Image,
-  region: IntRect,
-  subregion: IntRect,
-  ts: usvg::Transform,
-) -> Result<Image, Error> {
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-
-  let (sx, sy) = ts.get_scale();
-  let transform =
-    tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, subregion.x() as f32, subregion.y() as f32);
-
-  let max_bbox = tiny_skia::IntRect::from_xywh(0, 0, region.width(), region.height()).unwrap();
-  super::render_nodes(fe.root(), max_bbox, transform, &mut pixmap.as_mut());
-
-  Ok(Image::from_image(
-    pixmap,
-    usvg::filter::ColorInterpolation::SRGB,
-  ))
-}
-
-fn apply_component_transfer(
-  fe: &usvg::filter::ComponentTransfer,
-  cs: usvg::filter::ColorInterpolation,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = input.into_color_space(cs).take();
-
-  demultiply_alpha(pixmap.data_mut().as_rgba_mut());
-  component_transfer::apply(fe, pixmap.as_image_ref_mut());
-  multiply_alpha(pixmap.data_mut().as_rgba_mut());
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_color_matrix(
-  fe: &usvg::filter::ColorMatrix,
-  cs: usvg::filter::ColorInterpolation,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = input.into_color_space(cs).take();
-
-  demultiply_alpha(pixmap.data_mut().as_rgba_mut());
-  color_matrix::apply(fe.kind(), pixmap.as_image_ref_mut());
-  multiply_alpha(pixmap.data_mut().as_rgba_mut());
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_convolve_matrix(
-  fe: &usvg::filter::ConvolveMatrix,
-  cs: usvg::filter::ColorInterpolation,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = input.into_color_space(cs).take();
-
-  if fe.preserve_alpha() {
-    demultiply_alpha(pixmap.data_mut().as_rgba_mut());
-  }
-
-  convolve_matrix::apply(fe, pixmap.as_image_ref_mut());
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_morphology(
-  fe: &usvg::filter::Morphology,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = input.into_color_space(cs).take();
-
-  let (rx, ry) = scale_coordinates(fe.radius_x().get(), fe.radius_y().get(), ts);
-
-  if !(rx > 0.0 && ry > 0.0) {
-    pixmap.fill(tiny_skia::Color::TRANSPARENT);
-    return Ok(Image::from_image(pixmap, cs));
-  }
-
-  morphology::apply(fe.operator(), rx, ry, pixmap.as_image_ref_mut());
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_displacement_map(
-  fe: &usvg::filter::DisplacementMap,
-  region: IntRect,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input1: Image,
-  input2: Image,
-) -> Result<Image, Error> {
-  let input1 = input1
-    .into_color_space(cs)
-    .fit(region.width(), region.height())?;
-  let input2 = input2
-    .into_color_space(cs)
-    .fit(region.width(), region.height())?;
-
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-
-  let (sx, sy) = ts.get_scale();
-
-  displacement_map::apply(
-    fe,
-    sx,
-    sy,
-    input1.as_ref().as_image_ref(),
-    input2.as_ref().as_image_ref(),
-    pixmap.as_image_ref_mut(),
-  );
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_turbulence(
-  fe: &usvg::filter::Turbulence,
-  region: IntRect,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-) -> Result<Image, Error> {
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-
-  let (sx, sy) = ts.get_scale();
-  if sx.approx_zero_ulps(4) || sy.approx_zero_ulps(4) {
-    return Ok(Image::from_image(pixmap, cs));
-  }
-
-  turbulence::apply(
-    region.x() as f64 - ts.tx as f64,
-    region.y() as f64 - ts.ty as f64,
-    sx as f64,
-    sy as f64,
-    fe.base_frequency_x().get() as f64,
-    fe.base_frequency_y().get() as f64,
-    fe.num_octaves(),
-    fe.seed(),
-    fe.stitch_tiles(),
-    fe.kind() == usvg::filter::TurbulenceKind::FractalNoise,
-    pixmap.as_image_ref_mut(),
-  );
-
-  multiply_alpha(pixmap.data_mut().as_rgba_mut());
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_diffuse_lighting(
-  fe: &usvg::filter::DiffuseLighting,
-  region: IntRect,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-
-  let light_source = transform_light_source(fe.light_source(), region, ts);
-  let input = input.fit(region.width(), region.height())?;
-
-  lighting::diffuse_lighting(
-    fe,
-    light_source,
-    input.as_ref().as_image_ref(),
-    pixmap.as_image_ref_mut(),
-  );
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn apply_specular_lighting(
-  fe: &usvg::filter::SpecularLighting,
-  region: IntRect,
-  cs: usvg::filter::ColorInterpolation,
-  ts: usvg::Transform,
-  input: Image,
-) -> Result<Image, Error> {
-  let mut pixmap = new_pixmap(region.width(), region.height())?;
-
-  let light_source = transform_light_source(fe.light_source(), region, ts);
-  let input = input.fit(region.width(), region.height())?;
-
-  lighting::specular_lighting(
-    fe,
-    light_source,
-    input.as_ref().as_image_ref(),
-    pixmap.as_image_ref_mut(),
-  );
-
-  Ok(Image::from_image(pixmap, cs))
-}
-
-fn transform_light_source(
-  mut source: usvg::filter::LightSource,
-  region: IntRect,
-  ts: usvg::Transform,
-) -> usvg::filter::LightSource {
-  use std::f32::consts::SQRT_2;
-  use usvg::filter::LightSource;
-
-  match &mut source {
-    LightSource::DistantLight(..) => {}
-    LightSource::PointLight(light) => {
-      let mut point = tiny_skia::Point::from_xy(light.x, light.y);
-      ts.map_point(&mut point);
-      light.x = point.x - region.x() as f32;
-      light.y = point.y - region.y() as f32;
-      light.z = light.z * (ts.sx * ts.sx + ts.sy * ts.sy).sqrt() / SQRT_2;
-    }
-    LightSource::SpotLight(light) => {
-      let sz = (ts.sx * ts.sx + ts.sy * ts.sy).sqrt() / SQRT_2;
-
-      let mut point = tiny_skia::Point::from_xy(light.x, light.y);
-      ts.map_point(&mut point);
-      light.x = point.x - region.x() as f32;
-      light.y = point.y - region.y() as f32;
-      light.z *= sz;
-
-      let mut point = tiny_skia::Point::from_xy(light.points_at_x, light.points_at_y);
-      ts.map_point(&mut point);
-      light.points_at_x = point.x - region.x() as f32;
-      light.points_at_y = point.y - region.y() as f32;
-      light.points_at_z *= sz;
-    }
-  }
-
-  source
-}
-
-fn resolve_std_dev(std_dx: f32, std_dy: f32, ts: usvg::Transform) -> Option<(f64, f64, bool)> {
-  let (mut std_dx, mut std_dy) = scale_coordinates(std_dx, std_dy, ts);
-
-  if std_dx.approx_eq_ulps(&0.0, 4) && std_dy.approx_eq_ulps(&0.0, 4) {
-    return None;
-  }
-
-  // Tiny sigmas are dropped, because the IIR blur turns them into a transparent image.
-  if std_dx < 0.05 {
-    std_dx = 0.0;
-  }
-
-  if std_dy < 0.05 {
-    std_dy = 0.0;
-  }
-
-  const BLUR_SIGMA_THRESHOLD: f32 = 2.0;
-  let box_blur = std_dx >= BLUR_SIGMA_THRESHOLD || std_dy >= BLUR_SIGMA_THRESHOLD;
-
-  Some((std_dx as f64, std_dy as f64, box_blur))
-}
-
-fn scale_coordinates(x: f32, y: f32, ts: usvg::Transform) -> (f32, f32) {
-  let (sx, sy) = ts.get_scale();
-  (x * sx, y * sy)
 }

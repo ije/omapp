@@ -4,6 +4,7 @@ pub(crate) mod net;
 pub(crate) mod platform;
 pub(crate) mod storage;
 pub(crate) mod terminal;
+mod tls;
 pub(crate) mod url_parser;
 pub(crate) mod worker;
 
@@ -143,9 +144,12 @@ impl NativeRoots {
       let mut roots = rustls::RootCertStore::empty();
       roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
       let build = |roots| {
-        rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
-          .build()
-          .ok()
+        rustls::client::WebPkiServerVerifier::builder_with_provider(
+          Arc::new(roots),
+          tls::PROVIDER.clone(),
+        )
+        .build()
+        .ok()
       };
       let plain = build(roots.clone());
       let Some(path) = std::env::var_os("NODE_EXTRA_CA_CERTS") else {
@@ -194,7 +198,7 @@ pub(crate) fn roots(node: bool) -> Arc<NativeRoots> {
     .get_or_init(|| {
       Arc::new(NativeRoots(
         node,
-        rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        tls::PROVIDER.signature_verification_algorithms,
       ))
     })
     .clone()
@@ -262,7 +266,7 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
         None
       }
     }
-    let mut config = rustls::ServerConfig::builder()
+    let mut config = tls::server()
       .with_no_client_auth()
       .with_cert_resolver(Arc::new(Nothing));
     config.alpn_protocols = alpn;
@@ -273,7 +277,7 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
     .context("A TLS server needs a key")?;
   let certified = rustls::sign::CertifiedKey::new(
     CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
-    rustls::crypto::ring::default_provider()
+    tls::PROVIDER
       .key_provider
       .load_private_key(PrivateKeyDer::from_pem_slice(key.as_bytes())?)?,
   );
@@ -291,18 +295,24 @@ pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::Serv
       return Err(error.into());
     }
   }
-  let mut config = rustls::ServerConfig::builder()
+  let mut config = tls::server()
     .with_no_client_auth()
     .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
   config.alpn_protocols = alpn;
   Ok(Arc::new(config))
 }
 
+fn tls_client() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
+  rustls::ClientConfig::builder_with_provider(tls::PROVIDER.clone())
+    .with_safe_default_protocol_versions()
+    .unwrap()
+}
+
 pub(crate) fn tls(node: bool) -> Arc<rustls::ClientConfig> {
   TLS[usize::from(node)]
     .get_or_init(|| {
       Arc::new(
-        rustls::ClientConfig::builder()
+        tls_client()
           .dangerous()
           .with_custom_certificate_verifier(roots(node))
           .with_no_client_auth(),

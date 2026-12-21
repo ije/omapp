@@ -67,12 +67,20 @@ impl SvgSource<'_> {
         }
       }
     }
-    // resvg doesn't take CSS transforms, `transform-box` or `transform-origin`, so they become a matrix.
+    // Keep an unchanged SVG transform in its original form. Converting
+    // rotations through a CSS matrix rounds them differently from SVG images.
+    let props = &super::super::effects::TRANSFORM_PROPS;
     if transform
       && element != root
-      && super::super::effects::TRANSFORM_PROPS
-        .iter()
-        .any(|&prop| own.get(prop).is_some())
+      && props.iter().any(|&prop| own.get(prop).is_some())
+      && !(own.get(Prop::TRANSFORM_ORIGIN) == Some("0 0")
+        && own.get(Prop::TRANSFORM_BOX).is_none_or(|v| v == "view-box")
+        && props[1..].iter().all(|&prop| own.get(prop).is_none())
+        && doc.nodes[element]
+          .attrs
+          .get("transform")
+          .and_then(|value| crate::style::svg_transform(value))
+          .is_some_and(|value| Some(value.as_str()) == own.get(Prop::TRANSFORM)))
     {
       let fill = own
         .get(Prop::TRANSFORM_BOX)
@@ -468,7 +476,7 @@ pub(super) fn svg_layer(
     // A box outside the content mask keeps no raster.
     if target.intersect(mask).is_empty() {
       window.cull();
-      if let Some((_, old)) = state.rasters.svgs.remove(&id)
+      if let Some((_, old, _)) = state.rasters.svgs.remove(&id)
         && Arc::strong_count(&old) == 1
       {
         window.release_image(old);
@@ -484,7 +492,7 @@ pub(super) fn svg_layer(
       .rasters
       .svgs
       .get(&id)
-      .map(|(_, image)| image.size().width as f32 / (area[2] * scale).max(1.));
+      .map(|(_, image, _)| image.size().width as f32 / (area[2] * scale).max(1.));
     let ratio = match kept {
       Some(kept) if kept >= shown && kept <= shown * 2. && kept < 1. => kept,
       _ => (shown * 8.).ceil() / 8.,
@@ -514,8 +522,116 @@ pub(super) fn svg_layer(
       true => state.fonts.svg.clone(),
       false => Default::default(),
     };
-    if state.rasters.svgs.get(&id).is_none_or(|(old, image)| {
-      !inline && *old != source
+    let kept = state.rasters.svgs.get(&id);
+    let filtered = match kept.filter(|(old, _, _)| inline || *old == source) {
+      Some((_, _, split)) => split.is_some(),
+      None => {
+        let blur = source.contains("feGaussianBlur") && source.contains("transform");
+        // The words can be in a class name or a style, so the parsed tree decides.
+        (blur || source.contains("linearGradient") && source.contains("filter")) && {
+          let trees = &mut state.rasters.svg_trees;
+          if trees.get(&id).is_none_or(|(old, _)| *old != source)
+            && let Ok(tree) = super::super::raster::svg::svg_tree(&source, &faces)
+          {
+            trees.insert(id, (source.clone(), tree));
+          }
+          trees.get(&id).is_some_and(|(old, tree)| {
+            *old == source
+              && !tree.filters().is_empty()
+              && (blur || !tree.linear_gradients().is_empty())
+          })
+        }
+      }
+    };
+    let mut origin = [0.; 2];
+    let split = filtered.then(|| {
+      // Like Chrome, the tiles belong to a layer, so a raster keeps its seams when the layer moves. The layer is
+      // the page, a fixed or sticky box, or the SVG when an animation or `will-change` transforms it.
+      let shown = window.transformed_bounds(target);
+      let mirror = &state.geometry.mirror;
+      let computed = state.styles.computed.as_ref();
+      let mut at = shown.origin;
+      let mut scrolled = renderer::Point::default();
+      for node in std::iter::successors(Some(id), |&node| {
+        (state.styles.walk.parent(node))
+          .filter(|&parent| parent != crate::dom::ABSENT)
+          .map(|parent| parent as usize)
+      }) {
+        if let Some(handle) = state.geometry.scroll.get(&node) {
+          scrolled += handle.offset();
+        }
+        let Some(computed) = computed else { continue };
+        let style = computed.values.get(node);
+        let has = |prop, find: &dyn Fn(&str) -> bool| {
+          style.and_then(|style| style.get(prop)).is_some_and(find)
+        };
+        if has(Prop::WILL_CHANGE, &|value| value.contains("transform"))
+          || computed
+            .extras(node)
+            .animations
+            .as_ref()
+            .is_some_and(|list| {
+              list
+                .iter()
+                .flat_map(|animation| &animation.tracks)
+                .any(|(prop, _)| super::super::effects::TRANSFORM_PROPS.contains(prop))
+            })
+        {
+          (at, scrolled) = (point(px(area[0]), px(area[1])), Default::default());
+          break;
+        }
+        // Both places come from the mirror, so they are of the same frame.
+        if has(Prop::POSITION, &|value| matches!(value, "fixed" | "sticky"))
+          && let (Some(own), Some(layer)) = (mirror.get(&id), mirror.get(&node))
+        {
+          at = point(
+            px(own[0] - layer[0] + area[0]),
+            px(own[1] - layer[1] + area[1]),
+          );
+          break;
+        }
+      }
+      at -= scrolled;
+      let viewport = window.viewport_size();
+      let axis =
+        |at: renderer::Pixels, size: renderer::Pixels, extent: renderer::Pixels, len: u32| {
+          use super::super::raster::resvg::TILE_STRIDE;
+          // A seam is on a device pixel, so a raster of another scale has none.
+          if (f32::from(extent) * scale - len as f32).abs() >= 1. {
+            return (0, 0.);
+          }
+          let start = (f32::from(at) * scale).round() as i32;
+          let stride = i64::from(TILE_STRIDE);
+          // The first tile has no outer border at the page origin.
+          let first = if start <= 0 {
+            stride + 1 - i64::from(start)
+          } else {
+            stride - (i64::from(start) - 1) % stride
+          };
+          if f32::from(size) * scale > (TILE_STRIDE + 2) as f32 {
+            (
+              if first < i64::from(len) {
+                first as u32
+              } else {
+                0
+              },
+              (stride + 1 - first) as f32,
+            )
+          } else {
+            (0, start as f32)
+          }
+        };
+      let (w, x) = axis(at.x, viewport.width, shown.size.width, raster[0]);
+      let (h, y) = axis(at.y, viewport.height, shown.size.height, raster[1]);
+      // Sample in tile coordinates on a fresh raster. Moving within the
+      // same tile can still reuse the image.
+      origin = [x, y];
+      [w, h]
+    });
+    let tiles = split.unwrap_or_default();
+    if kept.is_none_or(|(old, image, old_split)| {
+      *old_split != split
+        || !inline && *old != source
         || (image.size().width as u32) != raster[0]
         || (image.size().height as u32) != raster[1]
     }) || moved
@@ -529,7 +645,7 @@ pub(super) fn svg_layer(
         .rasters
         .svg_cache
         .get(&source)
-        .filter(|_| inline && !moved)
+        .filter(|_| inline && !moved && tiles == [0; 2])
         .and_then(|(_, images)| {
           images
             .iter()
@@ -551,7 +667,7 @@ pub(super) fn svg_layer(
       // A large raster of a box that is still outside the window is made on another thread, so a scroll
       // that brings the box near doesn't stop for it. The box draws its old raster until then.
       let job = (state.rasters.svg_jobs.remove(&id))
-        .filter(|job| job.0 == source && job.1 == raster && job.2 == area);
+        .filter(|job| job.0 == source && job.1 == raster && job.2 == area && job.4 == tiles);
       let made =
         (job.as_ref()).and_then(|job| job.3.lock().unwrap_or_else(PoisonError::into_inner).take());
       let outside = far(drawn, window.viewport_size(), 0.);
@@ -570,13 +686,15 @@ pub(super) fn svg_layer(
           });
           super::super::raster::image::decode_later(Box::new(move || {
             let image = super::super::raster::svg::svg_tree(&text, &faces).and_then(|tree| {
-              super::super::raster::svg::render_svg(&tree, raster[0], raster[1], fit)
+              super::super::raster::svg::render_svg_at(
+                &tree, raster[0], raster[1], fit, tiles, origin,
+              )
             });
             *done.lock().unwrap_or_else(PoisonError::into_inner) =
               Some(image.map_err(|error| error.to_string()));
           }));
           window.next_frame(redraw_when_made(slot.clone()));
-          (source.clone(), raster, area, slot)
+          (source.clone(), raster, area, slot, tiles)
         });
         state.rasters.svg_jobs.insert(id, job);
         window.paint_volatile();
@@ -599,7 +717,7 @@ pub(super) fn svg_layer(
           }
           .and_then(|()| {
             let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
-            super::super::raster::svg::render_svg(
+            super::super::raster::svg::render_svg_at(
               &trees[&id].1,
               raster[0],
               raster[1],
@@ -607,6 +725,8 @@ pub(super) fn svg_layer(
                 [width * kx, height * ky],
                 [1., 0., 0., 1., -area[0] * kx, -area[1] * ky],
               )),
+              tiles,
+              origin,
             )
           })
         }
@@ -615,6 +735,7 @@ pub(super) fn svg_layer(
         Ok(image) => {
           if inline
             && shared.is_none()
+            && tiles == [0; 2]
             && raster[0] <= 96
             && raster[1] <= 96
             && !moved
@@ -629,7 +750,7 @@ pub(super) fn svg_layer(
             }
             images.push(image.clone());
           }
-          if let Some((_, old)) = state.rasters.svgs.insert(id, (source, image))
+          if let Some((_, old, _)) = state.rasters.svgs.insert(id, (source, image, split))
             && Arc::strong_count(&old) == 1
           {
             window.release_image(old);
@@ -638,7 +759,11 @@ pub(super) fn svg_layer(
         Err(error) => eprintln!("omapp: SVG: {error}"),
       }
     }
-    let image = state.rasters.svgs.get(&id).map(|(_, image)| image.clone());
+    let image = state
+      .rasters
+      .svgs
+      .get(&id)
+      .map(|(_, image, _)| image.clone());
     drop(store);
     if let Some(image) = image {
       let draw = |window: &mut renderer::Window| {

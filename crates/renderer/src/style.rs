@@ -5,6 +5,7 @@ use crate::{
   text::TextOverrides,
 };
 use std::rc::Rc;
+use taffy::CalcHandle;
 
 // The shader reads the style as its position in this list.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -110,9 +111,7 @@ impl Length {
       Self::Bound(index) => {
         let bound = bounds.get(usize::from(index))?;
         let address = (bound as *const Bound).expose_provenance() as u64;
-        Taffy::calc(std::ptr::without_provenance(
-          (address & ADDRESS | BOUND_TAG) as usize,
-        ))
+        Taffy::calc(CalcHandle::from_bits(address & ADDRESS | BOUND_TAG))
       }
     })
   }
@@ -120,15 +119,15 @@ impl Length {
 
 // Taffy treats calc handles as opaque, so a handle holds the share's bits above the offset in 1/64 device
 // pixels instead of an address. Taffy tags the low 3 bits.
-fn calc(share: f32, offset: Pixels, scale: f32) -> Option<*const ()> {
+fn calc(share: f32, offset: Pixels, scale: f32) -> Option<CalcHandle> {
   // The offset stops at 2^22 device pixels: past that, the shift below would flip its sign.
   let units = ((to_layout_unit(offset.0, scale) * 64.) as i32).clamp(-(1 << 28), (1 << 28) - 1);
   let bits = u64::from(share.to_bits()) << 32 | u64::from((units << 3) as u32);
-  (units != 0).then(|| std::ptr::without_provenance(bits as usize))
+  (units != 0).then(|| CalcHandle::from_bits(bits))
 }
 
-pub(crate) fn resolve_calc(handle: *const (), basis: f32) -> f32 {
-  let bits = handle.addr() as u64;
+pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
+  let bits = handle.to_bits();
   if bits & !ADDRESS == BOUND_TAG {
     let bound = std::ptr::with_exposed_provenance::<Bound>((bits & ADDRESS) as usize);
     // SAFETY: the handle comes from the scaled bounds of a `Styled`, which outlives each Taffy style made from

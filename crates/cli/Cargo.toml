@@ -14,31 +14,30 @@ anyhow.workspace = true
 base64.workspace = true
 bbtree.workspace = true
 crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows"] }
-ctrlc = { version = "3.5.2", features = ["termination"] }
+ctrlc = { version = "3.5.4", features = ["termination"] }
 flate2.workspace = true
 libloading.workspace = true
 notify.workspace = true
-object = { version = "0.41.0", default-features = false, features = ["read_core", "std", "elf", "macho", "pe"] }
-oxc_allocator = "=0.158.0"
-oxc_ast = "=0.158.0"
-oxc_ast_visit = "=0.158.0"
-oxc_codegen = "=0.158.0"
-oxc_diagnostics = "=0.158.0"
-oxc_minifier = "=0.158.0"
-oxc_parser = { version = "=0.158.0", default-features = false }
-# Keep this tag in sync with oxc above. crates.io stops at 0.143.0.
-oxc_react_compiler = { git = "https://github.com/oxc-project/oxc", tag = "crates_v0.158.0" }
-oxc_semantic = "=0.158.0"
+object = { version = "0.41.1", default-features = false, features = ["read_core", "std", "elf", "macho", "pe"] }
+oxc_allocator = "=0.163.0"
+oxc_ast = "=0.163.0"
+oxc_ast_visit = "=0.163.0"
+oxc_codegen = "=0.163.0"
+oxc_diagnostics = "=0.163.0"
+oxc_minifier = "=0.163.0"
+oxc_parser = { version = "=0.163.0", default-features = false }
+oxc_react_compiler = "=0.163.0"
+oxc_semantic = "=0.163.0"
 # Must match the source map type returned by oxc_codegen.
-oxc_sourcemap = "=9.0.0"
-oxc_span = "=0.158.0"
-oxc_transformer = "=0.158.0"
+oxc_sourcemap = "=11.0.0"
+oxc_span = "=0.163.0"
+oxc_transformer = "=0.163.0"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 url.workspace = true
-zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

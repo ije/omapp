@@ -215,7 +215,7 @@ pub(super) fn drop_hidden_images(
   mut release: impl FnMut(Arc<renderer::RenderImage>),
 ) {
   let visible = |id: usize| shown(doc, visible, id);
-  dom.rasters.svgs.retain(|id, (_, image)| {
+  dom.rasters.svgs.retain(|id, (_, image, _)| {
     visible(*id) || {
       if Arc::strong_count(image) == 1 {
         release(image.clone());
@@ -654,7 +654,7 @@ pub(super) fn forget(
       !dom.layout.cull.spills.contains(&id)
         && crate::render::element::svg::far(dom.geometry.mirror.get(&id).copied(), viewport, 2.)
     };
-    dom.rasters.svgs.retain(|&id, (_, image)| {
+    dom.rasters.svgs.retain(|&id, (_, image, _)| {
       !far(id) || {
         if Arc::strong_count(image) == 1 {
           window.release_image(image.clone());

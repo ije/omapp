@@ -1,3 +1,6 @@
+#[path = "../../src/web/tls.rs"]
+mod tls;
+
 use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use std::{
@@ -79,7 +82,7 @@ fn run_as(role: Role, source: &str) {
 
 // An HTTPS server that answers each request with `ok` and closes. With `client`, it asks for a client certificate signed by it.
 fn tls_server(cert: &str, key: &str, client: Option<&str>) -> u16 {
-  let builder = rustls::ServerConfig::builder();
+  let builder = tls::server();
   let builder = match client {
     Some(root) => {
       let mut roots = rustls::RootCertStore::empty();
@@ -87,9 +90,12 @@ fn tls_server(cert: &str, key: &str, client: Option<&str>) -> u16 {
         .add(CertificateDer::from_pem_slice(root.as_bytes()).unwrap())
         .unwrap();
       builder.with_client_cert_verifier(
-        rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-          .build()
-          .unwrap(),
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
+          Arc::new(roots),
+          tls::PROVIDER.clone(),
+        )
+        .build()
+        .unwrap(),
       )
     }
     None => builder.with_no_client_auth(),
@@ -630,7 +636,7 @@ fn url_search_params_subclasses_can_override_keys_and_entries() {
 // A TLS server that counts the application bytes it gets and never answers.
 fn recording_tls_server() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
   let config = Arc::new(
-    rustls::ServerConfig::builder()
+    tls::server()
       .with_no_client_auth()
       .with_single_cert(
         vec![CertificateDer::from_pem_slice(CERT.as_bytes()).unwrap()],

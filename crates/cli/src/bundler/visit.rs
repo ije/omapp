@@ -2888,9 +2888,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           &mut self.imported
         }
         .push(dep);
-        let number = |value| {
-          Expression::new_numeric_literal(span, value, None, NumberBase::Decimal, &self.ast).into()
-        };
+        let number = |value| Expression::new_numeric_literal(span, value, None, &self.ast).into();
         let mut arguments = ArenaVec::from_array_in([number(dep as f64)], &self.ast);
         if defer {
           arguments.push(number(1.));

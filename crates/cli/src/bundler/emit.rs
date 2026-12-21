@@ -970,8 +970,11 @@ fn joined(
     };
     let sources: Vec<_> = map
       .get_sources()
-      .zip(map.get_source_contents())
-      .map(|(source, content)| builder.add_source_and_content(source, content.unwrap_or_default()))
+      .enumerate()
+      .map(|(id, source)| {
+        let content = map.get_source_content(id as u32).unwrap_or_default();
+        source.map(|source| builder.add_source_and_content(source, content))
+      })
       .collect();
     let names: Vec<_> = map.get_names().map(|name| builder.add_name(name)).collect();
     for token in map.get_tokens() {
@@ -989,7 +992,7 @@ fn joined(
         at,
         token.get_src_line(),
         token.get_src_col(),
-        token.get_source_id().map(|id| sources[id as usize]),
+        token.get_source_id().and_then(|id| sources[id as usize]),
         token.get_name_id().map(|id| names[id as usize]),
       );
     }
@@ -1079,7 +1082,7 @@ impl<'a> Slots<'a, '_> {
       let read = Expression::new_computed_member_expression(
         span,
         Expression::new_identifier(span, "$omappS", &self.ast),
-        Expression::new_numeric_literal(span, slot as f64, None, NumberBase::Decimal, &self.ast),
+        Expression::new_numeric_literal(span, slot as f64, None, &self.ast),
         false,
         &self.ast,
       );
@@ -1100,7 +1103,7 @@ impl<'a> Slots<'a, '_> {
       return Expression::new_unary_expression(
         span,
         UnaryOperator::Void,
-        Expression::new_numeric_literal(span, 0., None, NumberBase::Decimal, &self.ast),
+        Expression::new_numeric_literal(span, 0., None, &self.ast),
         &self.ast,
       );
     }

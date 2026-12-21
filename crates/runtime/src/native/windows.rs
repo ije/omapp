@@ -762,30 +762,29 @@ fn file_dialog(open: bool, args: &Json, owner: isize) -> Result<Json> {
 fn message_box(args: &Json, owner: isize) -> Json {
   type TaskDialog =
     unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
-  let mut buttons: Vec<HSTRING> = (args["buttons"].as_array().into_iter().flatten())
-    .filter_map(Json::as_str)
-    .map(HSTRING::from)
-    .collect();
-  if buttons.is_empty() {
-    buttons.push(HSTRING::from("OK"));
-  }
+  let labels = args["buttons"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Json::as_str);
   // As in Electron, Escape answers the first button named Cancel or No, or else the first one.
   let cancel = args["cancelId"].as_u64().map_or_else(
     || {
-      (buttons.iter())
-        .position(|label| matches!(label.to_string().to_lowercase().as_str(), "cancel" | "no"))
+      labels
+        .clone()
+        .position(|label| label.eq_ignore_ascii_case("cancel") || label.eq_ignore_ascii_case("no"))
         .unwrap_or(0)
     },
     |id| id as usize,
   );
+  let mut buttons: Vec<_> = labels.map(HSTRING::from).collect();
+  if buttons.is_empty() {
+    buttons.push(HSTRING::from("OK"));
+  }
   let default = args["defaultId"].as_u64().unwrap_or(0) as usize;
-  let text = |name: &str| HSTRING::from(args[name].as_str().unwrap_or_default());
-  let (title, message, detail, checkbox) = (
-    text("title"),
-    text("message"),
-    text("detail"),
-    text("checkboxLabel"),
-  );
+  let text = |name: &str| args[name].as_str().unwrap_or_default();
+  let [title, message, detail, checkbox] =
+    ["title", "message", "detail", "checkboxLabel"].map(|name| HSTRING::from(text(name)));
   let pointer = |text: &HSTRING| match text.is_empty() {
     true => PCWSTR::null(),
     false => PCWSTR(text.as_ptr()),
@@ -843,7 +842,7 @@ fn message_box(args: &Json, owner: isize) -> Json {
         // Without Common Controls 6, the box has OK, or OK and Cancel when there are more buttons.
         let text = match detail.is_empty() {
           true => message.clone(),
-          false => HSTRING::from(format!("{message}\n\n{detail}")),
+          false => HSTRING::from(format!("{}\n\n{}", text("message"), text("detail"))),
         };
         let icon = match kind {
           "error" => MB_ICONERROR,

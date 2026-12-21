@@ -529,6 +529,12 @@ fn wrap(
     }
     let symbols: std::collections::HashSet<_> = functions.iter().chain(&vars).copied().collect();
     let global = |symbol| symbols.contains(&symbol);
+    // A var with the catch parameter's name declares a global but assigns to the parameter.
+    if scoping.catch_var_bindings().any(|(_, var)| global(var)) {
+      return Ok(Err(
+        "it is a classic page script. It has a `var` with the name of a catch parameter",
+      ));
+    }
     // A function given to a name gets the name. The text keeps it for a property of the global object.
     let named = |edits: &mut Vec<(usize, usize, String)>, name: &str, value: &Expression| {
       if value.is_anonymous_function_definition() {
@@ -623,15 +629,6 @@ fn wrap(
           if binding.symbol_id.get().is_some_and(global)
             && !matches!(nodes.parent_kind(node.id()), AstKind::Function(_)) =>
         {
-          // A var in a catch block with the name of its parameter sets the parameter.
-          if nodes
-            .ancestor_kinds(node.id())
-            .any(|kind| matches!(kind, AstKind::CatchParameter(_)))
-          {
-            return Ok(Err(
-              "it is a classic page script. It has a `var` with the name of a catch parameter",
-            ));
-          }
           let at = binding.span.start as usize;
           let mut parents = nodes.ancestor_kinds(node.id());
           let shorthand = match parents.next() {
@@ -1244,7 +1241,7 @@ var later = 1;"#,
       None,
       vec![],
       None,
-      vec!["a.js".into()],
+      vec![Some("a.js".into())],
       vec![None],
       vec![
         oxc_sourcemap::Token::new(0, 0, 3, 0, Some(0), None),

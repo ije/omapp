@@ -17,7 +17,7 @@ raw-window-handle = { workspace = true, features = ["std"] }
 url.workspace = true
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-wry = { version = "=0.57.2", default-features = false, features = ["os-webview"] }
+wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
 tempfile.workspace = true
 base64.workspace = true
 getrandom.workspace = true
@@ -25,15 +25,16 @@ sha2.workspace = true
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Wry and WebKitGTK require the GTK 0.18 types.
-gtk = "0.18.2"
-gdkx11 = "0.18.2"
-webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
-javascriptcore-rs = "=1.1.2"
+# Wry and WebKitGTK require the GTK 0.19 types.
+gtk = "0.19.0"
+gdkx11 = "0.19.0"
+webkit2gtk = { version = "=3.1.0", features = ["v2_38"] }
+javascriptcore-rs = "=2.1.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-dom_query = "0.29.0"
+dom_query = "0.30.0"
 webview2-com = "0.39.1"
+# Use the same Windows types as Wry and WebView2.
 windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_WinRT"] }
 
 [dev-dependencies]

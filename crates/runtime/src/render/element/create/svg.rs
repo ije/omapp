@@ -274,8 +274,8 @@ pub(super) fn svg_box(
       .rasters
       .svgs
       .get(&id)
-      .is_some_and(|(old, _)| *old != source)
-      && let Some((_, image)) = state.rasters.svgs.remove(&id)
+      .is_some_and(|(old, _, _)| *old != source)
+      && let Some((_, image, _)) = state.rasters.svgs.remove(&id)
       && Arc::strong_count(&image) == 1
     {
       state.media.retired.push(image);

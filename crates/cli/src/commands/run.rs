@@ -1,7 +1,7 @@
 use crate::bundler;
 use anyhow::{Context, Result};
 use bbtree::unsync::BBTreeMap;
-use notify::Watcher;
+use notify::{PathOp, Watcher};
 use omapp_runtime::{
   bundle::Bundle, dom::Document, host::context::JsContext, jsc::JavaScriptCore, jsc::Role,
 };
@@ -174,21 +174,24 @@ pub fn run(
             directories.insert(src.clone());
           }
           if directories != watched {
-            let mut paths = watcher.paths_mut();
-            for path in watched.difference(&directories) {
-              let _ = paths.remove(path);
-            }
+            let mut paths: Vec<_> = watched
+              .difference(&directories)
+              .map(PathOp::unwatch)
+              .collect();
             for path in directories.difference(&watched) {
-              paths.add(
-                path,
-                if rust.is_some() && path == &src {
-                  notify::RecursiveMode::Recursive
-                } else {
-                  notify::RecursiveMode::NonRecursive
-                },
-              )?;
+              paths.push(if rust.is_some() && path == &src {
+                PathOp::watch_recursive(path)
+              } else {
+                PathOp::watch_non_recursive(path)
+              });
             }
-            paths.commit()?;
+            while let Err(error) = watcher.update_paths(paths) {
+              // A removed directory may already have lost its watch.
+              if !matches!(error.origin, Some(PathOp::Unwatch(_))) {
+                return Err(error.source.into());
+              }
+              paths = error.remaining;
+            }
             watched = directories;
           }
         }

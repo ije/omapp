@@ -747,7 +747,15 @@ fn draw_fragment(v: Varyings) -> @location(0) vec4<f32> {
             // A pixelated image samples the center of its nearest texel. Edges sample only their own
             // image, not the atlas around it, so a scaled image keeps solid edges.
             let texel = clamp(select(v.texel, floor(v.texel) + 0.5, (flags & 4u) != 0u), v.aux.xy + 0.5, max(v.aux.xy + 0.5, v.aux.xy + v.aux.zw - 0.5));
-            var pixel = textureSampleLevel(t1, filtered, texel / vec2<f32>(textureDimensions(t1)), 0.0);
+            let size = vec2<f32>(textureDimensions(t1));
+            var pixel = textureSampleLevel(t1, filtered, texel / size, 0.0);
+            if v.aux_rx.x > 0.0 {
+                let low = textureSampleLevel(t1, filtered, (texel + vec2<f32>(0.0, v.aux_rx.x)) / size, 0.0);
+                pixel += (low - vec4<f32>(128.0 / 255.0)) / 256.0;
+                if v.aux_rx.y > 0.0 {
+                    pixel += textureSampleLevel(t1, filtered, (texel + vec2<f32>(0.0, v.aux_rx.x + v.aux_rx.y)) / size, 0.0) / 65536.0;
+                }
+            }
             if (flags & 2u) != 0u && pixel.a > 0.0 {
                 pixel = vec4<f32>(pixel.rgb / pixel.a, pixel.a);
             }

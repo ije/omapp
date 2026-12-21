@@ -129,7 +129,11 @@ pub(crate) type SvgJob = (
   [u32; 2],
   [f32; 4],
   crate::render::element::svg::Raster,
+  [u32; 2],
 );
+
+// Dithering and transformed blurs depend on the page tile boundaries.
+type SvgRaster = (Rc<str>, Arc<renderer::RenderImage>, Option<[u32; 2]>);
 
 #[derive(Default)]
 pub struct Rasters {
@@ -138,7 +142,7 @@ pub struct Rasters {
   pub(in crate::render) svg_trees: rustc_hash::FxHashMap<usize, (Rc<str>, usvg::Tree)>,
   pub(in crate::render) svg_jobs: rustc_hash::FxHashMap<usize, SvgJob>,
   pub(in crate::render) masks: rustc_hash::FxHashMap<(usize, u8), Mask>,
-  pub(in crate::render) svgs: rustc_hash::FxHashMap<usize, (Rc<str>, Arc<renderer::RenderImage>)>,
+  pub(in crate::render) svgs: rustc_hash::FxHashMap<usize, SvgRaster>,
   pub(in crate::render) svg_cache:
     HashMap<Rc<str>, (svg::SvgGeometry, Vec<Arc<renderer::RenderImage>>)>,
   pub(in crate::render) backgrounds: HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>,
@@ -162,7 +166,7 @@ impl Rasters {
       self
         .svgs
         .remove(&id)
-        .map(|(_, image)| image)
+        .map(|(_, image, _)| image)
         .filter(|image| Arc::strong_count(image) == 1),
     );
     for slot in 0..3 {

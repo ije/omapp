@@ -2,11 +2,11 @@ use crate::{Event, Rect, WindowId};
 use std::cell::RefCell;
 
 #[cfg(windows)]
-pub use accesskit_windows::SubclassingAdapter;
+pub use accesskit_windows::{HWND, SubclassingAdapter};
 
 #[cfg(windows)]
 pub trait Accessibility: std::fmt::Debug + Send + Sync {
-  fn install(&self, hwnd: windows::Win32::Foundation::HWND) -> SubclassingAdapter;
+  fn install(&self, hwnd: HWND) -> SubclassingAdapter;
 }
 
 #[cfg(target_os = "macos")]

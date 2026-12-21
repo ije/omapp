@@ -394,8 +394,8 @@ impl Media {
           Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key, None))),
           Err(error) => {
             let bytes = source.read()?;
-            let options = crate::render::raster::svg::svg_options(false, &Default::default());
-            let size = usvg::Tree::from_data(&bytes, &options)
+            let resolvers = crate::render::raster::svg::svg_resolvers();
+            let size = usvg::Tree::from_data(&bytes, &Default::default(), &resolvers)
               .map_err(|_| error)?
               .size();
             let text = match bytes.starts_with(&[0x1f, 0x8b]) {

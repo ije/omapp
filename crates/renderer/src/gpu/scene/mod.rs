@@ -1304,6 +1304,17 @@ impl RenderImage {
   pub fn is_premultiplied(&self) -> bool {
     self.premultiplied
   }
+  /// Rounded premultiplied BGRA with one or two fractional planes.
+  /// The first fractional byte is biased by 128, the second is unsigned.
+  pub fn new_precise(width: u32, height: u32, planes: Vec<u8>) -> Self {
+    let count = if planes.len() == width as usize * height as usize * 12 {
+      3
+    } else {
+      2
+    };
+    let rows = height.checked_mul(count).expect("Image is too tall");
+    Self::new_premultiplied(width, rows, planes).sized(width, height)
+  }
   /// The pixels are Display P3, not sRGB.
   pub fn display_p3(self) -> Self {
     Self {
@@ -1361,19 +1372,27 @@ impl RenderImage {
     Size::new(self.width as i32, self.height as i32)
   }
   pub fn bytes(&self) -> &[u8] {
+    let bytes = self.atlas_bytes();
+    &bytes[..bytes
+      .len()
+      .min(self.width as usize * self.height as usize * 4)]
+  }
+  pub(crate) fn atlas_bytes(&self) -> &[u8] {
     self.bytes.get_or_init(|| match &self.surface {
       Some(surface) => surface.read(self.width, self.height),
       None => Vec::new(),
     })
   }
-  pub fn into_bytes(self) -> Vec<u8> {
-    self.bytes.into_inner().unwrap_or_default()
+  pub fn into_bytes(mut self) -> Vec<u8> {
+    self.take_bytes()
   }
   /// Takes the pixels for the next image. The empty image keeps its id, so its tile can still be released.
   pub fn take_bytes(&mut self) -> Vec<u8> {
+    let mut bytes = self.bytes.take().unwrap_or_default();
+    bytes.truncate(self.width as usize * self.height as usize * 4);
     (self.width, self.height) = (0, 0);
     self.surface = None;
-    self.bytes.take().unwrap_or_default()
+    bytes
   }
 }
 

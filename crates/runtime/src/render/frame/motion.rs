@@ -704,7 +704,10 @@ mod tests {
       ))
     };
     let decoded = image(4);
-    dom.rasters.svgs.insert(img, ("a.svg".into(), image(200)));
+    dom
+      .rasters
+      .svgs
+      .insert(img, ("a.svg".into(), image(200), None));
     dom.rasters.masks.insert(
       (span, 0),
       (

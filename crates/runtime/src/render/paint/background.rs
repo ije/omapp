@@ -206,7 +206,8 @@ fn measure(
       .and_then(|bytes| {
         usvg::Tree::from_data(
           &bytes,
-          &super::super::raster::svg::svg_options(false, &Default::default()),
+          &Default::default(),
+          &super::super::raster::svg::svg_resolvers(),
         )
         .ok()
       })

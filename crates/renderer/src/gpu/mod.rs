@@ -35,7 +35,8 @@ pub(crate) struct Instance {
   // Box: border widths top, right, bottom, left. Glyph, image and gradient: the tile in texels. Shadow: the
   // caster box. Gradient: `color` holds its shape and `border_color` the scale and bias of its ramp, as is.
   pub aux: [f32; 4],
-  // Shadow: the caster radii. Gradient: the first tile from `rect`, the steps between tiles (0 where they don't
+  // Image: fractional plane heights, or zero. Shadow: the caster radii.
+  // Gradient: the first tile from `rect`, the steps between tiles (0 where they don't
   // repeat), the ramp length and the ramp width in texels.
   pub aux_radii: [f32; 8],
   // Kind, flags, then two values that depend on the kind:

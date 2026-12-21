@@ -1,4 +1,5 @@
 use crate::jsc::payload::Payload;
+use crate::web::tls::PROVIDER;
 use anyhow::{Context, Result, bail};
 use rustls::{
   CertificateError, ClientConfig,
@@ -157,7 +158,7 @@ impl ServerCertVerifier for Checked {
       .as_ref()
       .and_then(|key| webpki::RawPublicKeyEntity::try_from(key).ok());
     match (&result, key) {
-      (Err(_), Some(key)) => rustls::crypto::ring::default_provider()
+      (Err(_), Some(key)) => PROVIDER
         .signature_verification_algorithms
         .mapping
         .iter()
@@ -193,7 +194,7 @@ impl ServerCertVerifier for Checked {
         message,
         &key,
         dss,
-        &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        &PROVIDER.signature_verification_algorithms,
       ),
       _ => result,
     }
@@ -1324,7 +1325,7 @@ impl State {
               .and_then(|id| saved(id, false, |saved| saved.kept.clone()).flatten())
               .filter(|(checked, _)| checked.options == print);
             let (mut config, checked) = if let Some((checked, creds)) = kept {
-              let config = ClientConfig::builder()
+              let config = crate::web::tls_client()
                 .dangerous()
                 .with_custom_certificate_verifier(checked.clone())
                 .with_client_cert_resolver(creds);
@@ -1337,7 +1338,11 @@ impl State {
                   roots.add_parsable_certificates(
                     CertificateDer::pem_slice_iter(ca.as_bytes()).collect::<Result<Vec<_>, _>>()?,
                   );
-                  rustls::client::WebPkiServerVerifier::builder(Arc::new(roots)).build()?
+                  rustls::client::WebPkiServerVerifier::builder_with_provider(
+                    Arc::new(roots),
+                    PROVIDER.clone(),
+                  )
+                  .build()?
                 }
                 None => crate::web::roots(true),
               };
@@ -1350,7 +1355,7 @@ impl State {
                 options: print,
                 failure: Mutex::default(),
               });
-              let builder = ClientConfig::builder()
+              let builder = crate::web::tls_client()
                 .dangerous()
                 .with_custom_certificate_verifier(checked.clone());
               let config = match (options["cert"].as_str(), options["key"].as_str()) {

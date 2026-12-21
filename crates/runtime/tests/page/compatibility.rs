@@ -1586,11 +1586,14 @@ LHs+pMZ09Md+jxkRs1P9lOrFSJyhRANCAARHjFq9L2MZn4xtgTaB+160UtIH4gKp
 -----END PRIVATE KEY-----
 ";
 
+#[path = "../../src/web/tls.rs"]
+mod tls;
+
 #[test]
 fn node_tls_connects_upgrades_and_verifies() {
   use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
   use std::io::{Read, Write};
-  let mut config = rustls::ServerConfig::builder()
+  let mut config = tls::server()
     .with_no_client_auth()
     .with_single_cert(
       vec![CertificateDer::from_pem_slice(CERT.as_bytes()).unwrap()],

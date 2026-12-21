@@ -30,7 +30,7 @@ pub(crate) use cascade::{
 pub(crate) use chunked::Chunked;
 pub(crate) use fonts::{FONT_NAMES, font_lists, font_names};
 pub(crate) use page::{Page, ShadowWalk, Styles};
-pub(crate) use ua::{SVG, presentation};
+pub(crate) use ua::{SVG, presentation, svg_transform};
 
 pub(crate) use animation::{Frame, Motion};
 pub(crate) use text::{

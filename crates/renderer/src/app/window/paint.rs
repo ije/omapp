@@ -444,7 +444,8 @@ impl Window {
     let scale = self.scale_factor;
     let content_mask = self.content_mask().scale(scale);
     let mask = effect.mask.and_then(|(image, bounds)| {
-      let tile = self.image_tile(&image)?;
+      let mut tile = self.image_tile(&image)?;
+      tile.rect.size = image.size();
       Some((tile, bounds.scale(scale)))
     });
     let state = EffectState {
@@ -882,6 +883,8 @@ impl Window {
     let Some(mut tile) = self.image_tile(&image) else {
       return;
     };
+    let extra_rows = tile.rect.size.height - image.size().height;
+    tile.rect.size.height = image.size().height;
     if visible != image_bounds {
       let full = tile.rect;
       let texels = |offset: Pixels, whole: Pixels, length: i32| {
@@ -909,6 +912,10 @@ impl Window {
       tile,
     );
     let radii = radii.into().fit(visible.size);
+    if extra_rows > 0 {
+      instance.aux_radii[0] = image.size().height as f32;
+      instance.aux_radii[1] = (extra_rows - image.size().height) as f32;
+    }
     instance.radii = radii.scale(self.scale_factor).to_array();
     [instance.shape[0], instance.shape[1]] = radii.shape_array();
     instance.info[1] = f32::from(

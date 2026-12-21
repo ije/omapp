@@ -107,7 +107,7 @@ pub(super) fn unbound<'a>(
   span: Span,
   read: Expression<'a>,
 ) -> Expression<'a> {
-  let zero = Expression::new_numeric_literal(span, 0., None, NumberBase::Decimal, ast);
+  let zero = Expression::new_numeric_literal(span, 0., None, ast);
   Expression::new_sequence_expression(span, ArenaVec::from_array_in([zero, read], ast), ast)
 }
 
