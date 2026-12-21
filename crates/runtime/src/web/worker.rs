@@ -44,8 +44,9 @@ static SHARED: std::sync::LazyLock<Mutex<HashMap<Key, Shared>>> =
 
 struct Parent {
   ports: Ports,
-  // The name of a shared worker.
+  // The name and the URL of a shared worker.
   name: Option<String>,
+  url: Option<String>,
   data: Value,
   id: u64,
   // A worker of `node:worker_threads`, which has no page globals.
@@ -55,6 +56,14 @@ struct Parent {
   stop: Arc<AtomicBool>,
   received: Vec<bytes::Bytes>,
   code: Option<i32>,
+}
+
+// As in browsers, a worker whose script does not load gives its parent an `error` event with no details.
+pub(crate) fn failed(message: &str) {
+  notify(
+    None,
+    Event::Error(json!({"message": message, "load": true})),
+  );
 }
 
 pub(crate) fn in_worker() -> bool {
@@ -211,10 +220,17 @@ impl Drop for Worker {
   }
 }
 
+// The script of a worker: its text, a file of the app that the worker thread reads, or a module that it imports.
+pub(crate) enum Script {
+  Text(bytes::Bytes),
+  File(std::path::PathBuf),
+  Module,
+}
+
 // The script of a new worker, for the function that runs it in a JavaScript context on the worker thread.
 pub(crate) struct Job {
   pub(crate) app: crate::bundle::AppInfo,
-  pub(crate) source: bytes::Bytes,
+  pub(crate) source: Script,
   // The name of the script in stacks: its bundled file, so a build's source map of that name applies.
   pub(crate) url: String,
   // Main process and preload workers get the Node.js APIs.
@@ -297,30 +313,40 @@ impl State {
     self.window = self::window().or(window);
   }
 
-  // The script of a new worker: a bundled script for its URL, or the text of a data: or blob: URL.
-  fn source(&self, source: &Value, bundled: bool, native: bool) -> Result<(bytes::Bytes, String)> {
+  // The script of a new worker: a bundled script or another file of the app for its URL, or the text of a data: or
+  // blob: URL. `app` is true for an app URL, or "module" for a module worker.
+  fn source(&self, source: &Value, app: &Value, native: bool) -> Result<(Script, String)> {
     let source = source.as_str().context("Expected worker source")?;
-    ensure!(
-      native || bundled || self.app.features.has(crate::bundle::Feature::JsExecute),
-      "Page workers from data: and blob: URLs need the jsExecute feature"
-    );
-    if !bundled {
-      return Ok((source.to_owned().into(), "omapp:worker".into()));
+    if app != true && app != "module" {
+      ensure!(
+        native || self.app.features.has(crate::bundle::Feature::JsExecute),
+        "Page workers from data: and blob: URLs need the jsExecute feature"
+      );
+      return Ok((
+        Script::Text(source.to_owned().into()),
+        "omapp:worker".into(),
+      ));
     }
     let name = source
       .strip_prefix("app:///")
-      .context("Expected a bundled worker URL")?;
-    self
-      .app
-      .scripts
-      .get(name)
-      .map(|script| (script.clone(), name.to_owned()))
-      .with_context(|| format!("Missing bundled worker: {name}"))
+      .context("Expected an app URL")?;
+    if let Some(script) = self.app.scripts.get(name) {
+      return Ok((Script::Text(script.clone()), name.to_owned()));
+    }
+    // The same files as `fetch()` of an app URL.
+    let path = crate::bundle::app_asset(&self.app.assets, &url::Url::parse(source)?)
+      .with_context(|| format!("Missing worker script: {source}"))?;
+    let script = if app == "module" {
+      Script::Module
+    } else {
+      Script::File(path)
+    };
+    Ok((script, source.to_owned()))
   }
 
   fn spawn(
     &self,
-    (source, url): (bytes::Bytes, String),
+    (source, url): (Script, String),
     native: bool,
     ends: bool,
     data: Payload,
@@ -354,7 +380,10 @@ impl State {
       inbox,
       running: running.clone(),
     };
-    let name = key.as_ref().map(|key| key.2.clone());
+    let (name, location) = key
+      .as_ref()
+      .map(|key| (key.2.clone(), key.1.clone()))
+      .unzip();
     // A shared worker serves the pages of all windows.
     let window = if key.is_none() { self.window } else { None };
     std::thread::Builder::new()
@@ -367,6 +396,7 @@ impl State {
           *parent.borrow_mut() = Some(Parent {
             ports,
             name,
+            url: location,
             data: data.value,
             id,
             node: ends,
@@ -410,7 +440,7 @@ impl State {
       "info" => Ok(PARENT.with(|parent| {
         parent.borrow().as_ref().map_or(
           json!({"main":true,"id":0,"data":null}),
-          |p| json!({"main":false,"id":p.id,"data":p.data,"name":p.name,"node":p.node}),
+          |p| json!({"main":false,"id":p.id,"data":p.data,"name":p.name,"url":p.url,"node":p.node}),
         )
       })),
       "post" => {
@@ -433,6 +463,11 @@ impl State {
               "message": args[0], "filename": args[1], "lineno": args[2], "colno": args[3], "uncaught": true,
           })),
         );
+        Ok(Value::Null)
+      }
+      // The script of a module worker or one of its imports did not load.
+      "failed" => {
+        failed(args[0].as_str().unwrap_or_default());
         Ok(Value::Null)
       }
       "buffers" => Ok(json!(
@@ -601,7 +636,7 @@ impl State {
         let received = buffers(args.as_array().and_then(|args| args.get(5..)))?;
         ensure!(self.workers.len() < 64, "Too many workers");
         let native = args[1] == true;
-        let source = self.source(&args[0], args[2] == true, native)?;
+        let source = self.source(&args[0], &args[2], native)?;
         let (output, events) = mpsc::channel::<Event>();
         let ports = HashMap::from([(
           0,
@@ -661,7 +696,7 @@ impl State {
             entry.worker.input.clone()
           }
           None => {
-            let source = self.source(&args[2], args[3] == true, false)?;
+            let source = self.source(&args[2], &args[3], false)?;
             let ports = Arc::new(Mutex::new(HashMap::from([(port, target)])));
             let (id, worker) = self.spawn(
               source,

@@ -146,7 +146,8 @@ unsafe extern "C" fn compile(
   api.compile(ctx, args, exception)
 }
 
-// This runs only scripts of the app bundle, by name, and never arms code generation.
+// This runs only scripts of the app: a script of the bundle by name, or a file of the app by its `app:` URL for
+// `importScripts()`. It never arms code generation. With a second argument, it only tells if the file is there.
 unsafe extern "C" fn chunk(
   ctx: Ptr,
   _function: Ptr,
@@ -159,18 +160,28 @@ unsafe extern "C" fn chunk(
     return ptr::null_mut();
   };
   let api = &binding.api;
-  let name = if count == 1 {
+  let name = if count >= 1 {
     api.text(ctx, unsafe { *args })
   } else {
     String::new()
   };
-  let source = binding
-    .host
-    .try_borrow()
-    .ok()
-    .and_then(|host| host.app.scripts.get(&name).cloned());
+  let host = binding.host.try_borrow().ok();
+  let file = || crate::bundle::app_asset(&host.as_ref()?.app.assets, &url::Url::parse(&name).ok()?);
+  if count == 2 {
+    return unsafe { (api.boolean)(ctx, file().is_some()) };
+  }
+  let source = match name.strip_prefix("app:///") {
+    Some(_) => file()
+      .and_then(|path| crate::bundle::read_file(&path, 256 << 20))
+      .map(Into::into),
+    None => host
+      .as_ref()
+      .and_then(|host| host.app.scripts.get(&name).cloned()),
+  };
+  drop(host);
+  let name = name.strip_prefix("app:///").unwrap_or(&name);
   match source.filter(|source| source.is_ascii() || std::str::from_utf8(source).is_ok()) {
-    Some(source) => api.run_chunk(ctx, &name, source, exception),
+    Some(source) => api.run_chunk(ctx, name, source, exception),
     None => {
       api.throw(
         ctx,
@@ -487,18 +498,22 @@ impl JsContext {
   }
 
   // Runs the script of a page worker. As in browsers, its exception goes to `reportError()`, and the worker goes on.
-  pub(crate) fn eval_worker(&self, source: &str, url: &str) -> Result<()> {
+  // The promise of a `module` script that imports the worker module goes to `__omappModuleWorker`.
+  pub(crate) fn eval_worker(&self, source: &str, url: &str, module: bool) -> Result<()> {
     let (api, ctx) = (self.engine.api(), self.engine.ptr());
     let _armed = Armed(ARMED.replace(ctx as usize));
     let mut exception = ptr::null_mut();
-    self
+    let result = self
       .engine
       .evaluate(source, url, self.engine.has_scope(), &mut exception)?;
-    if !exception.is_null() {
-      let report = self.binding.hook(ctx, "__omappReportError")?;
-      let mut thrown = ptr::null_mut();
-      unsafe { (api.invoke)(ctx, report, ptr::null_mut(), 1, &exception, &mut thrown) };
-    }
+    let (hook, value) = match exception.is_null() {
+      true if module => ("__omappModuleWorker", result),
+      true => return Ok(()),
+      false => ("__omappReportError", exception),
+    };
+    let hook = self.binding.hook(ctx, hook)?;
+    let mut thrown = ptr::null_mut();
+    unsafe { (api.invoke)(ctx, hook, ptr::null_mut(), 1, &value, &mut thrown) };
     Ok(())
   }
 

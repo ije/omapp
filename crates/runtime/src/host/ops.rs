@@ -216,6 +216,10 @@ pub(super) unsafe extern "C" fn call(
       let url = api.text(ctx, *values.get(1).context("Expected a module URL")?);
       let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
       let feature = match scheme {
+        // A module of a page worker imports the files of the app, as `fetch()` reads them.
+        "app" if matches!(role, Role::Renderer(_)) && crate::web::worker::in_worker() => {
+          return Ok(api.make_undefined(ctx));
+        }
         "data" | "blob" => Feature::JsExecute,
         "http" | "https" => Feature::HttpImport,
         _ => bail!(

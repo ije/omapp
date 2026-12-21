@@ -5,7 +5,7 @@ use super::{
 use crate::{
   dom::Document,
   jsc::{JavaScriptCore, Role, payload::Payload},
-  web::worker::Job,
+  web::worker::{Job, Script},
 };
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -65,11 +65,32 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     )?;
   }
   job.online();
-  let source = std::str::from_utf8(&job.source)?;
-  if job.native {
-    engine.eval_page(source, &job.url)?;
-  } else {
-    engine.eval_worker(source, &job.url)?;
+  let text = match std::mem::replace(&mut job.source, Script::Module) {
+    Script::Text(text) => Some(text),
+    // As in browsers, a script that does not load ends the worker with an `error` event of its parent.
+    Script::File(path) => match crate::bundle::read_file(&path, 256 << 20) {
+      Some(text) => Some(text.into()),
+      None => {
+        crate::web::worker::failed(&format!("Cannot load {}", job.url));
+        return Ok(());
+      }
+    },
+    Script::Module => None,
+  };
+  match text {
+    None => engine.eval_worker(
+      &format!("import({})", serde_json::to_string(&job.url)?),
+      &job.url,
+      true,
+    )?,
+    Some(text) => {
+      let source = String::from_utf8_lossy(&text);
+      if job.native {
+        engine.eval_page(&source, &job.url)?;
+      } else {
+        engine.eval_worker(&source, &job.url, false)?;
+      }
+    }
   }
   while engine.eval_page(NEXT, &job.url)? == "true" {}
   let (stop, inbox) = (&job.stop, &job.inbox);

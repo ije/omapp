@@ -254,9 +254,12 @@
   const pollWeb = globalThis.__omappWeb(call, codec, nodeRole, each);
   delete globalThis.__omappWeb;
   const download = globalThis.fetch;
+  // A module worker tells the modules that did not load from the errors of its module.
+  const importFailures = internal.__omappImportFailures = new WeakSet();
   const moduleLoader = globalThis.__omappModuleLoader = (url, resolve, reject) => {
-    try { call('web.import', url); } catch (error) { return reject(new TypeError(error.message)); }
-    download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, reject);
+    const failed = error => { if (Object(error) === error) importFailures.add(error); reject(error); };
+    try { call('web.import', url); } catch (error) { return failed(new TypeError(error.message)); }
+    download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, failed);
   };
   globalThis.__omappPlatform(call, nodeRole, codec, fn => { held++; immediates.set({}, [fn, []]); }, role !== 'main');
   delete globalThis.__omappPlatform;
@@ -515,7 +518,7 @@
   // no `self`, and they keep the web storage of the main process, as in Node.js.
   internal.__omappWorkerScope = node => {
     for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...node ? [] : ['localStorage', 'sessionStorage']]) delete globalThis[name];
-    if (!node) globalThis.self = globalThis;
+    if (!node) { globalThis.self = globalThis; internal.__omappWorkerGlobal?.(); }
   };
   if (!nodeRole) {
     // As in browsers, a page can't block its thread. Its workers can.

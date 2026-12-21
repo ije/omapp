@@ -461,6 +461,15 @@ fn buffer_object(api: &JavaScriptCore, ctx: Ptr, bytes: bytes::Bytes) -> (Ptr, b
   }
 }
 
+// A `Uint8Array` of a whole buffer. JavaScriptCore aborts when it makes one without a length for a resizable or
+// growable buffer, so the length is given.
+unsafe fn whole(api: &JavaScriptCore, ctx: Ptr, buffer: Ptr) -> Ptr {
+  unsafe {
+    let length = (api.buffer_length)(ctx, buffer, ptr::null_mut());
+    (api.typed_from_buffer)(ctx, 3, buffer, 0, length, ptr::null_mut())
+  }
+}
+
 pub(crate) fn buffer(api: &JavaScriptCore, ctx: Ptr, bytes: bytes::Bytes) -> Ptr {
   // Copy small results into JSC memory. External buffers cost more and escape GC accounting.
   if bytes.len() <= 16384
@@ -471,7 +480,7 @@ pub(crate) fn buffer(api: &JavaScriptCore, ctx: Ptr, bytes: bytes::Bytes) -> Ptr
     return array;
   }
   match buffer_object(api, ctx, bytes) {
-    (buffer, true) => unsafe { (api.typed_from_buffer)(ctx, 3, buffer, ptr::null_mut()) },
+    (buffer, true) => unsafe { whole(api, ctx, buffer) },
     (object, false) => object,
   }
 }
@@ -553,7 +562,7 @@ pub(crate) fn result(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Ptr {
                 (api.protect)(ctx, array.0);
               }
               let view = if array.1 {
-                (api.typed_from_buffer)(ctx, 3, array.0, ptr::null_mut())
+                whole(api, ctx, array.0)
               } else {
                 array.0
               };

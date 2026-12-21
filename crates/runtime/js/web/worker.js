@@ -475,6 +475,47 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (!info.node) toGlobal(messageEvent('message', { data, ports }));
     };
   }
+  // As in browsers, the location of a page worker is the URL of its script.
+  if (parentPort && !nativeAccess && !info.node || sharedScope) {
+    const href = `${info.url ?? startData()[4] ?? 'about:blank'}`, url = new URL(href);
+    class WorkerLocation {
+      constructor(token) { if (token !== info) throw new TypeError('Illegal constructor'); }
+      get href() { return href; }
+      get origin() { return url.protocol === 'data:' ? 'null' : url.protocol === 'app:' ? 'app://app' : url.origin; }
+      toString() { return href; }
+    }
+    for (const key of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) Object.defineProperty(WorkerLocation.prototype, key, { get: () => url[key], configurable: true });
+    for (const key of Object.getOwnPropertyNames(WorkerLocation.prototype)) if (key !== 'constructor') Object.defineProperty(WorkerLocation.prototype, key, { enumerable: true });
+    Object.defineProperty(WorkerLocation.prototype, Symbol.toStringTag, { value: 'WorkerLocation', configurable: true });
+    // The window scripts run after this, so the worker scope takes these when the worker starts. The global object
+    // is a `DedicatedWorkerGlobalScope` or a `SharedWorkerGlobalScope`, as in browsers. Its prototype can't change,
+    // so `instanceof` asks the interfaces.
+    internal.__omappWorkerGlobal = () => {
+      const location = new WorkerLocation(info), name = sharedScope ? 'SharedWorkerGlobalScope' : 'DedicatedWorkerGlobalScope';
+      class WorkerGlobalScope extends EventTarget {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        static [Symbol.hasInstance](value) { return value === globalThis || Function.prototype[Symbol.hasInstance].call(this, value); }
+      }
+      const Scope = { [name]: class extends WorkerGlobalScope {} }[name];
+      for (const Type of [WorkerGlobalScope, Scope]) {
+        Object.defineProperty(Type.prototype, Symbol.toStringTag, { value: Type.name, configurable: true });
+        Object.defineProperty(globalThis, Type.name, { value: Type, writable: true, configurable: true });
+      }
+      Object.defineProperty(globalThis, Symbol.toStringTag, { value: name, configurable: true });
+      delete globalThis.Window;
+      for (const name of ['Location', 'History', 'history', 'navigation', 'Navigation', 'NavigationHistoryEntry', 'NavigationDestination', 'NavigationTransition', 'NavigationActivation', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationPrecommitController']) delete globalThis[name];
+      Object.defineProperty(globalThis, 'WorkerLocation', { value: WorkerLocation, writable: true, configurable: true });
+      Object.defineProperty(globalThis, 'location', { get: () => location, enumerable: true, configurable: true });
+    };
+    // A module worker imports its script. A script that does not load, or does not parse, gives the `Worker` an
+    // `error` event with no details, and the worker ends. An exception of the module goes to `reportError()`.
+    // A parse error has no stack.
+    internal.__omappModuleWorker = promise => promise.then(undefined, error => {
+      if (!internal.__omappImportFailures.has(error) && !(error instanceof SyntaxError && error.stack === undefined)) return globalThis.reportError(error);
+      call('web.worker.failed', String(error?.message));
+      call('web.worker.close');
+    });
+  }
   // Classic page workers run other scripts at once, in their global scope. A blob: URL must come from this worker.
   if (parentPort && !nativeAccess || sharedScope) globalThis.importScripts = (...urls) => {
     // All scripts load before the first runs, as in browsers.
@@ -482,7 +523,12 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const url = new URL(String(source), globalThis.location?.href).href;
       // The bundler makes a script chunk of each app file that a worker imports. It runs as a classic script.
       if (/^app:\/\/\/script-\d+\.js$/.test(url)) return () => internal.__omappChunk(url.slice('app:///'.length));
-      if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Cannot load ${url}: importScripts() loads only bundled app files, data: and blob: scripts`, 'NetworkError');
+      // Other files of the app run as they are, as `fetch()` reads them.
+      if (url.startsWith('app:')) {
+        if (!internal.__omappChunk(url, true)) throw new DOMException(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`, 'NetworkError');
+        return () => internal.__omappChunk(url);
+      }
+      if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load. importScripts() loads only files of the app, data: and blob: scripts.`, 'NetworkError');
       if (!jsExecute) throw new DOMException(`Scripts from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'NetworkError');
       let text;
       if (url.startsWith('data:')) { const comma = url.indexOf(','); text = url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)); }
@@ -520,16 +566,17 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const start = (text, bundled = false) => {
         if (this.#closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`]));
+        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`, url]));
         workers.set(this.#id, this);
         for (const message of this.#queue.splice(0)) call('web.worker.send', this.#id, ...message);
       };
       // A module worker from a data: or blob: URL imports its text as a module.
       const run = text => start(module ? `import(${stringify('data:text/javascript;base64,' + new TextEncoder().encode(text).toBase64())}).catch(reportError)` : text);
-      const failed = error => { this.#discard(); fire(this, 'error', error); };
+      // As in browsers, a page gets an `error` event with no details when the script does not load.
+      const failed = error => { this.#discard(); if (nativeAccess) fire(this, 'error', error); else this.dispatchEvent(trusted(new Event('error'))); };
       if (options.eval && nativeAccess) start(url);
       // A bundled worker starts at once, so that its id is known. Its load error still comes as an event.
-      else if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
+      else if (url.startsWith('app:')) try { start(url, module && !nativeAccess ? 'module' : true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!nativeAccess && !jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {
@@ -691,14 +738,16 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   class SharedWorker extends EventTarget {
     constructor(source, options) {
       super();
-      const url = String(source), name = String((options !== null && typeof options === 'object' ? options.name : options) ?? ''), port = this.port = new RemotePort('web.worker.send');
+      let url = String(source);
+      try { url = new URL(url, globalThis.location?.href).href; } catch { throw new DOMException(`Failed to construct 'SharedWorker': The URL '${url}' is invalid.`, 'SyntaxError'); }
+      const name = String((options !== null && typeof options === 'object' ? options.name : options) ?? ''), port = this.port = new RemotePort('web.worker.send');
       const start = (text, bundled = false) => {
         if (port._closed) return;
         const id = port._id = call('web.worker.shared', url, name, text, bundled);
         links.set(id, port); port._worker = this;
         for (const wire of port._queue.splice(0)) call('web.worker.send', id, ...wire);
       };
-      const failed = error => { port._queue.length = 0; this.dispatchEvent(new ErrorEvent('error', { error, message: error.message })); };
+      const failed = () => { port._queue.length = 0; this.dispatchEvent(trusted(new Event('error'))); };
       if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
@@ -764,6 +813,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         const link = links.get(event.id);
         if (link) {
           if (event.kind === 'message') { const [wire, ...buffers] = event.data; link._receive(decode(wire, () => buffers)); }
+          else if (event.kind === 'error' && event.load) link._worker.dispatchEvent(trusted(new Event('error')));
           else if (event.kind === 'error') link._worker.dispatchEvent(new ErrorEvent('error', { error: new Error(event.message), message: event.message, filename: event.filename, lineno: event.lineno, colno: event.colno }));
           else if (event.kind === 'exit') links.delete(event.id);
           return;
@@ -771,6 +821,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         const worker = workers.get(event.id); if (!worker) return;
         if (event.kind === 'message') { const [wire, ...buffers] = event.data; if (wire?.s) worker._stdio[wire.s].push(new Uint8Array(buffers[0])); else fire(worker, 'message', decode(wire, () => buffers), portsOf); }
         // As in browsers, a page gets the place of an error that its worker did not handle, but not the error.
+        else if (event.kind === 'error' && event.load && !nativeAccess) worker.dispatchEvent(trusted(new Event('error')));
         else if (event.kind === 'error' && event.uncaught && !nativeAccess) worker.dispatchEvent(trusted(new ErrorEvent('error', { message: event.message, filename: event.filename, lineno: event.lineno, colno: event.colno, cancelable: true })));
         else if (event.kind === 'error') {
           // An error that ended the worker comes as the text `Name: message`.

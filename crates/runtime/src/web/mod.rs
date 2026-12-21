@@ -977,8 +977,7 @@ impl State {
       // A read of a small file costs less than a hop to the pool, so it returns the bytes at once.
       "asset" => {
         let url = Url::parse(args[0].as_str().context("Expected URL")?)?;
-        let path = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
-        let Some(path) = self.assets.get(path.trim_start_matches('/')).cloned() else {
+        let Some(path) = crate::bundle::app_asset(&self.assets, &url) else {
           return Ok(Value::Null);
         };
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= 256 << 10) {

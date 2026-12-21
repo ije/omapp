@@ -470,7 +470,120 @@ fn page_workers_report_errors_and_get_files() {
         const back = (await answer({ move: moved }, [moved])).move;
         same([moved.byteLength, back.byteLength, new Uint8Array(back)[1]], [0, 65536, 5], 'moved memory');
         const missing = new Worker('app:///missing.js');
-        same(await new Promise(resolve => { missing.onerror = event => resolve(event.message); }), 'Missing bundled worker: missing.js', 'a missing worker fails with an event');
+        same(await new Promise(resolve => { missing.onerror = event => resolve([event.constructor.name, event.isTrusted]); }), ['Event', true], 'a missing worker fails with an event');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn page_workers_load_files_of_the_app() {
+  let (wake, woken) = std::sync::mpsc::channel();
+  omapp_runtime::jsc::Waker::install(move || {
+    let _ = wake.send(());
+  });
+  let directory = tempfile::tempdir().unwrap();
+  let files = [
+    (
+      "work/classic.js",
+      "importScripts('lib/a.js', '/work/lib/b.js'); onmessage = ({ data }) => { try { importScripts(data); postMessage('ran'); } catch (error) { postMessage(error.name); } }; postMessage([a, b, location.href, String(location), location.pathname, location.origin, Object.prototype.toString.call(location), typeof Location, typeof history, self instanceof DedicatedWorkerGlobalScope && self instanceof WorkerGlobalScope, Object.prototype.toString.call(self)]);",
+    ),
+    ("work/lib/a.js", "var a = 'a' + typeof importScripts;"),
+    ("work/lib/b.js", "var b = 'b';"),
+    (
+      "work/module.mjs",
+      "import { c } from './lib/c.mjs'; const { d } = await import('../work/lib/d.mjs'); postMessage([c, d, import.meta.url, location.href, typeof importScripts]);",
+    ),
+    ("work/lib/c.mjs", "export const c = 'c';"),
+    ("work/lib/d.mjs", "export const d = 'd';"),
+    ("work/broken.mjs", "export const = 1;"),
+    ("work/imports-missing.mjs", "import './nope.mjs';"),
+    ("work/throws.mjs", "null.x;"),
+    ("work/broken.js", "let = ;"),
+    ("secret.txt", "secret"),
+  ];
+  let mut assets = std::collections::HashMap::new();
+  for (name, text) in files {
+    let path = directory.path().join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    if name != "secret.txt" {
+      assets.insert(name.to_owned(), path);
+    }
+  }
+  let host = Rc::new(RefCell::new(Host::default()));
+  host
+    .borrow_mut()
+    .update_app(|app| app.assets = std::sync::Arc::new(assets));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      ..Default::default()
+    },
+  );
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    host.clone(),
+    Role::Renderer(1),
+  )
+  .unwrap();
+  engine
+    .call("__omappSetLocation", &["\"app:///index.html\""])
+    .unwrap();
+  engine
+    .eval(
+      r#"globalThis.testResult = 'pending';
+      const reply = worker => new Promise(resolve => { worker.onmessage = event => resolve(event.data); worker.onerror = event => resolve([event.constructor.name, event.message ?? '']); });
+      (async () => {
+        const out = globalThis.out = [];
+        const classic = new Worker('work/classic.js');
+        out.push(await reply(classic));
+        for (const url of ['lib/missing.js', '../../../secret.txt', '/secret.txt', 'file:///etc/hosts', 'https://example.com/a.js', 'lib/b.js'])
+          out.push(await new Promise(resolve => { classic.onmessage = event => resolve(event.data); classic.postMessage(url); }));
+        out.push(await reply(new Worker('/work/module.mjs', { type: 'module' })));
+        for (const url of ['work/missing.js', 'work/broken.mjs', 'work/imports-missing.mjs', 'work/throws.mjs', '../secret.txt', 'work/broken.js'])
+          out.push(await reply(new Worker(url, { type: url.endsWith('.mjs') ? 'module' : 'classic' })));
+        return JSON.stringify(out);
+      })().then(value => { testResult = value; }, error => { testResult = error + ' ' + error?.stack; });"#,
+      "test",
+    )
+    .unwrap();
+  let started = std::time::Instant::now();
+  let result = loop {
+    let result = engine.eval("testResult", "test").unwrap();
+    if result != "pending" {
+      break result;
+    }
+    let _ = woken.recv_timeout(std::time::Duration::from_millis(2));
+    engine.tick().unwrap();
+    assert!(
+      started.elapsed() < std::time::Duration::from_secs(10),
+      "Test timed out: {}",
+      engine.eval("JSON.stringify(out)", "test").unwrap()
+    );
+  };
+  // As in Chrome, a script that does not load or parse gives an `error` event with no details, and an exception of
+  // a script gives an `ErrorEvent`.
+  assert_eq!(
+    result,
+    r#"[["afunction","b","app:///work/classic.js","app:///work/classic.js","/work/classic.js","app://app","[object WorkerLocation]","undefined","undefined",true,"[object DedicatedWorkerGlobalScope]"],"NetworkError","NetworkError","NetworkError","NetworkError","NetworkError","ran",["c","d","app:///work/module.mjs","app:///work/module.mjs","function"],["Event",""],["Event",""],["Event",""],["ErrorEvent","Uncaught TypeError: null is not an object (evaluating 'null.x')"],["Event",""],["ErrorEvent","Uncaught SyntaxError: Unexpected token ';'"]]"#
+  );
+}
+
+// Resizable and growable buffers used to abort the process when a message brought them to another thread.
+#[test]
+fn resizable_buffers_cross_to_workers_and_back() {
+  let (.., result) = offscreen_page(
+    r#"
+        const echo = worker(`onmessage = ({ data }) => postMessage(data, data.moved ? [data.moved] : [])`);
+        const answer = (data, transfer) => new Promise(resolve => { echo.onmessage = event => resolve(event.data); echo.postMessage(data, transfer); });
+        const moved = new ArrayBuffer(16, { maxByteLength: 1024 }), copied = new ArrayBuffer(20000, { maxByteLength: 40000 });
+        const grown = new SharedArrayBuffer(8, { maxByteLength: 64 });
+        const back = await answer({ moved, copied, grown, view: new Uint8Array(copied, 4) }, [moved]);
+        back.grown.grow(32);
+        same([back.moved.resizable, back.moved.maxByteLength, back.copied.byteLength, back.copied.maxByteLength, back.view.length, grown.byteLength, back.grown.growable],
+          [true, 1024, 20000, 40000, 19996, 32, true], 'resizable buffers');
     "#,
   );
   assert_eq!(result, "ok");

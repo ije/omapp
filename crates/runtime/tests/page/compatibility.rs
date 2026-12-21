@@ -1072,13 +1072,13 @@ fn pages_share_one_shared_worker() {
   assert_eq!(wait(&three, 1), "page3 1 counter undefined true 1");
   three
         .eval(
-            "new SharedWorker('app:///missing.js').onerror=e=>replies.push(e.message);new SharedWorker('app:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
+            "new SharedWorker('app:///missing.js').onerror=e=>replies.push(e.constructor.name);new SharedWorker('app:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
             "test",
         )
         .unwrap();
   assert_eq!(
     wait(&three, 3),
-    "page3 1 counter undefined true 1,Missing bundled worker: missing.js,echo"
+    "page3 1 counter undefined true 1,Event,echo"
   );
 }
 

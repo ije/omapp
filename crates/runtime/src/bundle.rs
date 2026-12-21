@@ -371,6 +371,18 @@ pub fn cache_folder() -> PathBuf {
   }
 }
 
+// The file of an `app:` URL: an asset of the build or a file of the `public` folder. Only the names in the map match,
+// so no path leaves the app.
+pub(crate) fn app_asset(
+  assets: &HashMap<String, std::path::PathBuf>,
+  url: &url::Url,
+) -> Option<std::path::PathBuf> {
+  let path = percent_encoding::percent_decode_str(url.path())
+    .decode_utf8()
+    .ok()?;
+  assets.get(path.trim_start_matches('/')).cloned()
+}
+
 // The files a page may name: its bundled assets, and local files only for a page that is a local file itself. A
 // file URL with a host is a network share, which is never read.
 pub(crate) fn local_path(
@@ -379,12 +391,7 @@ pub(crate) fn local_path(
   url: &url::Url,
 ) -> Option<std::path::PathBuf> {
   match url.scheme() {
-    "app" => {
-      let path = percent_encoding::percent_decode_str(url.path())
-        .decode_utf8()
-        .ok()?;
-      assets.get(path.trim_start_matches('/')).cloned()
-    }
+    "app" => app_asset(assets, url),
     "file" if base.scheme() == "file" && url.host_str().is_none_or(str::is_empty) => {
       url.to_file_path().ok()
     }

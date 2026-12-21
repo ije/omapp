@@ -3,7 +3,6 @@ FileAPI/BlobURL/cross-partition-navigation.https.html 0/5
 FileAPI/BlobURL/cross-partition-self-fetch.https.html 0/1
 FileAPI/BlobURL/cross-partition-worker-creation.https.html 0/2
 FileAPI/BlobURL/cross-partition.https.html 0/8
-FileAPI/BlobURL/opaque-origin.html 0/2
 FileAPI/BlobURL/test2-manual.html 0/0 error
 FileAPI/FileReader/test_errors-manual.html 0/0 error
 FileAPI/FileReader/test_notreadableerrors-manual.html 0/0 error
@@ -71,7 +70,6 @@ IndexedDB/serialize-sharedarraybuffer-throws.https.html 0/1
 IndexedDB/sharedarraybuffer-key.https.html 0/3
 IndexedDB/storage-buckets.https.any.js 0/2
 IndexedDB/structured-clone.any.js 124/125
-IndexedDB/transaction-inflight-worker-terminate.window.js 0/1
 IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error
 WebCryptoAPI/getRandomValues.any.js 30/39
@@ -582,9 +580,7 @@ streams/transferable/audioworklet.https.html 0/3
 streams/transferable/deserialize-error.window.js 0/0 error
 streams/transferable/readable-stream.html 14/16
 streams/transferable/service-worker.https.html 0/1 error
-streams/transferable/shared-worker.html 0/2
 streams/transferable/window.html 3/4
-streams/transferable/worker.html 0/3
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
 url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
@@ -594,6 +590,14 @@ webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html 0/5
 webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js 4/9
 webidl/ecmascript-binding/es-exceptions/exceptions.html 6/6 error
 webmessaging/with-options/host-specific-origin.html 0/1
+workers/constructors/SharedWorker/SharedWorker-constructor.html 2/3
+workers/constructors/SharedWorker/no-arguments-ctor.html 0/1
+workers/constructors/SharedWorker/port-readonly.html 0/1
+workers/constructors/SharedWorker/same-origin.html 2/10
+workers/constructors/SharedWorker/setting-port-members.html 6/7
+workers/constructors/SharedWorker/unexpected-global-properties.html 0/1
+workers/interfaces/DedicatedWorkerGlobalScope/postMessage/second-argument-null-in-array.html 0/1
+workers/interfaces/WorkerUtils/navigator/007.html 0/1
 xhr/formdata/constructor-formelement.html 0/1
 xhr/formdata/constructor-submitter-coordinate.html 0/1
 xhr/formdata/constructor-submitter.html 7/9

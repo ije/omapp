@@ -1378,6 +1378,61 @@ fn env_files_parse_like_dotenv() {
 }
 
 #[test]
+fn page_workers_load_the_files_of_the_public_folder() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(dir.path().join("package.json"), "{}").unwrap();
+  fs::create_dir_all(dir.path().join("public/work/lib")).unwrap();
+  for (name, text) in [
+    (
+      "work/classic.js",
+      "importScripts('lib/a.js'); postMessage(a + location.pathname);",
+    ),
+    ("work/lib/a.js", "var a = 'a';"),
+    (
+      "work/module.mjs",
+      "import { b } from './lib/b.mjs'; postMessage(b + (await import('./lib/c.mjs')).c);",
+    ),
+    ("work/lib/b.mjs", "export const b = 'b';"),
+    ("work/lib/c.mjs", "export const c = 'c';"),
+  ] {
+    fs::write(dir.path().join("public").join(name), text).unwrap();
+  }
+  fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, r#"
+    import {app, BrowserWindow} from 'electron';
+    app.whenReady().then(async () => {
+      const win = new BrowserWindow();
+      await win.loadFile('index.html');
+      await win.webContents.executeJavaScript(`Promise.all([new Worker('/work/classic.js'), new Worker('work/module.mjs', { type: 'module' })]
+        .map(worker => new Promise(resolve => { worker.onmessage = event => resolve(event.data); worker.onerror = () => resolve('error'); }))).then(list => { globalThis.result = list.join(); }); 0`);
+      // A headless check ends when no call is open, and page workers don't keep it alive.
+      let text;
+      while (!(text = await win.webContents.executeJavaScript('globalThis.result')));
+      app.exit(text === 'a/work/classic.js,bc' ? 7 : 8);
+    });
+  "#).unwrap();
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let check = |files: &BBTreeMap<String, String>| {
+      omapp_runtime::desktop::Desktop::new(files)
+        .unwrap()
+        .check()
+        .unwrap()
+    };
+    assert_eq!(check(&files), 7, "production={production}");
+    // A built app reads them from its own folder.
+    let output = tempfile::tempdir().unwrap();
+    omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
+    let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
+    let mut built = files.clone();
+    built.insert("assets.json".into(), bundle.files["assets.json"].clone());
+    assert!(!built["assets.json"].contains(&*dir.path().to_string_lossy()));
+    assert_eq!(check(&built), 7, "built, production={production}");
+  }
+}
+
+#[test]
 fn pages_fetch_the_files_of_the_public_folder() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(dir.path().join("package.json"), "{}").unwrap();
