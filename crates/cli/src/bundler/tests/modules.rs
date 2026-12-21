@@ -1550,36 +1550,52 @@ fn eager_import_meta_glob_of_a_missing_export_fails_like_a_static_import() {
 }
 
 #[test]
-fn template_dynamic_imports_load_the_files_they_can_name() {
+fn dynamic_imports_load_the_modules_that_the_build_can_name() {
   let dir = tempfile::tempdir().unwrap();
   for (path, source) in [
-    ("locales/en.json", r#"{"hi":"hello"}"#),
-    ("locales/fr.json", r#"{"hi":"salut"}"#),
-    ("locales/notes.txt", "no"),
-    ("node_modules/pkg/package.json", r#"{"type":"module"}"#),
-    ("node_modules/pkg/lang/de.js", "export default 'hallo';"),
-    (
-      "node_modules/pkg/index.js",
-      "export const say = lang => import(`./lang/${lang}.js`).then(module => module.default);",
-    ),
+    ("dev.js", "globalThis.mode = 'dev-only';"),
+    ("prod.js", "globalThis.mode = 'prod-only';"),
+    ("dep.mjs", "export default 'esm';"),
+    ("dep.cjs", "module.exports = 'cjs';"),
+    ("lib/near.cjs", "module.exports = 'near';"),
+    ("data.txt", "text"),
+    ("node_modules/pkg/package.json", "{}"),
+    ("node_modules/pkg/main.cjs", "module.exports = 'pkg';"),
     (
       "app.js",
-      "import {say} from 'pkg'; const load = name => import(`./locales/${name}.json`); globalThis.result = [(await load('en')).default.hi, (await load('fr')).default.hi, await say('de'), await load('xx').catch(error => error.message)].join();",
+      "import {join} from 'node:path';\
+       if (process.env.NODE_ENV === 'development') require('./dev.js'); else { require('./prod.js') }\
+       process.env.NODE_ENV !== 'production' && require('./dev.js');\
+       const here = join(__dirname, 'lib');\
+       globalThis.result = [mode, (await import('./dep.mjs')).default, require('./dep.cjs'),\
+       (await import(new URL('./dep.mjs', import.meta.url))).default, require(join(__dirname, './dep.cjs')),\
+       require(join(here, 'near.cjs')), require(join(__dirname, 'lib', '..', 'dep.cjs')),\
+       require(require.resolve('pkg/main.cjs')),\
+       (await import(new URL('./data.txt', import.meta.url), {with: {type: 'text'}})).default].join();",
     ),
   ] {
     fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
     fs::write(dir.path().join(path), source).unwrap();
   }
-  for production in [false, true] {
+  for (production, mode, other) in [
+    (false, "dev-only", "prod-only"),
+    (true, "prod-only", "dev-only"),
+  ] {
     let files = compile(
       &dir.path().join("app.js"),
-      Realm::Renderer,
+      Realm::Main,
       None,
       Rc::default(),
       production,
       None,
     )
     .unwrap();
+    // The specifier of a path has no folder of the build machine.
+    assert!(files["app.js"].contains("./node_modules/pkg/main.cjs"));
+    assert!(
+      !files.values().any(|code| code.contains(other)),
+      "production={production}"
+    );
     let engine = omapp_runtime::host::context::JsContext::new(
       omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
@@ -1592,31 +1608,141 @@ fn template_dynamic_imports_load_the_files_they_can_name() {
     }
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "hello,salut,hallo,Unknown variable dynamic import: ./locales/xx.json",
+      format!("{mode},esm,cjs,esm,cjs,near,cjs,pkg,text"),
       "production={production}"
     );
   }
 }
 
 #[test]
-fn computed_requires_load_the_files_they_can_name() {
+fn computed_imports_of_app_code_fail_the_build() {
+  for (source, features, expected) in [
+    (
+      "import('./dep' + 2 + '.mjs')",
+      "[]",
+      Some("Unknown import import('./dep' + 2 + '.mjs') in"),
+    ),
+    (
+      "const cjsExt = '.cjs';\nrequire('./dep' + cjsExt)",
+      "[]",
+      Some("Unknown import require('./dep' + cjsExt) in"),
+    ),
+    (
+      "const name = 'dep';\nimport(`./${name}.mjs`)",
+      "[]",
+      Some(
+        "app.js:2:1: the build must read the module name. Use a string literal or a path from import.meta.url or __dirname, or enable the jsExecute or httpImport feature",
+      ),
+    ),
+    (
+      "import {createRequire} from 'node:module'; const load = createRequire(import.meta.url); load(process.argv[2])",
+      "[]",
+      Some("Unknown import load(process.argv[2]) in"),
+    ),
+    // A feature lets `import()` take a URL when the code runs, but not a file, and `require()` nothing.
+    ("import(process.argv[2])", r#"["jsExecute"]"#, None),
+    ("import(process.argv[2])", r#"["httpImport"]"#, None),
+    (
+      "import('./dep' + process.argv[2])",
+      r#"["jsExecute","httpImport"]"#,
+      Some("Unknown import import('./dep' + process.argv[2]) in"),
+    ),
+    (
+      "require(process.argv[2])",
+      r#"["jsExecute"]"#,
+      Some("__dirname\n"),
+    ),
+    (
+      "import('./dep' + '2.mjs')",
+      r#"["jsExecute"]"#,
+      Some("Unknown import"),
+    ),
+    (
+      "import(new URL(process.argv[2], import.meta.url))",
+      r#"["jsExecute"]"#,
+      Some("Unknown import"),
+    ),
+    (
+      "import {join} from 'node:path'; import(join(__dirname, process.argv[2]))",
+      r#"["httpImport"]"#,
+      Some("Unknown import"),
+    ),
+    // A branch that the build mode turns off loads nothing.
+    (
+      "if (process.env.NODE_ENV === 'test') require('./dep' + 2)",
+      "[]",
+      None,
+    ),
+    ("import(`./dep2.mjs`); require(`./dep2.mjs`)", "[]", None),
+  ] {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+      dir.path().join("package.json"),
+      format!(r#"{{"features":{features}}}"#),
+    )
+    .unwrap();
+    fs::write(dir.path().join("dep2.mjs"), "export default 2;").unwrap();
+    fs::write(dir.path().join("app.js"), source).unwrap();
+    let result = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      true,
+      None,
+    );
+    match expected {
+      Some(expected) => {
+        let error = format!("{:#}\n", result.unwrap_err());
+        assert!(error.contains(expected), "{source}: {error}");
+      }
+      None => {
+        result.unwrap();
+      }
+    }
+  }
+}
+
+#[test]
+fn computed_imports_of_packages_load_the_files_they_can_name() {
   let dir = tempfile::tempdir().unwrap();
   for (path, source) in [
-    ("locales/en.js", "module.exports = 'hello';"),
-    ("locales/fr.cjs", "module.exports = 'salut';"),
-    ("locales/de.json", r#""hallo""#),
+    ("node_modules/pkg/package.json", r#"{"type":"module"}"#),
+    ("node_modules/pkg/lang/de.js", "export default 'hallo';"),
+    (
+      "node_modules/pkg/index.js",
+      "export const say = lang => import(`./lang/${lang}.js`).then(module => module.default);\
+       export const optional = () => import(new URL('./optional.mjs', import.meta.url)).catch(() => 'none');",
+    ),
+    ("node_modules/old/package.json", "{}"),
+    (
+      "node_modules/old/locales/en.js",
+      "module.exports = 'hello';",
+    ),
+    (
+      "node_modules/old/locales/fr.cjs",
+      "module.exports = 'salut';",
+    ),
+    ("node_modules/old/locales/de.json", r#""hallo""#),
     // Files that a `require()` can't load stay out of the build.
-    ("locales/en.js.map", r#"{"version":3}"#),
-    ("locales/README.md", "# Locales"),
-    ("locales/types.d.ts", "export type A = 1;"),
-    ("locales/nested/index.js", "module.exports = 'nested';"),
+    ("node_modules/old/locales/en.js.map", r#"{"version":3}"#),
+    ("node_modules/old/locales/README.md", "# Locales"),
+    ("node_modules/old/locales/types.d.ts", "export type A = 1;"),
+    (
+      "node_modules/old/locales/nested/index.js",
+      "module.exports = 'nested';",
+    ),
+    (
+      "node_modules/old/index.js",
+      "const name = n => n; const missing = (load) => { try { load(); } catch (error) { return error.code + ' ' + error.message; } };\
+       module.exports = [require('./locales/' + name('en') + '.js'), require(`./locales/${name('fr')}.cjs`), require('./locales/' + name('de.json')),\
+       typeof require(name('path')).join, missing(() => require(`./locales/${name('xx')}.js`)), missing(() => require(name('./locales/en.js'))),\
+       require('./locales/' + name('en')), require('./locales/' + name('de')), require('./locales/' + name('nested'))];",
+    ),
     (
       "app.js",
-      "const name = n => n; const missing = (load) => { try { load(); } catch (error) { return error.code + ' ' + error.message; } };\
-       globalThis.result = [require('./locales/' + name('en') + '.js'), require(`./locales/${name('fr')}.cjs`), require('./locales/' + name('de.json')),\
-       typeof require(name('path')).join, missing(() => require(`./locales/${name('xx')}.js`)), missing(() => require(name('./locales/en.js'))),\
-       require('./locales/' + name('en')), require('./locales/' + name('de')), require('./locales/' + name('nested'))].join();\
-       import('./locales/' + name('de') + '.json').then(module => { globalThis.result += ',' + module.default; });",
+      "import {say, optional} from 'pkg'; import old from 'old';\
+       globalThis.result = [...old, await say('de'), await say('xx').catch(error => error.message), await optional()].join();",
     ),
   ] {
     fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
@@ -1644,7 +1770,7 @@ fn computed_requires_load_the_files_they_can_name() {
     }
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "hello,salut,hallo,function,MODULE_NOT_FOUND Cannot find module './locales/xx.js',MODULE_NOT_FOUND Cannot find module './locales/en.js',hello,hallo,nested,hallo",
+      "hello,salut,hallo,function,MODULE_NOT_FOUND Cannot find module './locales/xx.js',MODULE_NOT_FOUND Cannot find module './locales/en.js',hello,hallo,nested,hallo,Unknown variable dynamic import: ./lang/xx.js,none",
       "production={production}"
     );
   }

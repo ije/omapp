@@ -479,9 +479,13 @@ impl Builder {
       eager: Vec::new(),
       required: Vec::new(),
       requires: Vec::new(),
-      aliases: Vec::new(),
+      lenient: in_packages(&path)
+        || is_remote(&path)
+        || path.as_os_str().as_encoded_bytes().starts_with(b"omapp:"),
+      spawners: HashMap::new(),
       paths: HashMap::new(),
       followed: false,
+      dead: false,
       views: Vec::new(),
       resolved: serde_json::Map::new(),
       dynamic_require: false,
@@ -490,8 +494,29 @@ impl Builder {
         .then_some(false),
     };
     for statement in &program.body {
-      if let Statement::VariableDeclaration(declaration) = statement {
-        linker.record(declaration);
+      match statement {
+        Statement::VariableDeclaration(declaration) => linker.record(declaration),
+        Statement::ImportDeclaration(import) => {
+          for specifier in import.specifiers.iter().flatten() {
+            let (local, export) = match specifier {
+              ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
+                (&specifier.local, Some(specifier.imported.name()))
+              }
+              ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
+                (&specifier.local, None)
+              }
+              ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
+                (&specifier.local, None)
+              }
+            };
+            if let Some(module) = import.source.value.as_str()
+              && let Some(name) = spawner(module, export.as_deref())
+            {
+              linker.spawners.insert(local.symbol_id(), name);
+            }
+          }
+        }
+        _ => {}
       }
     }
     linker.visit_program(&mut program);
@@ -1402,10 +1427,15 @@ struct Linker<'a, 'b> {
   resolved: serde_json::Map<String, Value>,
   dynamic_require: bool,
   requires: Vec<oxc_semantic::SymbolId>,
-  aliases: Vec<(oxc_semantic::SymbolId, &'static str)>,
+  // The bindings of `Worker`, `fork` and `utilityProcess`, and of the modules that have them.
+  // A package can't fail the build for a name that the build can't read.
+  lenient: bool,
+  spawners: HashMap<oxc_semantic::SymbolId, &'static str>,
   // The paths that `const` bindings hold, and the options of system web views, which run no preload.
   paths: HashMap<oxc_semantic::SymbolId, PathBuf>,
   followed: bool,
+  // Inside a branch that the build mode turns off, like `if (process.env.NODE_ENV === 'development')`.
+  dead: bool,
   views: Vec<oxc_span::Span>,
   error: Option<anyhow::Error>,
   // Whether app code names a system web view. In packages only a JSX call that makes an `<iframe>` counts,
@@ -1632,6 +1662,56 @@ impl<'a> Linker<'a, '_> {
     self.parse(span, &code)
   }
 
+  // The specifier of a module that a path names, like `new URL('./a.mjs', import.meta.url)` or
+  // `join(__dirname, './a.cjs')`.
+  fn local_specifier(&mut self, source: &Expression<'a>) -> Option<&'a str> {
+    let mut path = PathBuf::new();
+    for component in self.local_path(source)?.components() {
+      match component {
+        std::path::Component::ParentDir => {
+          path.pop();
+        }
+        std::path::Component::CurDir => {}
+        component => path.push(component),
+      }
+    }
+    // The bundle keeps the specifier, so it has no path of the build machine. A path out of the folder is a real
+    // path, like the file that a package name resolves to, which can change with no change of this module.
+    let relative = match path.strip_prefix(self.folder) {
+      Ok(relative) => relative.to_owned(),
+      Err(_) => {
+        self.cacheable = false;
+        super::app_relative(&self.folder.canonicalize().ok()?, &path)
+      }
+    };
+    let relative = relative.to_str()?.replace('\\', "/");
+    Some(self.allocator.alloc_str(&if relative.starts_with("../") {
+      relative
+    } else {
+      format!("./{relative}")
+    }))
+  }
+
+  fn code(&self, span: oxc_span::Span) -> &str {
+    self
+      .source
+      .get(span.start as usize..span.end as usize)
+      .unwrap_or_default()
+  }
+
+  // The build can't add a module when it can't read its name, so the code would fail when it runs. `feature` lets
+  // `import()` load a URL then.
+  fn unknown(&self, span: oxc_span::Span, feature: Option<&str>) -> anyhow::Error {
+    anyhow::anyhow!(
+      "Unknown import {} in {}: the build must read the module name. Use a string literal or a path from import.meta.url or __dirname{}",
+      self.code(span),
+      place(self.path, self.source, span.start),
+      feature.map_or_else(String::new, |feature| format!(
+        ", or enable the {feature} feature to import a URL when the code runs"
+      ))
+    )
+  }
+
   fn global(&self, ident: &IdentifierReference<'a>) -> bool {
     self
       .scoping
@@ -1653,14 +1733,39 @@ impl<'a> Linker<'a, '_> {
     Ok(expression)
   }
 
-  // Keeps the paths of `const` bindings, so code can name them before or after.
+  // Keeps the paths of `const` bindings and the `require()` bindings of worker and child process functions, so code
+  // can name them before or after.
   fn record(&mut self, declaration: &VariableDeclaration<'a>) {
-    if declaration.kind != VariableDeclarationKind::Const {
-      return;
-    }
     for declarator in &declaration.declarations {
-      if let (BindingPattern::BindingIdentifier(name), Some(init)) =
-        (&declarator.id, declarator.init.as_ref())
+      if let Some(Expression::CallExpression(call)) = declarator.init.as_ref()
+        && let Expression::Identifier(callee) = &call.callee
+        && callee.name == "require"
+        && self.global(callee)
+        && let [Argument::StringLiteral(module)] = call.arguments.as_slice()
+        && let Some(module) = module.value.as_str()
+      {
+        match &declarator.id {
+          BindingPattern::BindingIdentifier(name) => {
+            if let Some(module) = spawner(module, None) {
+              self.spawners.insert(name.symbol_id(), module);
+            }
+          }
+          BindingPattern::ObjectPattern(pattern) => {
+            for property in &pattern.properties {
+              if let BindingPattern::BindingIdentifier(local) = &property.value
+                && let Some(export) = property.key.static_name()
+                && let Some(name) = spawner(module, export.as_js_str().as_str())
+              {
+                self.spawners.insert(local.symbol_id(), name);
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+      if declaration.kind == VariableDeclarationKind::Const
+        && let (BindingPattern::BindingIdentifier(name), Some(init)) =
+          (&declarator.id, declarator.init.as_ref())
         && let Some(path) = self.local_path(init)
       {
         self.paths.insert(name.symbol_id(), path);
@@ -1767,7 +1872,8 @@ impl<'a> Linker<'a, '_> {
               return Some(folder.join(specifier));
             }
             // other names are packages, not files next to this one.
-            match self.builder.locate(&folder, specifier, true) {
+            let require = !object.is_some_and(meta);
+            match self.builder.locate(&folder, specifier, require) {
               Ok((path, None)) if path.is_file() => Some(path),
               _ => None,
             }
@@ -1809,6 +1915,41 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
     walk_mut::walk_variable_declarator(self, declarator);
   }
 
+  fn visit_if_statement(&mut self, statement: &mut IfStatement<'a>) {
+    self.visit_expression(&mut statement.test);
+    let (dead, test) = (self.dead, truthy(&statement.test));
+    self.dead = dead || test == Some(false);
+    self.visit_statement(&mut statement.consequent);
+    if let Some(alternate) = &mut statement.alternate {
+      self.dead = dead || test == Some(true);
+      self.visit_statement(alternate);
+    }
+    self.dead = dead;
+  }
+
+  fn visit_conditional_expression(&mut self, conditional: &mut ConditionalExpression<'a>) {
+    self.visit_expression(&mut conditional.test);
+    let (dead, test) = (self.dead, truthy(&conditional.test));
+    self.dead = dead || test == Some(false);
+    self.visit_expression(&mut conditional.consequent);
+    self.dead = dead || test == Some(true);
+    self.visit_expression(&mut conditional.alternate);
+    self.dead = dead;
+  }
+
+  fn visit_logical_expression(&mut self, logical: &mut LogicalExpression<'a>) {
+    self.visit_expression(&mut logical.left);
+    let dead = self.dead;
+    self.dead = dead
+      || match logical.operator {
+        LogicalOperator::And => truthy(&logical.left) == Some(false),
+        LogicalOperator::Or => truthy(&logical.left) == Some(true),
+        LogicalOperator::Coalesce => false,
+      };
+    self.visit_expression(&mut logical.right);
+    self.dead = dead;
+  }
+
   fn visit_variable_declaration(&mut self, declaration: &mut VariableDeclaration<'a>) {
     self.record(declaration);
     walk_mut::walk_variable_declaration(self, declaration);
@@ -1820,13 +1961,6 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       && let Some(webview) = &mut self.webview
     {
       *webview = true;
-    }
-    if specifier.local.name != imported
-      && let Some(name) = ["Worker", "fork"]
-        .into_iter()
-        .find(|name| imported == *name)
-    {
-      self.aliases.push((specifier.local.symbol_id(), name));
     }
   }
 
@@ -1991,17 +2125,43 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             Expression::new_string_literal(span, value, None, &self.ast).into();
         }
       }
-      let (scoping, aliases) = (self.scoping, &self.aliases);
+      let (scoping, spawners) = (self.scoping, &self.spawners);
+      let bound = |name: &IdentifierReference<'a>| {
+        let symbol = scoping.get_reference(name.reference_id()).symbol_id();
+        (
+          symbol.is_none(),
+          symbol.and_then(|symbol| spawners.get(&symbol).copied()),
+        )
+      };
       let name = |callee: &Expression<'a>| match callee.get_inner_expression() {
-        Expression::Identifier(name) => Some(
-          scoping
-            .get_reference(name.reference_id())
-            .symbol_id()
-            .and_then(|symbol| aliases.iter().find(|alias| alias.0 == symbol))
-            .map_or(name.name.as_str(), |alias| alias.1),
-        ),
+        Expression::Identifier(name) => Some(bound(name).1.unwrap_or(name.name.as_str())),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
         _ => None,
+      };
+      // Whether the callee is `Worker` of `worker_threads`, or `fork` of `child_process` or `utilityProcess`, and not
+      // another function with such a name.
+      let spawns = |callee: &Expression<'a>| match callee.get_inner_expression() {
+        Expression::Identifier(name) => match bound(name) {
+          (global, None) => global && name.name == "Worker",
+          (_, Some(name)) => matches!(name, "Worker" | "fork"),
+        },
+        Expression::StaticMemberExpression(member) => {
+          let owner = match member.object.get_inner_expression() {
+            Expression::Identifier(object) => bound(object).1,
+            Expression::StaticMemberExpression(object)
+              if object.property.name == "utilityProcess"
+                && matches!(object.object.get_inner_expression(), Expression::Identifier(module) if bound(module).1 == Some("electron")) =>
+            {
+              Some("utilityProcess")
+            }
+            _ => None,
+          };
+          matches!(
+            (owner, member.property.name.as_str()),
+            (Some("worker_threads"), "Worker") | (Some("child_process" | "utilityProcess"), "fork")
+          )
+        }
+        _ => false,
       };
       let view = match &*expression {
         Expression::NewExpression(view)
@@ -2018,7 +2178,8 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         Expression::NewExpression(worker)
           if matches!(name(&worker.callee), Some("Worker" | "SharedWorker")) =>
         {
-          Some(&mut worker.arguments)
+          let strict = spawns(&worker.callee);
+          Some((&mut worker.arguments, strict))
         }
         // With `execPath`, another program like `node` runs the file as it is.
         Expression::CallExpression(fork)
@@ -2030,33 +2191,61 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               }))
             }) =>
         {
-          Some(&mut fork.arguments)
+          let strict = spawns(&fork.callee);
+          Some((&mut fork.arguments, strict))
         }
         _ => None,
       };
       self.followed = false;
-      if let Some(arguments) = script
+      if let Some((arguments, strict)) = script
+        && !self.dead
         && let Some(source) = arguments.first().and_then(Argument::as_expression)
-        && let Some(path) = self.local_path(source)
-        // A missing file behind a `const` keeps the code as written, as before the build followed them.
-        && let Some(path) = match resolve_file(
-          &path,
-          entry_fields(self.builder.realm == Realm::Renderer, false),
-          Some(&self.builder.shared),
-        ) {
-          Ok(path) => Some(path),
-          Err(_) if self.followed => None,
-          Err(error) => {
-            return Err(error.context(format!("Cannot find the worker {}", path.display())));
-          }
-        }
       {
-        self.cacheable = false;
-        let index = self.builder.script_chunk(path)?;
-        let value = self
-          .allocator
-          .alloc_str(&format!("app:///script-{index}.js"));
-        arguments[0] = Expression::new_string_literal(source.span(), value, None, &self.ast).into();
+        // Main and preload code of the app can start only a script of the bundle.
+        let strict = strict && !self.lenient && self.builder.realm != Realm::Renderer;
+        let source_span = source.span();
+        match self.local_path(source) {
+          Some(path) => match resolve_file(
+            &path,
+            entry_fields(self.builder.realm == Realm::Renderer, false),
+            Some(&self.builder.shared),
+          ) {
+            Ok(path) => {
+              self.cacheable = false;
+              let index = self.builder.script_chunk(path)?;
+              let value = self
+                .allocator
+                .alloc_str(&format!("app:///script-{index}.js"));
+              arguments[0] =
+                Expression::new_string_literal(source_span, value, None, &self.ast).into();
+            }
+            // In other code, a missing file behind a `const` keeps the code as written, as before the build
+            // followed them.
+            Err(_) if self.followed && !strict => {}
+            Err(error) => {
+              return Err(error.context(format!("Cannot find the worker {}", path.display())));
+            }
+          },
+          // `eval: true` gives the code of the worker as a string, like `eval()`.
+          None
+            if strict
+              && !matches!(arguments.get(1), Some(Argument::ObjectExpression(options)) if options.properties.iter().any(|property| {
+                matches!(property, ObjectPropertyKind::ObjectProperty(property) if property.key.is_specific_static_name("eval")
+                  && matches!(&property.value, Expression::BooleanLiteral(value) if value.value))
+              }))
+              && !self
+                .builder
+                .shared
+                .enabled(omapp_runtime::bundle::Feature::JsExecute) =>
+          {
+            bail!(
+              "Unknown script {} in {}: the build must read the script path. Use a path from import.meta.url or __dirname, or enable the jsExecute feature to run a script that is not in the bundle",
+              self.code(span),
+              place(self.path, self.source, span.start)
+            );
+          }
+          None => {}
+        }
       }
       fn named<'e, 'a>(
         object: &'e mut ObjectExpression<'a>,
@@ -2480,24 +2669,44 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         walk_mut::walk_expression(self, expression);
         return Ok(());
       }
-      // Like Vite and esbuild, `import(`./locales/${name}.json`)` and `require('./locales/' + name + '.json')` load one
-      // of the files that the name can be.
+      let loads = match expression {
+        Expression::ImportExpression(_) => true,
+        Expression::CallExpression(call) => {
+          matches!(call.callee.get_inner_expression(), Expression::Identifier(callee)
+            if (callee.name == "require" && self.global(callee))
+              || self.scoping.get_reference(callee.reference_id()).symbol_id().is_some_and(|symbol| self.requires.contains(&symbol)))
+        }
+        _ => false,
+      };
+      // A branch that the build mode turns off loads no module.
+      if self.dead && loads {
+        *expression = self.parse(span, "void 0")?;
+        return Ok(());
+      }
+      // A name with no `${}` is a string.
+      let text = |source: &Expression<'a>| match source {
+        Expression::StringLiteral(text) => text.value.as_str(),
+        Expression::TemplateLiteral(text) if text.expressions.is_empty() => {
+          text.quasis[0].value.cooked.as_ref()?.as_str()
+        }
+        _ => None,
+      };
+      // App code must name its modules. A package can't fail the build, so like Vite and esbuild,
+      // `import(`./locales/${name}.json`)` and `require('./locales/' + name + '.json')` load one of the files that the
+      // name can be.
       let computed = match expression {
         Expression::ImportExpression(import) if import.phase.is_none() => {
           Some((false, &mut import.source))
         }
         Expression::CallExpression(call)
-          if matches!(call.callee.get_inner_expression(), Expression::Identifier(callee)
-            if (callee.name == "require" && self.global(callee))
-              || self.scoping.get_reference(callee.reference_id()).symbol_id().is_some_and(|symbol| self.requires.contains(&symbol)))
-            && call.arguments.len() == 1
-            && call.arguments[0].is_expression() =>
+          if loads && call.arguments.len() == 1 && call.arguments[0].is_expression() =>
         {
           Some((true, call.arguments[0].to_expression_mut()))
         }
         _ => None,
       };
-      if let Some((require, source)) = computed
+      if self.lenient
+        && let Some((require, source)) = computed
         && let Some(pattern) = pattern(source.get_inner_expression())
         && (pattern.starts_with("./") || pattern.starts_with("../"))
         // Like esbuild, a `require()` takes the modules of the folder. Like Vite, an `import()` needs an extension.
@@ -2540,9 +2749,17 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       let defer = matches!(expression, Expression::ImportExpression(import) if import.phase == Some(ImportPhase::Defer));
       let import = match expression {
         Expression::ImportExpression(import) => {
-          match import.source.get_inner_expression() {
-            Expression::StringLiteral(specifier) if !specifier.value.starts_with("data:") => {
-              let specifier = specifier.value.as_str().context("Invalid module path")?;
+          let source = import.source.get_inner_expression();
+          let literal = text(source);
+          // A package can name a file that it does not ship. Then the import fails when the code runs.
+          match literal
+            .filter(|specifier| !specifier.starts_with("data:"))
+            .or_else(|| {
+              self.local_specifier(source).filter(|specifier| {
+                !self.lenient || self.builder.locate(self.folder, specifier, false).is_ok()
+              })
+            }) {
+            Some(specifier) => {
               let kind = match property(property(import.options.as_ref(), "with"), "type") {
                 Some(Expression::StringLiteral(kind)) => kind.value.as_str(),
                 _ => None,
@@ -2552,8 +2769,8 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
                 self.allocator.alloc_str(&attributed(specifier, kind)),
               ))
             }
-            source => {
-              let (data, shared) = (source.is_string_literal(), &self.builder.shared);
+            None => {
+              let (data, shared) = (literal.is_some(), &self.builder.shared);
               let feature = if data {
                 "jsExecute"
               } else {
@@ -2575,46 +2792,50 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
                 )?;
                 return Ok(());
               }
+              // With a feature, a computed name can be a URL, but never a file of the app: a name that starts
+              // with `.` or `/`, or that is made from a path of this file.
+              let base = match source {
+                Expression::NewExpression(url) if url.callee.is_specific_id("URL") => {
+                  url.arguments.get(1)
+                }
+                Expression::CallExpression(call) => call.arguments.first(),
+                _ => None,
+              };
+              if !data
+                && (!enabled
+                  || !self.lenient
+                    && (head(source).is_some_and(|name| name.starts_with(['.', '/']))
+                      || base
+                        .and_then(Argument::as_expression)
+                        .is_some_and(|base| self.local_path(base).is_some())))
+              {
+                return Err(self.unknown(span, (!enabled).then_some(feature)));
+              }
               ensure!(
                 enabled,
-                "import() of a data: URL or without a string literal needs the {feature} feature in {}",
+                "import() of a data: URL needs the {feature} feature in {}",
                 self.path.display()
               );
               None
             }
           }
         }
-        Expression::CallExpression(call)
-          if matches!(call.callee.get_inner_expression(), Expression::Identifier(callee)
-                        if self.scoping.get_reference(callee.reference_id()).symbol_id().is_some_and(|symbol| self.requires.contains(&symbol))) =>
-        {
-          match call.arguments.as_slice() {
-            [Argument::StringLiteral(specifier)] => specifier
-              .value
-              .as_str()
-              .map(|specifier| ("$omappRequire", specifier)),
+        // Like esbuild, an ES module can require() too.
+        Expression::CallExpression(call) if loads => {
+          let specifier = match call.arguments.as_slice() {
+            [source] => source
+              .as_expression()
+              .and_then(|source| text(source).or_else(|| self.local_specifier(source))),
             _ => None,
-          }
-        }
-        Expression::CallExpression(call) if call.callee.is_specific_id("require") => {
-          let Expression::Identifier(identifier) = call.callee.get_inner_expression() else {
-            unreachable!()
           };
-          // Like esbuild, an ES module can require() too.
-          if !self.global(identifier) {
-            None
-          } else {
-            match call.arguments.as_slice() {
-              [Argument::StringLiteral(specifier)] => specifier
-                .value
-                .as_str()
-                .map(|specifier| ("$omappRequire", specifier)),
-              _ => {
-                self.dynamic_require = self.commonjs;
-                None
-              }
+          // At run time, `require()` finds only built-in modules and the modules of the bundle.
+          if specifier.is_none() {
+            if !self.lenient {
+              return Err(self.unknown(span, None));
             }
+            self.dynamic_require = self.commonjs;
           }
+          specifier.map(|specifier| ("$omappRequire", specifier))
         }
         Expression::ImportMeta(_) => {
           *expression = self.parse(span, &format!("({{env:{}}})", self.builder.shared.meta_env))?;
@@ -2728,6 +2949,73 @@ fn pattern(expression: &Expression) -> Option<String> {
     pattern = pattern.replace("**", "*");
   }
   Some(pattern)
+}
+
+// The first characters of a computed module name, when they are a string.
+fn head<'e>(expression: &'e Expression) -> Option<&'e str> {
+  match expression.get_inner_expression() {
+    Expression::BinaryExpression(sum) if sum.operator == BinaryOperator::Addition => {
+      head(&sum.left)
+    }
+    Expression::StringLiteral(text) => text.value.as_str(),
+    Expression::TemplateLiteral(text) => text.quasis.first()?.value.cooked.as_ref()?.as_str(),
+    _ => None,
+  }
+}
+
+// The name of `Worker`, `fork` or `utilityProcess` when `export` of `module` is one of them, or the name of their
+// module for the whole module.
+fn spawner(module: &str, export: Option<&str>) -> Option<&'static str> {
+  match (module.trim_start_matches("node:"), export) {
+    ("worker_threads", Some("Worker")) => Some("Worker"),
+    ("child_process", Some("fork")) => Some("fork"),
+    ("electron" | "omapp", Some("utilityProcess")) => Some("utilityProcess"),
+    ("worker_threads", None) => Some("worker_threads"),
+    ("child_process", None) => Some("child_process"),
+    ("electron" | "omapp", None) => Some("electron"),
+    _ => None,
+  }
+}
+
+// The value of a test that the build knows, like `process.env.NODE_ENV === 'production'` after its replacement.
+fn truthy(expression: &Expression) -> Option<bool> {
+  match expression.get_inner_expression() {
+    Expression::BooleanLiteral(value) => Some(value.value),
+    Expression::UnaryExpression(not) if not.operator == UnaryOperator::LogicalNot => {
+      truthy(&not.argument).map(|value| !value)
+    }
+    Expression::LogicalExpression(logical) => {
+      let (left, right) = (truthy(&logical.left), truthy(&logical.right));
+      let short = match logical.operator {
+        LogicalOperator::And => false,
+        LogicalOperator::Or => true,
+        LogicalOperator::Coalesce => return None,
+      };
+      if left == Some(short) || right == Some(short) {
+        Some(short)
+      } else {
+        left.and(right).map(|_| !short)
+      }
+    }
+    Expression::BinaryExpression(binary) => {
+      let (Expression::StringLiteral(left), Expression::StringLiteral(right)) = (
+        binary.left.get_inner_expression(),
+        binary.right.get_inner_expression(),
+      ) else {
+        return None;
+      };
+      match binary.operator {
+        BinaryOperator::Equality | BinaryOperator::StrictEquality => {
+          Some(left.value == right.value)
+        }
+        BinaryOperator::Inequality | BinaryOperator::StrictInequality => {
+          Some(left.value != right.value)
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
 }
 
 // `path:line:column` of a byte offset in the source.

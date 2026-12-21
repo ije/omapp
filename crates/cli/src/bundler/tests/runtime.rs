@@ -601,7 +601,7 @@ fn missing_preloads_fail_only_app_windows() {
     ),
     (
       "const file = path.join(__dirname, 'dist', 'worker.js'); new Worker(file);",
-      false,
+      true,
     ),
     (
       "new Worker(path.join(__dirname, 'dist', 'worker.js'));",

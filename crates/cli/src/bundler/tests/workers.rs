@@ -454,18 +454,12 @@ if (threads.isMainThread) {
   fs::create_dir_all(dir.path().join("node_modules/package")).unwrap();
   fs::write(dir.path().join("node_modules/package/package.json"), "{}").unwrap();
   fs::write(dir.path().join("node_modules/package/worker.js"), "").unwrap();
-  for source in [
-    "require.resolve('package/worker.js')",
-    "require.resolve('missing/worker.js')",
-  ] {
-    fs::write(&entry, format!("new Worker({source});")).unwrap();
-    let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-    assert_eq!(
-      files.keys().any(|name| name.starts_with("script-")),
-      source.contains("package"),
-      "{source}"
-    );
-  }
+  fs::write(&entry, "new Worker(require.resolve('package/worker.js'));").unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
+  assert!(files.keys().any(|name| name.starts_with("script-")));
+  fs::write(&entry, "new Worker(require.resolve('missing/worker.js'));").unwrap();
+  let error = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap_err();
+  assert!(format!("{error:#}").contains("Unknown script"));
   fs::write(&entry, "import {fork as start} from 'node:child_process'; import {utilityProcess} from 'electron'; import path from 'node:path'; start(path.join(__dirname, 'lib', 'worker.ts')); utilityProcess.fork(import.meta.dirname + '/lib/worker.ts', []); saga.fork(() => 1);").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   assert_eq!(files["app.js"].matches("app:///script-0.js").count(), 2);
@@ -473,6 +467,112 @@ if (threads.isMainThread) {
   fs::write(&entry, "import {fork} from 'node:child_process'; import path from 'node:path'; fork(path.join(__dirname, 'lib', 'worker.ts'), [], {execPath: 'node'});").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   assert!(!files.contains_key("script-0.js") && files["app.js"].contains("worker.ts"));
+  // Main code of the app starts only the scripts of the bundle.
+  for (source, features, fails) in [
+    ("new Worker(process.argv[2]);", "[]", true),
+    ("new Worker('./lib/worker.ts');", "[]", true),
+    (
+      "import {Worker as Thread} from 'node:worker_threads'; new Thread(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "import threads from 'worker_threads'; new threads.Worker(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "import {fork} from 'node:child_process'; fork(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "const {fork: start} = require('child_process'); start(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "const child = require('node:child_process'); child.fork(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "import {utilityProcess} from 'electron'; utilityProcess.fork(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    (
+      "import * as electron from 'electron'; electron.utilityProcess.fork(process.argv[2]);",
+      "[]",
+      true,
+    ),
+    ("new Worker(process.argv[2]);", r#"["jsExecute"]"#, false),
+    ("new Worker('postMessage(1)', {eval: true});", "[]", false),
+    ("new Worker(process.argv[2], {eval: false});", "[]", true),
+    (
+      "function start() { fork(process.argv[2]); } const {fork} = require('child_process');",
+      "[]",
+      true,
+    ),
+    (
+      "function start() { const {Worker} = require('worker_threads'); new Worker(process.argv[2]); }",
+      "[]",
+      true,
+    ),
+    (
+      "import {fork} from 'node:child_process'; fork(process.argv[2], [], {execPath: 'node'});",
+      "[]",
+      false,
+    ),
+    (
+      "if (process.env.NODE_ENV !== 'production') new Worker(process.argv[2]);",
+      "[]",
+      false,
+    ),
+    // Other functions with these names are not workers.
+    (
+      "import {Worker} from 'queue'; new Worker('jobs', () => 1);",
+      "[]",
+      false,
+    ),
+    (
+      "import {fork} from 'queue'; fork(() => 1); saga.fork(() => 1);",
+      "[]",
+      false,
+    ),
+    ("class Worker {} new Worker('jobs');", "[]", false),
+  ] {
+    fs::write(
+      dir.path().join("package.json"),
+      format!(r#"{{"features":{features}}}"#),
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("node_modules/queue")).unwrap();
+    fs::write(
+      dir.path().join("node_modules/queue/package.json"),
+      r#"{"type":"module"}"#,
+    )
+    .unwrap();
+    fs::write(
+      dir.path().join("node_modules/queue/index.js"),
+      "export class Worker {} export const fork = () => 1;",
+    )
+    .unwrap();
+    fs::write(&entry, source).unwrap();
+    let result = compile(&entry, Realm::Main, None, Rc::default(), true, None);
+    assert_eq!(
+      result.is_err(),
+      fails,
+      "{source}: {:?}",
+      result.as_ref().err()
+    );
+    if let Err(error) = result {
+      assert!(
+        format!("{error:#}").contains("Unknown script") && format!("{error:#}").contains("app."),
+        "{source}: {error:#}"
+      );
+    }
+  }
 }
 
 #[test]

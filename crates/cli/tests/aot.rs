@@ -590,6 +590,72 @@ fn node_api_helpers_run_as_compiled_code() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
+fn dynamic_imports_are_in_the_image() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  for (name, source) in [
+    ("package.json", r#"{"name":"AotImports"}"#),
+    ("dev.js", "globalThis.mode = 'dev-only';"),
+    ("prod.js", "globalThis.mode = 'prod-only';"),
+    ("dep.mjs", "export default () => 'esm';"),
+    ("dep.cjs", "module.exports = () => 'cjs';"),
+    (
+      "main.js",
+      r"import {join} from 'node:path';
+        if (process.env.NODE_ENV === 'development') require('./dev.js'); else { require('./prod.js') }
+        process.env.NODE_ENV !== 'production' && import('./dev.js');
+        const loaded = [(await import('./dep.mjs')).default, require('./dep.cjs'),
+          (await import(new URL('./dep.mjs', import.meta.url))).default, require(join(__dirname, './dep.cjs'))];
+        console.log(mode, loaded.map(load => load()).join(), loaded.every(load => !String(load).includes('[native code]')));
+        process.exit(0);",
+    ),
+  ] {
+    fs::write(root.join(name), source).unwrap();
+  }
+  let build = |entry: &str| {
+    Command::new(env!("CARGO_BIN_EXE_omapp"))
+      .current_dir(root)
+      .args(["build", entry, "--aot"])
+      .output()
+      .unwrap()
+  };
+  let output = build("main.js");
+  let warnings = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && !warnings.contains("warning"),
+    "{warnings}"
+  );
+  assert!(
+    root
+      .join("dist/AotImports.app/Contents/Resources/app.dylib")
+      .is_file()
+  );
+  let output = run(&root.join("dist/AotImports"));
+  assert_eq!(
+    String::from_utf8_lossy(&output.stdout).trim(),
+    "prod-only esm,cjs,esm,cjs true",
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  // The image has no code for a module that the build can't name.
+  for source in [
+    "import('./dep' + 2 + '.mjs')",
+    "require('./dep' + process.argv[2])",
+  ] {
+    fs::write(root.join("unknown.js"), source).unwrap();
+    let output = build("unknown.js");
+    assert!(!output.status.success());
+    assert!(
+      String::from_utf8_lossy(&output.stderr).contains("Unknown import"),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+  }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn classic_page_scripts_compile_and_keep_their_globals() {
   let directory = tempfile::tempdir().unwrap();
   let root = directory.path();
