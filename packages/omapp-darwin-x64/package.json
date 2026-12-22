@@ -1,6 +1,6 @@
 {
   "name": "@omapp/darwin-x64",
-  "version": "0.0.0",
+  "version": "0.0.1-alpha.2",
   "description": "The macOS x64 binaries of omapp.",
   "license": "Apache-2.0",
   "repository": {

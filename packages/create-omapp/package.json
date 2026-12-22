@@ -1,6 +1,6 @@
 {
   "name": "create-omapp",
-  "version": "0.0.0",
+  "version": "0.0.1-alpha.2",
   "description": "Create a new omapp app",
   "license": "Apache-2.0",
   "repository": {
@@ -19,6 +19,6 @@
     "node": ">=18"
   },
   "dependencies": {
-    "omapp": "0.0.0"
+    "omapp": "0.0.1-alpha.2"
   }
 }

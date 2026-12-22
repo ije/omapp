@@ -1,6 +1,6 @@
 {
   "name": "omapp",
-  "version": "0.0.0",
+  "version": "0.0.1-alpha.2",
   "description": "A tiny, fast, memory-safe Electron alternative with a compatible API",
   "license": "Apache-2.0",
   "repository": {
@@ -36,11 +36,11 @@
     }
   },
   "optionalDependencies": {
-    "@omapp/darwin-arm64": "0.0.0",
-    "@omapp/darwin-x64": "0.0.0",
-    "@omapp/linux-arm64": "0.0.0",
-    "@omapp/linux-x64": "0.0.0",
-    "@omapp/win32-arm64": "0.0.0",
-    "@omapp/win32-x64": "0.0.0"
+    "@omapp/darwin-arm64": "0.0.1-alpha.2",
+    "@omapp/darwin-x64": "0.0.1-alpha.2",
+    "@omapp/linux-arm64": "0.0.1-alpha.2",
+    "@omapp/linux-x64": "0.0.1-alpha.2",
+    "@omapp/win32-arm64": "0.0.1-alpha.2",
+    "@omapp/win32-x64": "0.0.1-alpha.2"
   }
 }

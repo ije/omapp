@@ -25,6 +25,11 @@ Before you change behavior, read the relevant compatibility guide. Update the gu
 - [Windows](docs/COMPATIBILITY_WINDOWS.md)
 - [Linux](docs/COMPATIBILITY_LINUX.md)
 
+## Releases
+
+Before tagging a release, set `version` in every `packages/*/package.json` to the release version without the `v` prefix.
+Use the same version for the `omapp` dependency in `create-omapp` and the platform dependencies in `omapp`.
+
 ## Checks and tests
 
 Always check the code format and run Clippy.
