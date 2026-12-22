@@ -183,6 +183,15 @@ fn render_group(
   }
   let bbox = group.layer_bounding_box()?.transform(transform)?;
   let offset = standalone_offset(group);
+  let matrix = if let [filter] = group.filters()
+    && let [node] = filter.nodes()
+  {
+    matches!(node.primitive, Primitive::ColorMatrix(_))
+      && node.inputs == [Input::SourceGraphic]
+      && node.subregion == Default::default()
+  } else {
+    false
+  };
 
   let ibbox = if group.filters().is_empty() {
     // Limit unfiltered layers to parent bounds. Per-pixel effects need no extra area.
@@ -206,12 +215,7 @@ fn render_group(
     let clip = local.inset(local.width() * inset, local.height() * inset)?;
     let mut rect = bbox.to_rect().intersect(&clip)?;
     // A color matrix reads one source pixel. Keep one extra texel for interpolation.
-    if let [filter] = group.filters()
-      && let [node] = filter.nodes()
-      && matches!(node.primitive, Primitive::ColorMatrix(_))
-      && node.inputs == [Input::SourceGraphic]
-      && node.subregion == Default::default()
-    {
+    if matrix {
       let view = tiny_skia::Rect::from_xywh(0., 0., pixmap.width() as f32, pixmap.height() as f32)?;
       rect = rect.intersect(&view.transform(composite.invert()?)?.outset(1., 1.)?)?;
     }
@@ -419,11 +423,28 @@ fn render_group(
   };
   let projection;
   if let Some((sx, sy)) = blur
-    && layer != ibbox
     && !composite.is_identity()
+    && group
+      .children()
+      .iter()
+      .any(|n| matches!(n, usvg::Node::Group(_)))
   {
-    let x = (3. * sx).round() + 1. - ibbox.x() as f32;
-    let y = (3. * sy).round() + 1. - ibbox.y() as f32;
+    // Preserve the padded input origin without allocating its transparent border.
+    let (x, y) = if layer != ibbox {
+      (
+        (3. * sx).round() + 1. - ibbox.x() as f32,
+        (3. * sy).round() + 1. - ibbox.y() as f32,
+      )
+    } else {
+      let r = group
+        .stroke_bounding_box()
+        .and_then(|b| b.transform(transform))
+        .unwrap_or(bbox.to_rect());
+      (
+        (3. * sx).ceil() + 1. - r.left().floor(),
+        (3. * sy).ceil() + 1. - r.top().floor(),
+      )
+    };
     let page = composite.post_translate(origin[0], origin[1]);
     projection = Projection {
       global: local.post_translate(origin[0], origin[1]),
@@ -432,11 +453,6 @@ fn render_group(
     };
     child.origin = [x + layer.x() as f32, y + layer.y() as f32];
     child.parent = Some(&projection);
-  } else if split != [0; 2]
-    && let Some((sx, sy)) = blur
-  {
-    // Sample nested offsets in the padded input space without allocating its empty border.
-    child.origin = [(3. * sx).ceil(), (3. * sy).ceil()];
   }
   let transform = tiny_skia::Transform::from_translate(-layer.x() as f32, -layer.y() as f32)
     .pre_concat(transform);
@@ -603,6 +619,70 @@ fn render_group(
       linear && direct,
     );
   } else if resample {
+    // Restoring a translucent layer maps its padded origin through the page.
+    // An edge just short of an integer loses one step of horizontal coverage.
+    if let Some(move_by) = offset
+      && sampling == Some(ColorInterpolation::Srgb)
+      && let [usvg::Node::Group(g)] = group.children()
+      && g.opacity() != usvg::Opacity::ONE
+      && let Some(bounds) = group
+        .stroke_bounding_box()
+        .and_then(|r| r.transform(transform))
+      && (bounds.right() - bounds.right().round()).abs() <= bounds.right().abs() * f32::EPSILON
+    {
+      let (dx, dy) = (
+        (move_by.dx * transform.sx).round(),
+        (move_by.dy * transform.sy).round(),
+      );
+      let (w, h) = (pixmap.width(), pixmap.height());
+      let inv = composite.invert()?;
+      for (top, bottom, y, b) in spans(h, split[1]) {
+        for (left, right, x, r) in spans(w, split[0]) {
+          let view =
+            tiny_skia::Rect::from_xywh(x as f32, y as f32, (r - x) as f32, (b - y) as f32)?;
+          let visible = view.transform(inv)?.round_out()?;
+          let edge = bounds.right().round() as i32;
+          if edge <= 0 || edge > sub_pixmap.width() as i32 || edge + ibbox.x() > visible.right() {
+            continue;
+          }
+          let l = (bounds.left().round() + ibbox.x() as f32).max(visible.x() as f32);
+          let t = (bounds.top().round() + ibbox.y() as f32).max(visible.y() as f32);
+          let page = composite.post_translate(
+            if x == 0 { origin[0] } else { -(x as f32) },
+            if y == 0 { origin[1] } else { -(y as f32) },
+          );
+          let (u, v) = (l - dx - 1., t - dy - 1.);
+          let to_layer = page.invert()?.post_translate(-u, -v);
+          let to_page = concat(page, Transform::from_translate(u, v), project);
+          let child = concat(to_page, Transform::from_translate(1., 1.), project);
+          let restore = concat(to_layer, child, project);
+          let width = (edge + ibbox.x()) as f32 - l;
+          if restore.tx + width < 1. + width {
+            let stride = sub_pixmap.width() as usize;
+            for (j, row) in sub_pixmap
+              .data_mut()
+              .as_chunks_mut::<4>()
+              .0
+              .chunks_exact_mut(stride)
+              .enumerate()
+            {
+              let mut p = tiny_skia::Point::from_xy(
+                (edge + ibbox.x()) as f32 - 0.5,
+                j as f32 + ibbox.y() as f32 + 0.5,
+              );
+              composite.map_point(&mut p);
+              if (left as f32..right as f32).contains(&p.x)
+                && (top as f32..bottom as f32).contains(&p.y)
+              {
+                for c in &mut row[edge as usize - 1] {
+                  *c = ((u16::from(*c) * 255) >> 8) as u8;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     let (w, h) = (sub_pixmap.width() as usize, sub_pixmap.height() as usize);
     let src = sub_pixmap.data().as_chunks::<4>().0;
     let mut output = ibbox.to_rect();
@@ -647,10 +727,23 @@ fn render_group(
           })
         {
           output = rect.translate(ibbox.x(), ibbox.y())?.to_rect();
-          source = Some([
-            bounds.left().floor() - rx + ibbox.x() as f32,
-            bounds.top().floor() - ry + ibbox.y() as f32,
-          ]);
+          // A single blur pass starts at the output edge on its active axis.
+          // Two linear passes sample the padded input before rounding its bounds.
+          let mut x = bounds.left().floor() - rx + ibbox.x() as f32;
+          let mut y = bounds.top().floor() - ry + ibbox.y() as f32;
+          if linear && let Some((sx, sy)) = blur {
+            let horizontal = filter::gaussian::kernel(sx).2 > 0;
+            let vertical = filter::gaussian::kernel(sy).2 > 0;
+            if horizontal && vertical {
+              x = (bounds.left() - 3. * sx).floor() + ibbox.x() as f32 - 1.;
+              y = (bounds.top() - 3. * sy).floor() + ibbox.y() as f32 - 1.;
+            } else if horizontal {
+              x = output.left();
+            } else if vertical {
+              y = output.top();
+            }
+          }
+          source = Some([x, y]);
         }
       }
     }
@@ -667,15 +760,18 @@ fn render_group(
     };
 
     let mut sample = None;
-    if pad
-      && let Some(parent) = parent
+    if let Some(parent) = parent
       && let Some(offset) = offset
     {
       // The offset moves the padded source after its rotation is mapped
       // back to the parent. Preserve each layer origin through that step.
       let global = concat(parent.global, group.transform(), project);
       let ts = concat(parent.to_layer, global, |x, y, s, k, t| {
-        y.mul_add(k, x * s) + t
+        if pad {
+          y.mul_add(k, x * s) + t
+        } else {
+          project(x, y, s, k, t)
+        }
       });
       let rotation = ts.pre_concat(scale_of(ts).invert()?);
       let page = concat(parent.to_page, rotation, project);
@@ -683,10 +779,29 @@ fn render_group(
         (offset.dx * transform.sx).round(),
         (offset.dy * transform.sy).round(),
       );
-      let image = page.pre_translate(ibbox.x() as f32 - dx, ibbox.y() as f32 - dy);
-      let image = concat(parent.to_layer, image, |x, y, s, k, t| {
-        x.mul_add(s, y.mul_add(k, t))
-      });
+      let (dx, dy) = if pad {
+        (dx, dy)
+      } else {
+        let bounds = group
+          .stroke_bounding_box()
+          .and_then(|b| b.transform(transform))
+          .unwrap_or(ibbox.to_rect());
+        (
+          dx + 1. - (bounds.left() + 0.001).floor(),
+          dy + 1. - (bounds.top() + 0.001).floor(),
+        )
+      };
+      let x = ibbox.x() as f32 - dx;
+      let y = ibbox.y() as f32 - dy;
+      let image = if pad {
+        let image = page.pre_translate(x, y);
+        concat(parent.to_layer, image, |x, y, s, k, t| {
+          x.mul_add(s, y.mul_add(k, t))
+        })
+      } else {
+        let image = concat(page, Transform::from_translate(x, y), project);
+        concat(parent.to_layer, image, project)
+      };
       sample = Some(image.invert()?.post_translate(-dx, -dy));
     }
     let mut fractions = fractions;
@@ -698,20 +813,26 @@ fn render_group(
       let output = output.intersect(&region.to_rect())?;
       let mut offset = [ibbox.x() as f32, ibbox.y() as f32];
       let mut sample = sample;
-      if blur.is_some() {
+      if matrix
+        && let Some(bounds) = group
+          .stroke_bounding_box()
+          .and_then(|r| r.transform(transform))
+      {
+        let page = composite.post_translate(origin[0], origin[1]);
+        let x = ((bounds.left() + 0.001).floor() + offset[0]).max(region.x() as f32) - 1.;
+        let y = ((bounds.top() + 0.001).floor() + offset[1]).max(region.y() as f32) - 1.;
+        sample = Some(concat(page, Transform::from_translate(x, y), project).invert()?);
+        offset[0] -= x;
+        offset[1] -= y;
+      } else if blur.is_some() {
         let page = composite.post_translate(origin[0], origin[1]);
         let [l, t] = [region.x() as f32, region.y() as f32];
         let mut anchor = [l, t];
         if let Some([x, y]) = source {
-          // When a crop cuts the input margin, keep the transparent border
-          // only if the blurred content fits inside the tile.
+          // Keep the sampling border when both leading edges are clipped.
           if output.left() > l || output.top() > t {
             anchor = [x.max(l), y.max(t)];
-          } else if x > l
-            && y > t
-            && output.right() < region.right() as f32
-            && output.bottom() < region.bottom() as f32
-          {
+          } else if x > l && y > t {
             anchor = [x - 1., y - 1.];
           }
         }
@@ -727,11 +848,12 @@ fn render_group(
       } else if sample.is_some() {
         offset = [0.; 2];
       }
-      let origin = if blur.is_some() || filters.is_empty() || linear {
-        origin
-      } else {
-        [0.; 2]
-      };
+      let origin =
+        if matrix || blur.is_some() || (filters.is_empty() && sampling.is_none()) || linear {
+          origin
+        } else {
+          [0.; 2]
+        };
       let inv = match sample {
         Some(inv) => inv,
         None => composite.post_translate(origin[0], origin[1]).invert()?,
@@ -743,15 +865,16 @@ fn render_group(
         &sub_pixmap,
         fractions.as_deref_mut(),
         pad,
+        sample.is_some(),
         origin,
         inv,
         offset,
         clip,
       )
     };
-    // A blur can share its pixels across tiles. Only the sampling matrix
+    // A filter can share its pixels across tiles. Only the sampling matrix
     // and the antialiased edges depend on the tile coordinates.
-    if split == [0; 2] || blur.is_none() {
+    if split == [0; 2] || blur.is_none() && !matrix {
       return paint(pixmap, ibbox, origin, None);
     }
     let inv = composite.invert()?;
@@ -797,6 +920,7 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
   image: &tiny_skia::Pixmap,
   mut low: Option<&mut Vec<[u8; 4]>>,
   pad: bool,
+  projected: bool,
   [ox, oy]: [f32; 2],
   inv: Transform,
   [dx, dy]: [f32; 2],
@@ -806,6 +930,7 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
   let src = image.data().as_chunks::<4>().0;
   let len = pixmap.data_mut().len() / 4;
   let precise = low.is_some();
+  let cropped = LINEAR && dx < 0. && dy < 0.;
   let mut row = 0.;
   let mut remaining = 0;
   let mut span_alpha = 0;
@@ -814,7 +939,7 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
   // Start each span at a mapped pixel center and advance at 32.32 precision.
   let fixed = |x: f32| (x * 4_294_967_296.) as i64;
   let step = [fixed(inv.sx), fixed(inv.ky)];
-  let can_copy = BITMAP || (OFFSET && !precise);
+  let can_copy = !LINEAR && (!OFFSET || !precise);
   pixmap::draw_rect(
     pixmap,
     output,
@@ -822,12 +947,12 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
     !pad,
     clip,
     |index, dest, mut p, alpha| {
-      if OFFSET && pad || LINEAR {
+      if !BITMAP && (!OFFSET || pad || projected) {
         let (x, y) = (p.x + ox, p.y + oy);
         p.x = x.mul_add(inv.sx, y.mul_add(inv.kx, inv.tx));
         p.y = x.mul_add(inv.ky, y.mul_add(inv.sy, inv.ty));
       } else if BITMAP {
-        if remaining == 0 || p.y != row || span_alpha != alpha {
+        if (remaining == 0) | (p.y != row) | (span_alpha != alpha) {
           row = p.y;
           span_alpha = alpha;
           remaining = 64;
@@ -854,7 +979,7 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
         let v = (p.y - dy - 0.5).clamp(0., (h - 1) as f32);
         // Subtract the texel center in layer coordinates before a large
         // integer offset can round away the fraction.
-        let (fx, fy) = if !LINEAR && !OFFSET {
+        let (fx, fy) = if !OFFSET && (!LINEAR || cropped) {
           (
             (p.x - 0.5 - (u.floor() + dx)).clamp(0., 1.),
             (p.y - 0.5 - (v.floor() + dy)).clamp(0., 1.),
@@ -987,10 +1112,15 @@ fn resample_layer<const BITMAP: bool, const OFFSET: bool, const LINEAR: bool>(
           let (high, fixed): ([u32; 4], [u32; 4]) = dispatch!(Level::baseline(), simd => {
             let v = f32x4::simd_from(simd, rgba);
             let high = (v * 255.).round_ties_even();
-            // Subtract the byte before rounding the 16-bit remainder.
-            let fraction = v.mul_add(255. * 65536., (high - 0.5) * -65536.);
-            // Round color up and coverage down, since the blend uses 1 - alpha.
-            let mut bits = fraction.ceil();
+            // Cropped blurs round the sampled color to byte scale before packing.
+            // For a full layer, keep the product through the subtraction.
+            let (mut bits, fraction) = if cropped {
+              let f = (v * 255. - high + 0.5) * 65536.;
+              (f.round_ties_even(), f)
+            } else {
+              let f = v.mul_add(255. * 65536., (high - 0.5) * -65536.);
+              (f.ceil(), f)
+            };
             bits[3] = fraction[3];
             let bits = u32x4::truncate_from(bits);
             (u32x4::truncate_from(high).into(), bits.min(u32x4::splat(simd, 65534)).into())

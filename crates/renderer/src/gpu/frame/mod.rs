@@ -1214,6 +1214,23 @@ impl RenderFrame {
       if trim {
         instance.clip = bounds.to_array();
       }
+      // A covered bitmap can have a signed fraction. Blend it with an
+      // opaque fill in the shader before a normalized target clamps it.
+      if instance.kind() == crate::gpu::IMAGE
+        && instance.aux_radii[0] > 0.
+        && instance.info[1] as u32 & 10 == 2
+        && instance.info[2] == 1.
+        && instance.radii == [0.; 8]
+        && instance.round_radii == [0.; 8]
+        && let Some((area, fill)) = self.pending.last()
+        && *area == bounds
+        && fill.kind() == BOX
+        && fill.color[3] == 1.
+        && fill.plain()
+        && fill.radii == [0.; 8]
+      {
+        instance.color = fill.color;
+      }
       self.pending.push((bounds, instance));
     }
     if let Some(last) = content.instances.len().checked_sub(1) {

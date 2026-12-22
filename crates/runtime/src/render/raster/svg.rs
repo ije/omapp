@@ -823,7 +823,10 @@ mod tests {
     let high = pixels.data().as_chunks::<4>().0[i];
     let sample = |c: usize| {
       f32::from(high[c])
-        + (f32::from(low[i][c]) - 128.) / 256.
+        + low.get(i).map_or(0., |v| {
+          let covered = low.len() == pixels.pixels().len() && v[3] != 128;
+          (f32::from(v[c]) - 128. + if covered && c < 3 { 0.5 } else { 0. }) / 256.
+        })
         + low
           .get(i + pixels.pixels().len())
           .map_or(0., |tail| f32::from(tail[c]) / 65536.)
@@ -1049,6 +1052,64 @@ mod tests {
   }
 
   #[test]
+  fn svg_offset_restores_the_opacity_layer_in_tile_coordinates() {
+    let tree = svg_tree(
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="64">
+        <filter id="move" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="64" color-interpolation-filters="sRGB">
+          <feOffset dx="5" dy="2"/>
+        </filter>
+        <g transform="rotate(11 50 32)" filter="url(#move)">
+          <g opacity=".45">
+            <rect x="15" y="13" width="38" height="31" fill="#df3424"/>
+            <rect x="36" y="22" width="41" height="30" fill="#1666dd" fill-opacity=".7"/>
+            <rect x="57" y="13" width="18" height="14" fill="#17ad4f"/>
+          </g>
+        </g>
+      </svg>"##,
+      &WebFaces::default(),
+    )
+    .unwrap();
+    for (y, bg, expected) in [(128., 0., [6, 32, 70]), (256., 120., [87, 113, 151])] {
+      assert_eq!(
+        composited_pixel_at(&tree, 2, 164, 61, [bg; 3], [400., y], [111, 0]),
+        expected
+      );
+    }
+  }
+
+  #[test]
+  fn svg_rotated_linear_blur_preserves_the_texel_fraction() {
+    let tree = svg_tree(
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="64">
+        <filter id="blur" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="64">
+          <feGaussianBlur stdDeviation="2 1"/>
+        </filter>
+        <g transform="rotate(-15 50 32) translate(5 9) scale(.9 .75)" filter="url(#blur)">
+          <rect x="15" y="13" width="38" height="31" fill="#df3424"/>
+          <rect x="36" y="22" width="41" height="30" fill="#1666dd" fill-opacity=".7"/>
+          <rect x="57" y="13" width="18" height="14" fill="#17ad4f"/>
+        </g>
+      </svg>"##,
+      &WebFaces::default(),
+    )
+    .unwrap();
+    for (scale, row, x, y, bg, expected) in [
+      (1, 0., 73, 31, [255.; 3], [118, 166, 235]),
+      (1, 128., 69, 22, [120.; 3], [31, 161, 112]),
+      (2, 128., 70, 59, [0.; 3], [203, 61, 84]),
+      (2, 256., 104, 51, [120.; 3], [79, 109, 174]),
+      (2, 256., 35, 83, [120.; 3], [131, 113, 108]),
+      (2, 384., 35, 54, [0., 136., 239.], [118, 93, 130]),
+    ] {
+      assert_eq!(
+        composited_pixel_at(&tree, scale, x, y, bg, [0., row], [0; 2]),
+        expected,
+        "at {x},{y}"
+      );
+    }
+  }
+
+  #[test]
   fn svg_rotated_offset_inside_blur_clips_the_filtered_layer() {
     let tree = svg_tree(
       r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="64">
@@ -1070,6 +1131,10 @@ mod tests {
     assert_eq!(composited_pixel(&tree, 1, 73, 59, 255.), [218, 231, 250]);
     assert_eq!(composited_pixel(&tree, 2, 58, 27, 255.), [236, 138, 129]);
     assert_eq!(composited_pixel(&tree, 2, 136, 121, 255.), [248, 251, 254]);
+    assert_eq!(
+      composited_pixel_at(&tree, 2, 133, 36, [0., 136., 239.], [90., 384.], [0; 2]),
+      [12, 155, 153]
+    );
 
     // Chrome at 2x, on both sides of the tile boundary and along the lower clip.
     for (x, y, expected) in [

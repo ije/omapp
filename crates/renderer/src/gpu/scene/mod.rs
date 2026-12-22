@@ -1306,6 +1306,7 @@ impl RenderImage {
   }
   /// Rounded premultiplied BGRA with one or two fractional planes.
   /// The first fractional byte is biased by 128, the second is unsigned.
+  /// With one plane, fractional alpha marks truncated RGB samples.
   pub fn new_precise(width: u32, height: u32, planes: Vec<u8>) -> Self {
     let count = if planes.len() == width as usize * height as usize * 12 {
       3

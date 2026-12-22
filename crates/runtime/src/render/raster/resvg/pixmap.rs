@@ -303,7 +303,23 @@ pub(super) fn rect_coverage(rect: tiny_skia::Rect, mut emit: impl FnMut(usize, u
   }
 }
 
+#[inline(always)]
 pub(super) fn bitmap(
+  dst: &mut [u8; 4],
+  src: [u8; 4],
+  a: u8,
+  low: Option<&mut Vec<[u8; 4]>>,
+  index: usize,
+  len: usize,
+) {
+  if a == 255 && dst[3] == 0 {
+    *dst = src;
+  } else {
+    blend_bitmap(dst, src, a, low, index, len);
+  }
+}
+
+fn blend_bitmap(
   dst: &mut [u8; 4],
   src: [u8; 4],
   a: u8,
@@ -315,7 +331,7 @@ pub(super) fn bitmap(
     return;
   }
   if a == 255 {
-    if dst[3] == 0 || src[3] == 255 {
+    if src[3] == 255 {
       *dst = src;
       return;
     }
@@ -325,16 +341,24 @@ pub(super) fn bitmap(
   // the fraction centered between the first and last truncation bins.
   let scale = u32::from(a) + 1;
   let inv = 256 - u32::from(src[3]) * scale / 255;
-  let alpha = 255. - (255. - f32::from(dst[3])) * inv as f32 / 256.;
-  // The rounded pixel stays premultiplied. Keep fractional color from
-  // the covered sample until the page backdrop is added.
-  let limit = alpha.round() + 127. / 256.;
-  let mut rgba = [alpha; 4];
+  if inv == 256 {
+    return;
+  }
+  let alpha = 255 * (256 - inv) + u32::from(dst[3]) * inv;
+  let mut residual = [0; 4];
   for c in 0..3 {
     let sum = u32::from(src[c]) * scale + u32::from(dst[c]) * inv;
-    rgba[c] = ((sum as f32 - 127.5) / 256.).clamp(0., limit);
+    dst[c] = (sum >> 8) as u8;
+    residual[c] = sum as u8;
   }
-  store(dst, rgba, low, index, len);
+  dst[3] = ((alpha + 128) >> 8) as u8;
+  if let Some(low) = low {
+    if low.is_empty() {
+      low.resize(len, [128; 4]);
+    }
+    residual[3] = (alpha + 128) as u8;
+    low[index] = residual;
+  }
 }
 
 pub(super) fn store(
@@ -346,22 +370,15 @@ pub(super) fn store(
 ) {
   *dst = rgba.map(|v| v.round() as u8);
   if let Some(low) = low {
-    if low.is_empty() {
+    if low.len() < len * 2 {
       low.resize(len, [128; 4]);
+      low.resize(len * 2, [0; 4]);
     }
-    let residual: [f32; 4] = std::array::from_fn(|i| (rgba[i] - f32::from(dst[i])) * 256.);
-    let mut encoded = residual.map(|v| (v + 128.).round() as u8);
-    // Quantizing color and alpha separately can turn a near tie into
-    // an exact half. Keep their difference on the original side of the tie.
-    for c in 0..3 {
-      if encoded[c].abs_diff(encoded[3]) == 128 {
-        let error = residual[c] - residual[3] - (f32::from(encoded[c]) - f32::from(encoded[3]));
-        if error != 0. {
-          encoded[c] = encoded[c].saturating_add_signed(error.signum() as i8);
-        }
-      }
+    for c in 0..4 {
+      let v = ((rgba[c] - f32::from(dst[c]) + 0.5) * 65536.).round() as u16;
+      low[index][c] = (v >> 8) as u8;
+      low[len + index][c] = v as u8;
     }
-    low[index] = encoded;
   }
 }
 

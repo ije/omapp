@@ -522,6 +522,33 @@ fn batches_keep_overlapping_instances_in_order() {
 }
 
 #[test]
+fn precise_images_can_blend_with_a_solid_opaque_fill() {
+  let rect = bounds([0., 0., 100., 100.]);
+  let mask = Clip::from(rect);
+  for (alpha, radius, flags, blend) in [
+    (1., 0., 2., true),
+    (0.5, 0., 2., false),
+    (1., 4., 2., false),
+    (1., 0., 10., false),
+  ] {
+    let mut scene = Scene::default();
+    let mut fill = Instance::new(BOX, rect, mask);
+    fill.color = [0.2, 0.4, 0.6, alpha];
+    fill.radii = [radius; 8];
+    scene.push(fill);
+    let mut image = Instance::new(IMAGE, rect, mask);
+    image.aux_radii[0] = 100.;
+    image.info[1] = flags;
+    image.info[2] = 1.;
+    scene.push(image);
+    let mut frame = RenderFrame::default();
+    frame.record(&scene, [100, 100], 4096);
+    let image = frame.instances.iter().find(|i| i.kind() == IMAGE).unwrap();
+    assert_eq!(image.color, if blend { fill.color } else { [0.; 4] });
+  }
+}
+
+#[test]
 fn draws_follow_paint_order_and_split_on_atlas_pages() {
   let mask = Clip::from(bounds([0., 0., 400., 400.]));
   let sprite = |kind: u32, x: f32, page: u32| {

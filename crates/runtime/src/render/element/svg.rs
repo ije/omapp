@@ -526,9 +526,12 @@ pub(super) fn svg_layer(
     let filtered = match kept.filter(|(old, _, _)| inline || *old == source) {
       Some((_, _, split)) => split.is_some(),
       None => {
-        let blur = source.contains("feGaussianBlur") && source.contains("transform");
+        let transformed = source.contains("transform")
+          && (source.contains("feGaussianBlur")
+            || source.contains("feColorMatrix")
+            || source.contains("feOffset") && source.contains("opacity"));
         // The words can be in a class name or a style, so the parsed tree decides.
-        (blur || source.contains("linearGradient") && source.contains("filter")) && {
+        (transformed || source.contains("linearGradient") && source.contains("filter")) && {
           let trees = &mut state.rasters.svg_trees;
           if trees.get(&id).is_none_or(|(old, _)| *old != source)
             && let Ok(tree) = super::super::raster::svg::svg_tree(&source, &faces)
@@ -538,7 +541,7 @@ pub(super) fn svg_layer(
           trees.get(&id).is_some_and(|(old, tree)| {
             *old == source
               && !tree.filters().is_empty()
-              && (blur || !tree.linear_gradients().is_empty())
+              && (transformed || !tree.linear_gradients().is_empty())
           })
         }
       }

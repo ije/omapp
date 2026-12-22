@@ -754,6 +754,12 @@ fn draw_fragment(v: Varyings) -> @location(0) vec4<f32> {
                 pixel += (low - vec4<f32>(128.0 / 255.0)) / 256.0;
                 if v.aux_rx.y > 0.0 {
                     pixel += textureSampleLevel(t1, filtered, (texel + vec2<f32>(0.0, v.aux_rx.x + v.aux_rx.y)) / size, 0.0) / 65536.0;
+                } else if abs(low.a - 128.0 / 255.0) > 0.5 / 255.0 {
+                    // Center the truncated bitmap color in its 1/256 interval.
+                    pixel += vec4<f32>(0.5, 0.5, 0.5, 0.0) / (255.0 * 256.0);
+                }
+                if v.color.a == 1.0 && globals.wide == 0.0 {
+                    return vec4<f32>(pixel.rgb + v.color.rgb * (1.0 - pixel.a), 1.0);
                 }
             }
             if (flags & 2u) != 0u && pixel.a > 0.0 {

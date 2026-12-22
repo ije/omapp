@@ -1,7 +1,7 @@
 // A hand port of gpu/shaders.wgsl. Keep the math, the layouts and the entry points in step with it. naga writes
 // HLSL only for shader model 5.1 and later, with register spaces and a sampler heap, and Direct3D 11 at feature
 // level 10 runs shader model 4. A test of gpu/mod.rs fails when the WGSL changes and this line keeps the old hash.
-// WGSL 03376931389a7a12
+// WGSL 29315ac87aaec5d4
 //
 // Registers, by the WGSL binding they stand for:
 //   b0  globals      group 0 binding 0
@@ -692,6 +692,11 @@ float4 draw_fragment(Varyings v) : SV_Target {
             pixel += (low - 128.0 / 255.0) / 256.0;
             if (v.aux_rx.y > 0.0) {
                 pixel += t1.SampleLevel(filtered, (texel + float2(0.0, v.aux_rx.x + v.aux_rx.y)) / texture_size(t1), 0.0) / 65536.0;
+            } else if (abs(low.a - 128.0 / 255.0) > 0.5 / 255.0) {
+                pixel += float4(0.5, 0.5, 0.5, 0.0) / (255.0 * 256.0);
+            }
+            if (v.color.a == 1.0 && globals.wide == 0.0) {
+                return float4(pixel.rgb + v.color.rgb * (1.0 - pixel.a), 1.0);
             }
         }
         if ((flags & 2u) != 0u && pixel.a > 0.0) {
