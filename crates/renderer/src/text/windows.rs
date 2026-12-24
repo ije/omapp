@@ -1,3 +1,4 @@
+use super::color::{ColorFont, ColorLayers};
 use crate::text::{FaceMetrics, Features, GlyphRaster, SUBPIXEL_STEPS, Span};
 use crate::{Color, Font, FontId, Glyph, GlyphId, Line, Pixels, Rect, Size, point, px, size};
 use anyhow::{Context as _, Result, bail, ensure};
@@ -32,6 +33,7 @@ struct Face {
   features: Option<(Features, IDWriteTypography)>,
   per_em: f32,
   color: bool,
+  layered: Option<ColorFont>,
   // Its font went, and it stands in with an installed one.
   gone: bool,
 }
@@ -41,6 +43,7 @@ struct Added {
   family: String,
   loader: IDWriteInMemoryFontFileLoader,
   reference: IDWriteFontFaceReference,
+  layered: Option<ColorFont>,
 }
 
 struct Library {
@@ -288,6 +291,7 @@ impl Library {
         features,
         per_em: f32::from(metrics.Base.designUnitsPerEm.max(1)),
         color: face.IsColorFont().as_bool(),
+        layered: None,
         gone: false,
         face,
       }
@@ -348,12 +352,56 @@ impl Library {
             .and_then(|matched| matched.CreateFontFace().ok())
             .and_then(|face| face.cast::<IDWriteFontFace3>().ok())
         };
-        let Some(face) = face else {
+        let Some(mut face) = face else {
           continue;
         };
+        let mut layered = None;
+        if added
+          && self.fonts.iter().any(|file| file.layered.is_some())
+          && let Some(owner) = loader(&face)
+          && let Some(base) = self.fonts.iter().find_map(|file| {
+            let base = file.layered.as_ref()?;
+            (file.loader.cast::<IUnknown>().ok()? == owner).then_some(base)
+          })
+        {
+          let axes: Vec<_> = base
+            .font
+            .axes()
+            .iter()
+            .filter_map(|axis| {
+              let tag = axis.tag().to_be_bytes();
+              let value = font.axis(tag, font.weight, axis.min_value(), axis.max_value())?;
+              Some((tag, value))
+            })
+            .collect();
+          // Use the same instance for DirectWrite outlines and OpenType shaping.
+          if !axes.is_empty() {
+            let values: Vec<_> = axes
+              .iter()
+              .map(|&(tag, value)| DWRITE_FONT_AXIS_VALUE {
+                axisTag: DWRITE_FONT_AXIS_TAG(u32::from_le_bytes(tag)),
+                value,
+              })
+              .collect();
+            // SAFETY: the resource belongs to this face and the values live through the call.
+            let varied = unsafe {
+              face
+                .cast::<IDWriteFontFace5>()
+                .and_then(|face| face.GetFontResource())
+                .and_then(|resource| resource.CreateFontFace(face.GetSimulations(), &values))
+                .and_then(|face| face.cast::<IDWriteFontFace3>())
+            };
+            if let Ok(varied) = varied {
+              face = varied;
+            }
+          }
+          layered = Some(base.instance(&axes, &font.features));
+        }
         let same = |known: &Face| {
           !known.gone
             && known.face.as_raw() == face.as_raw()
+            && known.layered.as_ref().map(|f| f.font.normalized_coords())
+              == layered.as_ref().map(|f| f.font.normalized_coords())
             && known.features.as_ref().map(|(features, _)| features)
               == (!font.features.is_empty()).then_some(&font.features)
         };
@@ -366,7 +414,8 @@ impl Library {
         };
         let matching = Some((weight, style, stretch));
         let collection = (!added).then_some(collection);
-        let face = self.describe(face, family, collection, matching, features);
+        let mut face = self.describe(face, family, collection, matching, features);
+        face.layered = layered;
         return Some(self.register(face));
       }
     }
@@ -863,6 +912,7 @@ impl TextSystem {
             family: family.clone(),
             loader,
             reference,
+            layered: ColorFont::new(std::sync::Arc::new(bytes)),
           });
           Ok(family)
         }
@@ -931,6 +981,7 @@ impl TextSystem {
         features: None,
         per_em: base.per_em,
         color: base.color,
+        layered: None,
         gone: true,
       };
     }
@@ -1044,8 +1095,18 @@ impl TextSystem {
     )
   }
 
+  pub fn color_layers(&self, font: FontId) -> Option<std::rc::Rc<ColorLayers>> {
+    Some(self.0.borrow().face(font).layered.as_ref()?.layers.clone())
+  }
+
   pub fn shape(&self, text: &str, font_size: Pixels, spans: &[Span]) -> Line {
     let library = &mut *self.0.borrow_mut();
+    if let [span] = spans
+      && let Some(font) = &library.face(span.font).layered
+      && let Some(line) = font.shape(text, span, font_size)
+    {
+      return line;
+    }
     let mut line = Line {
       font_size,
       len: text.len(),

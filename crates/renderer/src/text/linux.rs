@@ -1,3 +1,4 @@
+use super::color::{ColorFont, ColorLayers};
 use super::intercept::{Segment, intercept};
 use crate::{
   Color, Pixels, Rect, Size, point, px, size,
@@ -290,6 +291,7 @@ struct Face {
   coords: Vec<i16>,
   axes: Vec<([u8; 4], f32)>,
   color: bool,
+  layered: Option<ColorFont>,
   // Like Chrome, a face without the asked bold or slant draws its glyphs emboldened or skewed.
   synthetic: [bool; 2],
   // What the style asked for, with the other families of its list after the first line.
@@ -312,7 +314,7 @@ struct Shelf {
   library: Library,
   faces: Vec<Face>,
   known: FxHashMap<FaceKey, FontId>,
-  added: Vec<fontdb::ID>,
+  added: FxHashMap<fontdb::ID, Option<ColorFont>>,
   scaler: ScaleContext,
   scratch: ShapeBuffer,
   lines: Vec<LayoutLine>,
@@ -342,7 +344,7 @@ impl Default for TextSystem {
       library: Library::default(),
       faces: Vec::new(),
       known: FxHashMap::default(),
-      added: Vec::new(),
+      added: FxHashMap::default(),
       scaler: ScaleContext::new(),
       scratch: ShapeBuffer::default(),
       lines: Vec::new(),
@@ -392,17 +394,8 @@ impl Shelf {
     let mut axes = Vec::new();
     for axis in data.as_swash().variations() {
       let tag = axis.tag().to_be_bytes();
-      let set = font.variations.iter().find(|(name, _)| *name == tag);
-      let value = set.map(|&(_, value)| value).or(match &tag {
-        b"wght" => Some(weight),
-        b"opsz" => font.optical_size,
-        _ => None,
-      });
-      if let Some(value) = value {
-        axes.push((
-          tag,
-          super::axis_value(tag, value, axis.min_value(), axis.max_value()),
-        ));
+      if let Some(value) = font.axis(tag, weight, axis.min_value(), axis.max_value()) {
+        axes.push((tag, value));
       }
     }
     let bits = axes.iter().map(|&(tag, value)| (tag, value.to_bits()));
@@ -448,6 +441,11 @@ impl Shelf {
         settings.set(cosmic_text::FeatureTag::new(&tag), *value);
       }
     }
+    let layered = self
+      .added
+      .get(&id)
+      .and_then(Option::as_ref)
+      .map(|base| base.instance(&axes, features));
     let face = FontId::try_from(self.faces.len()).ok()?;
     self.faces.push(Face {
       weight: fontdb::Weight(wght.map_or(fixed.0, |value| value as u16)),
@@ -459,6 +457,7 @@ impl Shelf {
       coords,
       axes,
       color,
+      layered,
       synthetic,
       request,
       rest: None,
@@ -495,8 +494,8 @@ impl Shelf {
       .map(|face| face.id)
       .collect();
     // A family that the app added hides the installed one of the same name.
-    if faces.iter().any(|id| shelf.added.contains(id)) {
-      faces.retain(|id| shelf.added.contains(id));
+    if faces.iter().any(|id| shelf.added.contains_key(id)) {
+      faces.retain(|id| shelf.added.contains_key(id));
     }
     let traits: Vec<_> = faces
       .iter()
@@ -1060,7 +1059,8 @@ impl TextSystem {
     let shelf = &mut *self.0.borrow_mut();
     // The family name is new, so no font id or shaped word changes.
     let db = shelf.library.get().db_mut();
-    let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+    let bytes = Arc::new(bytes);
+    let ids = db.load_font_source(fontdb::Source::Binary(bytes.clone()));
     let (&first, rest) = ids
       .split_first()
       .context("Unsupported or invalid font data")?;
@@ -1074,7 +1074,7 @@ impl TextSystem {
     db.remove_face(first);
     info.families = vec![(family.to_owned(), fontdb::Language::English_UnitedStates)];
     let id = db.push_face_info(info);
-    shelf.added.push(id);
+    shelf.added.insert(id, ColorFont::new(bytes));
     Ok(family.to_owned())
   }
 
@@ -1082,7 +1082,7 @@ impl TextSystem {
   pub fn remove_font(&self, family: &str) -> Vec<FontId> {
     let shelf = &mut *self.0.borrow_mut();
     let db = shelf.library.get().db_mut();
-    let removed: Vec<_> = (shelf.added.iter().copied())
+    let removed: Vec<_> = (shelf.added.keys().copied())
       .filter(|&id| {
         db.face(id)
           .is_some_and(|face| face.families.iter().any(|(name, _)| name == family))
@@ -1091,7 +1091,7 @@ impl TextSystem {
     if removed.is_empty() {
       return Vec::new();
     }
-    shelf.added.retain(|id| !removed.contains(id));
+    shelf.added.retain(|id, _| !removed.contains(id));
     for &id in &removed {
       db.remove_face(id);
     }
@@ -1107,13 +1107,14 @@ impl TextSystem {
     let system = shelf.library.get();
     let stand_in = (system.db().faces())
       .map(|face| (face.id, face.weight))
-      .find(|(id, _)| !shelf.added.contains(id));
+      .find(|(id, _)| !shelf.added.contains_key(id));
     let Some(stand_in) = stand_in.and_then(|(id, weight)| system.get_font(id, weight)) else {
       return Vec::new();
     };
     // The faces stay as stand-ins, so their ids are never taken again.
     for &id in &dead {
       shelf.faces[id as usize].font = stand_in.clone();
+      shelf.faces[id as usize].layered = None;
     }
     let gone = |id: &FontId| dead.binary_search(id).is_ok();
     for face in &mut shelf.faces {
@@ -1321,8 +1322,21 @@ impl TextSystem {
     intercept(segments, top, bottom)
   }
 
+  pub fn color_layers(&self, font: FontId) -> Option<Rc<ColorLayers>> {
+    let shelf = self.0.borrow();
+    let face = shelf.faces.get(font as usize)?;
+    Some(face.layered.as_ref()?.layers.clone())
+  }
+
   pub fn shape(&self, text: &str, font_size: Pixels, spans: &[Span]) -> Line {
     let shelf = &mut *self.0.borrow_mut();
+    if let [span] = spans
+      && let Some(face) = shelf.faces.get(span.font as usize)
+      && let Some(font) = &face.layered
+      && let Some(line) = font.shape(text, span, font_size)
+    {
+      return line;
+    }
     let mut line = Line {
       len: text.len(),
       font_size,

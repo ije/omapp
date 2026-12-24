@@ -278,6 +278,7 @@ props! {
     FONT_FEATURE_SETTINGS "font-feature-settings" inherited "*",
     FONT_KERNING "font-kerning" inherited "auto|normal|none",
     FONT_OPTICAL_SIZING "font-optical-sizing" inherited "auto|none",
+    FONT_PALETTE "font-palette" inherited "normal|light|dark",
     FONT_SIZE "font-size" inherited "xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|larger|smaller|<non-negative-length-percentage>",
     FONT_SIZE_ADJUST "font-size-adjust" inherited "*",
     FONT_STRETCH "font-stretch" inherited "normal|ultra-condensed|extra-condensed|condensed|semi-condensed|semi-expanded|expanded|extra-expanded|ultra-expanded|<percentage>",

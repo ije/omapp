@@ -447,6 +447,42 @@ mod tests {
   use super::*;
 
   #[test]
+  fn color_font_positions_and_palettes() {
+    use renderer::{Color, Font, FontPalette, TextRun, px};
+
+    let system = std::rc::Rc::new(renderer::TextSystem::new());
+    let mut state = PageState::default();
+    state.fonts.system = Some(system.clone());
+    state
+      .add_font(
+        "Layers",
+        include_bytes!("../../../tests/fonts/layers.woff2").to_vec(),
+        renderer::FaceRules::default(),
+        0,
+      )
+      .unwrap();
+    let mut font = Font::new("Layers");
+    font.features = [("kern".to_owned(), 1)].into();
+    let run = TextRun {
+      font,
+      len: 3,
+      ..TextRun::default()
+    };
+    let line = system.shape_line("X Y", px(20.), &run).line;
+    let y = line.glyphs[2];
+    assert_eq!((y.index, y.x, y.y), (2, px(20.), px(60.)));
+    let layers = system.color_layers(y.font).unwrap();
+    for (palette, rgb) in [
+      (FontPalette::Light, 0xff0000ff),
+      (FontPalette::Dark, 0x0000ffff),
+    ] {
+      let mut paints = layers.glyph(y.id, palette, Color::WHITE).unwrap();
+      assert_eq!(paints.next().unwrap().1, Color::hex(rgb));
+      assert_eq!(paints.next().unwrap().1, Color::WHITE);
+    }
+  }
+
+  #[test]
   fn faces_fall_back_and_load_by_unicode_range() {
     let system = std::rc::Rc::new(renderer::TextSystem::new());
     let fixture =

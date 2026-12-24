@@ -260,7 +260,9 @@ pub(crate) fn paint_text(
     over.find(|part| part.range.contains(&index) && (part.color.is_some() || !part.stroke))
   };
   let paint_glyphs = |window: &mut Window| {
-    let Some(mut wrap) = (0..=wraps.len()).find(|&row| top(row) + tall > mask.top()) else {
+    let Some(mut wrap) =
+      (0..=wraps.len()).find(|&row| top(row) + tall + line.y_offset > mask.top())
+    else {
       return;
     };
     let (mut left, from) = match wrap.checked_sub(1).map(|row| wraps[row] as usize) {
@@ -271,6 +273,7 @@ pub(crate) fn paint_text(
     let mut run_end = runs.first().map_or(0, |run| run.len);
     let mut spaced = (usize::MAX, 0, 0.);
     let (mut face, mut glyph_box) = (None, Rect::default());
+    let mut layers = None;
     let (mut cluster, mut marks) = (usize::MAX, (usize::MAX, None));
     // Like Chrome, marks keep their color in selected text, unless the selection holds the whole line.
     let whole = highlights
@@ -280,12 +283,13 @@ pub(crate) fn paint_text(
     for (at, glyph) in line.glyphs.iter().enumerate().skip(from) {
       if face.replace((glyph.font, glyph.size)) != Some((glyph.font, glyph.size)) {
         glyph_box = window.text_system().glyph_box(glyph.font, glyph.size);
+        layers = window.text_system().color_layers(glyph.font);
       }
       if wraps.get(wrap) == Some(&(at as u32)) {
         wrap += 1;
         left = glyph.x;
       }
-      if top(wrap) >= mask.bottom() {
+      if top(wrap) - line.y_offset >= mask.bottom() {
         break;
       }
       let index = offset + glyph.index as usize;
@@ -329,7 +333,7 @@ pub(crate) fn paint_text(
         });
       let position = point(
         origin.x + shift(wrap) + glyph.x - left + gap,
-        origin.y + line_height * wrap + baseline + drop(wrap),
+        origin.y + line_height * wrap + baseline + drop(wrap) + glyph.y,
       );
       if let Some(mark) = &runs[text_run].emphasis
                 && std::mem::replace(&mut cluster, index) != index
@@ -400,16 +404,18 @@ pub(crate) fn paint_text(
         continue;
       }
       if fill {
-        let id = glyph.id;
-        window.draw_glyph(
-          position,
-          glyph.font,
-          id,
-          glyph.size,
-          color,
-          glyph.emoji,
-          px(0.),
-        );
+        let mut draw = |id, fill, emoji| {
+          window.draw_glyph(position, glyph.font, id, glyph.size, fill, emoji, px(0.));
+        };
+        if let Some(layers) = &layers
+          && let Some(paints) = layers.glyph(glyph.id, runs[text_run].palette, color)
+        {
+          for (id, fill) in paints {
+            draw(id, ink.unwrap_or(fill), false);
+          }
+        } else {
+          draw(glyph.id, color, glyph.emoji);
+        }
       }
       // Like Chrome, the stroke draws above the fill.
       if let Some((width, stroke)) = stroke {
@@ -444,7 +450,7 @@ pub(crate) fn paint_text(
             false => next.x - left + justify(row, end),
           };
         for glyph in &hyphen.line.glyphs {
-          let position = point(x + glyph.x, top(row) + baseline);
+          let position = point(x + glyph.x, top(row) + baseline + glyph.y);
           window.draw_glyph(
             position,
             glyph.font,
@@ -3330,7 +3336,7 @@ impl renderer::Hooks for InlineText {
       for line in layout.lines().iter() {
         let count = line.rows();
         let height = line.extent(layout.line_height()).height;
-        if origin.y > mask.bottom() && !split {
+        if origin.y - line.line.y_offset > mask.bottom() && !split {
           window.cull();
           break;
         }
@@ -3340,7 +3346,9 @@ impl renderer::Hooks for InlineText {
           None if rows.is_empty() => px(0.),
           None => px(f32::INFINITY),
         };
-        if *split || origin.y + height + dropped + layout.line_height() > mask.top() {
+        if *split
+          || origin.y + height + dropped + layout.line_height() + line.line.y_offset > mask.top()
+        {
           paint_text(
             line,
             origin,

@@ -225,6 +225,7 @@ pub(super) fn controls(
     let run = renderer::TextRun {
       len: shown.len(),
       font: face,
+      palette: style::font_palette(pseudo.filter(|_| empty).unwrap_or(style)),
       color: if empty { placeholder_color } else { text_color },
       background_color: None,
       underline: None,

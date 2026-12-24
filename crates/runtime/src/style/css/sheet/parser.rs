@@ -14,7 +14,12 @@ use cssparser::{
 use std::rc::Rc;
 
 pub(crate) const FONT_FORMATS: [&str; 5] = ["collection", "opentype", "truetype", "woff", "woff2"];
-pub(crate) const FONT_TECHS: [&str; 2] = ["features-opentype", "variations"];
+pub(crate) const FONT_TECHS: &[&str] = &[
+  "features-opentype",
+  "variations",
+  "color-colrv0",
+  "palettes",
+];
 
 type Checked = (Vec<u8>, crate::css::Memo<Box<[u8]>, bool, 4096>);
 

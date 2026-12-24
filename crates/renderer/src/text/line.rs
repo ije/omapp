@@ -28,6 +28,8 @@ pub struct Line {
   pub levels: Vec<u8>,
   /// Where each glyph ends, when edges of inline boxes come before the next.
   pub(crate) rights: Vec<Pixels>,
+  /// Largest vertical shift from the baseline, for clipping positioned glyphs.
+  pub y_offset: Pixels,
   /// Glyph `x` and `index` never decrease, so hit tests can bisect.
   pub(crate) sorted: bool,
   /// The glyph indexes, sorted and unique, for the text end of a glyph in unsorted lines.
@@ -41,10 +43,14 @@ impl Line {
   }
 
   pub(crate) fn sort_check(&mut self) {
-    self.sorted = self
-      .glyphs
-      .windows(2)
-      .all(|pair| pair[0].x <= pair[1].x && pair[0].index <= pair[1].index);
+    self.sorted = true;
+    self.y_offset = px(0.);
+    let mut last = (px(f32::NEG_INFINITY), 0);
+    for glyph in &self.glyphs {
+      self.sorted &= last.0 <= glyph.x && last.1 <= glyph.index;
+      self.y_offset = self.y_offset.max(px(glyph.y.0.abs()));
+      last = (glyph.x, glyph.index);
+    }
   }
 
   pub fn index_at(&self, x: Pixels) -> Option<usize> {

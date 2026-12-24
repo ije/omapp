@@ -833,6 +833,7 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
             | Prop::TEXT_EMPHASIS_POSITION
             | Prop::FONT_KERNING
             | Prop::FONT_SYNTHESIS
+            | Prop::FONT_PALETTE
             | Prop::FONT_OPTICAL_SIZING
             | Prop::FONT_VARIATION_SETTINGS
             | Prop::WEBKIT_FONT_SMOOTHING

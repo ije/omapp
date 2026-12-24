@@ -497,6 +497,7 @@ pub(crate) fn widest_option(
           len: label.len(),
           font: face.clone(),
           color: renderer::Color::BLACK,
+          palette: renderer::FontPalette::Normal,
           background_color: None,
           underline: None,
           strikethrough: None,

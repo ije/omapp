@@ -1673,6 +1673,7 @@ const INITIAL: &[(&str, &str)] = &[
   ("flex-wrap", "nowrap"),
   ("float", "none"),
   ("font-family", "system-ui"),
+  ("font-palette", "normal"),
   ("font-size", "16px"),
   ("font-size-adjust", "none"),
   ("font-stretch", "100%"),

@@ -15,6 +15,7 @@ macro_rules! keywords {
 }
 
 keywords! {
+    FontPalette { Normal, Light, Dark }
     FontStyle { Normal, Italic, Oblique }
     DecorationStyle { Solid, Double, Dotted, Dashed, Wavy }
     Caps { Normal, Small, AllSmall, Petite, AllPetite, Unicase, Titling }
@@ -37,6 +38,7 @@ pub struct SizeAdjust {
 pub struct TextRun {
   pub len: usize,
   pub font: Font,
+  pub palette: FontPalette,
   pub color: Color,
   pub background_color: Option<Color>,
   pub underline: Option<Decoration>,
@@ -217,6 +219,7 @@ impl TextStyle {
     TextRun {
       len,
       font: self.font(),
+      palette: FontPalette::Normal,
       color,
       background_color,
       underline,

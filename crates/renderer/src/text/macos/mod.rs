@@ -2,6 +2,7 @@ mod open_type;
 mod raster;
 mod shape;
 
+use super::color::ColorLayers;
 use raster::{SKEW, embolden};
 use shape::Words;
 
@@ -95,6 +96,7 @@ struct Face {
   font: CFRetained<CTFont>,
   local: bool,
   emoji: bool,
+  layers: Option<Rc<ColorLayers>>,
   mono: bool,
   /// Like Chrome, a face without the asked bold or slant draws its glyphs emboldened or skewed.
   bold: bool,
@@ -124,11 +126,19 @@ struct Units {
 }
 
 impl Face {
-  fn new(font: CFRetained<CTFont>, name: &str, local: bool) -> Self {
+  fn new(font: CFRetained<CTFont>, name: &str, local: bool, base: Option<&Face>) -> Self {
     // SAFETY: plain CoreText queries.
     let traits = unsafe { font.symbolic_traits() };
+    let emoji = name == "AppleColorEmoji" || name == ".AppleColorEmojiUI";
     Self {
-      emoji: name == "AppleColorEmoji" || name == ".AppleColorEmojiUI",
+      emoji,
+      layers: if let Some(base) = base {
+        base.layers.clone()
+      } else if !emoji && traits.contains(CTFontSymbolicTraits::TraitColorGlyphs) {
+        ColorLayers::load(&font)
+      } else {
+        None
+      },
       mono: traits.contains(CTFontSymbolicTraits::TraitMonoSpace),
       bold: false,
       oblique: false,
@@ -414,7 +424,23 @@ impl Default for TextSystem {
   }
 }
 
+impl ColorLayers {
+  pub(super) fn load(font: &CTFont) -> Option<Rc<Self>> {
+    // SAFETY: CoreText returns immutable copies of the tables.
+    unsafe {
+      let table = |tag| font.table(u32::from_be_bytes(tag), CTFontTableOptions::NoOptions);
+      let colr = table(*b"COLR")?;
+      let cpal = table(*b"CPAL")?;
+      Self::parse(colr.as_bytes_unchecked(), cpal.as_bytes_unchecked()).map(Rc::new)
+    }
+  }
+}
+
 impl TextSystem {
+  pub fn color_layers(&self, font: FontId) -> Option<Rc<ColorLayers>> {
+    self.0.borrow().face(font).layers.clone()
+  }
+
   /// Adds a face to `family`, as CSS groups faces by the family of their `@font-face`. Returns the family.
   pub fn add_font(&self, bytes: Vec<u8>, family: &str) -> Result<String> {
     self.0.borrow_mut().add(bytes, family)
@@ -675,6 +701,7 @@ impl Book {
     for &id in &dead {
       let face = &mut self.faces[id as usize];
       (face.font, face.uses) = (stand_in.clone(), Vec::new());
+      face.layers = None;
     }
     let gone = |id: &FontId| dead.binary_search(id).is_ok();
     self.names.retain(|_, id| !gone(id));
@@ -691,9 +718,17 @@ impl Book {
     &self.faces[font as usize]
   }
 
-  fn register(&mut self, font: CFRetained<CTFont>, name: String, local: bool) -> FontId {
+  fn register(
+    &mut self,
+    font: CFRetained<CTFont>,
+    name: String,
+    local: bool,
+    base: Option<FontId>,
+  ) -> FontId {
     let id = self.faces.len() as FontId;
-    self.faces.push(Face::new(font, &name, local));
+    self
+      .faces
+      .push(Face::new(font, &name, local, base.map(|id| self.face(id))));
     self.names.insert(name, id);
     id
   }
@@ -733,7 +768,7 @@ impl Book {
       face.unkerned,
       face.uses.clone(),
     );
-    let synthetic = self.register(copy, name, local);
+    let synthetic = self.register(copy, name, local, Some(id));
     let face = &mut self.faces[synthetic as usize];
     (face.bold, face.oblique, face.unkerned, face.uses) = (bold, oblique, unkerned, uses);
     Some(synthetic)
@@ -843,7 +878,7 @@ impl Book {
       let face = self.face(id);
       (face.local, face.bold, face.oblique, face.unkerned)
     };
-    let cascade = self.register(copy, name, local);
+    let cascade = self.register(copy, name, local, Some(id));
     let face = &mut self.faces[cascade as usize];
     (face.bold, face.oblique, face.unkerned, face.uses) = (bold, oblique, unkerned, uses);
     cascade
@@ -888,7 +923,7 @@ impl Book {
         .into_iter()
         .zip(shared.into_iter().chain(std::iter::repeat(None)))
         .map(|((font, name), axes)| {
-          let id = self.register(font, name, local);
+          let id = self.register(font, name, local, None);
           let face = &mut self.faces[id as usize];
           face.unkerned = features
             .iter()
@@ -938,7 +973,7 @@ impl Book {
     let instance = match self.names.get(&name) {
       Some(&known) => known,
       None => {
-        let instance = self.register(font.0, name, local);
+        let instance = self.register(font.0, name, local, Some(id));
         let face = &mut self.faces[instance as usize];
         (face.axes, face.unkerned, face.uses) = (axes, unkerned, uses);
         instance
@@ -969,7 +1004,7 @@ impl Book {
     let face = unsafe {
       CTFont::with_graphics_font(&font.graphics_font(ptr::null_mut()), 16., ptr::null(), None)
     };
-    let id = self.register(face, name, false);
+    let id = self.register(face, name, false, None);
     self.faces[id as usize].uses = uses;
     id
   }

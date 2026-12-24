@@ -40,7 +40,7 @@ pub(crate) fn sources(src: &str) -> Sources {
           }
         })
       };
-      (known("format(", &FONT_FORMATS, false) && known("tech(", &FONT_TECHS, true))
+      (known("format(", &FONT_FORMATS, false) && known("tech(", FONT_TECHS, true))
         .then(|| ("url", url.to_string()))
     })
     .collect()

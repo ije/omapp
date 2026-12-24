@@ -2,7 +2,12 @@ use super::*;
 
 impl Book {
   pub(super) fn shape(&mut self, text: &str, font_size: Pixels, spans: &[Span]) -> Line {
-    if spans.is_empty() {
+    // Color substitutions can depend on words on both sides of a space.
+    if spans.is_empty()
+      || spans
+        .iter()
+        .any(|span| self.face(span.font).layers.is_some())
+    {
       return self.shape_whole(text, font_size, spans, None);
     }
     if text.is_ascii()
@@ -735,7 +740,7 @@ impl Book {
         let mut id_raw = scratch.ids[k];
         glyphs.push(Glyph {
           x: px(x),
-          y: px(at.y as f32),
+          y: px(-at.y as f32),
           size: run_size,
           font: id,
           index: cursor.utf8 as u32,

@@ -140,6 +140,7 @@ pub fn line(
     len: text.len(),
     font: face,
     color: renderer::Color::BLACK,
+    palette: renderer::FontPalette::Normal,
     background_color: None,
     underline: None,
     strikethrough: None,

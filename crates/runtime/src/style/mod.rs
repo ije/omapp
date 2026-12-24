@@ -34,9 +34,9 @@ pub(crate) use ua::{SVG, presentation, svg_transform};
 
 pub(crate) use animation::{Frame, Motion};
 pub(crate) use text::{
-  LineHeight, case, case_ignorable, cursor, font, hyphenation, line_height, plaintext,
-  pseudo_content, push_full, restyle, row_aligns, selection_colors, spacing, starts_word, stretch,
-  styled_run, text_run, text_transform, word_break,
+  LineHeight, case, case_ignorable, cursor, font, font_palette, hyphenation, line_height,
+  plaintext, pseudo_content, push_full, restyle, row_aligns, selection_colors, spacing,
+  starts_word, stretch, styled_run, text_run, text_transform, word_break,
 };
 pub(crate) use used::{dark, drawable_canvas};
 

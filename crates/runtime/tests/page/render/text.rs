@@ -2057,6 +2057,45 @@ fn markers_follow_changed_and_shadow_counter_styles_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn color_font_layers_and_vertical_offsets_follow_the_palette_and_scroll() {
+  // X and Y have a palette on the left and the text color on the right. GPOS moves Y below X by 3 em.
+  let font = base64::Engine::encode(
+    &base64::engine::general_purpose::STANDARD,
+    include_bytes!("../../fonts/layers.woff2"),
+  );
+  run_hidden(
+    r#"
+      await load('page.html');
+      const check = async (x, y, want) => {
+        const image = await win.webContents.capturePage({ x, y, width: 1, height: 1 });
+        const rgb = [...image.toBitmap().subarray(0, 3)].reverse().join();
+        if (rgb !== want) fail(`at ${x},${y}: ${rgb} instead of ${want}`);
+      };
+      await draw(2);
+      await check(5, 8, '255,0,0');
+      await check(15, 8, '0,255,0');
+      await check(5, 68, '255,0,0');
+      await check(5, 108, '255,0,0');
+      await run("document.body.style.fontPalette = 'dark'; window.scrollTo(0, 60)");
+      await draw(2);
+      await check(5, 8, '0,0,255');
+      await check(15, 8, '0,255,0');
+      await check(5, 48, '0,0,255');
+    "#,
+    &[(
+      "page.html",
+      &format!(
+        "<style>@font-face{{font-family:Layers;src:url(data:font/woff2;base64,{font}) tech(color-COLRv0)}}\
+         body{{margin:0;height:1200px;font-palette:light}}div,textarea{{font:20px/20px Layers;\
+         font-kerning:normal;font-palette:inherit;color:lime;height:100px;padding:0;border:0}}</style>\
+         <div>XY</div><textarea>X</textarea>"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn font_faces_in_media_blocks_apply_only_while_the_block_matches() {
   let font = base64::Engine::encode(
     &base64::engine::general_purpose::STANDARD,

@@ -3,6 +3,7 @@ mod bidi;
 mod breaks;
 mod cache;
 mod caps;
+mod color;
 mod draw;
 mod hyphen;
 mod intercept;
@@ -488,9 +489,21 @@ impl Fonts {
   }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl Font {
+  fn axis(&self, tag: [u8; 4], weight: f32, min: f32, max: f32) -> Option<f32> {
+    let set = self.variations.iter().find(|(name, _)| *name == tag);
+    let value = set.map(|&(_, value)| value).or(match &tag {
+      b"wght" => Some(weight),
+      b"opsz" => self.optical_size,
+      _ => None,
+    })?;
+    Some(axis_value(tag, value, min, max))
+  }
+}
+
 /// The value of a variation axis that makes a face. Each value makes a face, so values that look the same
 /// share one: whole numbers for `wght` and `wdth`, and 256 steps on other axes.
-#[cfg(not(target_os = "windows"))]
 pub(crate) fn axis_value(tag: [u8; 4], value: f32, min: f32, max: f32) -> f32 {
   match &tag {
     b"wght" | b"wdth" => value.round(),

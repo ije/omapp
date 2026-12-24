@@ -89,6 +89,9 @@ pub(crate) fn restyle(
         if piece.color == base.color {
           piece.color = pseudo.color;
         }
+        if piece.palette == base.palette {
+          piece.palette = pseudo.palette;
+        }
         if piece.font.family == base.font.family {
           piece.font.family = pseudo.font.family.clone();
         }
@@ -283,6 +286,14 @@ pub(crate) fn styled_run(style: &Rc<Style>, units: &Lengths, len: usize) -> rend
   run
 }
 
+pub(crate) fn font_palette(style: &Style) -> renderer::FontPalette {
+  match style.get(Prop::FONT_PALETTE) {
+    Some("light") => renderer::FontPalette::Light,
+    Some("dark") => renderer::FontPalette::Dark,
+    _ => renderer::FontPalette::Normal,
+  }
+}
+
 pub(crate) fn text_run(style: &Style, units: &Lengths, len: usize) -> renderer::TextRun {
   let ink = (style.get(Prop::COLOR).and_then(paint)).unwrap_or(renderer::Color::BLACK);
   let lines = style.get(Prop::TEXT_DECORATION_LINE).unwrap_or("");
@@ -311,6 +322,7 @@ pub(crate) fn text_run(style: &Style, units: &Lengths, len: usize) -> renderer::
   renderer::TextRun {
     len,
     font: font(style),
+    palette: font_palette(style),
     color: style
       .get(Prop::WEBKIT_TEXT_FILL_COLOR)
       .and_then(color)
