@@ -96,9 +96,29 @@ impl State {
             Ok(Value::Null)
           }
           "bounds" => {
+            #[cfg(target_os = "macos")]
+            if !arguments[2].is_null() {
+              browser.set_layout(
+                serde_json::from_value(arguments[1].clone())?,
+                serde_json::from_value(arguments[2].clone())?,
+              )?;
+              return Ok(Value::Null);
+            }
             browser.set_bounds(serde_json::from_value(arguments[1].clone())?)?;
             Ok(Value::Null)
           }
+          #[cfg(target_os = "macos")]
+          "readBounds" => Ok(serde_json::json!(browser.bounds())),
+          #[cfg(target_os = "macos")]
+          "state" => Ok(
+            browser
+              .state(
+                arguments[1]
+                  .as_str()
+                  .context("Expected browser state key")?,
+              )?
+              .into(),
+          ),
           "command" => {
             browser.command(
               arguments[1].as_str().context("Expected browser command")?,

@@ -158,6 +158,9 @@ pub(super) fn scroll(
     }
   }
   state.dirty |= target != previous;
+  if target == previous && args[4].as_str() == Some("into") {
+    return Ok(Value::Null);
+  }
   state.geometry.sync_scroll();
   let [left, top] = [-target.x, -target.y].map(f32::from);
   Ok(json!(if turned { [-top, left] } else { [left, top] }))

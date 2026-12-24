@@ -18,6 +18,19 @@ pub(super) fn patch(build: &Build, window: &mut Window) {
     .map(|(&id, _)| id)
     .collect();
   for id in changed {
+    // A value and the field's attributes can change in one pass. Rebuild such a
+    // field with its new revision instead of replaying the value-only patch.
+    if view
+      .kept
+      .borrow()
+      .get(&id)
+      .is_some_and(|old| old.in_place().is_some() && old.subtree() != build.info[id].subtree)
+      || view.repaint.borrow().contains(&id)
+    {
+      view.recolors.borrow_mut().remove(&id);
+      view.repaint.borrow_mut().insert(id);
+      continue;
+    }
     let Some(patch) = view.patches.borrow_mut().remove(&id) else {
       continue;
     };

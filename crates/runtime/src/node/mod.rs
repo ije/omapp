@@ -962,7 +962,7 @@ impl State {
         let mut codec = Codec::new(
           args[0].as_str().unwrap_or(""),
           args[1] == true,
-          args[2].as_i64(),
+          args.get(2),
           args[3].as_u64(),
           dictionary,
         )?;

@@ -130,6 +130,12 @@ pub(crate) fn call(
       return Ok(json!(terminal.spawn(&argv, shell, &env, cwd)?));
     }
     "write" => terminal.write(number(1) as u32, crate::node::bytes(&args[2])?),
+    "limit" => {
+      terminal.limit = [1, 2].map(|i| match number(i) as u16 {
+        0 => u16::MAX,
+        n => n,
+      })
+    }
     "key" => {
       let name = args[2].as_str().unwrap_or("");
       let text = args[3].as_str().unwrap_or("");

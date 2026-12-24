@@ -679,8 +679,12 @@ export interface WebPreferences {
 /** The `webPreferences` of a `WebContentsView`. Other keys, and other values of the security keys, throw an error. */
 export interface WebContentsViewWebPreferences {
   partition?: string
+  /** macOS. Bundled script in a private WebKit content world with view-scoped IPC. */
+  preload?: string
+  /** macOS. Unprivileged bundled script in the webpage's own world. */
+  pageScript?: string
   javascript?: boolean
-  /** Accepted for compatibility. */
+  /** Allows opening Web Inspector on macOS. */
   devTools?: boolean
   nodeIntegration?: false
   nodeIntegrationInWorker?: false
@@ -693,10 +697,29 @@ export interface WebContentsViewWebPreferences {
   webviewTag?: false
 }
 
+/** macOS. Pin edges to window content insets in points. Opposite edges stretch the view. */
+export interface WebContentsViewAnchors {
+  left?: number
+  top?: number
+  right?: number
+  bottom?: number
+  maxWidth?: number
+  maxHeight?: number
+  /** The first matching window width sets the view width to clamp(min, windowWidth * fraction, max) + offset. */
+  widthRules?: readonly { upTo: number; fraction: number; min?: number; max?: number; offset?: number }[]
+}
+
 /** Shows a page in the system web view (WKWebView, WebView2 or WebKitGTK) above the window. */
 export declare class WebContentsView extends View {
   constructor(options?: { webPreferences?: WebContentsViewWebPreferences; webContents?: WebContentsViewWebContents })
   readonly webContents: WebContentsViewWebContents
+  setBounds(bounds: Rectangle, anchors?: WebContentsViewAnchors): void
+  /** macOS. Fit this logical size into the view. Pass null to follow the view bounds. */
+  setViewportSize(size: Size | null): void
+  getViewportSize(): Size | null
+  /** macOS 13+. Hide these view-local regions and pass their pointer events through. */
+  setExcludedRects(rects: readonly (Rectangle & { radius?: number })[]): void
+  getExcludedRects(): (Rectangle & { radius: number })[]
 }
 
 // Web contents
@@ -910,7 +933,7 @@ export interface Debugger extends EventEmitter<{ detach: [event: Event, reason: 
 export declare class WebContents extends EventEmitter<WebContentsEvents> {
   private constructor()
   static getAllWebContents(): (BrowserWindowWebContents | WebContentsViewWebContents)[]
-  static getFocusedWebContents(): BrowserWindowWebContents | null
+  static getFocusedWebContents(): BrowserWindowWebContents | WebContentsViewWebContents | null
   static fromId(id: number): BrowserWindowWebContents | WebContentsViewWebContents | undefined
   static fromFrame(frame: WebFrameMain): BrowserWindowWebContents | WebContentsViewWebContents | undefined
   static fromDevToolsTargetId(targetId: string): BrowserWindowWebContents | WebContentsViewWebContents | undefined
@@ -1083,9 +1106,16 @@ export interface BrowserWindowWebContents extends WebContents {
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
 }
 
-/** The web contents of a `WebContentsView`. `send()` does nothing, as the page has no preload. */
+/** The web contents of a `WebContentsView`. */
 export interface WebContentsViewWebContents extends WebContents {
   getType(): 'browserView'
+  /** macOS. Return keyboard focus to the host if this view has it. */
+  blur(): void
+  /** macOS. Record the view to a new H.264 MP4 file at an absolute path. */
+  startRecording(options: { path: string; frameRate?: number }): Promise<void>
+  /** macOS. A transparent PNG over the recorded content only. Pass null to clear it. */
+  setRecordingOverlay(png: Uint8Array | null): void
+  stopRecording(): Promise<void>
 }
 
 export declare const webContents: typeof WebContents
@@ -1475,14 +1505,13 @@ export declare const terminal: {
   Session: { new (options?: TerminalSessionOptions): TerminalSession; prototype: TerminalSession }
 }
 
-/** Always reports a zoom of 1, and its setters do nothing. */
 export declare const webFrame: {
   getZoomFactor(): number
   getZoomLevel(): number
   setZoomFactor(factor: number): void
   setZoomLevel(level: number): void
   setVisualZoomLevelLimits(minimumLevel: number, maximumLevel: number): void
-  insertCSS(css: string): string
+  insertCSS(css: string, options?: { cssOrigin?: 'author' | 'user' }): string
   removeInsertedCSS(key: string): void
 }
 
@@ -1818,6 +1847,7 @@ export declare const clipboard: {
   /** Takes a pasteboard type or a MIME type from `availableFormats()`. */
   has(format: string, type?: 'selection' | 'clipboard'): boolean
   write(data: { text?: string; html?: string; rtf?: string; image?: NativeImage }, type?: 'selection' | 'clipboard'): void
+  write(items: ClipboardItem[]): Promise<void>
   clear(type?: 'selection' | 'clipboard'): void
   /** The data of a pasteboard type as text. */
   read(format: string): string
@@ -2007,9 +2037,15 @@ export declare const crashReporter: {
   getParameters(): Record<string, string>
 }
 
-/** Returns no sources. */
+export interface DesktopCapturerSource {
+  id: string
+  name: string
+  display_id: string
+  thumbnail: NativeImage
+  appIcon: NativeImage | null
+}
 export declare const desktopCapturer: {
-  getSources(options: { types: ('screen' | 'window')[]; thumbnailSize?: Size; fetchWindowIcons?: boolean }): Promise<never[]>
+  getSources(options: { types: ('screen' | 'window')[]; thumbnailSize?: Size; fetchWindowIcons?: boolean }): Promise<DesktopCapturerSource[]>
   isDisplayMediaSystemPickerAvailable(): false
 }
 

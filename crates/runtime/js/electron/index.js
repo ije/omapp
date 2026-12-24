@@ -1,4 +1,4 @@
-globalThis.__omappElectron = (call, EventEmitter, ready) => {
+globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
   class NativeImage {
     #png; #width; #height; #template = false; #bitmap = null;
     constructor(png, width, height) { this.#png = png; this.#width = width; this.#height = height; }
@@ -94,7 +94,24 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     checkForUpdates() { queueMicrotask(() => autoUpdater.emit('error', new Error('Could not get code signature for running application'))); },
   });
 
-  const desktopCapturer = Object.freeze({ getSources: async () => [], isDisplayMediaSystemPickerAvailable: () => false });
+  const desktopCapturer = Object.freeze({
+    async getSources({ types, thumbnailSize = { width: 150, height: 150 }, fetchWindowIcons = false }) {
+      if (!Array.isArray(types) || !types.length || types.some(type => type !== 'screen' && type !== 'window'))
+        throw new TypeError('Expected screen or window source types');
+      if (process.platform !== 'darwin') return [];
+      const sources = await later('desktop.sources', {
+        screen: types.includes('screen'), window: types.includes('window'),
+        width: thumbnailSize.width, height: thumbnailSize.height, icons: !!fetchWindowIcons
+      });
+      if (sources.error) throw new Error(sources.error);
+      return Promise.all(sources.map(async ({ id, name, display_id, png, path }) => ({
+        id, name, display_id,
+        thumbnail: png ? decode(Buffer.from(png, 'base64')) : empty(),
+        appIcon: path ? await fileIcon(path).catch(() => null) : null,
+      })));
+    },
+    isDisplayMediaSystemPickerAvailable: () => false
+  });
   // Crash reports are not collected.
   const crashReporter = Object.freeze({ start() {}, getLastCrashReport: () => null, getUploadedReports: () => [], getUploadToServer: () => false, setUploadToServer() {}, addExtraParameter() {}, removeExtraParameter() {}, getParameters: () => ({}) });
   class ClipboardItem {

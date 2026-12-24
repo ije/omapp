@@ -1032,45 +1032,26 @@ impl StyleCache {
             .zip(&sheets)
             .all(|(a, b)| Rc::ptr_eq(a, b))
       });
-      type Fresh = (Vec<Vec<bool>>, Vec<(Rc<Stylesheet>, usize)>);
-      let fresh = |old: &[Rc<Stylesheet>]| -> Option<Fresh> {
-        let mut next = 0;
-        let mut fresh = Vec::new();
-        let mut gone = Vec::new();
+      let fresh = |mut old: &[Rc<Stylesheet>]| -> Option<Vec<Vec<bool>>> {
+        let mut fresh = Vec::with_capacity(sheets.len());
         for sheet in &sheets {
           let mut flags = vec![false; sheet.0.len()];
-          match old.get(next) {
-            Some(previous) if Rc::ptr_eq(previous, sheet) => next += 1,
-            Some(previous)
-              if self
-                .derived
-                .get(&Rc::as_ptr(sheet))
-                .is_some_and(|(weak, base, ..)| {
-                  weak.as_ptr() == Rc::as_ptr(sheet) && Rc::ptr_eq(base, previous)
-                }) =>
-            {
-              next += 1;
-              let (_, base, inserted, removed) = &self.derived[&Rc::as_ptr(sheet)];
-              for &index in inserted {
-                *flags.get_mut(index)? = true;
-              }
-              gone.extend(removed.iter().map(|&index| (base.clone(), index)));
+          // Identical style elements share a parsed sheet. Consume each occurrence just once.
+          if let Some(at) = old.iter().position(|prev| Rc::ptr_eq(prev, sheet)) {
+            old = &old[at + 1..];
+          } else if let Some((_, base, inserted)) = self.derived.get(&Rc::as_ptr(sheet))
+            && let Some(at) = old.iter().position(|prev| Rc::ptr_eq(prev, base))
+          {
+            old = &old[at + 1..];
+            for &index in inserted {
+              *flags.get_mut(index)? = true;
             }
-            // A sheet in the place of one that left, like a `<style>` with new text, loses all old rules.
-            Some(previous)
-              if !sheets.iter().any(|sheet| Rc::ptr_eq(sheet, previous))
-                && !old.iter().any(|previous| Rc::ptr_eq(previous, sheet)) =>
-            {
-              next += 1;
-              flags.fill(true);
-              gone.extend((0..previous.0.len()).map(|index| (previous.clone(), index)));
-            }
-            _ if old.iter().any(|previous| Rc::ptr_eq(previous, sheet)) => return None,
-            _ => flags.fill(true),
+          } else {
+            flags.fill(true);
           }
           fresh.push(flags);
         }
-        (next == old.len()).then_some((fresh, gone))
+        Some(fresh)
       };
       let incremental = exact
         .is_none()
@@ -1085,7 +1066,7 @@ impl StyleCache {
         .flatten();
       let scope = match (exact, incremental) {
         (Some(scope), _) => scope,
-        (None, Some((index, (fresh, gone)))) => {
+        (None, Some((index, fresh))) => {
           let mut new = Vec::new();
           for index in sources.clone() {
             let (sheet, flags) = (&sheets[index], &fresh[index]);
@@ -1107,41 +1088,34 @@ impl StyleCache {
             }
           }
           collected.rank();
-          let mut removed = blank();
-          for (sheet, index) in &gone {
-            if let Some(rule) = sheet.0.get(*index) {
-              removed.rule(rule, None, None);
-            }
-          }
           let cached = &mut self.scopes[index];
-          let removed: rustc_hash::FxHashSet<_> = removed
+          // Match retained rules in cascade order. Removing one copy must leave the other copies live.
+          let mut author: Vec<usize> = (0..cached.rules.len())
+            .filter(|&order| !matches!(cached.rules[order].2.origin, AGENT | DELETED))
+            .collect();
+          author.sort_by_key(|&order| cached.keys[order]);
+          let mut deleted = vec![false; cached.rules.len()];
+          let mut retained = collected
             .rules
             .iter()
-            .map(|rule| Rc::as_ptr(rule.0))
-            .collect();
-          let deleted: Vec<bool> = (cached.rules.iter())
-            .map(|rule| removed.contains(&Rc::as_ptr(&rule.0)))
-            .collect();
-          // Preserve deleted rule positions with DELETED origin and no declarations or keys.
-          let mut author: Vec<usize> = (0..cached.rules.len())
-            .filter(|&order| {
-              !matches!(cached.rules[order].2.origin, AGENT | DELETED) && !deleted[order]
-            })
-            .collect();
+            .zip(&new)
+            .filter(|(_, flag)| !**flag)
+            .peekable();
+          author.retain(|&order| {
+            if let Some(((selectors, ..), _)) = retained.peek()
+              && Rc::ptr_eq(selectors, &cached.rules[order].0)
+            {
+              retained.next();
+              return true;
+            }
+            deleted[order] = true;
+            false
+          });
           let dead = (cached.rules.iter().zip(&deleted))
             .filter(|(rule, deleted)| **deleted || rule.2.origin == DELETED)
             .count();
-          author.sort_by_key(|&order| cached.keys[order]);
-          let old = new.iter().filter(|flag| !**flag).count();
-          let same = old == author.len()
-            && collected.layers == cached.layers
-            && collected
-              .rules
-              .iter()
-              .zip(&new)
-              .filter(|(_, flag)| !**flag)
-              .zip(&author)
-              .all(|(((selectors, ..), _), &order)| Rc::ptr_eq(selectors, &cached.rules[order].0));
+          let old = author.len();
+          let same = retained.next().is_none() && collected.layers == cached.layers;
           // A scope with more deleted rules than live ones is built again, so it does not grow.
           let mut room = same && dead * 2 <= cached.rules.len() + new.len() - old;
           let mut keys = Vec::new();

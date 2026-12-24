@@ -329,6 +329,7 @@ impl Grid {
       // The page reads the new size in its next task.
       crate::jsc::Waker::current().wake();
     }
+    let cells = [0, 1].map(|i| cells[i].min(terminal.limit[i]));
     terminal.focus(focused);
     let mut frame: Frame = unsafe { std::mem::zeroed() };
     if terminal.frame(&mut frame) {

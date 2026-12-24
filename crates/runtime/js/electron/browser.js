@@ -16,7 +16,11 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     }
     // An older system web view may have no highlights: it still counts the matches.
     const marks = typeof Highlight === 'function' && CSS.highlights, fresh = !!marks && !marks.has('omapp-find');
-    if (marks) marks.set('omapp-find', new Highlight(...ranges));
+    if (marks) {
+      marks.get('omapp-find')?.clear();
+      marks.get('omapp-find-active')?.clear();
+      marks.set('omapp-find', new Highlight(...ranges));
+    }
     if (!ranges.length) { if (marks) marks.delete('omapp-find-active'); return { fresh, matches: 0, activeMatchOrdinal: 0, selectionArea: { x: 0, y: 0, width: 0, height: 0 } }; }
     const index = ((active - 1) % ranges.length + ranges.length) % ranges.length, range = ranges[index];
     if (marks) marks.set('omapp-find-active', Object.assign(new Highlight(range), { priority: 1 }));
@@ -50,7 +54,16 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     openDevTools() {}
     closeDevTools() {}
     isCrashed() { return false; }
-    startDrag() {}
+    startDrag({ file, files, icon }) {
+      if (__platformName !== 'darwin') return;
+      const window = this.getOwnerBrowserWindow() ?? layouts.get(owners.get(this))?.window;
+      if (!window || window.isDestroyed()) return;
+      call('native.window.dragFiles', {
+        window: Number(window.getNativeWindowHandle().readBigUInt64LE()),
+        files: files?.length ? files : [file],
+        icon: typeof icon === 'string' ? icon : icon.toDataURL(),
+      });
+    }
     sendInputEvent() {}
     copyImageAt() {}
     executeJavaScriptInIsolatedWorld(_world, scripts) { return Promise.all(scripts.map(({ code }) => this.executeJavaScript(code))).then(results => results.at(-1)); }
@@ -126,6 +139,36 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     }
   }
   class WebContents extends Contents {
+    #preload;
+    #inspectable;
+    #state(key) {
+      return __platformName === 'darwin' && !this.#destroyed && call('browser.state', this.id, key);
+    }
+    setAudioMuted(muted) {
+      if (__platformName !== 'darwin') return super.setAudioMuted(muted);
+      call('browser.command', this.id, 'mute', muted);
+    }
+    isAudioMuted() { return this.#state('muted'); }
+    isCurrentlyAudible() { return this.#state('audible'); }
+    reloadIgnoringCache() {
+      if (__platformName !== 'darwin') return super.reloadIgnoringCache();
+      call('browser.command', this.id, 'reloadOrigin', null);
+    }
+    openDevTools() {
+      if (__platformName === 'darwin' && this.#inspectable) call('browser.command', this.id, 'inspector', true);
+    }
+    closeDevTools() {
+      if (__platformName === 'darwin' && this.#inspectable) call('browser.command', this.id, 'inspector', false);
+    }
+    isDevToolsOpened() { return this.#inspectable && this.#state('inspector'); }
+    toggleDevTools() { this.isDevToolsOpened() ? this.closeDevTools() : this.openDevTools(); }
+    startRecording({ path, frameRate = 30 }) { return this._request('record', { path, frameRate }); }
+    setRecordingOverlay(png) {
+      if (png !== null && !(png instanceof Uint8Array)) throw new TypeError('Expected PNG bytes or null');
+      call('browser.command', this.id, 'recordingOverlay', png?.toBase64() ?? null);
+    }
+    isBeingCaptured() { return this.#state('recording'); }
+    stopRecording() { return this._request('finishRecording', {}); }
     #destroyed = false;
     #url = '';
     #title = '';
@@ -139,7 +182,9 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       super();
       // As in Electron, the user agent of the session applies to its new web contents.
       const agent = agents.get(options.partition || 'persist:default');
-      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
+      this.#preload = options.preload;
+      this.#inspectable = options.devTools !== false;
+      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, navigation: true, preload: options.preload, pageScript: options.pageScript, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
       this.#agent = agent;
       this.#partition = options.partition;
       contents.set(this.id, this);
@@ -209,7 +254,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     hostWebContents = null;
     devToolsWebContents = null;
     getType() { return 'browserView'; }
-    isFocused() { return false; }
+    isFocused() { return this.#state('focused'); }
     getOSProcessId() { return process.pid; }
     getProcessId() { return process.pid; }
     getUserAgent() { return this.#agent ?? this.session.getUserAgent(); }
@@ -220,7 +265,10 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     removeInsertedCSS(key) { return this.executeJavaScript(`document.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
     postMessage() {}
     insertText(text) { return this.executeJavaScript(`Document.prototype.execCommand.call(document,'insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
-    send() {}
+    send(channel, ...args) {
+      if (typeof channel !== 'string') throw new TypeError('Expected an IPC channel');
+      if (this.#preload) call('browser.command', this.id, 'send', { channel, args });
+    }
     // These run in the page, with the same code on each system. Page scripts can't paste, so the clipboard commands use WKWebView.
     #exec(command) { this.executeJavaScript(`Document.prototype.execCommand.call(document,'${command}')`).catch(() => {}); }
     #clipboard(name, selector) { if (!__platformAvailable('WebContentsView.copy')) throw Error(`webContents.${name}` + __platformErrorSuffix); call('browser.command', this.id, 'edit', selector); }
@@ -237,6 +285,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     reload() { call('browser.command', this.id, 'reload', null); }
     stop() { call('browser.command', this.id, 'stop', null); }
     focus() { call('browser.command', this.id, 'focus', null); }
+    blur() { if (__platformName === 'darwin') call('browser.command', this.id, 'blur', null); }
     getZoomFactor() { return this.#zoom; }
     setZoomFactor(value) {
       // As in Electron, any factor above 0 is kept, and the page shows it within the limits of the browser.
@@ -297,6 +346,16 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       }
       else if (event.type === 'did-finish-load') this.emit(event.type, eventOf());
       else if (event.type === 'render-process-gone') this.emit(event.type, eventOf(), { reason: 'crashed', exitCode: 0 });
+      else if (event.type === 'audio-state-changed') {
+        this.emit(event.type, eventOf({ audible: event.audible }));
+      }
+      else if (event.type === 'preload-error') this.emit(event.type, eventOf(), this.#preload, new Error(event.error));
+      else if (event.type === 'guest-ipc' && this.#preload) {
+        const message = eventOf({ sender: this, senderFrame: this.mainFrame, frameId: 1, processId: 0, reply: (channel, ...args) => this.send(channel, ...args) });
+        const { host, channel, args } = event.data;
+        if (!host) this.ipc.emit(channel, message, ...args);
+        this.emit('ipc-message', message, channel, ...args);
+      }
       else if (event.type === 'message' && (event.data?.kind === 'console' || event.data?.kind === 'error')) {
         const level = event.data.kind === 'error' ? 'error' : { log: 'info', info: 'info', warn: 'warning', error: 'error', debug: 'debug' }[event.data.level] ?? 'info';
         const message = event.data.kind === 'error' ? String(event.data.message ?? '') : (event.data.args ?? []).join(' '), line = event.data.line ?? 0, source = event.data.source ?? event.url ?? '';
@@ -349,7 +408,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     if (webContents && owners.get(webContents) === view && !webContents.isDestroyed()) {
       if (window && (window !== state.window || reorder)) call('browser.attach', webContents.id, window.id);
       else if (!window && state.window) call('browser.detach', webContents.id);
-      call('browser.bounds', webContents.id, [x, y, state.bounds.width, state.bounds.height]);
+      call('browser.bounds', webContents.id, [x, y, state.bounds.width, state.bounds.height], state.anchors ?? null);
       if (visible !== state.shown) call('browser.command', webContents.id, 'visible', visible);
     }
     Object.assign(state, { window, x, y, shown: visible });
@@ -383,16 +442,39 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       layouts.get(view).parent = null;
       sync(view);
     }
-    setBounds(bounds) {
+    setBounds(bounds, anchors) {
       const values = ['x', 'y', 'width', 'height'].map(key => bounds[key]);
       if (!values.every(Number.isInteger) || values[2] < 0 || values[3] < 0) throw new TypeError('Invalid view bounds');
       const state = layouts.get(this);
-      if (values[0] === state.bounds.x && values[1] === state.bounds.y && values[2] === state.bounds.width && values[3] === state.bounds.height) return;
+      let edges = null;
+      if (anchors != null) {
+        if (__platformName !== 'darwin' || !(this instanceof WebContentsView)) throw new TypeError('Anchors require a macOS WebContentsView');
+        edges = ['left', 'top', 'right', 'bottom', 'maxWidth', 'maxHeight'].map(key => anchors[key] ?? null);
+        if (edges.some((value, i) => value !== null && (!Number.isInteger(value) || i >= 4 && value < 0))) throw new TypeError('Invalid view anchors');
+        for (const { upTo, fraction, min = 0, max = Number.MAX_SAFE_INTEGER, offset = 0 } of anchors.widthRules ?? []) {
+          if (![upTo, fraction, min, max, offset].every(Number.isFinite) || upTo < 0 || fraction < 0 || fraction > 1 || min < 0 || max < min) {
+            throw new TypeError('Invalid view width rule');
+          }
+          edges.push(upTo, fraction, min, max, offset);
+        }
+        if (edges.every(value => value === null)) edges = null;
+      }
+      if (values[0] === state.bounds.x && values[1] === state.bounds.y && values[2] === state.bounds.width && values[3] === state.bounds.height &&
+          (edges ? edges.length === state.anchors?.length && edges.every((value, i) => state.anchors[i] === value) : !state.anchors)) return;
+      state.anchors = edges;
       state.bounds = { x: values[0], y: values[1], width: values[2], height: values[3] };
       sync(this);
       this.emit('bounds-changed');
     }
-    getBounds() { return { ...layouts.get(this).bounds }; }
+    getBounds() {
+      const state = layouts.get(this);
+      if (state.anchors && state.window && owners.get(this.webContents) === this && !this.webContents.isDestroyed()) {
+        const [x, y, width, height] = call('browser.readBounds', this.webContents.id);
+        const parent = layouts.get(state.parent);
+        return { x: x - parent.x, y: y - parent.y, width, height };
+      }
+      return { ...state.bounds };
+    }
     setVisible(visible) {
       if (typeof visible !== 'boolean') throw new TypeError('Expected visibility boolean');
       const state = layouts.get(this);
@@ -405,11 +487,30 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     setBackgroundColor() {} setBorderRadius() {} setBackgroundBlur() {} setLayout() {}
   }
   class WebContentsView extends View {
+    #viewport = null;
+    getViewportSize() { return this.#viewport && { ...this.#viewport }; }
+    setViewportSize(size) {
+      const viewport = size === null ? null : { width: size.width, height: size.height };
+      if (viewport ? this.#viewport && viewport.width === this.#viewport.width && viewport.height === this.#viewport.height : !this.#viewport) return;
+      call('browser.command', this.webContents.id, 'viewport', viewport);
+      this.#viewport = viewport;
+    }
+    #excluded = [];
+    getExcludedRects() { return this.#excluded.map(rect => ({ ...rect })); }
+    setExcludedRects(rects) {
+      const areas = rects.map(({ x, y, width, height, radius = 0 }) => ({ x, y, width, height, radius }));
+      if (areas.length === this.#excluded.length && areas.every(({ x, y, width, height, radius }, i) => {
+        const r = this.#excluded[i];
+        return r.x === x && r.y === y && r.width === width && r.height === height && r.radius === radius;
+      })) return;
+      call('browser.command', this.webContents.id, 'exclude', areas);
+      this.#excluded = areas;
+    }
     constructor(options = {}) {
       super();
       const preferences = options.webPreferences ?? {};
       for (const [key, value] of Object.entries(preferences))
-        if (value !== undefined && (key === 'partition' ? typeof value !== 'string' : key === 'javascript' || key === 'devTools' ? typeof value !== 'boolean' : !Object.hasOwn(safe, key) || safe[key] !== value)) throw new Error(`Unsupported webPreferences option: ${key}`);
+        if (value !== undefined && (['partition', 'preload', 'pageScript'].includes(key) ? typeof value !== 'string' : key === 'javascript' || key === 'devTools' ? typeof value !== 'boolean' : !Object.hasOwn(safe, key) || safe[key] !== value)) throw new Error(`Unsupported webPreferences option: ${key}`);
       const webContents = options.webContents ?? new WebContents(preferences);
       if (!(webContents instanceof WebContents) || webContents.isDestroyed()) throw new TypeError('Expected a live WebContents');
       if (owners.has(webContents)) {
@@ -467,8 +568,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #data(operation, arguments_, empty = null) { return this.#live() || __platformAvailable('session.clearStorageData') || this.isPersistent() ? this.#contents()._request(operation, arguments_) : Promise.resolve(empty); }
     get storagePath() { return null; }
     get availableSpellCheckerLanguages() { return []; }
-    clearStorageData() { return this.#data('clearStorage', {}); }
-    clearCache() { return this.clearStorageData(); }
+    clearStorageData({ storages } = {}) { return this.#data('clearStorage', { storages }); }
+    clearCache() { return this.#data('clearStorage', { cache: true }); }
     clearAuthCache() { return Promise.resolve(); }
     clearHostResolverCache() { return Promise.resolve(); }
     flushStorageData() {}
@@ -544,6 +645,13 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     listener(details, answer);
   };
   return { Contents, View, WebContentsView, session, safe, poll, hooks, webRequest, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
+    focused(window) {
+      if (__platformName !== 'darwin' || !window) return;
+      for (const page of contents.values()) {
+        const state = layouts.get(owners.get(page));
+        if (state?.window === window && state.shown && page.isFocused()) return page;
+      }
+    },
     contentView(window, options) {
       const view = new View(), state = layouts.get(view);
       state.root = state.window = window;
@@ -662,7 +770,24 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     // Linux lists every MIME type, as Electron does there.
     availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type] ?? (process.platform === 'linux' && type.includes('/') && type)).filter(Boolean))] : [],
     has: format => clip && (native('clipboard.formats').includes(format) || clipboard.availableFormats().includes(format)),
-    clear: () => { if (clip) native('clipboard.clear'); }, write: data => write('clipboard.write', data),
+    clear: () => { if (clip) native('clipboard.clear'); },
+    write(data) {
+      if (!Array.isArray(data)) return write('clipboard.write', data);
+      return (async () => {
+        if (data.length !== 1) throw new TypeError('Expected one ClipboardItem');
+        const [item] = data, values = {};
+        for (const type of item.types) {
+          const key = Object.keys(pasteboard).find(key => formats[pasteboard[key]] === type);
+          if (!key) throw new TypeError('Unsupported clipboard type: ' + type);
+          const blob = await item.getType(type);
+          if (key === 'image') {
+            values.image = nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
+            if (values.image.isEmpty()) throw new TypeError('Invalid clipboard image');
+          } else values[key] = await blob.text();
+        }
+        write('clipboard.write', values);
+      })();
+    },
     read: format => read('clipboard.read', String(format)).toString(),
   });
   const shell = Object.freeze({
@@ -718,18 +843,25 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       themeSource = value;
     },
   });
+  const secureStorage = async (op, data = '') => {
+    if (__platformName !== 'darwin') return native(op, data);
+    const reply = await later('safeStorage.async', { op, data });
+    if (reply.error) throw new Error(reply.error);
+    return reply.value;
+  };
+  const encryptedText = bytes => {
+    if (!ArrayBuffer.isView(bytes)) throw new TypeError('Expected encrypted bytes');
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  };
   const safeStorage = Object.freeze({
     isEncryptionAvailable: () => __platformAvailable('safeStorage.isEncryptionAvailable') && native('safeStorage.available'),
-    isAsyncEncryptionAvailable: async () => safeStorage.isEncryptionAvailable(),
-    encryptStringAsync: async value => safeStorage.encryptString(value),
-    decryptStringAsync: async bytes => ({ shouldReEncrypt: false, result: safeStorage.decryptString(bytes) }),
+    isAsyncEncryptionAvailable: async () => __platformName === 'darwin' ? secureStorage('safeStorage.available') : safeStorage.isEncryptionAvailable(),
+    encryptStringAsync: async value => Buffer.from(await secureStorage('safeStorage.encrypt', String(value)), 'base64'),
+    decryptStringAsync: async bytes => ({ shouldReEncrypt: false, result: await secureStorage('safeStorage.decrypt', encryptedText(bytes)) }),
     setUsePlainTextEncryption() {},
     getSelectedStorageBackend: () => 'unknown',
     encryptString: value => Buffer.from(native('safeStorage.encrypt', String(value)), 'base64'),
-    decryptString: bytes => {
-      if (!ArrayBuffer.isView(bytes)) throw new TypeError('Expected encrypted bytes');
-      return native('safeStorage.decrypt', Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'));
-    },
+    decryptString: bytes => native('safeStorage.decrypt', encryptedText(bytes)),
   });
   class Notification extends EventEmitter {
     #id;
@@ -803,7 +935,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const serialize = (menu, items) => menu.items.map(item => {
     item.menu = menu;
     items.set(++nextNativeID, item);
-    return { label: String(item.label), type: String(item.type), ...(item.role ? { role: item.role.toLowerCase() } : {}), ...(item.accelerator && item.registerAccelerator !== false ? { accelerator: String(item.accelerator) } : {}), ...(item.toolTip ? { toolTip: String(item.toolTip) } : {}), ...(item.accessibilityLabel ? { accessibilityLabel: String(item.accessibilityLabel) } : {}), ...(item.sublabel ? { sublabel: String(item.sublabel) } : {}), ...(item.icon ? { icon: icon(item.icon) } : {}), enabled: !!item.enabled, visible: !!item.visible, checked: !!item.checked, click: nextNativeID, ...(item.submenu ? { submenu: serialize(item.submenu, items) } : {}) };
+    return { label: String(item.label), type: String(item.type), ...(item.role ? { role: item.role.toLowerCase() } : {}), ...(item.accelerator && item.registerAccelerator !== false ? { accelerator: String(item.accelerator), acceleratorWorksWhenHidden: !!item.acceleratorWorksWhenHidden } : {}), ...(item.toolTip ? { toolTip: String(item.toolTip) } : {}), ...(item.accessibilityLabel ? { accessibilityLabel: String(item.accessibilityLabel) } : {}), ...(item.sublabel ? { sublabel: String(item.sublabel) } : {}), ...(item.icon ? { icon: icon(item.icon) } : {}), enabled: !!item.enabled, visible: !!item.visible, checked: !!item.checked, click: nextNativeID, ...(item.submenu ? { submenu: serialize(item.submenu, items) } : {}) };
   });
   class Menu extends EventEmitter {
     constructor() { super(); this.items = []; }
@@ -1160,5 +1292,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     popup?.menu.emit('menu-will-close', eventOf());
     popup?.callback?.();
   };
-  return { clipboard, shell, dialog, parent, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
+  const api = { clipboard, shell, dialog, parent, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
+  return Object.defineProperty(api, 'later', { value: later });
 };

@@ -124,20 +124,26 @@ impl Scene {
     }
   }
 
-  // `None` when the span left its layer, or made keyed or snapshot layers, which a copy can't keep.
+  // A span that paused and resumed an outer scroll leaves a new range open. Its end
+  // belongs to a later paint, so replaying the span alone would clip unrelated layers.
   pub(crate) fn span(&self, mark: Mark) -> Option<Span> {
     let layer = self.active.last().copied().unwrap_or(0);
+    let crossed = |start: u32, end: usize, open: &[usize]| {
+      start as usize != end && open.iter().any(|&at| (start as usize..end).contains(&at))
+    };
     (layer as u32 == mark.layer
       && self.keyed.len() as u32 == mark.keyed
-      && self.shots.len() as u32 == mark.shots)
-      .then(|| Span {
-        layer: mark.layer,
-        instances: [mark.instances, self.layers[layer].instances.len() as u32],
-        nested: [mark.nested, self.layers[layer].nested.len() as u32],
-        layers: [mark.layers, self.layers.len() as u32],
-        scrolls: [mark.scrolls, self.scrolls.len() as u32],
-        cuts: [mark.cuts, self.cuts.len() as u32],
-      })
+      && self.shots.len() as u32 == mark.shots
+      && !crossed(mark.scrolls, self.scrolls.len(), &self.open)
+      && !crossed(mark.cuts, self.cuts.len(), &self.cutting))
+    .then(|| Span {
+      layer: mark.layer,
+      instances: [mark.instances, self.layers[layer].instances.len() as u32],
+      nested: [mark.nested, self.layers[layer].nested.len() as u32],
+      layers: [mark.layers, self.layers.len() as u32],
+      scrolls: [mark.scrolls, self.scrolls.len() as u32],
+      cuts: [mark.cuts, self.cuts.len() as u32],
+    })
   }
 
   // What a span drew, with layers and places relative to it, to compare a span of the last paint with a new one.

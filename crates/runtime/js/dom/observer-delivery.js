@@ -1,6 +1,7 @@
 // The focus fixup checks the focused element again only after a DOM change, or while its box is hidden or inert.
 let focusAt = -1;
-internal.__omappLayout = () => {
+internal.__omappLayout = resized => {
+  if (resized) internal.__omappDispatch('window:resize', [0]);
   if (active && (focusAt !== version || marks[active._id] & 80)) {
     focusAt = version;
     observing = true;

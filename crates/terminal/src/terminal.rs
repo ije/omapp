@@ -57,6 +57,8 @@ struct Info {
   offset: u64,
   title: Str,
   pwd: Str,
+  selection: [u32; 4],
+  selected: bool,
 }
 
 enum Vt {}
@@ -270,7 +272,7 @@ fn path_of(pwd: &str) -> String {
 }
 
 impl State {
-  fn send(&mut self, bytes: Vec<u8>) {
+  fn send(&mut self, bytes: Vec<u8>, reply: bool) {
     if bytes.is_empty() {
       return;
     }
@@ -295,6 +297,9 @@ impl State {
       None => {
         self.events.push_str("[\"data\",");
         quote(&mut self.events, &String::from_utf8_lossy(&bytes));
+        if reply {
+          self.events.push_str(",true");
+        }
         self.events.push_str("],");
       }
     }
@@ -310,9 +315,9 @@ impl State {
   }
 
   // Applies what the terminal asked for in the last call.
-  fn settle(&mut self) {
+  fn settle(&mut self, reply: bool, mods: u32) {
     let effects = std::mem::take(&mut *self.effects);
-    self.send(effects.replies);
+    self.send(effects.replies, reply);
     for (kind, text) in effects.events {
       match kind {
         0 => self.events.push_str("[\"bell\"],"),
@@ -338,6 +343,9 @@ impl State {
             "[\"link\","
           });
           quote(&mut self.events, &text);
+          if kind == 8 {
+            let _ = write!(self.events, ",{mods}");
+          }
           self.events.push_str("],");
         }
       }
@@ -367,7 +375,7 @@ impl State {
     unsafe { vt_write(self.vt, bytes.as_ptr(), bytes.len()) };
     self.changed = true;
     self.revision += 1;
-    self.settle();
+    self.settle(true, 0);
   }
 
   // A record without an app takes it from its nearest ancestor that has one.
@@ -664,6 +672,9 @@ impl Terminal {
       state.revision,
     );
     quote(&mut json, &info.title.text());
+    if info.selected {
+      let _ = write!(json, ",\"selection\":{:?}", info.selection);
+    }
     let mut cwd = path_of(&info.pwd.text());
     let pid = state.pid;
     let foreground = match (&state.pty, pid) {
@@ -806,9 +817,9 @@ pub unsafe extern "C" fn omapp_terminal_write(
     PASTE => {
       let mut data = data.to_vec();
       unsafe { vt_paste(state.vt, data.as_mut_ptr(), data.len()) };
-      state.settle();
+      state.settle(false, 0);
     }
-    _ => state.send(data.to_vec()),
+    _ => state.send(data.to_vec(), false),
   }
   if kind != OUTPUT {
     unsafe { vt_scroll(state.vt, 1, 0) };
@@ -855,7 +866,7 @@ pub unsafe extern "C" fn omapp_terminal_key(
     state.forget([DONE, ERROR]);
     unsafe { vt_scroll(state.vt, 1, 0) };
   }
-  state.send(encoded[..len].to_vec());
+  state.send(encoded[..len].to_vec(), false);
   true
 }
 
@@ -880,7 +891,7 @@ pub unsafe extern "C" fn omapp_terminal_mouse(
   let mut state = terminal.shared.change();
   let time = terminal.start.elapsed().as_nanos() as u64;
   let taken = unsafe { vt_mouse(state.vt, kind.min(2), button, mods, x, y, held, time) };
-  state.settle();
+  state.settle(false, mods);
   taken
 }
 
@@ -898,7 +909,7 @@ pub unsafe extern "C" fn omapp_terminal_wheel(
 ) {
   let mut state = unsafe { &*terminal }.shared.change();
   unsafe { vt_wheel(state.vt, rows, mods, x, y) };
-  state.settle();
+  state.settle(false, 0);
 }
 
 pub const FOCUS: u32 = 0;
@@ -940,7 +951,7 @@ pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32
       KILL => {
         // Windows has no signals. The console turns this key into an interrupt.
         if cfg!(windows) && value == 2. && state.pid.is_some() {
-          state.send(vec![3]);
+          state.send(vec![3], false);
         } else if let (Some(pty), Some(pid)) = (&state.pty, state.pid) {
           pty.signal(pid, value as i32);
         }
@@ -948,7 +959,7 @@ pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32
       _ => {}
     }
   }
-  state.settle();
+  state.settle(false, 0);
 }
 
 /// Selects from cell `cells[0..2]` to cell `cells[2..4]`, both included, each as the column and the row from
@@ -958,7 +969,7 @@ pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32
 /// `terminal` comes from `omapp_terminal_new`, and `cells` points to 4 numbers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_terminal_select(terminal: *mut Terminal, cells: *const u32) {
-  let state = unsafe { &*terminal }.shared.state();
+  let state = unsafe { &*terminal }.shared.change();
   unsafe { vt_select_cells(state.vt, cells, cells.add(2)) };
 }
 
@@ -1092,7 +1103,7 @@ pub unsafe extern "C" fn omapp_terminal_resize(
   state.size = [cols as u32, rows as u32, cell_w.max(1), cell_h.max(1)];
   state.revision += 1;
   unsafe { vt_resize(state.vt, cols, rows, cell_w.max(1), cell_h.max(1)) };
-  state.settle();
+  state.settle(false, 0);
   if let Some(pty) = &state.pty {
     pty.resize(state.size);
   }
@@ -1111,7 +1122,7 @@ pub unsafe extern "C" fn omapp_terminal_theme(
 ) {
   let mut state = unsafe { &*terminal }.shared.state();
   unsafe { vt_theme(state.vt, colors, dark) };
-  state.settle();
+  state.settle(false, 0);
 }
 
 /// Writes the events since the last poll as a JSON array of `[kind, ...values]`. The kinds are `title`,

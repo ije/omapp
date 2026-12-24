@@ -82,9 +82,8 @@ impl LayoutMirror {
     }
   }
 
-  #[cfg(debug_assertions)]
   pub(crate) fn inert(&self, id: usize) -> bool {
-    unsafe { *self.flags(id) & MIRROR_INERT != 0 }
+    id < self.capacity && unsafe { *self.flags(id) & MIRROR_INERT != 0 }
   }
 
   fn flags(&self, id: usize) -> *mut u8 {

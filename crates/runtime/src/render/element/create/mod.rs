@@ -2273,6 +2273,7 @@ pub(super) fn create(
     text.set_line_clamp(Some(lines.max(1)));
     text.set_text_overflow(Some("…".into()));
   } else if hit.is_none()
+    && flow
     && style.get(Prop::TEXT_OVERFLOW) == Some("ellipsis")
     && matches!(style.get(Prop::WHITE_SPACE), Some("nowrap" | "pre"))
     && el.style_ref().overflow.x != renderer::Overflow::Visible

@@ -66,7 +66,7 @@ impl Walk {
     {
       self.tree = tree;
       self.composed.clone_from(composed);
-      if Rc::ptr_eq(&self.nodes, &shared.nodes) {
+      if self.serial == shared.serial {
         return false;
       }
       self.delta = shared.delta.clone().filter(|delta| delta.0 == self.serial);
@@ -220,16 +220,51 @@ impl Walk {
     if marks.is_empty() {
       return Some(false);
     }
-    if marks.len() > old.len() / 8 {
-      renderer::count!(WalkGiveUps);
-      return None;
-    }
     let children = |id: u32| {
       composed
         .get(&(id as usize))
         .unwrap_or(&doc.nodes[id as usize].children)
         .as_slice()
     };
+    // Only changed child lists need a patch. Keep other revisions in the delta for readers.
+    let mut changed = Vec::new();
+    let mut skip = 0;
+    marks.retain(|&at| {
+      if at < skip {
+        return false;
+      }
+      let (id, parent) = old[at as usize];
+      let end = at + self.index[id as usize][1];
+      // The old and new parents already cover a detached or reparented subtree.
+      if parent != ABSENT
+        && !composed.contains_key(&(parent as usize))
+        && doc.nodes[id as usize].parent != Some(parent as usize)
+      {
+        skip = end;
+        return false;
+      }
+      let mut next = at + 1;
+      for &child in children(id) {
+        if next == end || old[next as usize].0 as usize != child {
+          return true;
+        }
+        next += self.index[child][1];
+      }
+      if next != end {
+        return true;
+      }
+      changed.push(id);
+      false
+    });
+    if marks.is_empty() {
+      self.delta = Some((self.serial, Rc::new(changed), 0));
+      self.serial = super::document::stamp();
+      return Some(true);
+    }
+    if marks.len() > old.len() / 8 {
+      renderer::count!(WalkGiveUps);
+      return None;
+    }
     let mut out = Rc::try_unwrap(std::mem::take(&mut self.spare)).unwrap_or_default();
     out.clear();
     out.reserve(old.len() + 64);
@@ -256,7 +291,7 @@ impl Walk {
         out.extend_from_slice(&old[from..to]);
       };
     }
-    let (mut touched, mut changed) = (Vec::new(), Vec::new());
+    let mut touched = Vec::new();
     let mut pending = Vec::new();
     let (mut cursor, mut mark) = (0u32, 0);
     let mut stack = vec![Patch::Span(old.len() as u32)];

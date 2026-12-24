@@ -497,6 +497,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         static [Symbol.hasInstance](value) { return value === globalThis || Function.prototype[Symbol.hasInstance].call(this, value); }
       }
       const Scope = { [name]: class extends WorkerGlobalScope {} }[name];
+      Object.defineProperty(globalThis, 'constructor', { value: Scope, writable: true, configurable: true });
       for (const Type of [WorkerGlobalScope, Scope]) {
         Object.defineProperty(Type.prototype, Symbol.toStringTag, { value: Type.name, configurable: true });
         Object.defineProperty(globalThis, Type.name, { value: Type, writable: true, configurable: true });
@@ -506,6 +507,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       for (const name of ['Location', 'History', 'history', 'navigation', 'Navigation', 'NavigationHistoryEntry', 'NavigationDestination', 'NavigationTransition', 'NavigationActivation', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationPrecommitController']) delete globalThis[name];
       Object.defineProperty(globalThis, 'WorkerLocation', { value: WorkerLocation, writable: true, configurable: true });
       Object.defineProperty(globalThis, 'location', { get: () => location, enumerable: true, configurable: true });
+      if (startData()[5]) internal.__omappAudioScope(startData()[5]);
     };
     // A module worker imports its script. A script that does not load, or does not parse, gives the `Worker` an
     // `error` event with no details, and the worker ends. An exception of the module goes to `reportError()`.
@@ -566,7 +568,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const start = (text, bundled = false) => {
         if (this.#closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`, url]));
+        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`, url, options[audioRate]]));
         workers.set(this.#id, this);
         for (const message of this.#queue.splice(0)) call('web.worker.send', this.#id, ...message);
       };
@@ -799,6 +801,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   // As in browsers, the members of these interfaces are enumerable and the interfaces are not. Pages don't get the
   // Node.js members.
   if (!nativeAccess) { delete BroadcastChannel.prototype.ref; delete BroadcastChannel.prototype.unref; }
+  const audioRate = Symbol();
+  internal.__omappAudioWorker = (url, rate) => new Worker(url, { [audioRate]: rate });
   const globals = { Worker, MessageChannel, MessagePort, BroadcastChannel, ...!nativeAccess && info.main && { SharedWorker } };
   for (const Type of Object.values(globals)) for (const key of Object.getOwnPropertyNames(Type.prototype)) if (key !== 'constructor' && key[0] !== '_') Object.defineProperty(Type.prototype, key, { enumerable: true });
   for (const [key, value] of Object.entries(globals)) {

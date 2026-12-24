@@ -64,7 +64,8 @@ fn ancestor_filter_rejections_read_the_walk_kinds() {
     (".a .x", &[], &[1, 8]),
     ("div.b .x", &[], &[1, 8, NAMED]),
     (".c > .d .x", &[], &[1, 8]),
-    ("[style] .b > .x", &[&[1, 8][..]], &[1, 6]),
+    // A step also reads the kinds of the rest.
+    ("[style] .b > .x", &[&[1, 6, 8][..]], &[1, 6]),
   ] {
     let ancestry = Selector::parse(source, None)[0]
       .ancestry()

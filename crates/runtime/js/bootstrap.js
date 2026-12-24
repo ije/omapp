@@ -308,6 +308,9 @@
     get closed() { return !sessionId(this); }
     get cols() { return this.#info().cols; }
     get rows() { return this.#info().rows; }
+    get availableCols() { return this.#info().available[0]; }
+    get availableRows() { return this.#info().available[1]; }
+    setGridLimit(cols = 0, rows = 0) { call('terminal.limit', this.#id, cols, rows); }
     get cursor() { const [x, y, visible] = this.#info().cursor; return { x, y, visible }; }
     get pid() { return this.#info().pid; }
     get process() { return this.#info(true).process; }
@@ -315,6 +318,11 @@
     get title() { return this.#info().title; }
     get programStatus() { return structuredClone(this.#info().status); }
     get alternateScreen() { return this.#info().alternate; }
+    get atBottom() { return this.#info().bottom; }
+    get selection() {
+      const cells = this.#info().selection;
+      return cells ? { start: { x: cells[0], y: cells[1] }, end: { x: cells[2], y: cells[3] } } : null;
+    }
     get text() { return call('terminal.text', this.#id, false) ?? ''; }
     get selectedText() { return call('terminal.text', this.#id, true) ?? ''; }
     spawn(command = null, options = {}) { return call('terminal.spawn', this.#id, ...terminalProgram(command, options)); }
@@ -366,7 +374,7 @@
       const session = sessions.get(id);
       if (!session) return;
       if (kind === 'close') sessions.delete(id);
-      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0] } : kind === 'error' ? { message: values[0] } : null));
+      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0], reply: values[1] === true } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0], shiftKey: !!(values[1] & 1), ctrlKey: !!(values[1] & 2), altKey: !!(values[1] & 4), metaKey: !!(values[1] & 8) } : kind === 'error' ? { message: values[0] } : null));
     });
   };
   const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native, context: currentContext, inContext }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
@@ -441,7 +449,11 @@
       return -2;
     }
     phase = 0;
-    return internal.__omappDelay();
+    const delay = internal.__omappDelay(true);
+    if (!delay || !internal.__omappIdle) return delay;
+    // Run one idle task, then poll for new work before offering more time.
+    if (internal.__omappIdle(delay)) return -2;
+    return internal.__omappIdle ? 0 : internal.__omappDelay(true);
   };
   // Yield -2 after about 1 ms, so Rust can see a waiting frame or input. Check time every 8 tasks to limit clock overhead.
   // `afterTask` runs once after the microtasks of the current task, like the IndexedDB cleanup of the standard.
@@ -456,8 +468,8 @@
       if (delay !== -2 || (tasks % 8 === 0 && clock() - start > 1)) return delay;
     }
   };
-  internal.__omappDelay = () => {
-    if (ticks.length || immediates.size || bridge.poll.queued()) return 0;
+  internal.__omappDelay = (skipIdle = false) => {
+    if ((!skipIdle && internal.__omappIdle) || ticks.length || immediates.size || bridge.poll.queued()) return 0;
     const at = earliest(), delay = at === Infinity ? -1 : Math.max(0, at - clock());
     return moduleErrors.length ? (delay < 0 ? 4 : Math.min(4, delay)) : delay;
   };
@@ -525,6 +537,8 @@
     if (workers.api.isMainThread) Atomics.wait = () => { throw new TypeError('Atomics.wait cannot be called from the current thread.'); };
     dialogs(askMain);
     globalThis.__omappDOM = call;
+    globalThis.__omappScripts = !disabled.has('jsExecute');
+    globalThis.__omappRemoteScripts = !disabled.has('httpImport');
     globalThis.__omappEventState = pollWeb.eventState;
     globalThis.__omappFiles = workers.codec.files;
     globalThis.__omappBlobs = pollWeb.blobs;
@@ -539,6 +553,7 @@
     return;
   }
   const info = call('info');
+  if (info.rustMain) delete hooks.frame;
   info.env.NODE_ENV = info.production ? 'production' : 'development';
   ending = workers.api.isMainThread ? info.node : !!workers.node;
   // As in Node.js, the main process and its Node.js workers have no page globals.
@@ -613,7 +628,7 @@
     getUploadProgress() { const total = this._chunks.reduce((size, chunk) => size + chunk.length, 0); return { active: this.headersSent && !this.res, started: this.headersSent, current: this.res ? total : 0, total }; }
   });
   const isOnline = () => !__platformAvailable('net.isOnline') || Object.values(node.os.networkInterfaces()).flat().some(item => !item.internal && !/^(169\.254\.|fe80:)/i.test(item.address));
-  const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready);
+  const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready, (op, args) => nativeShell.later(op, args));
   delete globalThis.__omappElectron;
   const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = !init?.bypassCustomProtocolHandlers && electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
@@ -626,10 +641,15 @@
   delete globalThis.__omappNativeShell;
   // omapp has no OpenSSL. It reports the one of this Node.js release, so packages and Node.js tests know that `crypto` works.
   const nodeVersion = '24.0.0', electronVersion = '40.0.0', opensslVersion = '3.0.16';
-  let exiting = false;
+  let exiting = false, compileCacheDir;
   const finish = code => {
     if (code !== undefined) process.exitCode = code;
-    if (!exiting) { exiting = true; process.emit('exit', Number(process.exitCode ?? 0) | 0); children?.flush(); }
+    if (!exiting) {
+      exiting = true;
+      process.emit('exit', Number(process.exitCode ?? 0) | 0);
+      children?.flush();
+      if (compileCacheDir) call('node.flushCompileCache');
+    }
     return Number(process.exitCode ?? 0) | 0;
   };
   const quitApp = code => call('quit', finish(code));
@@ -648,8 +668,9 @@
   const captureCallbacks = [];
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
+    ...typeof role === 'object' && 'preload' in role && { contextIsolated: true, isMainFrame: true, sandboxed: false },
     version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, openssl: opensslVersion, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
-    argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, exitCode: undefined,
+    argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, resourcesPath: info.appPath, exitCode: undefined,
     cwd: () => call('cwd'),
     dlopen(module, filename) {
       if (typeof filename !== 'string') throw Object.assign(new TypeError(`The "filename" argument must be of type string. Received ${typeof filename}`), { code: 'ERR_INVALID_ARG_TYPE' });
@@ -1075,7 +1096,11 @@
     get hostWebContents() { return null; }
     get devToolsWebContents() { return null; }
     get debugger() { return this.#debugger ??= Object.assign(new events.EventEmitter(), { attach() { throw new Error('Chrome DevTools Protocol is not supported'); }, detach() {}, isAttached: () => false, sendCommand: () => Promise.reject(new Error('Chrome DevTools Protocol is not supported')) }); }
-    isFocused() { return !this.isDestroyed() && states.get(windows.get(pages.get(this).win)).focused; }
+    isFocused() {
+      if (this.isDestroyed()) return false;
+      const win = windows.get(pages.get(this).win);
+      return states.get(win).focused && !browsers.focused(win);
+    }
     getUserAgent() { return call('web.userAgent', this.#page().win); }
     setUserAgent(agent) { call('web.userAgent', this.#page().win, String(agent)); }
     stop() {}
@@ -1093,20 +1118,26 @@
     downloadURL(url) { const { win } = this.#page(); saveDownload(this, windows.get(win), String(url), '', '', null); }
     sendInputEvent({ type, x, y, button, clickCount, keyCode, modifiers = [], deltaX, deltaY, isAutoRepeat }) { call('window', 'sendInput', this.#page().win, { type: String(type), x, y, button, clickCount, keyCode: keyCode === undefined ? undefined : String(keyCode), modifiers: [...modifiers].map(name => String(name).toLowerCase()), deltaX, deltaY, isAutoRepeat }); }
     _findStyle(css) { const { win } = this.#page(); call('window', 'removeInsertedCSS', win, 'omapp-find'); call('window', 'insertCSS', win, 'omapp-find', css, true); }
-    insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
-    removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); return Promise.resolve(); }
+    _insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return key; }
+    _removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); }
+    async insertCSS(css, options) { return this._insertCSS(css, options); }
+    async removeInsertedCSS(key) { this._removeInsertedCSS(key); }
     setWindowOpenHandler(handler) { if (handler !== null && typeof handler !== 'function') throw new TypeError('Expected a window open handler'); this.#page().open = handler; }
     #edit(command, text = null) { call('window', 'edit', this.#page().win, command, text); }
     undo() { this.#edit('undo'); } redo() { this.#edit('redo'); } cut() { this.#edit('cut'); } copy() { this.#edit('copy'); } paste() { this.#edit('paste'); } pasteAndMatchStyle() { this.#edit('pasteAndMatchStyle'); }
     delete() { this.#edit('delete'); } selectAll() { this.#edit('selectAll'); } unselect() { this.#edit('unselect'); } replace(text) { this.#edit('replace', String(text)); }
     insertText(text) { this.#edit('insertText', String(text)); return Promise.resolve(); }
     capturePage(rect) { return pending(this.#page().win, 'capture', rect ?? null); }
-    #zoom(factor, level) { const page = this.#page(); page.zoom = [factor, level]; call('window', 'zoom', page.win, Math.min(Math.max(factor, 0.25), 5)); }
+    #zoom(factor, level) { const page = this.#page(); page.zoom = [factor, level]; call('window', 'zoom', page.win, Math.min(Math.max(factor, 0.25), 5), level); }
     setZoomFactor(factor) { if (typeof factor !== 'number' || !(factor > 0)) throw new Error("'zoomFactor' must be a double greater than 0.0"); this.#zoom(factor, Math.log(factor) / Math.log(1.2)); }
     getZoomFactor() { return pages.get(this).zoom[0]; }
     setZoomLevel(level) { if (typeof level !== 'number' || !Number.isFinite(level)) throw new TypeError('Expected a number for zoomLevel'); this.#zoom(1.2 ** level, level); }
     getZoomLevel() { return pages.get(this).zoom[1]; }
-    focus() { BrowserWindow.fromId(this.#page().win).focus(); }
+    focus() {
+      const win = BrowserWindow.fromId(this.#page().win);
+      win.focus();
+      browsers.focused(win)?.blur();
+    }
     getURL() { return pages.get(this).url; }
     getTitle() { return pages.get(this).title; }
     isLoading() { return pages.get(this).load !== null; }
@@ -1187,7 +1218,10 @@
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
     fromFrame: frame => webContents.getAllWebContents().find(contents => contents.mainFrame === frame),
     fromDevToolsTargetId: id => webContents.fromId(Number(id)),
-    getFocusedWebContents: () => BrowserWindow.getFocusedWindow()?.webContents ?? null,
+    getFocusedWebContents() {
+      const win = BaseWindow.getFocusedWindow();
+      return browsers.focused(win) ?? win?.webContents ?? null;
+    },
   });
   const closed = win => {
     const closing = quitting;
@@ -2006,11 +2040,18 @@
     register() {},
     registerHooks() { return { deregister() {} }; },
     syncBuiltinESMExports() {},
-    // The build already compiled the code, so there is no compile cache, and stacks are not source mapped.
     constants: Object.freeze({ __proto__: null, compileCacheStatus: Object.freeze({ __proto__: null, FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 }) }),
-    enableCompileCache: () => ({ status: 0, message: 'omapp has no compile cache' }),
-    flushCompileCache() {},
-    getCompileCacheDir() {},
+    enableCompileCache(options) {
+      if (compileCacheDir) return { status: 2, directory: compileCacheDir };
+      if (env.NODE_DISABLE_COMPILE_CACHE === '1') return { status: 3, message: 'Disabled by NODE_DISABLE_COMPILE_CACHE' };
+      const { directory = env.NODE_COMPILE_CACHE || path.join(os.tmpdir(), 'node-compile-cache'), readOnly = env.NODE_COMPILE_CACHE_READONLY === '1' } = options && typeof options === 'object' ? options : { directory: options };
+      if (typeof directory !== 'string') throw invalid('directory', 'string', directory);
+      const result = call('node.enableCompileCache', directory, !!readOnly);
+      compileCacheDir = result.directory;
+      return result;
+    },
+    flushCompileCache() { if (compileCacheDir) call('node.flushCompileCache'); },
+    getCompileCacheDir: () => compileCacheDir,
     getSourceMapsSupport: () => ({ __proto__: null, enabled: false, nodeModules: false, generatedCode: false }),
     setSourceMapsSupport(enabled) { if (typeof enabled !== 'boolean') throw node.typeError('enabled', 'of type boolean', enabled); },
     findSourceMap() {},
@@ -2041,7 +2082,16 @@
     try { return parent ? parent.require(request) : Module._load(request, null, false); } finally { waiting = saved; }
   };
   builtins.module = Module;
-  const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
+  if (nodeRole && env.NODE_COMPILE_CACHE) Module.enableCompileCache();
+  const webFrame = Object.freeze({
+    getZoomFactor: () => hooks.frame ? call('bridge.zoom', false) : 1,
+    getZoomLevel: () => hooks.frame ? call('bridge.zoom', true) : 0,
+    setZoomFactor: factor => hooks.frame?.('setZoomFactor', factor),
+    setZoomLevel: level => hooks.frame?.('setZoomLevel', level),
+    setVisualZoomLevelLimits() {},
+    insertCSS: (css, options) => hooks.frame?.('_insertCSS', String(css), options) ?? '',
+    removeInsertedCSS: key => hooks.frame?.('_removeInsertedCSS', String(key))
+  });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
   // After all scripts, the main context and the workers of `node:worker_threads` get the global names of Node.js v26,
   // enumerable only where Node.js has them enumerable. Internals stay as hidden names.

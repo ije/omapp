@@ -54,7 +54,7 @@ The [bundler](../crates/cli/src/bundler/mod.rs) uses Oxc to parse, transform, an
 
 For each file that matches a loader in `package.json`, the bundler calls `load({ filename, content, isDev })`. In `omapp dev`, `isDev` is `true` and `process.env.NODE_ENV` is `"development"`. In `omapp run` and `omapp build`, they are `false` and `"production"`. Loaders run during compilation. The app bundle contains their output and omits the loader scripts.
 
-A bundle uses one thread for each core. While the main thread follows the imports from the entries and resolves them, build threads parse and transform the files that it finds. Then the main thread links the modules in import order, with the prepared modules. In a production build, the build threads also minify the modules: first by levels of the import order, so that each module compiles after the modules that import it, then the flat modules. The result is the same for any count of threads.
+The main thread resolves imports and links modules in order. Up to one build thread per core parses and transforms the next files in the queue. The queue holds at most one prepared syntax tree per worker. Linking a module releases its tree and makes room for another file. In a production build, the workers also minify the modules by levels of the import order, so each module compiles after the modules that import it. They minify the flat modules last. The result is the same for any count of threads.
 
 `omapp dev`, `omapp run` and `omapp build` keep the compiled modules for the next build, in `node_modules/.cache/omapp` beside the app's `package.json`, or in `omapp/modules` of the system cache folder when the app has no `node_modules`. A file has one graph of modules for each realm and entry, with a hash of the CLI executable, the build mode and options, the features, `import.meta.env` and the loaders in the file name. A module is used again only when the hash of its file content and its compiler options are the same, and its imports resolve to the same modules. When the folder is larger than 512 MB, a build removes the graphs that builds used least recently. A cached module keeps the module numbers of the build that made it. So `omapp build` numbers the modules again in the order that the build reached them, and gives the same bytes as a build with no cache.
 
@@ -63,9 +63,10 @@ The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the fi
 - `import.meta.resolve()` identifies a page or a script chunk.
 - `new Worker()`, `fork()`, and `webPreferences.preload` with a path that the bundler can read make a script chunk. In main and preload code of the app, `Worker` of `worker_threads` and `fork()` of `child_process` and `utilityProcess` must have such a path, like `new Worker(new URL('./worker.js', import.meta.url))` or `fork(join(__dirname, 'child.js'))`. Another value fails the build with `Unknown script`, because the script is not in the bundle. The build allows it with `eval: true`, with `execPath` for `fork()`, or with the `jsExecute` feature. Code of packages keeps the value as written.
 - `importScripts()` of an app file in a page worker makes a script chunk that runs as a classic script, not as a module.
+- A statically resolved `WebContentsView` preload and its optional `pageScript` are separate entry points. Their chunks carry a script type marker that main checks before creating the web view. The guest preload can import only the guest IPC API from omapp. The page script cannot import it.
 - A worker or an `importScripts()` URL that the bundler can't read stays as written. At run time, it loads a file of the app by the asset map that `fetch()` of `app:///` uses, so only the files of the build and of the `public` folder load. The worker thread reads a classic script and runs it as it is. A module worker imports the file, and the module loader of the worker fetches its imports from the same map.
 - `loadFile()` in main code includes the target HTML and its dependencies.
-- A CSS file that a page script or an alternate `<link>` names becomes a style sheet of the bundle.
+- An explicit `?url` import can also bundle extensionless files as binary assets. A CSS import with `?inline` gives the processed CSS as a string without adding a style sheet. A CSS file that a page script or an alternate `<link>` names becomes a style sheet of the bundle.
 - As in Vite, the files of the `public` folder next to the app's `package.json` are at the root of `app:///` as they are, so a page can `fetch('/locales/en.json')` in `omapp dev`, `omapp run` and built apps. A built app keeps them in `Resources/public`. A file with the name of a file of the build, like `index.html`, fails the build. Hidden files stay out.
 
 The bundler follows the usual resolution rules:
@@ -77,7 +78,7 @@ The bundler follows the usual resolution rules:
 - `import.meta.glob()` works as in Vite: `**`, `!` patterns and arrays, and the options `eager`, `import`, `query`, `as`, `base` and `exhaustive`. The bundler adds the files that match at build time. With `eager` and `import`, a file without that export fails the build, as a static import does. In `omapp dev`, a new file in a folder of a glob doesn't rebuild yet.
 - All code of the app is in the bundle, so the build must know the module of each `import()` and `require()` of app code. A string works. A path from `import.meta.url`, `__dirname` or `__filename` works too, like `import(new URL('./dep.mjs', import.meta.url))` and `require(join(__dirname, './dep.cjs'))`. Another name, like `require('./dep' + ext)`, fails the build with `Unknown import`. At run time, `require()` finds only the built-in modules and the modules of the bundle. `import()` of a computed name builds only with `jsExecute` or `httpImport`, to load a `data:`, `blob:` or `http(s):` URL when the code runs, and never for a name that starts with `.` or `/`. These features turn `--aot` off. Use `import.meta.glob()` to load one of many files.
 - A branch that the build mode turns off loads no module: in `if (process.env.NODE_ENV === 'development') require('./dev.js'); else require('./prod.js')`, only one file goes into the bundle, and the other call becomes `void 0`. This works for `if`, `?:`, `&&` and `||` with `process.env.NODE_ENV` and the `import.meta.env` values.
-- A package can't fail the build for a computed name. As in Vite, its `import()` of a template that starts with `./` or `../` and ends with a file extension, like ``import(`./locales/${name}.json`)``, imports one of the files that match it, with each `${}` as `*`. A `+` chain of strings, like `import('./locales/' + name + '.json')`, works the same. Another value rejects. Like esbuild, `require()` of such a name takes the modules of the folder, with no extension needed. Like Node.js, a key without the extension and a folder with an `index` file also match. Another value throws `MODULE_NOT_FOUND`.
+- An unresolved literal `import()` in a package rejects at run time, so packages can handle missing optional modules. A package can't fail the build for a computed name. As in Vite, its `import()` of a template that starts with `./` or `../` and ends with a file extension, like ``import(`./locales/${name}.json`)``, imports one of the files that match it, with each `${}` as `*`. A `+` chain of strings, like `import('./locales/' + name + '.json')`, works the same. Another value rejects. Like esbuild, `require()` of such a name takes the modules of the folder, with no extension needed. Like Node.js, a key without the extension and a folder with an `index` file also match. Another value throws `MODULE_NOT_FOUND`.
 - A `.module.css` file is a CSS Module, as in Vite: its classes, ids and keyframes get a scope, `:global` and `composes` work, and the import gives the scoped names as the default export and as named exports.
 - `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. The bundler replaces `process.env.NODE_ENV` with the build mode. No other variable goes into a bundle. `omapp dev` and `omapp run` give all variables of the `.env` files to the app process.
 
@@ -88,6 +89,8 @@ The bundler follows the usual resolution rules:
 Development bundles use module factories, namespace objects, and export getters. Production bundles use plain functions and shared export slots for eligible modules. The bundler resolves re-exports to their source bindings.
 
 Modules with cycles, CommonJS, top-level await, or other incompatible constructs keep the general module loader. [modules.js](../crates/runtime/js/modules.js) executes the bundle and loads script chunks.
+The bundler records type-only imports before the React compiler can remove their uses, then resolves their bindings in the transformed program.
+The linker follows literal `require()` calls inside TypeScript UMD factories that receive `require` and `exports`.
 
 `import defer` gives a proxy of the module namespace. The module runs when code first reads one of its exports.
 
@@ -111,7 +114,9 @@ The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-
 | Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp dev` and `omapp run` use this mode. |
 | `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS, `app.so` on Linux, or `app.aot` on Windows. It ships the matching AOT engine with the app. |
 
-When a JavaScript app with bundled pages launches on macOS, two bytecode workers prepare the main scripts first while AppKit starts. Each VM runs a script as soon as it needs it, compiling from source if the bytecode is still pending. Headless checks skip AppKit.
+Packaged JIT apps cache bytecode for runtime scripts and bundled ASCII scripts in `omapp/bytecode` in the system cache folder. In development, or when the disk cache is unavailable, two workers prepare runtime scripts while AppKit starts on macOS. Each VM runs a script as soon as it needs it, compiling from source if the bytecode is still pending. Headless checks skip AppKit.
+
+In Node contexts, `module.enableCompileCache()` selects a separate directory for subsequent script chunks. Both caches use the script URL and source as the key. A change of engine or runtime scripts selects another cache directory. On a miss JavaScriptCore records the program and functions it compiles until the next flush. The packaged app flushes its cache at heap cleanup and VM teardown. The runtime publishes each file by rename. A warm load checks the file and keeps the mapped bytecode alive with its VM. `NODE_DISABLE_COMPILE_CACHE=1` disables both disk caches.
 
 AOT supports native x64 and arm64 builds on all three systems. It needs a JavaScript or TypeScript main entry. To link the image, macOS uses `xcrun clang` from the Xcode command line tools and Linux uses `cc`. On Windows, JavaScriptCore maps the image directly from the file. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode. Without them, each `import()` and `require()` names a module of the bundle, so the image has the code of every module that the app can load.
 
@@ -140,11 +145,11 @@ The runtime uses threads in one process, so a native crash can end the whole app
 
 `Glob.scan()` starts on the blocking pool. `Glob.scanSync()` starts on the caller. When four or more directories are waiting, up to three pool threads can help. The caller keeps walking and waits only for jobs that have started, so a full pool can still finish every scan.
 
-A page and its preload have separate globals but share a VM and a host. That VM belongs to their render thread. Main and render threads exchange commands and payloads through [host/link.rs](../crates/runtime/src/host/link.rs). JavaScript objects do not cross these queues.
+A page and its preload have separate globals but share a VM and a host. That VM belongs to their render thread. Main and render threads exchange commands and payloads through [host/link.rs](../crates/runtime/src/host/link.rs). JavaScript objects do not cross these queues. The preload reads the zoom factor and level of its window from shared state, so a resize callback can read them while the main thread waits for a frame. Zoom changes and CSS operations use the synchronous link to main, which checks the method and applies it to the sending window.
 
 Each platform has its own owner of native windows and frame pacing:
 
-- macOS: the main thread owns the windows. Display links deliver frame requests directly to render threads.
+- macOS: the main thread owns the windows. Display links deliver frame requests directly to render threads. AppKit starts file drags on the main thread. Asynchronous safeStorage requests use a background queue so a Keychain prompt can wait while the UI handles events. ScreenCaptureKit enumerates sources and creates thumbnails asynchronously, then sends one reply through the native event queue.
 - Windows: the Win32 message thread owns the windows. A pacing thread for each monitor waits for its vertical blank and posts ticks to the render threads of the windows on it. Each render thread owns its swap chain and composition device. Windows share one D3D11 device and its shaders. A thread holds the device lock while it draws a frame, because the immediate context is not thread-safe. After a device loss, each window moves to the new device when it draws.
 - Linux: one display thread reads Wayland or X11 events and owns native surfaces and the clipboard. Windows share a GPU device and compiled pipelines. Wayland uses compositor frame callbacks, and X11 uses a timer.
 
@@ -154,6 +159,8 @@ Each platform has its own owner of native windows and frame pacing:
 
 Each task has a microtask checkpoint. A tick runs due tasks for at most 8 ms. On a render thread, a tick returns when a frame, input, or a command waits. The loop arms the next timer and requests a frame only when the page needs one, so an idle app does not wake.
 
+Idle callbacks run one at a time after timers, I/O and immediates. The loop checks for pending input and frames before each callback. A missed animation deadline leaves the callbacks for the next frame.
+
 On macOS, the first frame of a visible window starts layout while AppKit opens the window. Metal waits for the native view before drawing. A focus change reaches the page but only requests a redraw if the last frame painted something that reads the window's focus, like a caret or terminal. That paint never copies into a later frame, so each frame reads focus again. Page changes from event handlers still request their own frames.
 
 A requested frame draws at once when no frame used the last display tick, as in Chrome. So the first frame after an idle time does not wait for the display link, which stops after 30 ticks without a frame. Later frames come with the display ticks, one per refresh.
@@ -161,7 +168,7 @@ A requested frame draws at once when no frame used the last display tick, as in 
 A frame does its work in this order, as in Chrome:
 
 1. Move the scrolls that run by one step.
-2. Run scroll events and animation frame callbacks.
+2. Publish viewport and pixel ratio changes, then run resize events, scroll events and animation frame callbacks.
 3. Lay out the page.
 4. Run resize observers. A callback that changes the page causes one more layout.
 5. Paint.
@@ -205,14 +212,14 @@ The runtime defines three [roles](../crates/runtime/src/jsc/mod.rs): main, prelo
 
 Rust calls JavaScript functions for native events, frames, and IPC, like `__omappDispatch` and `__omappTick`. In main and preload contexts these functions are on the global object. A page gets them on a separate object that only the runtime scripts and Rust keep, so page code cannot see, call, or replace them.
 
-Preloads run only for bundled pages and files inside the app directory. HTML strings and external files get no preload. Package, HTML, and window preloads share a module registry for the life of the document.
+`BrowserWindow` preloads run only for bundled pages and files inside the app directory. HTML strings and external files get no preload. Package, HTML, and window preloads share a module registry for the life of the document.
 
 The `features` array in `package.json` controls optional behavior. Each entry of `Feature` in [bundle.rs](../crates/runtime/src/bundle.rs) is off unless `package.json` turns it on.
 
 | Feature | Effect |
 |---|---|
 | `jsExecute` | Permits page code generation, such as `eval()` and `new Function()`, imports and workers from `data:` or `blob:` URLs, and `ShadowRealm` |
-| `httpImport` | Permits remote JavaScript and CSS imports |
+| `httpImport` | Permits remote JavaScript and CSS imports. With `jsExecute`, a page can also insert a remote classic script at runtime. Its code runs in the page and has access to the APIs exposed by preload |
 | `localNetwork` | Permits page access to private network addresses |
 | `webgpu` | Enables the WebGPU API |
 | `media` | Enables `<video>`, and the audio formats of FFmpeg for `<audio>`. Without it, `<audio>` plays only WAV files |
@@ -251,7 +258,9 @@ Some build inputs depend on the containing block, like sticky insets. The runtim
 
 Page scripts read geometry from the layout mirror, a buffer that the page shares with Rust. It has the border box of each node, the scroll offsets, a count of layouts, and a count of style changes.
 
-A read after a DOM change or a scroll lays out the page first, unless a layout came after the change. A scroll offset needs no layout. This layout skips the prepaint when the tree shows that each box stays where the last prepaint placed it, with the same size, and with hooks that give scripts the same values: a change that only paints, like the color of a box or of text, then costs only the build and the layout. New hooks are compared first, so a change that moves boxes costs no walk of the tree. The frame does the prepaint. Reads of text ranges and hit tests need the prepaint, so they run it first. In debug builds, each second such layout runs the prepaint and checks that the mirror stays the same. Resize observers measure a box only when the mirror shows that its inputs changed, so a target without changes costs no host call.
+A read after a DOM change or a scroll lays out the page first, unless a layout came after the change. A scroll offset needs no layout. This layout skips the prepaint when the tree shows that each box stays where the last prepaint placed it, with the same size, and with hooks that give scripts the same values: a change that only paints, like the color of a box or of text, then costs only the build and the layout. New hooks are compared first, so a change that moves boxes costs no walk of the tree. The frame does the prepaint. An animated transform on a composited layer also needs prepaint for a geometry read. Reads of text ranges and hit tests need the prepaint, so they run it first. In debug builds, each second such layout runs the prepaint and checks that the mirror stays the same. Resize observers measure a box only when the mirror shows that its inputs changed, so a target without changes costs no host call.
+
+Detached nodes have no boxes, so reading their geometry leaves pending layout work alone. For controls and other explicitly focusable elements, a style pass checks visibility and inert ancestors before focus changes. Scroll containers, shadow trees and styles that depend on layout still use the layout mirror. Setting a new element's scroll offset to zero skips layout if it has no current offset, pending scroll or snap points. Scrolling an element into view leaves the mirror valid when the scroll offset stays the same.
 
 ### Incremental work
 
@@ -260,11 +269,12 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 **Style**
 
 - DOM revisions and selector dependencies limit style updates to affected nodes. Computed styles use chunks with copy-on-write storage.
-- A selector match records the node data that it read: tag and attributes, classes, state, children, or the place among siblings. A change marks only the nodes with a match that read this data.
+- A selector match records the tag, attributes, classes, state, children and sibling positions it reads. A change marks only the nodes that read this data. Matches along an ancestor chain share a single record stored in reverse order.
 - The result of each `:has()` is kept for its node. The nodes that depend on it get a new style only when the result changes.
-- A new or deleted rule marks only the nodes that can match it. A rule whose subject has no key, like `:is(.a > *)`, marks the children or the descendants of the nodes with the key of its parent compound. A rule that any node can match uses a full style pass.
+- A new or deleted rule marks only the nodes that can match it. Identical style elements share a parsed sheet, but each occurrence keeps its own place in the cascade. A rule whose subject has no key, like `:is(.a > *)`, marks the children or the descendants of the nodes with the key of its parent compound. A rule that any node can match uses a full style pass.
 - A new Tailwind theme variable restyles the document node. New keyframes restyle only the nodes whose animations name them.
 - A style pass visits the children of a node only when values that they read changed: inherited and custom properties, font units, containers, the display, or a value that a child takes with `inherit`.
+- A focus check can style just the element and its ancestors. It leaves the dirty marks and the last complete styles in place for the next frame. Shadow trees and styles that need box sizes still use layout.
 - A new viewport size restyles only the nodes with a value that becomes pixels from viewport units (font size, line height, border widths, spacing) or `if(media())`, and the nodes with rules in `@media` blocks that flip. The other nodes keep their styles, and their units take the new size. The build reads the viewport from the units.
 - A collapsed table with no visited node keeps the border styles of the last pass.
 - Counters and list items number again only from the nearest list or `counter-reset` element around a change.
@@ -276,6 +286,7 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - A new window size builds only the boxes that read the viewport or the width of their containing block. Layout gives the other boxes their new sizes.
 - A font load builds only the boxes whose style names a family with a new face.
 - Only a new pixel ratio or text direction builds the whole page.
+- When a field changes its value and its revision together, the field builds in place with its new reads. A value-only change patches the field directly.
 - A kept box whose style changed only in colors (`create::recolors`) takes them in place, when its colors are fields of its own box (`create::fits`, `create::recolor`): background, one border color, text color, and the runs and hooks of a plain paragraph. Table cells, sticky boxes, and buttons that do not look like controls can take them too. It stays `Child::Kept`, and `Window::recolor` gives the renderer box a new style. Layout keeps its caches. Shadows, outlines, pseudo-elements, inline boxes, cells that a row background fills, scroll containers, and text of mixed fonts build in place, and the boxes around them stay kept. A change of more than 256 boxes builds in place at most 256 such boxes; the rest build with the boxes around them. A debug build builds the box too and checks it against the new colors.
 - A layer that only fades (`DomBox::fade`) takes a new opacity under 1 the same way: the cell of its opacity changes, and its box paints again. An opacity that goes to 1 or comes from 1 builds the box again.
 - A block, or a flex or grid item, whose style changed only in values of its own layout (fonts, sizes, padding) builds in place and keeps its old revision, so the boxes around it stay kept and layout places them again. Prepaint gives a kept scroll container around it its new range, offset and sticky places, as `changed` marks the path to the box. A far box that a spacer stands for is not in the tree, so it builds again with the boxes around it.
@@ -290,7 +301,7 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - Paint skips a box whose reach is outside the window. A filter, a composited transform, or a 3D context makes the reach unknown, so such a box always paints.
 - A box is calm when it and all boxes in it stay where they were, or all move together with a scroll offset.
 - A calm box that stays skips its prepaint and copies its hit regions from the last prepaint.
-- Paint keeps a chunk for each box: its instances, layers, cursors, listeners, and paint marks. A calm box copies its chunk when the window state around it (clip, offset, opacity, and scale) is the same.
+- Paint keeps a chunk for each box: its instances, layers, cursors, listeners, and paint marks. A calm box copies its chunk when the window state around it (clip, offset, opacity, and scale) is the same. A chunk that pauses and resumes an outer scroll cannot be copied alone because the new clip or scroll range ends outside that chunk.
 - A calm box that a scroll moved by whole device pixels shifts: prepaint and paint copy its regions and its chunk to the new place.
 - A box that an offset moved, like a translation, under a mask that stayed shifts too, when it draws all of itself or nothing in the mask before and after the move.
 - Hooks that read state outside the tree keep no chunk: canvases, video, text with a selection, and native controls.
@@ -347,7 +358,9 @@ The backend implementations are in [renderer/src/platform](../crates/renderer/sr
 
 ### Native content
 
-System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<iframe>` bounds.
+System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<iframe>` bounds. On macOS, an NSView scales the page's logical viewport to its display frame. When a WebContentsView has edge anchors, AppKit resolves them against the current content size on each resize and whenever new bounds arrive. On macOS 13 and later, an app can pass the rectangles of overlapping controls to a `WebContentsView`. The native layer mask and pointer hit testing share the same path.
+
+On macOS, WKWebView installs the guest preload in a private `WKContentWorld` and the page script in the page world. Only the main frame of the private world has the view's IPC message handler. Neither script shares the app's JavaScriptCore VM. Both see the same document. The view's [recorder](../crates/webview/src/platform/recording.h) requests one WebKit snapshot at a time. A background queue fits the snapshot and overlay to the fixed output size. AVFoundation encodes the resulting pixel buffers.
 
 On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. GTK may be used from one thread only, so the library has one GTK thread (`omapp-gtk`) that runs the GLib main loop and every call of the runtime; the runtime calls from its main thread and from the render threads, and reads the events of a view on its own thread. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 
@@ -364,6 +377,7 @@ When accessibility is active, the render thread sends the latest page snapshot t
 - [WebGPU](../crates/runtime/src/render/media/gpu.rs) uses `omapp-webgpu`, an optional shared library on macOS and Windows. Linux links it into the runtime. Canvas frames reach the page renderer through CPU readback. The GPU threads set a flag in an `ArrayBuffer` of the page when a map, `onSubmittedWorkDone()` or a lost device is ready, so a tick calls `gpu.poll` only then.
 - [Media](../crates/runtime/src/render/media/player/mod.rs) has the player, the WAV decoder, and the audio output through cpal. Web Audio and `<audio>` with WAV files need nothing else.
 - [Audio input](../crates/runtime/src/render/media/player/capture.rs) also uses cpal. Each open device has a thread that owns its stream. A recorder or a Web Audio node taps the device at its own sample rate, and the audio callback changes the rate and queues the samples of each tap. The page reads a tap when it needs the samples, so an open device does not wake the page, and a device without a tap drops its samples.
+- An `AudioContext` starts a JavaScript worker when it loads its first audio worklet. The page sends input samples in batches. The worker runs the processors in blocks of 128 frames and sends output samples back to the live audio graph. Each processor has its own message port. Closing the context stops the worker.
 - The `media` feature loads `omapp-media`, an optional shared library that only decodes with FFmpeg, in hardware where it can. Its C ABI is in [crates/abi](../crates/abi/src/media.rs).
 
 ## Terminal
@@ -381,9 +395,11 @@ A `<terminal>` element shows a terminal session: a terminal and the program that
 The runtime uses data again across frames and releases temporary resources when activity stops.
 
 - The bytecode worker and the VM that starts the app share runtime scripts. The first thread to use a script decompresses it once. Ahead-of-time modules skip decompression.
+- A window records startup activity during animation and writes the bundle bytecode cache at the first quiet sample. Cache writes do not have to wait for heap cleanup.
 - The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup. Nodes that the runtime makes for the page, like the text of `textContent =`, get a wrapper only when a script reads them, so the old text goes at the next cleanup.
 - A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the GC, so a full GC comes before they fill the arena. JSC collects on helper threads, so a busy machine can make that GC late: after each 512 MB of native memory that a thread reports (wrappers, removed nodes, canvas pixels, GPU memory), the report waits for a synchronous full GC. When the free end is more than half of the arena, the release cuts it at once.
-- Each VM schedules heap cleanup after quiet periods, with one timer per thread, so an idle app does not wake each second.
+- Each VM schedules heap cleanup after quiet periods, with one timer per thread. After a burst it checks after five quiet seconds, otherwise after 30. Between full cleanups it compares heap capacity with the capacity just after the last trim. Tasks that reuse heap space keep their compiled code. The growth threshold is one quarter of the last live heap size, bounded between 2 and 16 MiB. The first cleanup and cleanups due after five minutes skip this threshold. Set `OMAPP_TRACE_GC=1` to log the heap counters at each decision.
+- At full cleanup JavaScriptCore keeps recently used code linked in the window VM. Main and worker VMs release linked code. All three return unused recoverable bytecode to the cache and keep bytecode that would need parsing again.
 - macOS startup sets `MallocSpaceEfficient=1`. A global allocator caches small blocks per thread and returns them during idle cleanup. Linux uses mimalloc.
 - After about one second without frames, a window releases spare GPU resources. Its last frame stays visible.
 - An SVG far outside the window drops its raster. A large raster for a box outside the window is made on the image thread.
@@ -418,6 +434,7 @@ The npm package also installs the command as `oma`. Both commands send the bundl
 - `version` is a semantic version, like `1.2.3` or `1.0.0-beta.1+42`. `app.getVersion()` returns all of it.
 - `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
 - `files` lists app files that ship beside the bundle, with the meaning that npm gives it: globs, folders with all their contents, and `!` to exclude. The last item that matches a path wins. `node_modules`, `.git` and the output folder never ship.
+- `extraResources` lists literal files or directories inside the project to copy under `process.resourcesPath`. Paths retain their directory structure, including nested `node_modules` for helper processes. Symbolic links are rejected and `.git` is excluded.
 - `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, or a `.png` file that a build on a Mac makes into an `.icns` file with `sips` and `iconutil`, in the sizes up to the size of the PNG, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`. `identity` is the signing identity, `hardenedRuntime` (default `true`) and `entitlements`, a `.plist` file, apply to a real identity.
 - `linux` sets the Linux app: `icon` is a `.png` or `.svg` file, copied as `<executable name>.png`, and `category` is the `Categories` of the desktop entry (default `Utility`). The build writes `<executable name>.desktop` with `Exec` and `Icon` as names, not paths, so an installer sets them. Its `MimeType` has `x-scheme-handler/<scheme>` for each scheme of `protocols` and each `mimeType` of `fileAssociations`.
 - `win` sets the Windows app: `icon` is an `.ico` file. The build writes it and the version info (product name, version, and `copyright` of `package.json`) into the resources of the executable, so sign the executable after the build.
@@ -434,7 +451,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 
 ### Tools
 
-- `omapp dev` embeds source maps for DevTools. Each module maps its own factory, including the line the loader adds before the code. Classic scripts and files loaded by `importScripts()` carry their maps directly. Inline scripts map to their line and column in the HTML file.
+- `omapp dev` keeps module source maps in a private temporary file. The bundle names byte ranges that devtools reads on demand. The CLI appends new maps on reload so existing scripts keep their offsets. Each module maps its own factory, including the line the loader adds before the code. Webview guest scripts, classic scripts and files loaded by `importScripts()` carry their maps directly. Inline scripts map to their line and column in the HTML file.
 - `omapp build --sourcemap` writes a source map for each script beside the app package. With `--aot`, stacks of compiled code give places in the compiled entry of a script, like `./app.js:6:91`, and the map of the script is moved through the changes that the AOT build makes to its text, so it maps these places.
 - `omapp init [directory]` creates an app in a new or empty directory. It defaults to the current directory. Use ↑ and ↓ to select a framework and Enter to confirm, or skip the prompt with `--template vanilla`, `react`, `preact`, `vue`, `svelte` or `solid`. The CLI embeds these examples without `node_modules`, `dist` or lock files. Preact uses `@preact/signals` and the Preact JSX runtime. Vue and Svelte use component loaders. The Solid 2 loader compiles JSX and TSX with `@solidjs/compiler`. Native addons used only by loaders run on the build host and stay out of the app. With the [Rust SDK](RUST_APPS.md), `--template rust` is also available.
 - `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.

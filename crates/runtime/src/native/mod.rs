@@ -225,6 +225,36 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       ),
       "Invalid color name"
     ),
+    "safeStorage.async" => ensure!(
+      arguments["async"].is_u64()
+        && arguments["data"].is_string()
+        && matches!(
+          arguments["op"].as_str(),
+          Some("safeStorage.available" | "safeStorage.encrypt" | "safeStorage.decrypt")
+        ),
+      "Invalid secure storage request"
+    ),
+    "window.dragFiles" => ensure!(
+      arguments["window"].is_u64()
+        && arguments["icon"].is_string()
+        && arguments["files"].as_array().is_some_and(|files| {
+          !files.is_empty()
+            && files
+              .iter()
+              .all(|file| file.as_str().is_some_and(|s| s.starts_with('/')))
+        }),
+      "Expected absolute file paths and a drag icon"
+    ),
+    "desktop.sources" => ensure!(
+      arguments["async"].is_u64()
+        && ["screen", "window", "icons"]
+          .iter()
+          .all(|key| arguments[*key].is_boolean())
+        && ["width", "height"]
+          .iter()
+          .all(|key| arguments[*key].as_u64().is_some_and(|n| n <= 16384)),
+      "Invalid desktop capture options"
+    ),
     "prefs.media" => ensure!(
       matches!(arguments.as_str(), Some("microphone" | "camera" | "screen")),
       "Invalid media type"

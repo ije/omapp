@@ -350,6 +350,8 @@ pub(crate) struct StyleContext<'a> {
   pub aliases: Option<&'a HashMap<String, String>>,
   pub inserted: Vec<(Rc<Stylesheet>, bool)>,
   pub previous: Option<Rc<ComputedStyles>>,
+  // A read of one element needs only its ancestors and must leave dirty nodes for the frame.
+  pub path: &'a [usize],
 }
 
 #[derive(Default)]
@@ -396,7 +398,8 @@ fn choose<'a>(
   style_cache.shadows = shadows.clone();
   let walk = style_cache.walk(doc, &shadows);
   let order = walk.walk.order();
-  let stored = context.is_some_and(|context| context.animated.is_empty());
+  let stored =
+    context.is_some_and(|context| context.animated.is_empty() && context.path.is_empty());
   let previous = context
     .and_then(|context| context.previous.as_deref())
     .filter(|previous| {
@@ -572,7 +575,8 @@ pub(crate) fn compute_styles(
     scheme,
     theme,
   } = choose(doc, width, height, text_system, cache, style_cache, context);
-  style_cache.animating = context.is_some_and(|context| !context.animated.is_empty());
+  let partial = context.is_some_and(|context| !context.path.is_empty());
+  style_cache.animating = partial || context.is_some_and(|context| !context.animated.is_empty());
   let indices: FxHashMap<usize, usize> = style_cache
     .scopes
     .iter()
@@ -748,7 +752,11 @@ pub(crate) fn compute_styles(
   out.vars.resize(count, vars);
   out.flags.resize(count, 0);
   out.containers.resize(count, None);
-  let mut orphans = std::mem::take(&mut style_cache.orphans);
+  let mut orphans = if partial {
+    Vec::new()
+  } else {
+    std::mem::take(&mut style_cache.orphans)
+  };
   if let Some(previous) = previous.filter(|_| fast)
     && let Some(nodes) = &previous.anchors
   {
@@ -789,6 +797,10 @@ pub(crate) fn compute_styles(
     stored,
   }
   .run(style_cache, &mut out, &mut orphans);
+  if partial {
+    style_cache.full |= !fast;
+    return out;
+  }
   out.pass = style_cache.stamp;
   if stored {
     if !fast {

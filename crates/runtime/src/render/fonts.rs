@@ -9,18 +9,24 @@ pub(crate) fn sources(src: &str) -> Sources {
     .into_iter()
     .filter_map(|part| {
       let (function, rest) = part.trim().split_once('(')?;
-      let rest = rest.trim_start();
-      let (value, hints) = match rest.as_bytes().first()? {
-        &quote @ (b'"' | b'\'') => {
-          let (value, tail) = rest[1..].split_once(quote as char)?;
-          (value, tail.split_once(')')?.1)
-        }
-        _ => {
-          let (value, tail) = rest.split_once(')')?;
-          (value.trim(), tail)
-        }
-      };
-      let hints = hints.to_ascii_lowercase();
+      if function.trim().eq_ignore_ascii_case("local") {
+        let rest = rest.trim_start();
+        let value = match rest.as_bytes().first()? {
+          &quote @ (b'"' | b'\'') => {
+            crate::css::selector::unescape(&rest[1..], |c| c == quote as char).0
+          }
+          _ => crate::css::selector::unescape(rest, |c| c == ')')
+            .0
+            .trim()
+            .to_owned(),
+        };
+        return Some(("local", value));
+      }
+      let mut input = cssparser::Parser::new(part);
+      let url = input.expect_url().ok()?;
+      let start = input.position();
+      while input.next().is_ok() {}
+      let hints = input.slice_from(start).to_ascii_lowercase();
       let known = |function: &str, known: &[&str], all: bool| {
         hints.split_once(function).is_none_or(|(_, tail)| {
           let mut items = tail.split(')').next().unwrap_or("").split(',').map(|item| {
@@ -34,13 +40,8 @@ pub(crate) fn sources(src: &str) -> Sources {
           }
         })
       };
-      match function.trim().to_ascii_lowercase().as_str() {
-        "local" => Some(("local", value.to_owned())),
-        "url" if known("format(", &FONT_FORMATS, false) && known("tech(", &FONT_TECHS, true) => {
-          Some(("url", value.to_owned()))
-        }
-        _ => None,
-      }
+      (known("format(", &FONT_FORMATS, false) && known("tech(", &FONT_TECHS, true))
+        .then(|| ("url", url.to_string()))
     })
     .collect()
 }

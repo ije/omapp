@@ -115,14 +115,34 @@ pub(super) fn walk(
     && cull.walk.since(serial).is_some_and(|touched| {
       touched.iter().all(|&id| {
         let id = id as usize;
-        cull.kinds.get(id).is_none_or(|&old| old == 0) && (!cull.walk.contains(id) || kind(id) == 0)
+        cull.kinds.get(id) != Some(&1) && (!cull.walk.contains(id) || kind(id) != 1)
       })
     });
   if patched {
     cull.parents.resize(doc.nodes.len(), u32::MAX);
     cull.kinds.resize(doc.nodes.len(), 0);
+    let mut media = false;
     for &id in cull.walk.since(serial).into_iter().flatten() {
-      cull.parents[id as usize] = cull.walk.parent(id as usize).unwrap_or(u32::MAX);
+      let id = id as usize;
+      let parent = cull.walk.parent(id);
+      cull.parents[id] = parent.unwrap_or(u32::MAX);
+      let new = parent.map_or(0, |_| kind(id));
+      let old = std::mem::replace(&mut cull.kinds[id], new);
+      media |= old != 0 || new != 0;
+      if old != new {
+        match new {
+          2 => cull.canvases.push(id),
+          3 => cull.iframes.push(id),
+          _ => {}
+        }
+      }
+    }
+    // Media lists follow walk order, but unlike table cells they don't change ancestor visibility.
+    if media {
+      for (kind, list) in [(2, &mut cull.canvases), (3, &mut cull.iframes)] {
+        list.retain(|&id| cull.kinds[id] == kind);
+        list.sort_unstable_by_key(|&id| cull.walk.place(id));
+      }
     }
   }
   if patched && !cfg!(debug_assertions) {

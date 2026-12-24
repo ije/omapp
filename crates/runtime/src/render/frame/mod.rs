@@ -101,11 +101,8 @@ impl ViewState {
     let size = window.viewport_size();
     let width = f32::from(size.width);
     let height = f32::from(size.height);
-    let resized = store.viewports.insert(self.id, [width, height]) != Some([width, height]);
-    // The desktop is borrowed while it opens a window, so resize events go through a deferred
-    // `Desktop::drive`.
-    if resized && !store.resized.contains(&self.id) {
-      store.resized.push(self.id);
+    // Opening a window or forcing a layout can reach here before the next frame.
+    if store.resize(self.id, [width, height], true) {
       let runtime = self.runtime.clone();
       cx.defer(move |cx| runtime.drive(cx));
     }
@@ -416,6 +413,10 @@ impl ViewState {
       &mut animated,
     );
     let (composited, pseudo_layers) = motion::layers(self, &doc, &styles, &animated, &pseudos);
+    // A transform can move the script-visible box without changing the layout tree.
+    if composited.iter().any(|&(_, turns)| turns) {
+      window.need_prepaint();
+    }
     let compositing = !animated.is_empty()
       && composited.len() == animated.len()
       && pseudo_layers.len() == pseudos.len()

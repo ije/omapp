@@ -358,7 +358,9 @@ impl Desktop {
     if windows {
       // Compile the main scripts while AppKit starts. Elsewhere main runs at once, so prepare the page first.
       let early = cfg!(target_os = "macos") && launch;
-      api.prebuild(app.features.has(Feature::WebGpu), !rust, early);
+      if !app.packaged || !api.cache_bundle() {
+        api.prebuild(app.features.has(Feature::WebGpu), !rust, early);
+      }
       #[cfg(target_os = "macos")]
       if early {
         renderer::native::prepare_appkit();
@@ -1045,7 +1047,7 @@ impl Desktop {
       }
       let store = app.host.borrow().store.clone();
       let resized = std::mem::take(&mut store.borrow_mut().resized);
-      for id in resized {
+      for (id, deferred) in resized {
         let Some([width, height]) = store.borrow().viewports.get(&id).copied() else {
           continue;
         };
@@ -1058,7 +1060,8 @@ impl Desktop {
         let size =
           serde_json::json!({"width": (width * zoom).round(), "height": (height * zoom).round()});
         app.link.event("resize", id, Some(size), "omapp:resize");
-        if let Some(renderer) = app.views.get(&id).and_then(|v| v.renderer.as_ref())
+        if deferred
+          && let Some(renderer) = app.views.get(&id).and_then(|v| v.renderer.as_ref())
           && let Err(error) = view::scripted(cx, None, || {
             renderer.call_logged(
               "__omappDispatch",
@@ -1540,11 +1543,13 @@ impl Desktop {
         return;
       }
     };
-    api.prebuild(
-      template.app.features.has(Feature::WebGpu),
-      !template.app.rust_main,
-      false,
-    );
+    if !template.app.packaged || !api.cache_bundle() {
+      api.prebuild(
+        template.app.features.has(Feature::WebGpu),
+        !template.app.rust_main,
+        false,
+      );
+    }
     let waker = cx.waker();
     queue.set_wake(move || waker.wake());
     let page = queue.clone();
@@ -1629,15 +1634,17 @@ fn shrink_when_quiet(
     // Defer GC during animation: it blocks rendering. Allow caret-only frames so focused fields cannot
     // prevent GC.
     if frames(&runtime, cx).saturating_sub(before) > 4 {
+      // Measure the burst even when the frame rate prevents a collection.
+      api.sample_shrink(Instant::now());
       return shrink_when_quiet(runtime, cx, Instant::now(), None);
     }
-    if !api.shrink_due() {
+    // Keep frequently used input and rendering code linked between interactions.
+    if !api.shrink_if_due(true) {
       if let Some(next) = api.shrink_at() {
         shrink_when_quiet(runtime, cx, next, None);
       }
       return;
     }
-    api.shrink();
     if let Ok(app) = runtime.try_borrow() {
       for view in app.views.values() {
         if let Some(page) = &view.renderer {

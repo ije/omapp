@@ -527,7 +527,7 @@ fn rpc(request: &Value) -> Option<Value> {
         "protocolVersion": VERSIONS.iter().find(|version| params["protocolVersion"] == **version).unwrap_or(&VERSIONS[0]),
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "omapp-devtools", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Debug the running app. Use `windows` to find window ids. Without `window`, evaluate and debugger target main or follow a paused page. Profile covers main and all windows. Lines and columns are 1-based and refer to source files.",
+        "instructions": "Debug the running app. Use `windows` to find window ids. Use `evaluate` for expressions and `execute` for JavaScript with await and return. Without `window`, execute targets main. Evaluate and debugger target main or follow a paused page. Profile covers main and all windows. Lines and columns are 1-based and refer to source files.",
     }),
     "ping" => json!({}),
     "tools/list" => json!({"tools": tools()}),
@@ -579,6 +579,14 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
     "sample" => sample(&args).map(|text| Value::from(text).into()),
     "compare" => compare(&args).map(|text| Value::from(text).into()),
     "windows" => windows(&args),
+    "execute" => {
+      let mut args = args;
+      let Value::String(code) = args["code"].take() else {
+        bail!("Expected JavaScript code");
+      };
+      args["expression"] = format!("(async()=>{{\n{code}\n}})()").into();
+      route(tool, args)
+    }
     "profile" => profile(&args),
     "memory" if args["window"].is_null() && args["snapshot"] != true => memory_all(&args),
     "wait" => {
@@ -729,7 +737,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
 
 // Sends a call to the thread of its context.
 fn route(tool: &str, mut args: Value) -> Result<Answer> {
-  if matches!(tool, "debugger" | "evaluate") {
+  if matches!(tool, "debugger" | "evaluate" | "execute") {
     if let Some(preload) = args.get("preload") {
       ensure!(preload.is_boolean(), "Expected a boolean for preload");
       ensure!(
@@ -742,6 +750,9 @@ fn route(tool: &str, mut args: Value) -> Result<Answer> {
         frame.as_u64().is_some_and(|index| index <= u32::MAX as u64),
         "Expected a non-negative frame index"
       );
+    }
+    if tool == "execute" && args["window"].is_null() {
+      return dispatch(tool, args, None);
     }
   }
   let main_wait = tool == "wait" && args["selector"].is_null();
@@ -988,6 +999,11 @@ const TOOLS: &str = r#"[
     "expression": {"type": "string"},
     "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Call frame index while paused. Default 0."}
   }, "required": ["expression"]}},
+  {"name": "execute", "description": "Runs JavaScript as an async function in the main process, a page or its preload. Use await for asynchronous work and return for the result. Use evaluate while paused.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},
+    "preload": {"type": "boolean", "description": "Use the preload context of the window."},
+    "code": {"type": "string", "description": "JavaScript function body, for example: const title = document.title; return {title}"}
+  }, "required": ["code"]}},
   {"name": "screenshot", "description": "Captures a window, or one element of it, as PNG.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
     "selector": {"type": "string", "description": "CSS selector of the element to crop to."},
@@ -1316,7 +1332,8 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
       desktop(app, &tool, &args, reply.clone());
       Ok(None)
     }
-    "evaluate" => evaluate(&args, &reply),
+    "execute" if STATE.with_borrow(|state| state.paused.is_some()) => Err(anyhow!(PAUSED)),
+    "evaluate" | "execute" => evaluate(&args, &reply),
     "wait" => (|| {
       let mut args = args.clone();
       let check = match (args["selector"].as_str(), args["expression"].as_str()) {

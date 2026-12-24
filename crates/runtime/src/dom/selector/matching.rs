@@ -1036,10 +1036,23 @@ fn matches_with(
         memo.depend(id, 1);
         node.parent.is_some_and(|parent| {
           let siblings = &doc.nodes[parent].children;
-          let (index, count) = if parsed.is_empty() {
+          let (index, count) = if parsed.is_empty()
+            && name == "nth-child"
+            && let Some(index) = memo.placed(doc, id, INDEX)
+          {
+            (index as usize, 0)
+          } else if parsed.is_empty() {
             match name.as_str() {
-              "first-child" | "last-child" | "only-child" => memo.placed(doc, id, EDGE),
-              "nth-child" => memo.placed(doc, id, INDEX),
+              "first-child" | "last-child" | "only-child" => {
+                if let Some(edge) = memo.placed(doc, id, EDGE) {
+                  return match name.as_str() {
+                    "first-child" => edge & 1 != 0,
+                    "last-child" => edge & 2 != 0,
+                    _ => edge == 3,
+                  };
+                }
+              }
+              "nth-child" => {}
               _ => memo.depend(parent, 2),
             }
             let positions = memo.positions(doc, parent);
@@ -1174,16 +1187,20 @@ fn matches_with(
     let chained = match combinator {
       '>' => matches_nested(previous, doc, parent, scope, memo, NAMED),
       '+' => {
-        memo.placed(doc, id, PREVIOUS);
-        let positions = memo.positions(doc, parent);
-        let index = positions
-          .0
-          .get(&id)
-          .and_then(|place| place[0].checked_sub(1));
-        index.is_some_and(|index| {
-          matches_nested(previous, doc, positions.1[index], scope, memo, SIBLING)
-        })
+        let sibling = match memo.placed(doc, id, PREVIOUS) {
+          Some(before) => before.checked_sub(1).map(|at| at as usize),
+          None => {
+            let positions = memo.positions(doc, parent);
+            positions
+              .0
+              .get(&id)
+              .and_then(|place| place[0].checked_sub(1))
+              .map(|i| positions.1[i])
+          }
+        };
+        sibling.is_some_and(|at| matches_nested(previous, doc, at, scope, memo, SIBLING))
       }
+      '~' if memo.placed(doc, id, PREVIOUS) == Some(0) => false,
       '~' => {
         memo.depend(parent, 2);
         let positions = memo.positions(doc, parent);
@@ -1242,9 +1259,7 @@ fn matches_with(
           }
           ancestor = doc.nodes[id].parent;
         }
-        for (key, from) in visited.into_iter().rev() {
-          memo.store(key, matched, from);
-        }
+        memo.store(&visited, matched);
         matched
       }
     };
@@ -1259,6 +1274,6 @@ fn matches_with(
   if compound {
     return result;
   }
-  memo.store(key, result, start);
+  memo.store(&[(key, start)], result);
   result
 }

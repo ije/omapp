@@ -56,9 +56,6 @@ pub(super) fn bundle(
     browsing: false,
     shared: shared.clone(),
   };
-  if preloads.is_none() {
-    builder.prefetch(&entries);
-  }
   let mut chunks = Vec::new();
   let mut classic = false;
   let mut visit = |entries: Vec<Entry>| {
@@ -614,7 +611,7 @@ pub(super) fn bundle(
         .visit_program(&mut parsed.program);
       }
       let mut linker = Slots {
-        ast: AstBuilder::new(&allocator),
+        ast: AstBuilder::from_program(&allocator, &parsed.program),
         allocator: &allocator,
         origin: &origin,
         flat: &flat,
@@ -814,7 +811,7 @@ pub(super) fn bundle(
         }
       }
       // Compile raw non-ASCII templates from strings to keep the bundle ASCII.
-      if factory.is_ascii() {
+      if factory.is_ascii() || matches!(realm, Realm::Guest | Realm::GuestPage) {
         if let Some((_, column)) = &mut pieces[id] {
           *column += (line.len() + ",factory:".len()) as u32;
         }
@@ -862,7 +859,12 @@ pub(super) fn bundle(
       }
     }
   }
-  let skip = usize::from(optimize || groups.is_none());
+  // WebKit user scripts run at document start, without the host chunk loader.
+  let skip = if matches!(realm, Realm::Guest | Realm::GuestPage) {
+    chunks.len()
+  } else {
+    usize::from(optimize || groups.is_none())
+  };
   for members in chunks
     .iter()
     .skip(skip)

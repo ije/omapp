@@ -99,7 +99,8 @@ pub(super) fn finish(
             return true;
           };
           let state = &page.state;
-          let Some(computed) = &state.styles.computed else {
+          // Pointer enter can invalidate styles before the press reaches the last frame.
+          let Some(computed) = state.styles.last() else {
             return true;
           };
           let at = [position.x, position.y].map(f32::from);

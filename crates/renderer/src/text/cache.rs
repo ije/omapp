@@ -402,8 +402,10 @@ fn space(line: &mut Line, text: &str, spans: &[Span]) {
   let after = |index: usize| {
     let span = &spans[span_at(index)];
     let space = matches!(text[index..].chars().next(), Some(' ' | '\u{a0}'));
-    // Like Chrome, a soft hyphen takes no letter spacing.
-    if text[index..].starts_with(SOFT_HYPHEN) {
+    // Soft hyphens and the placeholders of inline boxes take no letter spacing.
+    if text[index..].starts_with(SOFT_HYPHEN)
+      || span.size == px(0.) && text[index..].starts_with('\u{fffc}')
+    {
       return px(0.);
     }
     span.letter_spacing + if space { span.word_spacing } else { px(0.) }

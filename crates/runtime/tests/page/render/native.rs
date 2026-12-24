@@ -2,6 +2,34 @@ use super::*;
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_executes_async_code_in_main_page_and_preload() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const main = await MCP('execute', { code: 'return __omapp.BrowserWindow.getAllWindows()[0].id' });
+        if (main !== String(win.id)) fail('main: ' + main);
+        const page = { window: win.id };
+        const code = `const value = await new Promise(resolve => setTimeout(() => resolve(42), 10));
+          document.body.dataset.value = value;
+          return { value, preload: typeof preloadOnly }; // end`;
+        const result = JSON.parse(await MCP('execute', { ...page, code }));
+        if (result.value !== 42 || result.preload !== 'undefined') fail('page: ' + JSON.stringify(result));
+        if (await run("document.body.dataset.value + ':' + typeof value") !== '42:undefined') fail('page state');
+        const preload = await MCP('execute', { ...page, preload: true, code: 'return await preloadOnly()' });
+        if (preload !== 'ready') fail('preload: ' + preload);
+        const error = await MCP('execute', { ...page, code: 'await Promise.reject(new Error("failed"))' }, true);
+        if (!error.includes('Error: failed')) fail('rejection: ' + error);
+        await MCP('execute', { ...page, code: 'const =' }, true);
+        "#,
+    &[(
+      "page.html",
+      "<body><script type='preload'>globalThis.preloadOnly = async () => 'ready';</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
   run_hidden(
     r#"
@@ -89,6 +117,8 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
         for (let n = 0; n < 40 && !(text = await tool('debugger', { action: 'state' })).startsWith('Paused'); n++) await wait(50);
         if (!text.includes('\nWatch:\n  doubled * 10 = 60')) fail('state: ' + text);
         if (await MCP('evaluate', { frame: 0, expression: 'doubled' }) !== '6') fail('paused frame');
+        const paused = await MCP('execute', { window: win.id, code: 'globalThis.wrongFrame = 1' }, true);
+        if (!paused.includes('paused')) fail('execute while paused: ' + paused);
         for (const frame of [-1, 'bad', 999]) {
           await MCP('evaluate', { frame, expression: 'globalThis.wrongFrame = 1' }, true);
           await MCP('debugger', { action: 'state', frame }, true);
@@ -842,9 +872,9 @@ fn native_overlays_stack_in_one_order() {
     .split(' ')
     .collect();
   let expected: &[&str] = if text.contains("GLASS") {
-    &["NSGlassEffectView", "OmappOverlayView", "WKWebView"]
+    &["NSGlassEffectView", "OmappOverlayView", "OmappViewport"]
   } else {
-    &["OmappOverlayView", "WKWebView"]
+    &["OmappOverlayView", "OmappViewport"]
   };
   assert_eq!(
     order, expected,

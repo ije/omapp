@@ -61,13 +61,94 @@ impl Builder {
 
   // Builds the modules that `visit()` found. A loop, not recursion, so a long import chain needs no large stack.
   pub(super) fn drain(&mut self) -> Result<()> {
-    while let Some((id, entry)) = self.queue.pop_front() {
-      self.build(id, entry)?;
-    }
-    Ok(())
+    let threads = self.shared.threads;
+    let (jobs, queue) = std::sync::mpsc::channel::<(Job, std::sync::mpsc::Sender<Done>)>();
+    let queue = std::sync::Mutex::new(queue);
+    std::thread::scope(|scope| {
+      let jobs = jobs;
+      let mut workers = 0;
+      let mut pending = VecDeque::new();
+      while !self.queue.is_empty() {
+        // Prepare only the next modules in link order. Drop each tree as soon as it is linked.
+        if threads > 1 && (workers > 0 || self.queue.len() > 1) {
+          while workers < threads.min(self.queue.len()) {
+            let queue = &queue;
+            std::thread::Builder::new()
+              .stack_size(64 << 20)
+              .spawn_scoped(scope, move || {
+                loop {
+                  let Ok((job, reply)) = queue.lock().unwrap().recv() else {
+                    break;
+                  };
+                  let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
+                  if let Ok(done) = result {
+                    let _ = reply.send(done);
+                  }
+                }
+              })?;
+            workers += 1;
+          }
+          for (id, (path, inline, _)) in self.queue.iter().take(threads).skip(pending.len()) {
+            let result = if inline.is_none() && path.is_absolute() && plain(&self.shared, path) {
+              let (transform, react) = self.options(path)?;
+              let (reply, result) = std::sync::mpsc::channel();
+              let job = Job {
+                path: path.clone(),
+                transform,
+                react,
+                production: self.shared.production,
+                hash: self.shared.cache.is_some(),
+                cached: self.graph.modules.get(id).map(|cached| cached.hash),
+              };
+              jobs.send((job, reply)).expect("Build threads stopped");
+              Some(result)
+            } else {
+              None
+            };
+            pending.push_back(result);
+          }
+        }
+        let (id, entry) = self.queue.pop_front().unwrap();
+        let (hash, prepared) = pending
+          .pop_front()
+          .flatten()
+          .and_then(|result| result.recv().ok())
+          .unwrap_or_default();
+        self.build(id, entry, hash, prepared)?;
+      }
+      Ok(())
+    })
   }
 
-  fn build(&mut self, id: usize, (path, inline, origin): Entry) -> Result<()> {
+  fn options(&self, path: &Path) -> Result<(Transform, bool)> {
+    let dependency = in_packages(path)
+      || path == Path::new(EMPTY)
+      || path
+        .ancestors()
+        .any(|root| self.package_roots.contains(root));
+    let config = if dependency || !path.is_absolute() {
+      None
+    } else {
+      self
+        .shared
+        .tsconfig(path.parent().unwrap_or(Path::new(".")))?
+    };
+    let transform = config.map_or_else(Transform::default, |config| config.transform.clone());
+    let react = self.realm == Realm::Renderer
+      && !dependency
+      && self
+        .shared
+        .enabled(omapp_runtime::bundle::Feature::ReactCompiler);
+    Ok((transform, react))
+  }
+
+  fn build(
+    &mut self,
+    id: usize,
+    (path, inline, origin): Entry,
+    hash: Option<u64>,
+    prepared: Option<Prepared>,
+  ) -> Result<()> {
     let inline_html = inline.is_some() && path.extension().is_some_and(|e| e == "html");
     if self.realm == Realm::Renderer && self.shared.preload.as_ref() == Some(&path) {
       self.define(
@@ -80,11 +161,6 @@ impl Builder {
       );
       return Ok(());
     }
-    let dependency = in_packages(&path)
-      || path == Path::new(EMPTY)
-      || path
-        .ancestors()
-        .any(|root| self.package_roots.contains(root));
     if inline.is_none()
       && path
         .extension()
@@ -118,19 +194,13 @@ impl Builder {
       return Ok(());
     }
     // Like the module, the cache keys on the content of the file, so a change in the same second is no hit.
-    let hash = (self.shared.cache.is_some() && inline.is_none())
-      .then(|| {
-        let known = self.shared.hashes.borrow_mut().remove(&path);
-        known.or_else(|| Some(super::hash_of(&fs::read(&path).ok()?)))
-      })
-      .flatten();
+    let hash = hash.or_else(|| {
+      (self.shared.cache.is_some() && inline.is_none())
+        .then(|| fs::read(&path).ok().map(|source| super::hash_of(&source)))
+        .flatten()
+    });
     let folder = path.parent().unwrap_or(Path::new("."));
-    let config = if dependency || !path.is_absolute() {
-      None
-    } else {
-      self.shared.tsconfig(folder)?
-    };
-    let transform = config.map_or_else(Transform::default, |config| config.transform.clone());
+    let (transform, react) = self.options(&path)?;
     let cached = self
       .graph
       .modules
@@ -151,8 +221,8 @@ impl Builder {
         }
       }
       match cached.compiled {
-        Compiled::Line(line) if valid && !self.shared.optimize => {
-          self.lines[id] = Some(line);
+        Compiled::Line(line, map) if valid && !self.shared.optimize => {
+          self.lines[id] = Some(self.dev_line(&line, map.as_deref())?);
           return Ok(());
         }
         Compiled::Module(module) if valid && self.shared.optimize => {
@@ -188,15 +258,8 @@ impl Builder {
           .max_by_key(|(_, (suffix, _))| suffix.len())?;
         Some((index, module.clone(), loaders))
       });
-    let react = self.realm == Realm::Renderer
-      && !dependency
-      && self
-        .shared
-        .enabled(omapp_runtime::bundle::Feature::ReactCompiler);
-    let prepared = (inline.is_none() && plain(&self.shared, &path))
-      .then(|| self.shared.prepared.borrow_mut().remove(&path))
-      .flatten()
-      .filter(|prepared| prepared.transform == transform && prepared.react == react);
+    let prepared =
+      prepared.filter(|prepared| prepared.transform == transform && prepared.react == react);
     let (allocator, source, ready) = match prepared {
       Some(prepared) => {
         self.shared.files.borrow_mut().insert(path.clone());
@@ -467,7 +530,7 @@ impl Builder {
     let mut linker = Linker {
       builder: self,
       allocator: &allocator,
-      ast: AstBuilder::new(&allocator),
+      ast: AstBuilder::from_program(&allocator, &program),
       scoping: &scoping,
       path: &path,
       folder,
@@ -554,7 +617,7 @@ impl Builder {
       linker.webview == Some(true),
     );
     self.shared.webview.set(self.shared.webview.get() | webview);
-    let ast = AstBuilder::new(&allocator);
+    let ast = AstBuilder::from_program(&allocator, &program);
     let mut imports = Vec::new();
     let mut exports = Vec::new();
     let mut stars = Vec::new();
@@ -825,14 +888,14 @@ impl Builder {
       }
     }
     if asynchronous == 1 {
-      let mut awaits = Awaits(AstBuilder::new(&allocator));
+      let mut awaits = Awaits(AstBuilder::from_counter(&allocator, program.next_node_id));
       for statement in body.iter_mut() {
         awaits.visit_statement(statement);
       }
     }
     if linked {
       let mut imports = Imports {
-        ast: AstBuilder::new(&allocator),
+        ast: AstBuilder::from_counter(&allocator, program.next_node_id),
         allocator: &allocator,
         scoping: &scoping,
         bindings: &bindings,
@@ -932,9 +995,34 @@ impl Builder {
       self.modules[id] = module;
       compiled
     } else {
-      let line: Rc<str> = module.line(id).into();
-      self.lines[id] = Some(line.clone());
-      cacheable.then_some(Compiled::Line(line))
+      let map = if !matches!(self.realm, Realm::Guest | Realm::GuestPage)
+        && self
+          .shared
+          .cache
+          .as_ref()
+          .is_some_and(|cache| cache.dev_maps.is_some())
+      {
+        module.map.take().map(|mut map| {
+          // Devtools only needs the original paths and the position table.
+          let sources = map["sources"].take();
+          let own_source = sources.as_array().is_some_and(|sources| sources.len() == 1)
+            && module
+              .url
+              .as_deref()
+              .and_then(|url| url.strip_prefix("file://"))
+              .is_some_and(|path| sources[0] == path);
+          Rc::new(super::DevMap {
+            own_source,
+            data: json!({"sources": sources, "mappings": map["mappings"].take()}).to_string(),
+          })
+        })
+      } else {
+        None
+      };
+      let guest = matches!(self.realm, Realm::Guest | Realm::GuestPage);
+      let line: Rc<str> = module.line(id, guest).into();
+      self.lines[id] = Some(self.dev_line(&line, map.as_deref())?);
+      cacheable.then_some(Compiled::Line(line, map))
     };
     if let (Some(compiled), Some(hash)) = (compiled, hash) {
       self.graph.changed = true;
@@ -1047,6 +1135,22 @@ pub(super) fn prepare<'a>(
     )
   });
   let mut scoping = semantic.semantic.into_scoping();
+  // The React compiler can erase type references and assign new symbol IDs.
+  let type_names: Vec<_> = program
+    .body
+    .iter()
+    .filter_map(|statement| match statement {
+      Statement::ImportDeclaration(import) => import.specifiers.as_ref(),
+      _ => None,
+    })
+    .flatten()
+    .filter_map(|specifier| {
+      let local = specifier.local();
+      let symbol = local.symbol_id();
+      let mut references = scoping.get_resolved_references(symbol).peekable();
+      (references.peek().is_some() && references.all(|r| r.is_type())).then_some(local.name)
+    })
+    .collect();
   match compiled {
     Some(CompileResult::Success {
       output: Some(output),
@@ -1075,19 +1179,9 @@ pub(super) fn prepare<'a>(
       "Reserved omapp identifier: {name}"
     );
   }
-  let types: Vec<_> = program
-    .body
-    .iter()
-    .filter_map(|statement| match statement {
-      Statement::ImportDeclaration(import) => import.specifiers.as_ref(),
-      _ => None,
-    })
-    .flatten()
-    .map(|specifier| specifier.local().symbol_id())
-    .filter(|&symbol| {
-      let mut references = scoping.get_resolved_references(symbol).peekable();
-      references.peek().is_some() && references.all(|r| r.is_type())
-    })
+  let types = type_names
+    .into_iter()
+    .filter_map(|name| scoping.get_root_binding(name))
     .collect();
   let mut options = TransformOptions::default();
   options.jsx.development = !production;
@@ -1117,7 +1211,7 @@ pub(super) fn prepare<'a>(
 }
 
 // A module that a build thread parsed and transformed ahead.
-pub(super) struct Prepared {
+struct Prepared {
   // The program points into the source and the allocator, so it must drop first.
   program: Program<'static>,
   scoping: oxc_semantic::Scoping,
@@ -1159,45 +1253,20 @@ struct Job {
 }
 
 // A prepared module, or none when the file is the same as in the cache, with the hash of the file.
-type Done = (PathBuf, Option<u64>, Option<Prepared>, Vec<(String, bool)>);
-
-// The static imports, and the `require()` and `import()` calls with a string, of a module.
-struct Specifiers(Vec<(String, bool)>);
-
-impl<'a> Visit<'a> for Specifiers {
-  fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-    if let Expression::Identifier(callee) = &call.callee
-      && callee.name == "require"
-      && let [Argument::StringLiteral(specifier)] = call.arguments.as_slice()
-      && let Some(specifier) = specifier.value.as_str()
-    {
-      self.0.push((specifier.to_owned(), true));
-    }
-    walk::walk_call_expression(self, call);
-  }
-
-  fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
-    if let Expression::StringLiteral(specifier) = &import.source
-      && let Some(specifier) = specifier.value.as_str()
-    {
-      self.0.push((specifier.to_owned(), false));
-    }
-    walk::walk_import_expression(self, import);
-  }
-}
+type Done = (Option<u64>, Option<Prepared>);
 
 impl Job {
   fn run(self) -> Done {
     let _phase = super::trace::phase(super::trace::PARSE);
     let Ok(source) = fs::read(&self.path) else {
-      return (self.path, None, None, Vec::new());
+      return (None, None);
     };
     let hash = self.hash.then(|| super::hash_of(&source));
     if hash.is_some() && hash == self.cached {
-      return (self.path, hash, None, Vec::new());
+      return (hash, None);
     }
     let Ok(source) = String::from_utf8(source) else {
-      return (self.path, hash, None, Vec::new());
+      return (hash, None);
     };
     let allocator = Box::<Allocator>::default();
     let source_type = SourceType::from_path(&self.path).unwrap_or(SourceType::mjs());
@@ -1210,23 +1279,8 @@ impl Job {
       self.react,
       self.production,
     ) else {
-      return (self.path, hash, None, Vec::new());
+      return (hash, None);
     };
-    let mut specifiers = Specifiers(Vec::new());
-    for statement in &program.body {
-      let (source, clause) = match statement {
-        Statement::ImportDeclaration(s) => (&s.source, s.with_clause.as_deref()),
-        Statement::ExportFromDeclaration(s) => (&s.source, s.with_clause.as_deref()),
-        Statement::ExportAllDeclaration(s) => (&s.source, s.with_clause.as_deref()),
-        _ => continue,
-      };
-      if let Some(specifier) = source.value.as_str() {
-        specifiers
-          .0
-          .push((attributed(specifier, clause_type(clause)), false));
-      }
-    }
-    specifiers.visit_program(&program);
     // SAFETY: the program points only into `source` and `allocator`, which move to the heap places that it keeps.
     let program = unsafe { std::mem::transmute::<Program<'_>, Program<'static>>(program) };
     let prepared = Prepared {
@@ -1238,156 +1292,7 @@ impl Job {
       transform: self.transform,
       react: self.react,
     };
-    (self.path, hash, Some(prepared), specifiers.0)
-  }
-}
-
-impl Builder {
-  // Parses and transforms the modules that the entries reach on build threads, while this thread resolves their
-  // imports. The bundle takes a prepared module when it visits the file with the same options.
-  pub(super) fn prefetch(&self, entries: &[Entry]) {
-    let threads = self.shared.threads;
-    if threads < 2 {
-      return;
-    }
-    let _phase = super::trace::phase(super::trace::RESOLVE);
-    let mut scratch = Builder {
-      realm: self.realm,
-      modules: Vec::new(),
-      lines: Vec::new(),
-      ids: Default::default(),
-      order: Vec::new(),
-      queue: VecDeque::new(),
-      graph: Default::default(),
-      requests: Vec::new(),
-      preload_modules: None,
-      inlined: 0,
-      package_roots: self.package_roots.clone(),
-      dynamic: BTreeSet::new(),
-      browsing: false,
-      shared: self.shared.clone(),
-    };
-    let (jobs, queue) = std::sync::mpsc::channel::<Job>();
-    let queue = std::sync::Mutex::new(queue);
-    let (done, results) = std::sync::mpsc::channel();
-    let shared = &self.shared;
-    let react_compiler = shared.enabled(omapp_runtime::bundle::Feature::ReactCompiler);
-    std::thread::scope(|scope| {
-      for _ in 0..threads {
-        let done = done.clone();
-        let queue = &queue;
-        // Oxc recurses once for each level of nesting in the code.
-        let started = std::thread::Builder::new()
-          .stack_size(64 << 20)
-          .spawn_scoped(scope, move || {
-            while let Ok(job) = queue
-              .lock()
-              .map_or_else(|_| Err(std::sync::mpsc::RecvError), |queue| queue.recv())
-            {
-              // A job that panics gives no module, so the bundle compiles it, and fails there.
-              let path = job.path.clone();
-              let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()))
-                .unwrap_or((path, None, None, Vec::new()));
-              if done.send(result).is_err() {
-                break;
-              }
-            }
-          });
-        if started.is_err() {
-          break;
-        }
-      }
-      drop(done);
-      let mut seen = std::collections::HashSet::new();
-      let mut pending = 0;
-      let mut enqueue = |path: PathBuf, scratch: &Builder| {
-        if !seen.insert(path.clone()) || !path.is_absolute() || !plain(shared, &path) {
-          return false;
-        }
-        let cached = self
-          .graph
-          .ids
-          .get(&path)
-          .and_then(|id| self.graph.modules.get(id))
-          .map(|cached| cached.hash);
-        let dependency = in_packages(&path)
-          || path
-            .ancestors()
-            .any(|root| scratch.package_roots.contains(root));
-        let transform = if dependency {
-          Transform::default()
-        } else {
-          match shared.tsconfig(path.parent().unwrap_or(Path::new("."))) {
-            Ok(config) => config.map_or_else(Transform::default, |config| config.transform.clone()),
-            Err(_) => return false,
-          }
-        };
-        let job = Job {
-          path,
-          transform,
-          react: self.realm == Realm::Renderer && !dependency && react_compiler,
-          production: shared.production,
-          hash: shared.cache.is_some(),
-          cached,
-        };
-        jobs.send(job).is_ok()
-      };
-      for (path, inline, _) in entries {
-        if inline.is_none() && enqueue(path.clone(), &scratch) {
-          pending += 1;
-        }
-      }
-      while pending > 0 {
-        let Ok((path, hash, prepared, mut specifiers)) = results.recv() else {
-          break;
-        };
-        pending -= 1;
-        if let Some(hash) = hash {
-          shared.hashes.borrow_mut().insert(path.clone(), hash);
-        }
-        match prepared {
-          Some(prepared) => {
-            shared.prepared.borrow_mut().insert(path.clone(), prepared);
-          }
-          // The cache has the module, so its imports are the requests of the cached module.
-          None => {
-            if let Some(cached) = self
-              .graph
-              .ids
-              .get(&path)
-              .and_then(|id| self.graph.modules.get(id))
-              .filter(|cached| Some(cached.hash) == hash)
-            {
-              specifiers.extend(
-                cached
-                  .requests
-                  .iter()
-                  .map(|(_, specifier, require, _)| (specifier.clone(), *require)),
-              );
-            }
-          }
-        }
-        let folder = path.parent().unwrap_or(Path::new("."));
-        for (specifier, require) in specifiers {
-          // Built-in modules, queries and remote modules have no file, or a side effect such as a warning.
-          let name = specifier.split('/').next().unwrap_or_default();
-          if specifier.contains(['?', ':'])
-            || specifier.starts_with("//")
-            || PACKAGES.contains(&specifier.as_str())
-            || matches!(name, "node-gyp-build" | "bindings" | "@oxc-project")
-            || super::resolve::BUILTINS.contains_key(name)
-          {
-            continue;
-          }
-          if let Ok((target, None)) = scratch.locate(folder, &specifier, require)
-            && enqueue(target, &scratch)
-          {
-            pending += 1;
-          }
-        }
-      }
-      drop(jobs);
-    });
+    (hash, Some(prepared))
   }
 }
 
@@ -1431,7 +1336,7 @@ struct Linker<'a, 'b> {
   // A package can't fail the build for a name that the build can't read.
   lenient: bool,
   spawners: HashMap<oxc_semantic::SymbolId, &'static str>,
-  // The paths that `const` bindings hold, and the options of system web views, which run no preload.
+  // The paths that `const` bindings hold, and the options of system web views.
   paths: HashMap<oxc_semantic::SymbolId, PathBuf>,
   followed: bool,
   // Inside a branch that the build mode turns off, like `if (process.env.NODE_ENV === 'development')`.
@@ -1981,6 +1886,20 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
   }
 
   fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
+    // TypeScript's UMD wrapper passes the CommonJS bindings to a factory.
+    if self.commonjs
+      && matches!(
+        call.callee.get_inner_expression(),
+        Expression::FunctionExpression(_)
+      )
+      && let [Argument::FunctionExpression(factory)] = call.arguments.as_slice()
+      && let [require, exports, ..] = factory.params.items.as_slice()
+      && let BindingPattern::BindingIdentifier(local) = &require.pattern
+      && local.name == "require"
+      && matches!(&exports.pattern, BindingPattern::BindingIdentifier(id) if id.name == "exports")
+    {
+      self.requires.push(local.symbol_id());
+    }
     let callee = match &call.callee {
       Expression::Identifier(name) => Some(name.name.as_str()),
       Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
@@ -2264,49 +2183,60 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           })
       }
       self.views.extend(view);
+      let guest = self.views.contains(&expression.span());
       if self.builder.realm == Realm::Main
         && let Expression::ObjectExpression(options) = &mut *expression
-        && !self.views.contains(&options.span)
         && let Some(Expression::ObjectExpression(preferences)) = named(options, "webPreferences")
-        && let Some(preload) = named(preferences, "preload")
-        && !preload.is_null()
-        && !preload.is_undefined()
       {
-        let app = !self
-          .path
-          .components()
-          .any(|part| part.as_os_str() == "node_modules");
-        match self.local_path(preload).map(|path| {
-          (
-            resolve_file(
-              &path,
-              entry_fields(false, false),
-              Some(&self.builder.shared),
-            ),
-            path,
-          )
-        }) {
-          Some((Ok(path), _)) => {
-            self.cacheable = false;
-            let index = self.builder.shared.chunk(path, Realm::Preload)?;
-            let value = self
-              .allocator
-              .alloc_str(&format!("app:///script-{index}.js"));
-            *preload = Expression::new_string_literal(preload.span(), value, None, &self.ast);
+        for (key, realm) in [
+          ("preload", if guest { Realm::Guest } else { Realm::Preload }),
+          ("pageScript", Realm::GuestPage),
+        ] {
+          if !guest && key == "pageScript" {
+            continue;
           }
-          Some((Err(error), path)) if app => {
-            return Err(error.context(format!("Cannot find the preload {}", path.display())));
+          let Some(preload) = named(preferences, key) else {
+            continue;
+          };
+          if preload.is_null() || preload.is_undefined() {
+            continue;
           }
-          None
-            if app
-              && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("app:///")) =>
-          {
-            eprintln!(
-              "omapp: warning: the build can't read the webPreferences.preload path in {}, so it does not run",
-              self.path.display()
+          let app = !self
+            .path
+            .components()
+            .any(|part| part.as_os_str() == "node_modules");
+          match self.local_path(preload).map(|path| {
+            (
+              resolve_file(
+                &path,
+                entry_fields(false, false),
+                Some(&self.builder.shared),
+              ),
+              path,
             )
+          }) {
+            Some((Ok(path), _)) => {
+              self.cacheable = false;
+              let index = self.builder.shared.chunk(path, realm)?;
+              let value = self
+                .allocator
+                .alloc_str(&format!("app:///script-{index}.js"));
+              *preload = Expression::new_string_literal(preload.span(), value, None, &self.ast);
+            }
+            Some((Err(error), path)) if app => {
+              return Err(error.context(format!("Cannot find the preload {}", path.display())));
+            }
+            None
+              if app
+                && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("app:///")) =>
+            {
+              eprintln!(
+                "omapp: warning: the build can't read the webPreferences.{key} path in {}, so it does not run",
+                self.path.display()
+              )
+            }
+            _ => {}
           }
-          _ => {}
         }
       }
       if let Expression::NewExpression(url) = expression
@@ -2845,42 +2775,38 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       };
       if let Some((name, specifier)) = import {
         let base = self.folder;
-        // Unresolved require() calls in packages throw MODULE_NOT_FOUND at run time.
-        let dep = if name == "$omappImport" {
-          let (path, inline) = self
-            .builder
-            .locate(base, specifier, false)
-            .with_context(|| {
-              format!(
-                "Cannot resolve {specifier:?} imported in {}",
-                place(self.path, self.source, span.start)
-              )
-            })?;
-          self.builder.visit((path, inline, None))?
-        } else {
-          match self.builder.locate(base, specifier, true) {
-            Ok((path, inline)) => self.builder.visit((path, inline, None))?,
-            Err(error)
-              if !in_packages(self.path) || error.is::<super::resolve::MissingPrebuild>() =>
-            {
-              return Err(error.context(format!(
-                "Cannot resolve {specifier:?} imported in {}",
-                place(self.path, self.source, span.start)
-              )));
-            }
-            Err(_) => {
-              self.cacheable = false;
+        // Packages load optional dependencies with both require() and import().
+        let require = name == "$omappRequire";
+        let dep = match self.builder.locate(base, specifier, require) {
+          Ok((path, inline)) => self.builder.visit((path, inline, None))?,
+          Err(error)
+            if !in_packages(self.path) || error.is::<super::resolve::MissingPrebuild>() =>
+          {
+            return Err(error.context(format!(
+              "Cannot resolve {specifier:?} imported in {}",
+              place(self.path, self.source, span.start)
+            )));
+          }
+          Err(_) => {
+            self.cacheable = false;
+            if require {
               walk_mut::walk_expression(self, expression);
-              return Ok(());
+            } else {
+              *expression = self.parse(
+                span,
+                &format!(
+                  "Promise.reject(Object.assign(new Error({}),{{code:'ERR_MODULE_NOT_FOUND'}}))",
+                  json!(format!("Cannot find module '{specifier}'"))
+                ),
+              )?;
             }
+            return Ok(());
           }
         };
-        self.builder.requests.push((
-          base.to_owned(),
-          specifier.to_owned(),
-          name == "$omappRequire",
-          dep,
-        ));
+        self
+          .builder
+          .requests
+          .push((base.to_owned(), specifier.to_owned(), require, dep));
         self.builder.dynamic.insert(dep);
         if name == "$omappRequire" {
           &mut self.required

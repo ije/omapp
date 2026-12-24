@@ -293,6 +293,7 @@ impl Styles {
         .map(|(_, sheet, user)| (sheet.clone(), *user))
         .collect(),
       previous: None,
+      path: &[],
       top_layer: page.top_layer.to_vec(),
     }
   }
@@ -301,12 +302,18 @@ impl Styles {
     &mut self,
     doc: &mut Document,
     Pending { key, animated }: Pending,
+    path: &[usize],
     mut page: Page,
   ) -> Rc<ComputedStyles> {
     let viewport = key.0;
     let animating = !animated.is_empty();
     let mut context = self.context(doc, key, animated, &page);
-    context.previous = self.computed.clone().or_else(|| self.previous.take());
+    context.path = path;
+    context.previous = if path.is_empty() {
+      self.computed.clone().or_else(|| self.previous.take())
+    } else {
+      self.previous.clone()
+    };
     let shadow_walk = self.shadow_walk.clone();
     let mut result = super::compute_styles(
       doc,
@@ -318,6 +325,9 @@ impl Styles {
       Some(&context),
     );
     self.cache.finish();
+    if !path.is_empty() {
+      return Rc::new(result);
+    }
     self.sheets.retain(|text, _| Rc::strong_count(text) > 1);
     result.children = shadow_walk.children.clone();
     let serial = self.walk.serial;

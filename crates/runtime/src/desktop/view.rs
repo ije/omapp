@@ -97,17 +97,31 @@ impl PageView {
 }
 
 impl Input {
-  // As in the HTML rendering steps, the scroll events of a frame run before its animation frame callbacks, so the
-  // frame draws what their listeners change with the new offsets. Observers run after its layout, in `laid_out`.
+  // Resize and scroll run before animation frame callbacks. Observers run after layout, in `laid_out`.
   fn frame(self: &Rc<Self>, window: &mut Window, cx: &mut App) {
+    let resized = window.will_draw()
+      && self.store.try_borrow_mut().is_ok_and(|mut store| {
+        let size = window.viewport_size();
+        let port = [f32::from(size.width), f32::from(size.height)];
+        if !store.resize(self.id, port, false) {
+          return false;
+        }
+        if let Some(page) = store.pages.get_mut(&self.id) {
+          page.state.attach_window(window);
+          page.dirty = true;
+          page.state.geometry.mirror.set_moved();
+        }
+        true
+      });
     let moves = renderer::scroll_moves();
-    if !self.layout_queued.replace(false) && self.moves.get() == moves {
+    if !self.layout_queued.replace(false) && self.moves.get() == moves && !resized {
       return;
     }
     self.moves.set(moves);
     if let Some(renderer) = self.try_renderer()
       && let Err(error) = scripted(cx, Some(window), || {
-        renderer.call_logged("__omappLayout", &[], "omapp:layout")
+        let arg = if resized { "true" } else { "false" };
+        renderer.call_logged("__omappLayout", &[arg], "omapp:layout")
       })
     {
       eprintln!("omapp: {error}");

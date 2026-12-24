@@ -2,7 +2,7 @@ class Node {
   constructor(id, tag) {
     if (id === null) {
       this._m = new Record(null, tag, '');
-      this.nodeType = 2;
+      this._nodeType = 2;
       return;
     }
     const rec = (this._m = records[id]);
@@ -13,10 +13,16 @@ class Node {
     rec.ref = new WeakRef(this);
     wrapped.push(rec);
     registered.push(id);
-    this.nodeType = types[tag] ?? 1;
-    this.nodeName =
+    this._nodeType = types[tag] ?? 1;
+    this._nodeName =
       names.get(tag) ??
       (tag[0] === '#' ? (tag === '#fragment' ? '#document-fragment' : tag) : asciiUpper(tag));
+  }
+  get nodeType() {
+    return this._nodeType;
+  }
+  get nodeName() {
+    return this._nodeName;
   }
   get ownerDocument() {
     if (this.nodeType === 9) return null;
@@ -177,7 +183,7 @@ class Node {
           run = [];
         };
         for (const kid of kids) {
-          if (kid.ref?.deref() || kid.tag === 'link') {
+          if (kid.ref?.deref() || kid.tag === 'link' || kid.dynamicScript || kid.hasScripts) {
             flush();
             this.insertBefore(of(kid), before);
             continue;
@@ -317,6 +323,17 @@ class Node {
       if (/(^|\s)(preload|modulepreload)(\s|$)/i.test(kid.attrs.get('rel') ?? ''))
         setTimeout(() => dispatch(child, new Event('error')));
       else child._loadSheet(true);
+    }
+    if (kid.dynamicScript || kid.hasScripts) {
+      if (!inPage(rec)) {
+        for (let parent = rec; parent && !parent.hasScripts; parent = parent.up) parent.hasScripts = true;
+      } else {
+        if (kid.dynamicScript) child._loadScript();
+        if (kid.hasScripts) find(kid, item => {
+          if (item.dynamicScript) of(item)._loadScript();
+          return false;
+        });
+      }
     }
     return child;
   }
@@ -838,7 +855,7 @@ class Attr extends Node {
     super(null, '#attr');
     const colon = namespace === null ? -1 : name.indexOf(':');
     this.ownerElement = ownerElement;
-    this.name = this.nodeName = name;
+    this.name = this._nodeName = name;
     this.namespaceURI = namespace;
     this.prefix = colon < 0 ? null : name.slice(0, colon);
     this.localName = name.slice(colon + 1);
@@ -997,8 +1014,8 @@ class Text extends CharacterData {
 class CDATASection extends Text {
   constructor(id) {
     super(id, '#text');
-    this.nodeType = 4;
-    this.nodeName = '#cdata-section';
+    this._nodeType = 4;
+    this._nodeName = '#cdata-section';
   }
 }
 class Comment extends CharacterData {
@@ -1009,14 +1026,14 @@ class Comment extends CharacterData {
 class ProcessingInstruction extends CharacterData {
   constructor(id, target) {
     super(id, '#comment');
-    this.nodeType = 7;
-    this.nodeName = this.target = target;
+    this._nodeType = 7;
+    this._nodeName = this.target = target;
   }
 }
 class DocumentType extends Node {
   constructor(id, tag) {
     super(id, tag);
-    this.nodeName = this.name;
+    this._nodeName = this.name;
   }
   get name() {
     return own(this._m).split('\0')[0];

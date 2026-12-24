@@ -577,8 +577,42 @@ fn window_preload_runs_after_the_package_preload() {
   }
 }
 
+// The CSP of a page can block `eval`, so the scripts of a web view have functions in both modes.
 #[test]
-fn missing_preloads_fail_only_app_windows() {
+fn web_view_scripts_need_no_eval() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(dir.path().join("dep.js"), "export const value = 'é';").unwrap();
+  fs::write(dir.path().join("common.cjs"), "module.exports = 1;").unwrap();
+  for name in ["guest.js", "page.js"] {
+    fs::write(
+      dir.path().join(name),
+      "import {value} from './dep.js'; import one from './common.cjs'; export default [value, one];",
+    )
+    .unwrap();
+  }
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, "import {WebContentsView} from 'electron'; import path from 'node:path'; new WebContentsView({webPreferences: {preload: path.join(__dirname, 'guest.js'), pageScript: path.join(__dirname, 'page.js')}});").unwrap();
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let scripts: Vec<_> = files
+      .values()
+      .filter(|code| code.starts_with("/*omapp:"))
+      .collect();
+    assert_eq!(scripts.len(), 2, "production={production}");
+    for code in scripts {
+      assert!(
+        code.contains("factory") && !code.contains("\"code\":") && !code.contains("source:"),
+        "production={production}: {code}"
+      );
+      let allocator = oxc_allocator::Allocator::default();
+      let parsed = oxc_parser::Parser::new(&allocator, code, oxc_span::SourceType::cjs()).parse();
+      assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    }
+  }
+}
+
+#[test]
+fn missing_preloads_fail_the_build() {
   let dir = tempfile::tempdir().unwrap();
   let module = dir.path().join("node_modules/pkg");
   fs::create_dir_all(&module).unwrap();
@@ -592,7 +626,7 @@ fn missing_preloads_fail_only_app_windows() {
     ),
     (
       "new WebContentsView({webPreferences: {preload: path.join(__dirname, 'missing.js')}});",
-      false,
+      true,
     ),
     ("import {options} from 'pkg'; console.log(options);", false),
     (

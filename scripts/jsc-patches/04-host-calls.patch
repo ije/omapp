@@ -1,28 +1,62 @@
 diff --git a/Source/JavaScriptCore/API/JSBase.cpp b/Source/JavaScriptCore/API/JSBase.cpp
 --- a/Source/JavaScriptCore/API/JSBase.cpp
 +++ b/Source/JavaScriptCore/API/JSBase.cpp
-@@ -29,6 +29,8 @@
+@@ -29,6 +29,9 @@
  #include "JSBasePrivate.h"
  
  #include "APICast.h"
 +#include "BytecodeCacheError.h"
 +#include "CachedBytecode.h"
++#include "CachedTypes.h"
  #include "Completion.h"
  #include "GCActivityCallback.h"
  #include "JSCInlines.h"
-@@ -36,6 +38,7 @@
+@@ -36,6 +39,8 @@
  #include "ObjectConstructor.h"
  #include "OpaqueJSString.h"
  #include "SourceCode.h"
++#include "UnlinkedFunctionExecutable.h"
 +#include <wtf/FileHandle.h>
  
  #if ENABLE(REMOTE_INSPECTOR)
  #include "JSGlobalObjectInspectorController.h"
-@@ -91,6 +94,65 @@ JSValueRef JSEvaluateScript(JSContextRef ctx, JSStringRef script, JSObjectRef th
+@@ -91,6 +96,146 @@ JSValueRef JSEvaluateScript(JSContextRef ctx, JSStringRef script, JSObjectRef th
      return JSEvaluateScriptInternal(locker, ctx, thisObject, source, exception);
  }
  
 +namespace {
++
++// Record the program and the functions compiled before the host flushes this source.
++class RecordingSourceProvider final : public StringSourceProvider {
++public:
++    RecordingSourceProvider(const String& source, const URL& url)
++        : StringSourceProvider(source, SourceOrigin { url }, SourceTaintedOrigin::Untainted, String(url.string()), TextPosition(OrdinalNumber::fromOneBasedInt(1), OrdinalNumber()), SourceProviderSourceType::Program)
++    {
++    }
++
++    void cacheBytecode(const BytecodeCacheGenerator& generate) const final
++    {
++        if (m_updates && !m_updates->hasUpdates()) {
++            if (auto code = generate())
++                m_updates->addGlobalUpdate(*code);
++        }
++    }
++
++    void updateCache(const UnlinkedFunctionExecutable* executable, const SourceCode&, CodeSpecializationKind kind, const UnlinkedFunctionCodeBlock* block) const final
++    {
++        if (!m_updates || !m_updates->leafExecutables().contains(executable))
++            return;
++        BytecodeCacheError error;
++        auto code = encodeFunctionCodeBlock(executable->vm(), block, error);
++        if (code && !error.isValid())
++            m_updates->addFunctionUpdate(executable, kind, *code);
++    }
++
++    RefPtr<CachedBytecode> take() { return std::exchange(m_updates, nullptr); }
++
++private:
++    mutable RefPtr<CachedBytecode> m_updates { CachedBytecode::create() };
++};
 +
 +class BytecodeSourceProvider final : public StringSourceProvider {
 +public:
@@ -40,6 +74,55 @@ diff --git a/Source/JavaScriptCore/API/JSBase.cpp b/Source/JavaScriptCore/API/JS
 +    Ref<CachedBytecode> m_bytecode;
 +};
 +
++}
++
++extern "C" JS_EXPORT JSValueRef JSEvaluateScriptLatin1WithRecording(JSContextRef ctx, const char* script, size_t length, JSObjectRef thisObject, JSStringRef url, void** record, JSValueRef* exception);
++JSValueRef JSEvaluateScriptLatin1WithRecording(JSContextRef ctx, const char* script, size_t length, JSObjectRef thisObject, JSStringRef url, void** record, JSValueRef* exception)
++{
++    JSLockHolder locker(toJS(ctx)->vm());
++    String text(StringImpl::createWithoutCopying(std::span { script, length }));
++    auto provider = adoptRef(*new RecordingSourceProvider(text, URL({ }, url->string())));
++    SourceCode source(provider.copyRef());
++    *record = &provider.leakRef();
++    return JSEvaluateScriptInternal(locker, ctx, thisObject, source, exception);
++}
++
++extern "C" JS_EXPORT uint64_t JSContextGroupHeapUsage(JSContextGroupRef group, size_t* live);
++uint64_t JSContextGroupHeapUsage(JSContextGroupRef group, size_t* live)
++{
++    VM& vm = *toJS(group);
++    JSLockHolder locker(&vm);
++    *live = vm.heap.sizeAfterLastFullCollection();
++    return vm.heap.capacity();
++}
++
++extern "C" JS_EXPORT JSObjectRef JSGetHeapSizeStatistics(JSContextRef ctx);
++JSObjectRef JSGetHeapSizeStatistics(JSContextRef ctx)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    JSObject* object = constructEmptyObject(globalObject);
++    object->putDirect(vm, Identifier::fromString(vm, "heapSize"_s), jsNumber(vm.heap.size()));
++    object->putDirect(vm, Identifier::fromString(vm, "heapCapacity"_s), jsNumber(vm.heap.capacity()));
++    object->putDirect(vm, Identifier::fromString(vm, "extraMemorySize"_s), jsNumber(vm.heap.extraMemorySize()));
++    return toRef(object);
++}
++
++using BytecodeWriter = void (*)(void*, const uint8_t*, size_t);
++extern "C" JS_EXPORT void JSCommitScriptBytecode(JSContextGroupRef group, void* record, void* data, BytecodeWriter write);
++void JSCommitScriptBytecode(JSContextGroupRef group, void* record, void* data, BytecodeWriter write)
++{
++    JSLockHolder locker(toJS(group));
++    auto provider = adoptRef(*static_cast<RecordingSourceProvider*>(record));
++    auto updates = provider->take();
++    if (!updates || !updates->hasUpdates())
++        return;
++    Vector<uint8_t> bytes(updates->sizeForUpdate());
++    updates->commitUpdates([&] (off_t offset, std::span<const uint8_t> part) {
++        memcpy(bytes.mutableSpan().subspan(offset, part.size()).data(), part.data(), part.size());
++    });
++    write(data, bytes.span().data(), bytes.size());
 +}
 +
 +// The bytes must be Latin-1 and must outlive the VM, because the source keeps pointing at them. The bytecode, from
@@ -87,15 +170,27 @@ diff --git a/Source/JavaScriptCore/API/JSBase.cpp b/Source/JavaScriptCore/API/JS
 diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
 --- a/Source/JavaScriptCore/API/JSContextRef.cpp
 +++ b/Source/JavaScriptCore/API/JSContextRef.cpp
-@@ -85,6 +85,20 @@ void JSContextGroupRelease(JSContextGroupRef group)
+@@ -85,6 +85,32 @@ void JSContextGroupRelease(JSContextGroupRef group)
      vm.derefSuppressingSaferCPPChecking();
  }
  
-+void JSContextGroupShrinkFootprint(JSContextGroupRef group)
++extern "C" JS_EXPORT void JSContextGroupTrimIdleHeap(JSContextGroupRef group, bool keepActiveCode);
++void JSContextGroupTrimIdleHeap(JSContextGroupRef group, bool keepActiveCode)
 +{
 +    VM& vm = *toJS(group);
 +    JSLockHolder locker(&vm);
-+    vm.shrinkFootprintNow({});
++    auto policy = keepActiveCode ? VM::ShrinkFootprint::KeepCodeInUse : VM::ShrinkFootprint::KeepCodeThatNeedsParsing;
++    if (!vm.shrinkFootprintNow({ policy, VM::ShrinkFootprint::LeaveCollectionToCaller }))
++        return;
++    GCRequest request(CollectionScope::Full);
++    request.isIdle = true;
++    vm.heap.collectNow(Synchronousness::Sync, request);
++    WTF::releaseFastMallocFreeMemory();
++}
++
++void JSContextGroupShrinkFootprint(JSContextGroupRef group)
++{
++    JSContextGroupTrimIdleHeap(group, false);
 +}
 +
 +void JSGlobalContextDrainMicrotasks(JSContextRef ctx)

@@ -24,7 +24,7 @@ pub(super) fn access(role: Role, op: &str) -> Result<()> {
     Some((service, rest)) => match service {
       "bridge" => match rest {
         "dispatch" => ALL,
-        "expose" | "preload" | "file" => PRELOAD,
+        "expose" | "preload" | "file" | "zoom" => PRELOAD,
         "exposures" => PAGE,
         _ => 0,
       },
@@ -483,6 +483,29 @@ pub(super) fn dispatch(
   #[cfg(test)]
   HOST_CALLS.with(|calls| calls.set(calls.get() + 1));
   let values = &args;
+  if op == "node.enableCompileCache" {
+    if let Some(cache) = binding.cache.get() {
+      return Ok(json!({"status":2,"directory":cache.directory}));
+    }
+    let root = values[0]
+      .as_str()
+      .context("Expected a compile cache path")?;
+    return Ok(
+      match jsc::cache::CompileCache::open(root.as_ref(), values[1] == true) {
+        Ok(cache) => {
+          let cache = binding.cache.get_or_init(|| cache);
+          json!({"status":1,"directory":cache.directory})
+        }
+        Err(error) => json!({"status":0,"message":error.to_string()}),
+      },
+    );
+  }
+  if op == "node.flushCompileCache" {
+    if let Some(cache) = binding.cache.get() {
+      cache.flush(&binding.api);
+    }
+    return Ok(Value::Null);
+  }
   if let Some(op) = op.strip_prefix("browser.") {
     anyhow::ensure!(
       matches!(role, Role::Main),
@@ -490,9 +513,39 @@ pub(super) fn dispatch(
     );
     let mut host = host.try_borrow_mut().context("Host is busy")?;
     let host = &mut *host;
+    if op == "create" {
+      for key in ["preload", "pageScript"] {
+        let Some(value) = args[0].get_mut(key) else {
+          continue;
+        };
+        ensure!(
+          cfg!(target_os = "macos"),
+          "Web view user scripts require macOS"
+        );
+        let name = value
+          .as_str()
+          .and_then(|s| s.strip_prefix("app:///"))
+          .context("Expected a bundled web view script")?;
+        let script = host
+          .app
+          .scripts
+          .get(name)
+          .context("Unknown web view script")?;
+        let source = std::str::from_utf8(script)?;
+        ensure!(
+          source.starts_with(&format!("/*omapp:{key}*/")),
+          "Wrong web view script type"
+        );
+        *value = if key == "preload" {
+          format!("{}\n{source}", include_str!("../../js/electron/guest.js")).into()
+        } else {
+          source.into()
+        };
+      }
+    }
     return host
       .browsers
-      .call(op, values, host.app.name.as_deref().unwrap_or_default());
+      .call(op, &args, host.app.name.as_deref().unwrap_or_default());
   }
   if let Some((service @ ("node" | "pty" | "child"), op)) = op.split_once('.') {
     anyhow::ensure!(
@@ -560,6 +613,14 @@ pub(super) fn dispatch(
       );
     }
     return Ok(result);
+  }
+  if op == "bridge.zoom"
+    && let Role::Preload(id) = role
+  {
+    let host = host.try_borrow().context("Host is busy")?;
+    let link = host.link.as_ref().context("Window is closed")?;
+    let zoom = link.zoom().get(&id).copied().unwrap_or([1., 0.]);
+    return Ok(zoom[usize::from(values[0] == true)].into());
   }
   if matches!(op, "bridge.expose" | "bridge.preload") {
     let Role::Preload(id) = role else {
@@ -665,7 +726,7 @@ pub(super) fn dispatch(
           );
           let message = Payload::snapshot(message);
           return Ok(match kind.as_str() {
-            "sync" => link
+            "sync" | "frame" => link
               .ask(|answer| ToMain::Sync(message, answer))?
               .into_value(),
             "event" | "post" | "port" => {
@@ -1673,6 +1734,14 @@ impl Host {
           "focus" => Target::Main,
           _ => window::route(args)?,
         };
+        if let Target::Window(id) = target
+          && args[0] == "zoom"
+          && let Some(link) = &self.link
+        {
+          let factor = args[2].as_f64().unwrap_or(1.);
+          let level = args[3].as_f64().unwrap_or_else(|| factor.log(1.2));
+          link.zoom().insert(id, [factor, level]);
+        }
         self.command(target, json!({"op": op, "args": args}));
         Ok(Value::Null)
       }

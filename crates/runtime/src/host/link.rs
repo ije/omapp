@@ -82,6 +82,8 @@ struct Queues {
   // Hold this lock on pushes so set_per_window cannot leave messages in the old shared queue. None uses
   // `page`.
   pages: Mutex<Option<HashMap<u64, Arc<PageQueue>>>>,
+  // Preloads read zoom during layout, while AppKit may be waiting for the frame.
+  zoom: Mutex<HashMap<u64, [f64; 2]>>,
   created: AtomicU64,
   wake_main: OnceLock<Wake>,
   quit: AtomicBool,
@@ -100,6 +102,7 @@ impl Link {
       main: Mutex::default(),
       page: Arc::default(),
       pages: Mutex::default(),
+      zoom: Mutex::default(),
       created: AtomicU64::new(0),
       wake_main: OnceLock::new(),
       quit: AtomicBool::new(false),
@@ -245,7 +248,12 @@ impl Link {
       .any(|message| matches!(message, ToMain::Spawn(id) if *id == window))
   }
 
+  pub(super) fn zoom(&self) -> std::sync::MutexGuard<'_, HashMap<u64, [f64; 2]>> {
+    self.0.zoom.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
   pub(crate) fn forget_window(&self, window: u64) {
+    self.zoom().remove(&window);
     if let Some(pages) = &mut *self.pages() {
       pages.remove(&window);
     }

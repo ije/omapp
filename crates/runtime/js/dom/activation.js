@@ -117,22 +117,26 @@ const scroller = node => {
 };
 const focusable = (node, press) => {
   if (node?.nodeType !== 1 || !node.isConnected || disabled(node)) return false;
-  laidOut();
-  // As in Chrome, the contents that a `content-visibility: auto` box skips can take the focus, which shows them.
-  if (marks[node._id] & 64) return false;
-  const skipped = call('dom.skipped', node._id, false);
-  if (skipped === 2 || skipped < 0 || (marks[node._id] & 16 && skipped !== 1)) return false;
   const rec = node._m,
     tag = rec.tag;
-  return (
+  const explicit =
     /^\s*[+-]?\d/.test(rec.attrs.get('tabindex') ?? '') ||
     /^(select|textarea|button|iframe|dialog|terminal)$/.test(tag) ||
     (tag === 'input' && node.type !== 'hidden') ||
     node.isContentEditable ||
     ((tag === 'a' || tag === 'area') && rec.attrs.has('href')) ||
-    (tag === 'summary' && activation(node)) ||
-    (!press && scroller(node))
-  );
+    (tag === 'summary' && activation(node));
+  if (!explicit && press) return false;
+  // Focus can change style again before scrolling. Only scroll boxes and layout-dependent styles need boxes here.
+  if (explicit && !observing && pending()) {
+    const allowed = call('dom.focusable', node._id);
+    if (allowed !== null) return allowed;
+  }
+  laidOut();
+  if (marks[node._id] & 64) return false;
+  const skipped = call('dom.skipped', node._id, false);
+  if (skipped === 2 || skipped < 0 || (marks[node._id] & 16 && skipped !== 1)) return false;
+  return explicit || scroller(node);
 };
 // The element that a host with `delegatesFocus` gives the focus to: an `autofocus` one first, then the first in tree
 // order. A nested host that delegates focus gives its own.

@@ -722,7 +722,7 @@ load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
 namedDoc = document;
 // `location` is unforgeable in Chrome, so no name hides it.
-namedSkip = new Set([...Object.getOwnPropertyNames(document), 'location']);
+namedSkip = new Set([...Object.getOwnPropertyNames(document), 'nodeType', 'nodeName', 'location']);
 docView = { host: null };
 document._view = docView;
 for (const key of [
@@ -846,6 +846,7 @@ globalThis.removeEventListener = function removeEventListener(name, fn, options)
   unlisten(name, fn, options);
   if (String(name) === 'storage') storage();
 };
+internal.__omappGlobalListeners = [globalThis.addEventListener, globalThis.removeEventListener];
 Object.assign(globalThis, {
   CSSPositionTryRule,
   CSSPositionTryDescriptors,
@@ -870,6 +871,8 @@ Object.assign(globalThis, {
   DOMQuad,
   TextMetrics,
   AudioContext,
+  AudioWorklet,
+  AudioWorkletNode,
   OfflineAudioContext,
   AudioNode,
   AudioParam,
@@ -1044,6 +1047,34 @@ Object.defineProperty(HTMLStyleElement.prototype, 'sheet', {
     return ownSheet(this);
   }
 });
+// Only scripts created through the DOM are eligible. Scripts parsed from HTML fragments stay inert.
+if (scriptsEnabled) {
+  const evaluate = globalThis.eval;
+  HTMLScriptElement.prototype._loadScript = function () {
+    if (!this._m.dynamicScript || !this.hasAttribute('src') || !inPage(this._m) || this.noModule) return;
+    const type = this.type.trim().toLowerCase();
+    if (type && !/^(application|text)\/(java|ecma)script$/.test(type)) return;
+    this._m.dynamicScript = false;
+    const url = this.src;
+    (async () => {
+      if (this.integrity || !(url.startsWith('app://') || remoteScripts && /^https?:\/\//i.test(url))) throw new TypeError('Unsupported script source');
+      const response = await fetch(url, { credentials: this.crossOrigin === 'anonymous' ? 'same-origin' : 'include' });
+      if (!response.ok || !/^(application|text)\/(x-)?(java|ecma)script\b/i.test(response.headers.get('content-type') ?? ''))
+        throw new TypeError('Expected a JavaScript response');
+      const source = await response.text();
+      const previous = currentScript;
+      currentScript = this;
+      try { evaluate(source + '\n//# sourceURL=' + url); }
+      catch (error) { reportError(error); }
+      finally { currentScript = previous; }
+      dispatch(this, new Event('load'));
+    })().catch(() => dispatch(this, new Event('error')));
+  };
+  HTMLScriptElement.prototype.setAttribute = function (name, value) {
+    HTMLElement.prototype.setAttribute.call(this, name, value);
+    if (String(name).toLowerCase() === 'src') this._loadScript();
+  };
+}
 // A stylesheet link loads a sheet of the build, a local file, or a remote sheet with the httpImport feature. With
 // `keep`, a link that has a sheet keeps it.
 HTMLLinkElement.prototype._loadSheet = function (keep = false) {
@@ -1341,39 +1372,67 @@ globalThis.postMessage ??= {
       );
   }
 }.postMessage;
-// As in Chrome, an idle period lasts until the next frame while the page animates, else 50 ms. Callbacks that wait
-// longer than their timeout run at once.
 const idleCallbacks = new Map();
 let idleId = 0,
+  idleDeadline = -1,
+  idleNext = 0,
   idleTimer;
-const runIdle = () => {
-  idleTimer = undefined;
-  const now = performance.now(),
-    deadline =
-      frameRequested || animationFrames.size
-        ? lastFrame + Math.max(1, Math.ceil((now - lastFrame) / frameGap)) * frameGap
-        : now + 50;
-  for (const [id, [callback, timeout]] of [...idleCallbacks]) {
-    const late = performance.now() >= timeout;
-    if (!late && performance.now() >= deadline) continue;
-    idleCallbacks.delete(id);
-    try {
-      callback({ didTimeout: late, timeRemaining: () => (late ? 0 : Math.max(0, deadline - performance.now())) });
-    } catch (error) {
-      report(error);
-    }
+const invokeIdle = (id, deadline) => {
+  const entry = idleCallbacks.get(id);
+  if (!entry) return;
+  idleCallbacks.delete(id);
+  if (!idleCallbacks.size) internal.__omappIdle = null;
+  const [callback, timer] = entry;
+  if (timer !== undefined) clearTimeout(timer);
+  const outer = idleDeadline;
+  idleDeadline = deadline;
+  try {
+    callback({ didTimeout: deadline === 0, timeRemaining: () => Math.max(0, deadline - performance.now()) });
+  } catch (error) {
+    report(error);
   }
-  if (idleCallbacks.size) idleTimer ??= setTimeout(runIdle, Math.max(1, deadline - performance.now()));
+  idleDeadline = outer;
+};
+// Stop the poll of the event loop, and start it again after the wait.
+const pauseIdle = wait => {
+  internal.__omappIdle = null;
+  idleTimer ??= setTimeout(() => {
+    idleTimer = undefined;
+    if (idleCallbacks.size) internal.__omappIdle = runIdle;
+  }, wait);
+  return false;
+};
+const runIdle = delay => {
+  if (host('dom.workWaiting')) return false;
+  const now = performance.now(),
+    late = now - lastFrame - frameGap;
+  if (now < idleNext) return pauseIdle(idleNext - now);
+  let deadline = now + (delay < 0 ? 50 : Math.min(delay, 50));
+  // A frame that is 100 ms late does not come, as in a hidden window. Then the idle period has its full length.
+  if (frameRequested && late < 100) {
+    // A late frame starts the next idle period. Don't poll while waiting for it.
+    if (late >= 0) return pauseIdle(100 - late);
+    deadline = Math.min(deadline, lastFrame + frameGap);
+  }
+  invokeIdle(idleCallbacks.keys().next().value, deadline);
+  return true;
 };
 globalThis.requestIdleCallback = (callback, options) => {
   if (typeof callback !== 'function') throw new TypeError('Expected an idle callback');
-  const id = ++idleId,
-    timeout = Number(options?.timeout) > 0 ? performance.now() + Number(options.timeout) : Infinity;
-  idleCallbacks.set(id, [callback, timeout]);
-  idleTimer ??= setTimeout(runIdle, 0);
+  const id = ++idleId, timeout = Number(options?.timeout);
+  const timer = timeout > 0 ? setTimeout(() => invokeIdle(id, 0), timeout) : undefined;
+  idleCallbacks.set(id, [callback, timer]);
+  // As in Chrome, a callback that an idle callback requests runs in the next idle period.
+  if (idleDeadline >= 0) idleNext = Math.max(idleNext, idleDeadline);
+  internal.__omappIdle = runIdle;
   return id;
 };
-globalThis.cancelIdleCallback = id => idleCallbacks.delete(id);
+globalThis.cancelIdleCallback = id => {
+  const timer = idleCallbacks.get(id)?.[1];
+  if (timer !== undefined) clearTimeout(timer);
+  idleCallbacks.delete(id);
+  if (!idleCallbacks.size) internal.__omappIdle = null;
+};
 globalThis.Image = function Image(width, height) {
   const image = docView.createElement('img');
   if (width !== undefined) image.width = width;

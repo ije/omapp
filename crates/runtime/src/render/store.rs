@@ -16,7 +16,8 @@ pub struct Page {
 pub struct Store {
   pub pages: rustc_hash::FxHashMap<u64, Page>,
   pub viewports: HashMap<u64, [f32; 2]>,
-  pub resized: Vec<u64>,
+  // Windows waiting for the main process resize event and whether the page still needs one.
+  pub resized: Vec<(u64, bool)>,
   pub backgrounds: HashMap<u64, (u32, u8)>,
   pub graphics: HashMap<u64, super::media::gpu::Gpu>,
   pub players: HashMap<u64, super::media::player::Player>,
@@ -27,6 +28,19 @@ pub struct Store {
 }
 
 impl Store {
+  pub(crate) fn resize(&mut self, id: u64, size: [f32; 2], deferred: bool) -> bool {
+    if self.viewports.get(&id) == Some(&size) {
+      return false;
+    }
+    self.viewports.insert(id, size);
+    if let Some((_, pending)) = self.resized.iter_mut().find(|(window, _)| *window == id) {
+      *pending = deferred;
+    } else {
+      self.resized.push((id, deferred));
+    }
+    true
+  }
+
   pub fn page_state(&self, id: u64) -> Option<&PageState> {
     self.pages.get(&id).map(|page| &page.state)
   }

@@ -1,4 +1,4 @@
-use crate::css::properties::Display;
+use crate::css::properties::{Display, Prop};
 mod css;
 pub(crate) mod geometry;
 mod media;
@@ -26,6 +26,9 @@ pub fn call(
   if op == "dom.iterations" {
     state.styles.motion.listen_iterations();
     return Ok(Value::Null);
+  }
+  if op == "dom.workWaiting" {
+    return Ok(json!(renderer::work_waiting()));
   }
   // A request only needs a tick: the page draws when the callbacks change it.
   if op == "dom.requestFrame" {
@@ -112,6 +115,40 @@ pub fn call(
     "dom.fragments" => geometry::fragments(id()?, state),
     "dom.client" => geometry::client(id()?, args, doc, state, viewport),
     "dom.overflow" => geometry::overflow(id()?, args, doc, state, viewport),
+    "dom.focusable" => {
+      let id = id()?;
+      if !state.tree.shadows.is_empty() {
+        return Ok(Value::Null);
+      }
+      let path: Vec<_> = std::iter::successors(Some(id), |&at| doc.nodes[at].parent).collect();
+      let partial = state.styles.computed.is_none()
+        && state.styles.previous.is_some()
+        && state.styles.animated.is_empty()
+        && state.interaction.top_layer.is_empty();
+      let styles = state.restyle_path(doc, viewport, if partial { &path } else { &[] });
+      // Only ancestor containers can change the styles on this focus path.
+      for &at in &path[1..] {
+        let style = &styles.values[at];
+        if style
+          .get(Prop::CONTENT_VISIBILITY)
+          .is_some_and(|v| v != "visible")
+          || style
+            .get(Prop::CONTAINER_TYPE)
+            .is_some_and(|v| v != "normal")
+        {
+          return Ok(Value::Null);
+        }
+      }
+      if !partial {
+        return Ok(Value::Bool(!state.geometry.mirror.inert(id)));
+      }
+      let allowed = path.last() == Some(&0)
+        && styles.flags[id] & style::INVISIBLE == 0
+        && path.iter().all(|&at| {
+          styles.flags[at] & style::DISPLAY_NONE == 0 && !doc.nodes[at].attrs.contains_key("inert")
+        });
+      Ok(Value::Bool(allowed))
+    }
     "dom.skipped" => geometry::skipped(id()?, args, doc, state, viewport),
     "dom.decoded" => media::decoded(doc, state),
     "dom.frames" => media::frames(state),

@@ -17,10 +17,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const zstdErrors = { 'Unknown frame descriptor': 'prefix_unknown', 'Frame requires too much memory for decoding': 'frameParameter_windowTooLarge', 'Data corruption detected': 'corruption_detected', "Restored data doesn't match checksum": 'checksum_wrong', 'Dictionary mismatch': 'dictionary_wrong' };
     const zlibError = error => {
       const { message } = error, zstd = zstdErrors[message];
+      if (message === 'Setting parameter failed') return Object.assign(error, { code: 'ERR_ZLIB_INITIALIZATION_FAILED' });
       if (zstd) return Object.assign(error, { code: 'ZSTD_error_' + zstd, errno: constants['ZSTD_error_' + zstd] });
       if (/^Cannot create a Buffer/.test(message)) return Object.assign(new RangeError(message), { code: 'ERR_BUFFER_TOO_LARGE' });
       if (/^Trailing junk/.test(message)) return Object.assign(new TypeError(message), { code: 'ERR_TRAILING_JUNK_AFTER_STREAM_END' });
-      return Object.assign(error, message === 'unexpected end of file' ? { code: 'Z_BUF_ERROR', errno: -5 } : /dictionary$/.test(message) ? { code: 'Z_NEED_DICT', errno: 2 } : /^(Brotli compression is only|Zstd compression is not)/.test(message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
+      return Object.assign(error, message === 'unexpected end of file' ? { code: 'Z_BUF_ERROR', errno: -5 } : /dictionary$/.test(message) ? { code: 'Z_NEED_DICT', errno: 2 } : /^Brotli compression is only/.test(message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
     };
     const number = (value, name, min, max, fallback) => {
       if (value === undefined || Number.isNaN(value)) return fallback;
@@ -60,7 +61,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         }
         // The decoder has one parameter, ZSTD_d_windowLogMax.
         if (inflate && params.some((value, id) => id !== 100 || !(value >= 10 && value <= 31))) throw Object.assign(new Error('Setting parameter failed'), { code: 'ERR_ZLIB_INITIALIZATION_FAILED' });
-        s.bits = params[100] ?? 27;
+        if (inflate) s.bits = params[100] ?? 27;
+        else s.level = { ...params };
       } else {
         s.bits = inflate && format !== 'deflate-raw' && (o.windowBits == null || o.windowBits === 0) ? 0 : number(o.windowBits, 'options.windowBits', format === 'gzip' && !inflate ? 9 : 8, 15, 15);
         s.level = number(o.level, 'options.level', -1, 9, -1);

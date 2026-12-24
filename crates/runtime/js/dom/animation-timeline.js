@@ -13,6 +13,7 @@ internal.__omappAnimationFrame = gap => {
     callbacks = [...animationFrames];
   lastFrame = now;
   if (gap > 0) frameGap = gap;
+  if (idleCallbacks.size) internal.__omappIdle = runIdle;
   if (!framed) {
     framed = true;
     if (callbacks.length) host('dom.beforeFrame');

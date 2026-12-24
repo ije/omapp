@@ -48,6 +48,7 @@ class Document extends Node {
       }
     }
     const node = this === document ? wrap(create(tag)) : owned(this, wrap(create(tag)));
+    if (scriptsEnabled && tag === 'script') node._m.dynamicScript = true;
     if (is !== null) node._m.is = isValues = is;
     return node;
   }
@@ -70,7 +71,7 @@ class Document extends Node {
             : Element,
       node = new Type(id, tag);
     node.namespaceURI = namespace || null;
-    node.nodeName = node.tagName = namespace === XHTML && !this._xml ? asciiUpper(tag) : tag;
+    node._nodeName = node.tagName = namespace === XHTML && !this._xml ? asciiUpper(tag) : tag;
     if (colon > 0) {
       node.prefix = tag.slice(0, colon);
       node.localName = tag.slice(colon + 1);

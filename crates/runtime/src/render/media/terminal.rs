@@ -172,6 +172,8 @@ pub(crate) struct Terminal {
   library: &'static Library,
   /// Columns and rows.
   size: [u16; 2],
+  available: [u16; 2],
+  pub(crate) limit: [u16; 2],
   /// The size of a cell in CSS pixels, and in the pixels that the program sees.
   cell: [f32; 2],
   cell_pixels: [u32; 2],
@@ -214,6 +216,8 @@ impl Terminal {
       raw,
       library,
       size: [80, 24],
+      available: [80, 24],
+      limit: [u16::MAX; 2],
       cell: [8., 16.],
       cell_pixels: [8, 16],
       scale: 0.,
@@ -279,11 +283,14 @@ impl Terminal {
 
   /// Fits the grid to a frame: its top left in the page, its columns and rows, and the size of a cell in CSS
   /// pixels at a scale. Returns whether the grid has a new size.
-  pub fn fit(&mut self, origin: [f32; 2], size: [u16; 2], cell: [f32; 2], scale: f32) -> bool {
+  pub fn fit(&mut self, origin: [f32; 2], available: [u16; 2], cell: [f32; 2], scale: f32) -> bool {
     self.origin = origin;
-    if size == self.size && cell == self.cell && scale == self.scale {
+    let size = [0, 1].map(|i| available[i].min(self.limit[i]));
+    let resize = size != self.size || cell != self.cell || scale != self.scale;
+    if !resize && available == self.available {
       return false;
     }
+    self.available = available;
     self.size = size;
     self.cell = cell;
     self.scale = scale;
@@ -292,7 +299,9 @@ impl Terminal {
     let [width, height] = self.cell_pixels;
     self.touched = true;
     self.changes += 1;
-    unsafe { (self.library.resize)(self.raw.as_ptr(), size[0], size[1], width, height) };
+    if resize {
+      unsafe { (self.library.resize)(self.raw.as_ptr(), size[0], size[1], width, height) };
+    }
     self.events.push(json!(["resize"]));
     true
   }
@@ -364,6 +373,7 @@ impl Terminal {
     let mut info: Value = serde_json::from_slice(&json)?;
     info["cols"] = json!(self.size[0]);
     info["rows"] = json!(self.size[1]);
+    info["available"] = json!(self.available);
     info["title"] = self.title.clone();
     info["status"] = self.status.clone();
     Ok(info)

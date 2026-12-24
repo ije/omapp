@@ -365,6 +365,15 @@ impl PageState {
     doc: &mut Document,
     viewport: [f32; 2],
   ) -> std::rc::Rc<style::ComputedStyles> {
+    self.restyle_path(doc, viewport, &[])
+  }
+
+  pub(crate) fn restyle_path(
+    &mut self,
+    doc: &mut Document,
+    viewport: [f32; 2],
+    path: &[usize],
+  ) -> std::rc::Rc<style::ComputedStyles> {
     let scale = self.fonts.system.is_some().then_some(self.pixel_ratio);
     let pending = match self.styles.begin(
       doc,
@@ -380,6 +389,7 @@ impl PageState {
     let new = self.styles.update(
       doc,
       pending,
+      path,
       style::Page {
         shadows: &self.tree.shadows,
         hosts: &self.tree.hosts,
@@ -390,6 +400,9 @@ impl PageState {
         free: &mut self.tree.free,
       },
     );
+    if !path.is_empty() {
+      return new;
+    }
     for id in std::mem::take(&mut self.styles.freed_pseudos) {
       self.forget_node(id);
     }

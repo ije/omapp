@@ -60,7 +60,9 @@ impl Import {
 }
 
 impl Module {
-  pub(super) fn line(&self, id: usize) -> String {
+  // With `function`, the line has the module function, not its source: the CSP of a guest page can block `eval`.
+  // Keep the function the same as in `define` of modules.js.
+  pub(super) fn line(&self, id: usize, function: bool) -> String {
     let mut module = json!({
         "id": id,
         "deps": self.deps,
@@ -93,7 +95,52 @@ impl Module {
     if let Some(url) = &self.url {
       module["url"] = url.as_str().into();
     }
-    format!("$omappDefine({});\n", ascii_json(&module))
+    if !function {
+      return format!("$omappDefine({});\n", ascii_json(&module));
+    }
+    let code = &self.code;
+    let factory = if self.commonjs {
+      format!(
+        "function(exports,require,module,__filename,__dirname,$omappRequire,$omappImport){{\n{code}\n}}"
+      )
+    } else {
+      let exports = self
+        .exports
+        .iter()
+        .map(|(name, export)| {
+          format!(
+            "[{}]:{{enumerable:true,get:()=>({})}}",
+            json!(name),
+            export.code()
+          )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+      let mut params = String::new();
+      if self.linked {
+        params.push_str(",$omappImport,$omappRequire");
+        for dep in &self.deps {
+          params.push_str(&format!(",$omappN{dep}"));
+        }
+      }
+      let asynchronous = if self.asynchronous == 2 { "async " } else { "" };
+      let body = format!(
+        "{asynchronous}function*($out,$omappBind{params}){{'use strict';$omappBind($out,{{{exports}}});yield;\n{code}\n}}"
+      );
+      if self.linked {
+        body
+      } else {
+        format!("function($scope){{with($scope){{return({body})}}}}")
+      }
+    };
+    for key in ["code", "exports", "map"] {
+      module.as_object_mut().unwrap().remove(key);
+    }
+    let line = ascii_json(&module);
+    format!(
+      "$omappDefine({},\"factory\":{factory}}});\n",
+      &line[..line.len() - 1]
+    )
   }
 }
 

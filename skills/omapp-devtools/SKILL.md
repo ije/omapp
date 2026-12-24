@@ -1,6 +1,6 @@
 ---
 name: omapp-devtools
-description: Debug and profile a running omapp app with the local MCP server that oma dev starts. Inspect windows, pages, console, network, IPC, memory, CPU and frame times. Set breakpoints and evaluate expressions in paused JavaScript.
+description: Debug and profile a running omapp app with the local MCP server that oma dev starts. Run JavaScript in main, page or preload. Inspect windows, pages, console, network, IPC, memory, CPU and frame times. Set breakpoints and evaluate expressions in paused JavaScript.
 ---
 
 # omapp devtools
@@ -41,19 +41,21 @@ oma_tool() {
 oma_tool windows
 oma_tool paint '{"window":1}'
 oma_tool evaluate '{"expression":"document.title","window":1}'
+oma_tool execute '{"window":1,"code":"await document.fonts.ready;\nconst box = document.body.getBoundingClientRect();\nreturn [box.width, box.height]"}'
 oma_tool screenshot '{"window":1}' > shot.png
 oma_tool profile '{"duration":3000,"records":"frames.json","cpuprofile":"profiles"}'
 ```
 
-With a Rust main (`"type": "rust"`), there is no main-process JavaScript: `evaluate`, `wait` and `debugger` need a `window`, `navigate` loads the page from the page thread, and `dialog` and `clipboard` answer the native dialogs of the `omapp::dialog` module and the system clipboard.
+With a Rust main (`"type": "rust"`), there is no main-process JavaScript: `evaluate`, `execute`, `wait` and `debugger` need a `window`, `navigate` loads the page from the page thread, and `dialog` and `clipboard` answer the native dialogs of the `omapp::dialog` module and the system clipboard.
 
-Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Pass `"preload":true` with a window to target its preload context.
+Window ids come from `windows`. Without `window`, `evaluate`, `execute`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. Resume a paused thread before using `execute` on it. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Pass `"preload":true` with a window to target its preload context.
 
 | Tool | Use |
 |---|---|
 | `windows` | Open windows: id, title, URL, bounds, cursor |
 | `paint` | Pass an optional `window`. `startup` measures ms from CLI launch to the window's first contentful paint. `fcp` and `lcp` measure ms from the current page load to first and largest contentful paint. Times are `null` before paint. `type` and `size` describe the largest visible text block or image in square CSS pixels. A click, key press or scroll sets `final` and stops LCP updates. Navigation resets the page measurements and keeps `startup` |
-| `evaluate` | Run JavaScript in the main process or a page. Promises are awaited |
+| `evaluate` | Run a JavaScript `expression` and get its value. Promises are awaited |
+| `execute` | Pass multiline JavaScript in `code`. It runs as an async function, so you can use `await` directly. Use `return` to send the result back to the agent. Without it, the agent receives `undefined`. Local variables stay inside the function. Changes to the app persist |
 | `screenshot` | PNG of a window, or of one element with `selector` |
 | `dom` | HTML of the page or of an element, its box, computed `styles`, and with `"rules":true` the CSS rules that match it. `shadow` is the HTML of its shadow root. In the selectors of all tools, `>>>` goes into a shadow root: `my-app >>> button` |
 | `input` | Real input: `click`, `move`, `press`, `pressed_move` and `release` for a paced drag, `drag` (from `x`, `y` to `to_x`, `to_y`), `drop` (`paths`, or `data` by type like `{"text/plain":"hi"}`, dragged in from another app, with `hold` or `leave`), `scroll` (trackpad pixels, or mouse wheel lines with `"lines":true`, and a gesture `"phase"`: `began`, `changed`, `ended`, `momentum`, `momentum_ended`, which spreads the scroll over the next frames), `pinch` (one trackpad pinch step by `scale`, like 1.1), `key` (`enter`, `cmd-a`), `type`. `modifiers` holds keys during a mouse, scroll or drop action, like `shift` or `cmd-shift`. `pressure` (0 to 1) makes the pointer a pen, with `tilt_x` and `tilt_y` |
@@ -72,6 +74,19 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `compare` | Compare a window, or one element with `selector`, with headless Chrome: the page as it shows now, without its scripts and with all its style rules, loads in Chrome at the same viewport. Gives the boxes whose rects differ by more than `tolerance` CSS pixels (default 1) and the percent of pixels that differ. `save` writes Chrome's screenshot to a PNG file. `chrome` is the path of another Chrome. Each step, like the start of Chrome, fails after `timeout` ms (default 60000). Needs Node.js and `npx @puppeteer/browsers install chrome-headless-shell@156.0.8078.80 --path ~/.cache/puppeteer`. Files of the app, like `app://` images and fonts, do not load in Chrome |
 | `storage` | `localStorage`, `sessionStorage`, `document.cookie` and the IndexedDB databases with the record count of each store. To change one `area` (`local`, `session`, `cookie`) first, pass `set` (an object), `remove` (a list of keys) or `clear` |
 | `debugger` | Breakpoints, logpoints, pause, step, call stack, variables and watch expressions |
+
+## Define and call a function in `execute`
+
+Define a function in `code` and call it as often as needed in the same request. This example counts links and buttons in window 1. The function stays local to that call.
+
+```sh
+oma_tool execute '{
+  "window": 1,
+  "code": "function count(selector) { return document.querySelectorAll(selector).length }\nreturn { links: count(\"a[href]\"), buttons: count(\"button\") }"
+}'
+```
+
+The `return` inside `count()` gives the caller a number. The outer `return` sends both counts back to the agent as one object.
 
 ## Read a profile
 

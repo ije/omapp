@@ -19,19 +19,19 @@ flate2.workspace = true
 libloading.workspace = true
 notify.workspace = true
 object = { version = "0.41.1", default-features = false, features = ["read_core", "std", "elf", "macho", "pe"] }
-oxc_allocator = "=0.163.0"
-oxc_ast = "=0.163.0"
-oxc_ast_visit = "=0.163.0"
-oxc_codegen = "=0.163.0"
-oxc_diagnostics = "=0.163.0"
-oxc_minifier = "=0.163.0"
-oxc_parser = { version = "=0.163.0", default-features = false }
-oxc_react_compiler = "=0.163.0"
-oxc_semantic = "=0.163.0"
+oxc_allocator = "=0.164.0"
+oxc_ast = "=0.164.0"
+oxc_ast_visit = "=0.164.0"
+oxc_codegen = "=0.164.0"
+oxc_diagnostics = "=0.164.0"
+oxc_minifier = "=0.164.0"
+oxc_parser = { version = "=0.164.0", default-features = false }
+oxc_react_compiler = "=0.164.0"
+oxc_semantic = "=0.164.0"
 # Must match the source map type returned by oxc_codegen.
 oxc_sourcemap = "=11.0.0"
-oxc_span = "=0.163.0"
-oxc_transformer = "=0.163.0"
+oxc_span = "=0.164.0"
+oxc_transformer = "=0.164.0"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

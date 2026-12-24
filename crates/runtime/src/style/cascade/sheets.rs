@@ -3,15 +3,8 @@ use crate::dom::Document;
 use crate::style::StyleCache;
 use std::collections::HashMap;
 use std::rc::Rc;
-pub(crate) type Derived = HashMap<
-  *const Stylesheet,
-  (
-    std::rc::Weak<Stylesheet>,
-    Rc<Stylesheet>,
-    Vec<usize>,
-    Vec<usize>,
-  ),
->;
+pub(crate) type Derived =
+  HashMap<*const Stylesheet, (std::rc::Weak<Stylesheet>, Rc<Stylesheet>, Vec<usize>)>;
 
 pub(crate) fn derive<R, E>(
   derived: &mut Derived,
@@ -24,9 +17,9 @@ pub(crate) fn derive<R, E>(
   let result = change(Rc::make_mut(sheet));
   let previous = derived.remove(&before);
   if top.is_some() || result.is_err() {
-    let Some((base, mut inserted, mut removed)) = base
-      .map(|base| (base, Vec::new(), Vec::new()))
-      .or_else(|| previous.map(|(_, base, inserted, removed)| (base, inserted, removed)))
+    let Some((base, mut inserted)) = base
+      .map(|base| (base, Vec::new()))
+      .or_else(|| previous.map(|(_, base, inserted)| (base, inserted)))
     else {
       return result;
     };
@@ -38,35 +31,14 @@ pub(crate) fn derive<R, E>(
         inserted.push(index);
       }
       Some((index, false)) => {
-        match inserted.iter().position(|&at| at == index) {
-          Some(position) => {
-            inserted.swap_remove(position);
-          }
-          None => {
-            let (mut old, mut current) = (0, 0);
-            while removed.contains(&old) || inserted.contains(&current) || current != index {
-              if removed.contains(&old) {
-                old += 1;
-              } else if inserted.contains(&current) {
-                current += 1;
-              } else {
-                old += 1;
-                current += 1;
-              }
-            }
-            removed.push(old);
-          }
-        }
+        inserted.retain(|&at| at != index);
         for at in &mut inserted {
           *at -= usize::from(*at > index);
         }
       }
       None => {}
     }
-    derived.insert(
-      Rc::as_ptr(sheet),
-      (Rc::downgrade(sheet), base, inserted, removed),
-    );
+    derived.insert(Rc::as_ptr(sheet), (Rc::downgrade(sheet), base, inserted));
   }
   result
 }
@@ -180,7 +152,6 @@ impl StyleCache {
                 Rc::downgrade(&sheet),
                 base.clone(),
                 (start..sheet.0.len()).collect(),
-                Vec::new(),
               ),
             );
             sheet

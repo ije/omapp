@@ -290,6 +290,7 @@ pub(crate) enum Codec {
   Decode(flate2::Decompress, bool, Option<Vec<u8>>),
   Brotli(Brotli),
   Zstd(Box<Zstd>),
+  ZstdEncode(zstd_safe::CCtx<'static>),
 }
 
 // A Zstd decoder that takes input in any pieces. It keeps at most one frame header or one block of input.
@@ -622,11 +623,12 @@ impl Codec {
   pub(crate) fn new(
     format: &str,
     inflate: bool,
-    level: Option<i64>,
+    options: Option<&Value>,
     bits: Option<u64>,
     dictionary: Option<&[u8]>,
   ) -> Result<Self> {
     use flate2::{Compress, Compression, Decompress};
+    let level = options.and_then(Value::as_i64);
     let (quality, window) = (level, bits);
     let level = match level {
       Some(level @ 0..=9) => Compression::new(level as u32),
@@ -643,7 +645,59 @@ impl Codec {
       ("gzip", true) => Self::Decode(Decompress::new_gzip(bits), true, None),
       ("brotli", _) => Self::Brotli(Brotli::new(!inflate, quality, window)?),
       ("zstd", true) => Self::Zstd(Box::new(Zstd::new(window.unwrap_or(27), dictionary))),
-      ("zstd", false) => bail!("Zstd compression is not available"),
+      ("zstd", false) => {
+        use zstd_safe::CParameter::*;
+        let mut encoder = zstd_safe::CCtx::create();
+        for (id, value) in options.and_then(Value::as_object).into_iter().flatten() {
+          let number = value.as_i64().context("Invalid Zstd parameter")?;
+          let n = number as u32;
+          let param = match id.as_str() {
+            "100" => CompressionLevel(number as i32),
+            "101" => WindowLog(n),
+            "102" => HashLog(n),
+            "103" => ChainLog(n),
+            "104" => SearchLog(n),
+            "105" => MinMatch(n),
+            "106" => TargetLength(n),
+            "107" if n == 0 => continue,
+            "107" => {
+              use zstd_safe::Strategy::*;
+              let strategies = [
+                ZSTD_fast,
+                ZSTD_dfast,
+                ZSTD_greedy,
+                ZSTD_lazy,
+                ZSTD_lazy2,
+                ZSTD_btlazy2,
+                ZSTD_btopt,
+                ZSTD_btultra,
+                ZSTD_btultra2,
+              ];
+              Strategy(
+                *strategies
+                  .get(n as usize - 1)
+                  .context("Setting parameter failed")?,
+              )
+            }
+            "160" => EnableLongDistanceMatching(n != 0),
+            "161" => LdmHashLog(n),
+            "162" => LdmMinMatch(n),
+            "163" => LdmBucketSizeLog(n),
+            "164" => LdmHashRateLog(n),
+            "200" => ContentSizeFlag(n != 0),
+            "201" => ChecksumFlag(n != 0),
+            "202" => DictIdFlag(n != 0),
+            "400" => NbWorkers(n),
+            "401" => JobSize(n),
+            "402" => OverlapSizeLog(n),
+            _ => bail!("Setting parameter failed"),
+          };
+          encoder
+            .set_parameter(param)
+            .map_err(|err| anyhow::anyhow!(zstd_safe::get_error_name(err)))?;
+        }
+        Self::ZstdEncode(encoder)
+      }
       ("deflate" | "deflate-raw", true) => Self::Decode(
         Decompress::new_with_window_bits(format == "deflate", bits),
         false,
@@ -656,6 +710,11 @@ impl Codec {
         Self::Encode(encoder) => encoder.set_dictionary(dictionary).map(drop)?,
         Self::Decode(_, _, pending) if format == "deflate" => *pending = Some(dictionary.to_vec()),
         Self::Decode(decoder, ..) => decoder.set_dictionary(dictionary).map(drop)?,
+        Self::ZstdEncode(encoder) => {
+          encoder
+            .load_dictionary(dictionary)
+            .map_err(|err| anyhow::anyhow!(zstd_safe::get_error_name(err)))?;
+        }
         Self::Brotli(_) | Self::Zstd(_) => {}
       }
     }
@@ -691,6 +750,29 @@ impl Codec {
         output.resize(size + grow, 0);
       }
       let (status, read, written) = match self {
+        Self::ZstdEncode(encoder) => {
+          use zstd_safe::{InBuffer, OutBuffer, zstd_sys::ZSTD_EndDirective::*};
+          if *ended {
+            break;
+          }
+          let mut src = InBuffer::around(input);
+          let mut dst = OutBuffer::around(&mut output[size..]);
+          let op = match flush {
+            2 => ZSTD_e_end,
+            1 => ZSTD_e_flush,
+            _ => ZSTD_e_continue,
+          };
+          let pending = encoder
+            .compress_stream2(&mut dst, &mut src, op)
+            .map_err(|err| anyhow::anyhow!(zstd_safe::get_error_name(err)))?;
+          input = &input[src.pos()..];
+          size += dst.pos();
+          *ended = flush == 2 && pending == 0;
+          if size == limit || input.is_empty() && (flush == 0 || pending == 0) {
+            break;
+          }
+          continue;
+        }
         Self::Brotli(_) | Self::Zstd(_) => break,
         Self::Encode(encoder) => {
           if *ended {
@@ -947,13 +1029,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       let mut ended = false;
       let limit = args[4].as_u64().unwrap_or(1 << 30).min(1 << 32) as usize;
       let flush = args[7].as_u64().unwrap_or(4);
-      let mut codec = Codec::new(
-        format,
-        inflate,
-        args[3].as_i64(),
-        args[5].as_u64(),
-        dictionary,
-      )?;
+      let mut codec = Codec::new(format, inflate, args.get(3), args[5].as_u64(), dictionary)?;
       if let Codec::Decode(_, members, _) = &mut codec {
         *members &= !reject;
       }

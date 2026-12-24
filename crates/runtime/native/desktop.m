@@ -11,6 +11,7 @@
 #import <AVFoundation/AVCaptureDevice.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdint.h>
@@ -187,14 +188,13 @@ static NSData *OmappSecretLookup(OSStatus *status);
 static NSData *OmappSecret(OSStatus *status) {
     static NSData *secret;
     static OSStatus result;
-    static BOOL done;
-    if (!done) {
-        done = YES;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         const char *home = getenv("HOME");
         struct passwd *user = getpwuid(getuid());
         if (home && user && strcmp(home, user->pw_dir) != 0) result = errSecNoDefaultKeychain;
         else secret = OmappSecretLookup(&result);
-    }
+    });
     *status = result;
     return secret;
 }
@@ -221,6 +221,49 @@ static NSData *OmappSecretLookup(OSStatus *status) {
     return *status == errSecSuccess ? secret : nil;
 }
 
+static NSDictionary *OmappSecureStorage(NSString *op, NSString *args) {
+    id result;
+    OSStatus status;
+    NSData *secret = OmappSecret(&status);
+    if ([op isEqualToString:@"safeStorage.available"]) result = @(secret.length == 64);
+    else {
+        if (secret.length != 64) return @{ @"error": [NSString stringWithFormat:@"Keychain access failed (%d)", (int)status] };
+        const unsigned char *key = secret.bytes;
+        if ([op isEqualToString:@"safeStorage.encrypt"]) {
+            NSData *plain = [args dataUsingEncoding:NSUTF8StringEncoding];
+            NSMutableData *encrypted = [NSMutableData dataWithLength:21 + plain.length + kCCBlockSizeAES128];
+            unsigned char *bytes = encrypted.mutableBytes;
+            memcpy(bytes, "OMAPP", 5);
+            if (SecRandomCopyBytes(kSecRandomDefault, 16, bytes + 5) != errSecSuccess) return @{ @"error": @"Secure randomness failed" };
+            size_t written = 0;
+            CCCryptorStatus cryptStatus = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, plain.bytes, plain.length, bytes + 21, encrypted.length - 21, &written);
+            if (cryptStatus != kCCSuccess) return @{ @"error": @"Encryption failed" };
+            encrypted.length = 21 + written;
+            unsigned char mac[CC_SHA256_DIGEST_LENGTH];
+            CCHmac(kCCHmacAlgSHA256, key + 32, 32, encrypted.bytes, encrypted.length, mac);
+            [encrypted appendBytes:mac length:sizeof(mac)];
+            result = [encrypted base64EncodedStringWithOptions:0];
+        } else if ([op isEqualToString:@"safeStorage.decrypt"]) {
+            NSData *encrypted = [[NSData alloc] initWithBase64EncodedString:args options:0];
+            const unsigned char *bytes = encrypted.bytes;
+            if (encrypted.length < 69 || memcmp(bytes, "OMAPP", 5)) return @{ @"error": @"Invalid encrypted data" };
+            unsigned char mac[CC_SHA256_DIGEST_LENGTH];
+            CCHmac(kCCHmacAlgSHA256, key + 32, 32, bytes, encrypted.length - sizeof(mac), mac);
+            unsigned char difference = 0;
+            for (size_t i = 0; i < sizeof(mac); i++) difference |= mac[i] ^ bytes[encrypted.length - sizeof(mac) + i];
+            if (difference) return @{ @"error": @"Encrypted data authentication failed" };
+            NSMutableData *plain = [NSMutableData dataWithLength:encrypted.length];
+            size_t written = 0;
+            CCCryptorStatus cryptStatus = CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, bytes + 21, encrypted.length - 53, plain.mutableBytes, plain.length, &written);
+            if (cryptStatus != kCCSuccess) return @{ @"error": @"Decryption failed" };
+            plain.length = written;
+            result = [[NSString alloc] initWithData:plain encoding:NSUTF8StringEncoding];
+            if (!result) return @{ @"error": @"Decrypted data is not UTF-8" };
+        } else return @{ @"error": @"Unknown secure storage operation" };
+    }
+    return @{ @"value": result };
+}
+
 // Queue events under a lock: AppKit does not serve main dispatch blocks inside nested menus or modal panels.
 static os_unfair_lock OmappEventsLock = OS_UNFAIR_LOCK_INIT;
 static BOOL OmappPowerObserved;
@@ -236,6 +279,60 @@ static void OmappNativeEmit(NSDictionary *event) {
     else [OmappEvents addObject:event];
     os_unfair_lock_unlock(&OmappEventsLock);
     if (!moved && OmappWake) OmappWake();
+}
+static void OmappSources(NSDictionary *args) API_AVAILABLE(macos(14.0)) {
+    void (^reply)(id) = ^(id value) {
+        OmappNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": value });
+    };
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", RTLD_LAZY);
+    });
+    Class content = NSClassFromString(@"SCShareableContent");
+    if (!content) return reply(@{ @"error": @"ScreenCaptureKit is unavailable" });
+    [content getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *list, NSError *error) {
+        if (!list) return reply(@{ @"error": error.localizedDescription ?: @"Cannot read screen sources" });
+        NSMutableArray *sources = [NSMutableArray new];
+        dispatch_group_t group = dispatch_group_create();
+        void (^add)(NSMutableDictionary *, SCContentFilter *, CGSize) = ^(NSMutableDictionary *source, SCContentFilter *filter, CGSize size) {
+            [sources addObject:source];
+            if (size.width <= 0 || size.height <= 0) return;
+            CGFloat scale = MIN([args[@"width"] doubleValue] / size.width, [args[@"height"] doubleValue] / size.height);
+            if (scale <= 0) return;
+            SCStreamConfiguration *config = [NSClassFromString(@"SCStreamConfiguration") new];
+            config.width = MAX(1, round(size.width * scale));
+            config.height = MAX(1, round(size.height * scale));
+            config.showsCursor = NO;
+            config.ignoreShadowsSingleWindow = YES;
+            dispatch_group_enter(group);
+            [NSClassFromString(@"SCScreenshotManager") captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *failure) {
+                if (image && !failure) {
+                    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+                    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                    source[@"png"] = [png base64EncodedStringWithOptions:0];
+                }
+                dispatch_group_leave(group);
+            }];
+        };
+        if ([args[@"screen"] boolValue]) for (SCDisplay *display in list.displays) {
+            NSString *name = list.displays.count == 1 ? @"Entire Screen" : [NSString stringWithFormat:@"Screen %lu", sources.count + 1];
+            NSString *identifier = [NSString stringWithFormat:@"screen:%u:0", display.displayID];
+            SCContentFilter *filter = [[NSClassFromString(@"SCContentFilter") alloc] initWithDisplay:display excludingWindows:@[]];
+            add([@{ @"id": identifier, @"name": name, @"display_id": @(display.displayID).stringValue } mutableCopy], filter, display.frame.size);
+        }
+        if ([args[@"window"] boolValue]) for (SCWindow *window in list.windows) {
+            if (window.windowLayer != 0 || CGRectIsEmpty(window.frame)) continue;
+            NSString *name = window.title.length ? window.title : window.owningApplication.applicationName;
+            NSString *identifier = [NSString stringWithFormat:@"window:%u:0", window.windowID];
+            NSMutableDictionary *source = [@{ @"id": identifier, @"name": name ?: @"", @"display_id": @"" } mutableCopy];
+            if ([args[@"icons"] boolValue] && window.owningApplication) {
+                source[@"path"] = [NSRunningApplication runningApplicationWithProcessIdentifier:window.owningApplication.processID].bundleURL.path;
+            }
+            SCContentFilter *filter = [[NSClassFromString(@"SCContentFilter") alloc] initWithDesktopIndependentWindow:window];
+            add(source, filter, window.frame.size);
+        }
+        dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ reply(sources); });
+    }];
 }
 static void OmappLater(dispatch_block_t block) {
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
@@ -663,8 +760,38 @@ static NSImage *OmappIcon(NSString *path, CGFloat maxHeight) {
 static NSMenu *OmappDockMenu;
 void *omapp_dock_menu(void) { return (__bridge void *)OmappDockMenu; }
 
+@interface OmappKeyMenu : NSMenu
+@end
+
+@implementation OmappKeyMenu
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([super performKeyEquivalent:event]) return YES;
+    if (self != NSApp.mainMenu || event.type != NSEventTypeKeyDown) return NO;
+    NSEventModifierFlags flags = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
+    if (!(flags & NSEventModifierFlagShift) || flags == NSEventModifierFlagShift) return NO;
+    // Electron accepts both the shifted symbol and Shift with its base key.
+    NSEventModifierFlags layer = flags & NSEventModifierFlagCommand;
+    NSString *base = [event charactersByApplyingModifiers:layer];
+    NSString *shifted = [event charactersByApplyingModifiers:layer | NSEventModifierFlagShift];
+    if (shifted.length != 1 || [shifted isEqual:base.uppercaseString] || [NSCharacterSet.letterCharacterSet characterIsMember:[shifted characterAtIndex:0]]) return NO;
+    return [self performSymbol:shifted base:base flags:flags];
+}
+- (BOOL)performSymbol:(NSString *)symbol base:(NSString *)base flags:(NSEventModifierFlags)flags {
+    for (NSMenuItem *item in self.itemArray) {
+        if (!item.enabled || (item.hidden && !item.allowsKeyEquivalentWhenHidden)) continue;
+        if ([item.submenu isKindOfClass:OmappKeyMenu.class]) {
+            if ([(OmappKeyMenu *)item.submenu performSymbol:symbol base:base flags:flags]) return YES;
+        } else if ((item.keyEquivalentModifierMask == flags && [item.keyEquivalent isEqual:base]) ||
+                   (item.keyEquivalentModifierMask == (flags & ~NSEventModifierFlagShift) && [item.keyEquivalent isEqual:symbol])) {
+            return [NSApp sendAction:item.action to:item.target from:item];
+        }
+    }
+    return NO;
+}
+@end
+
 static NSMenu *OmappMenu(NSArray *template) {
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *menu = [[OmappKeyMenu alloc] initWithTitle:@""];
     menu.autoenablesItems = NO;
     NSDictionary *roles = @{ @"about": @"about:", @"hide": @"hide:", @"hideothers": @"hideOtherApplications:", @"unhide": @"unhideAllApplications:", @"delete": @"delete:", @"startspeaking": @"startSpeaking:", @"stopspeaking": @"stopSpeaking:", @"front": @"arrangeInFront:", @"quit": @"terminate:", @"copy": @"copy:", @"paste": @"paste:", @"pasteandmatchstyle": @"pasteAsPlainText:", @"cut": @"cut:", @"selectall": @"selectAll:", @"undo": @"undo:", @"redo": @"redo:", @"minimize": @"performMiniaturize:", @"zoom": @"performZoom:", @"close": @"performClose:", @"togglefullscreen": @"toggleFullScreen:",
         @"toggletabbar": @"toggleTabBar:", @"selectnexttab": @"selectNextTab:", @"selectprevioustab": @"selectPreviousTab:", @"showalltabs": @"toggleTabOverview:", @"mergeallwindows": @"mergeAllWindows:", @"movetabtonewwindow": @"moveTabToNewWindow:", @"showsubstitutions": @"orderFrontSubstitutionsPanel:", @"togglesmartquotes": @"toggleAutomaticQuoteSubstitution:", @"togglesmartdashes": @"toggleAutomaticDashSubstitution:", @"toggletextreplacement": @"toggleAutomaticTextReplacement:", @"togglespellchecker": @"toggleContinuousSpellChecking:", @"clearrecentdocuments": @"clearRecentDocuments:" };
@@ -679,6 +806,7 @@ static NSMenu *OmappMenu(NSArray *template) {
         if ([accelerator[0] length]) {
             item.keyEquivalent = accelerator[0];
             item.keyEquivalentModifierMask = [accelerator[1] unsignedIntegerValue];
+            item.allowsKeyEquivalentWhenHidden = [description[@"acceleratorWorksWhenHidden"] boolValue];
         }
         item.enabled = description[@"enabled"] ? [description[@"enabled"] boolValue] : YES;
         item.hidden = description[@"visible"] ? ![description[@"visible"] boolValue] : NO;
@@ -704,6 +832,14 @@ static NSMenu *OmappMenu(NSArray *template) {
     }
     return menu;
 }
+
+@interface OmappDragSource : NSObject <NSDraggingSource>
+@end
+@implementation OmappDragSource
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return NSDragOperationCopy;
+}
+@end
 
 @interface OmappTray : NSView <NSDraggingDestination>
 @property(nonatomic, strong) NSStatusItem *item;
@@ -1010,46 +1146,12 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         NSApp.appearance = [args isEqual:@"system"] ? nil : [NSAppearance appearanceNamed:[args isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         [owner themeChanged:nil];
     }
-    else if ([op hasPrefix:@"safeStorage."]) {
-        OSStatus status;
-        NSData *secret = OmappSecret(&status);
-        if ([op isEqualToString:@"safeStorage.available"]) result = @(secret.length == 64);
-        else {
-            if (secret.length != 64) return strdup(OmappJSON(@{ @"error": [NSString stringWithFormat:@"Keychain access failed (%d)", (int)status] }).UTF8String);
-            const unsigned char *key = secret.bytes;
-            if ([op isEqualToString:@"safeStorage.encrypt"]) {
-                NSData *plain = [args dataUsingEncoding:NSUTF8StringEncoding];
-                NSMutableData *encrypted = [NSMutableData dataWithLength:21 + plain.length + kCCBlockSizeAES128];
-                unsigned char *bytes = encrypted.mutableBytes;
-                memcpy(bytes, "OMAPP", 5);
-                if (SecRandomCopyBytes(kSecRandomDefault, 16, bytes + 5) != errSecSuccess) return strdup("{\"error\":\"Secure randomness failed\"}");
-                size_t written = 0;
-                CCCryptorStatus cryptStatus = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, plain.bytes, plain.length, bytes + 21, encrypted.length - 21, &written);
-                if (cryptStatus != kCCSuccess) return strdup("{\"error\":\"Encryption failed\"}");
-                encrypted.length = 21 + written;
-                unsigned char mac[CC_SHA256_DIGEST_LENGTH];
-                CCHmac(kCCHmacAlgSHA256, key + 32, 32, encrypted.bytes, encrypted.length, mac);
-                [encrypted appendBytes:mac length:sizeof(mac)];
-                result = [encrypted base64EncodedStringWithOptions:0];
-            } else if ([op isEqualToString:@"safeStorage.decrypt"]) {
-                NSData *encrypted = [[NSData alloc] initWithBase64EncodedString:args options:0];
-                const unsigned char *bytes = encrypted.bytes;
-                if (encrypted.length < 69 || memcmp(bytes, "OMAPP", 5)) return strdup("{\"error\":\"Invalid encrypted data\"}");
-                unsigned char mac[CC_SHA256_DIGEST_LENGTH];
-                CCHmac(kCCHmacAlgSHA256, key + 32, 32, bytes, encrypted.length - sizeof(mac), mac);
-                unsigned char difference = 0;
-                for (size_t i = 0; i < sizeof(mac); i++) difference |= mac[i] ^ bytes[encrypted.length - sizeof(mac) + i];
-                if (difference) return strdup("{\"error\":\"Encrypted data authentication failed\"}");
-                NSMutableData *plain = [NSMutableData dataWithLength:encrypted.length];
-                size_t written = 0;
-                CCCryptorStatus cryptStatus = CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, bytes + 21, encrypted.length - 53, plain.mutableBytes, plain.length, &written);
-                if (cryptStatus != kCCSuccess) return strdup("{\"error\":\"Decryption failed\"}");
-                plain.length = written;
-                result = [[NSString alloc] initWithData:plain encoding:NSUTF8StringEncoding];
-                if (!result) return strdup("{\"error\":\"Decrypted data is not UTF-8\"}");
-            } else return strdup("{\"error\":\"Unknown secure storage operation\"}");
-        }
-    }
+    else if ([op isEqualToString:@"safeStorage.async"]) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSDictionary *reply = OmappSecureStorage(args[@"op"], args[@"data"]);
+            OmappNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": reply });
+        });
+    } else if ([op hasPrefix:@"safeStorage."]) return strdup(OmappJSON(OmappSecureStorage(op, args)).UTF8String);
     else if ([op isEqualToString:@"notification.show"]) {
         if (!NSBundle.mainBundle.bundleIdentifier) return strdup("{\"error\":\"Notifications require an app bundle identifier\"}");
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
@@ -1108,7 +1210,36 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         result = @{ @"shouldRenderRichAnimation": @(!reduce), @"scrollAnimationsEnabledBySystem": @([NSUserDefaults.standardUserDefaults boolForKey:@"NSScrollAnimationEnabled"]), @"prefersReducedMotion": @(reduce) };
     } else if ([op isEqualToString:@"prefs.swipe"]) result = @(NSEvent.isSwipeTrackingFromScrollEventsEnabled);
     else if ([op isEqualToString:@"prefs.trusted"]) result = @(AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt: @([args boolValue]) }));
-    else if ([op isEqualToString:@"prefs.media"] || [op isEqualToString:@"prefs.askMedia"]) {
+    else if ([op isEqualToString:@"window.dragFiles"]) {
+        NSView *view = nil;
+        uintptr_t handle = [args[@"window"] unsignedLongLongValue];
+        for (NSWindow *candidate in NSApp.windows) {
+            if ((uintptr_t)(__bridge void *)candidate.contentView == handle) {
+                view = candidate.contentView;
+                break;
+            }
+        }
+        NSWindow *window = view.window;
+        if (window && (NSEvent.pressedMouseButtons & 1)) {
+            NSPoint location = window.mouseLocationOutsideOfEventStream;
+            NSPoint point = [view convertPoint:location fromView:nil];
+            NSImage *icon = OmappIcon(args[@"icon"], 128);
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSString *path in args[@"files"]) {
+                NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:path]];
+                NSImage *image = icon ?: [NSWorkspace.sharedWorkspace iconForFile:path];
+                [item setDraggingFrame:NSMakeRect(point.x - image.size.width / 2, point.y - image.size.height / 2, image.size.width, image.size.height) contents:image];
+                [items addObject:item];
+            }
+            NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:location modifierFlags:NSEvent.modifierFlags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+            static OmappDragSource *source;
+            if (!source) source = [OmappDragSource new];
+            [view beginDraggingSessionWithItems:items event:event source:source];
+        }
+    } else if ([op isEqualToString:@"desktop.sources"]) {
+        if (@available(macOS 14, *)) OmappSources(args);
+        else return strdup("{\"error\":\"Desktop capture requires macOS 14 or later\"}");
+    } else if ([op isEqualToString:@"prefs.media"] || [op isEqualToString:@"prefs.askMedia"]) {
         // Load AVFoundation and LocalAuthentication only on first use to avoid startup costs.
         dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
         BOOL ask = [op isEqualToString:@"prefs.askMedia"];

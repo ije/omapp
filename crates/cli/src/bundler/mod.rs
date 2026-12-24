@@ -26,6 +26,8 @@ pub enum Realm {
   Main,
   Preload,
   Renderer,
+  Guest,
+  GuestPage,
 }
 
 struct Builder {
@@ -63,6 +65,8 @@ struct Shared {
   files: Rc<RefCell<BTreeSet<PathBuf>>>,
   // Loaders and the app share a watch list, but each bundle has its own native addons.
   addons: RefCell<BTreeSet<PathBuf>>,
+  // Files outside the usual asset extensions explicitly imported with ?url.
+  url_assets: RefCell<BTreeSet<PathBuf>>,
   compiling_loaders: bool,
   production: bool,
   // Node scripts and loaders keep their original file paths and function names in both modes.
@@ -94,9 +98,6 @@ struct Shared {
   // The resolutions of a build without a cache.
   resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
   threads: usize,
-  prepared: RefCell<HashMap<PathBuf, visit::Prepared>>,
-  // The content hashes of files that build threads read.
-  hashes: RefCell<HashMap<PathBuf, u64>>,
   // The platform of a cross build. Native addons must be prebuilt for it.
   cross: Option<crate::build_target::BuildTarget>,
 }
@@ -255,8 +256,12 @@ impl Shared {
     }
     let (app, map) = bundle(entries, realm, self.clone(), None)?;
     self.keep_map(format!("script-{index}.js"), map);
-    self.scripts.borrow_mut()[index] =
-      script_source(&BBTreeMap::from([("app.js".into(), app)]), true);
+    let code = script_source(&BBTreeMap::from([("app.js".into(), app)]), true);
+    self.scripts.borrow_mut()[index] = match realm {
+      Realm::Guest => format!("/*omapp:preload*/{code}"),
+      Realm::GuestPage => format!("/*omapp:pageScript*/{code}"),
+      _ => code,
+    };
     Ok(index)
   }
 
@@ -443,6 +448,10 @@ impl Shared {
       .filter(|e| is_asset(e))?
       .to_str()?
       .to_ascii_lowercase();
+    Some(self.asset_path(path, &extension))
+  }
+
+  fn asset_path(&self, path: &Path, extension: &str) -> String {
     let hash = app_relative(&self.root, path)
       .as_os_str()
       .as_encoded_bytes()
@@ -457,7 +466,7 @@ impl Shared {
       .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
       });
-    Some(format!("assets/{hash:016x}.{extension}"))
+    format!("assets/{hash:016x}.{extension}")
   }
 
   fn asset(&self, directory: &Path, reference: &str) -> Option<String> {
@@ -712,8 +721,14 @@ impl Shared {
       .unwrap_or(&self.root)
       .join("public");
     let mut assets = std::collections::BTreeMap::new();
+    let explicit = self.url_assets.take();
     for path in sources.iter().filter(|path| !path.starts_with(&public)) {
-      if let Some(name) = self.asset_name(path)
+      let name = self.asset_name(path).or_else(|| {
+        explicit
+          .contains(path)
+          .then(|| self.asset_path(path, "bin"))
+      });
+      if let Some(name) = name
         && let Some(previous) = assets.insert(name.clone(), path.clone())
       {
         bail!(
@@ -966,6 +981,8 @@ fn parallel<T: Send>(items: &[usize], threads: usize, work: impl Fn(usize) -> T 
 // Never reuse module IDs: cached code embeds them in `$omappImport(N)` and `$omappN<id>`.
 #[derive(Default)]
 pub struct Cache {
+  pub dev_maps: Option<tempfile::NamedTempFile>,
+  map_offsets: RefCell<HashMap<u64, u64>>,
   production: Cell<bool>,
   graphs: RefCell<HashMap<(Realm, PathBuf), Graph>>,
   loaders: RefCell<Option<Rc<Loaders>>>,
@@ -1085,8 +1102,14 @@ struct Cached {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Compiled {
-  Line(Rc<str>),
+  Line(Rc<str>, Option<Rc<DevMap>>),
   Module(Rc<Module>),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DevMap {
+  data: String,
+  own_source: bool,
 }
 
 fn identifier(name: &str) -> bool {
@@ -1125,6 +1148,45 @@ fn property<'e, 'a>(object: Option<&'e Expression<'a>>, name: &str) -> Option<&'
 }
 
 impl Builder {
+  // The graph cache keeps the map across launches. Only the running CLI knows its offset.
+  fn dev_line(&self, line: &Rc<str>, map: Option<&DevMap>) -> Result<Rc<str>> {
+    use std::io::{Seek, Write};
+    let Some(map) = map else {
+      return Ok(line.clone());
+    };
+    let cache = self
+      .shared
+      .cache
+      .as_ref()
+      .context("Missing development cache")?;
+    let mut file = cache
+      .dev_maps
+      .as_ref()
+      .context("Missing map file")?
+      .as_file();
+    let kind = if map.own_source { "own:" } else { "" };
+    let map = &map.data;
+    let mut offsets = cache.map_offsets.borrow_mut();
+    let offset = match offsets.entry(hash_of(&map)) {
+      std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+      std::collections::hash_map::Entry::Vacant(entry) => {
+        let offset = file.stream_position()?;
+        file.write_all(map.as_bytes())?;
+        *entry.insert(offset)
+      }
+    };
+    let body = line
+      .strip_suffix("});\n")
+      .context("Invalid module definition")?;
+    Ok(
+      format!(
+        "{body},\"map\":\"omapp-map:{kind}{offset}:{}\"}});\n",
+        map.len()
+      )
+      .into(),
+    )
+  }
+
   fn script_chunk(&mut self, path: PathBuf) -> Result<usize> {
     let realm = if self.realm == Realm::Renderer {
       Realm::Renderer
@@ -1145,8 +1207,13 @@ impl Builder {
     if path.extension().is_some_and(|extension| extension == "css") {
       return Ok(self.shared.sheet(path));
     }
-    let Some(name) = self.shared.asset_name(path) else {
-      return Ok(None);
+    let name = match self.shared.asset_name(path) {
+      Some(name) => name,
+      None if path.is_file() => {
+        self.shared.url_assets.borrow_mut().insert(path.to_owned());
+        self.shared.asset_path(path, "bin")
+      }
+      None => return Ok(None),
     };
     self.shared.files.borrow_mut().insert(path.to_owned());
     Ok(Some(format!("app:///{name}")))
@@ -1175,7 +1242,8 @@ impl Builder {
     if self.shared.optimize {
       self.modules[id] = module;
     } else {
-      self.lines[id] = Some(module.line(id).into());
+      let guest = matches!(self.realm, Realm::Guest | Realm::GuestPage);
+      self.lines[id] = Some(module.line(id, guest).into());
     }
   }
 
@@ -1618,6 +1686,7 @@ pub fn compile_with_options(
         production,
         optimize,
         maps && optimize,
+        cache.dev_maps.is_some(),
         cross.map(|target| (target.platform, target.arch)),
         format!("{features:?}"),
         meta_env.to_string(),

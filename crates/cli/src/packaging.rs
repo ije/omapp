@@ -215,6 +215,43 @@ pub fn package_app(
       }
     }
   }
+  // Resources can include a separate dependency tree for a helper process.
+  if let Some(resources) = package.get("extraResources") {
+    let mut pending = Vec::new();
+    for item in resources
+      .as_array()
+      .context("extraResources must be an array")?
+    {
+      let name = item.as_str().context("extraResources must be paths")?;
+      let path = base.join(name);
+      let source = path
+        .canonicalize()
+        .with_context(|| format!("Missing resource {name}"))?;
+      ensure!(
+        source.starts_with(&root)
+          && source != root
+          && !source.starts_with(&output)
+          && !output.starts_with(&source)
+          && !path.is_symlink(),
+        "Invalid resource path: {name}"
+      );
+      pending.push(source);
+    }
+    while let Some(source) = pending.pop() {
+      let relative = source.strip_prefix(&root)?.to_owned();
+      if relative.components().any(|part| part.as_os_str() == ".git") {
+        continue;
+      }
+      if fs::symlink_metadata(&source)?.is_dir() {
+        for entry in fs::read_dir(&source)? {
+          pending.push(entry?.path());
+        }
+      }
+      copies.push((source, relative));
+    }
+    copies.sort_unstable();
+    copies.dedup();
+  }
   let stage = tempfile::Builder::new()
     .prefix(".omapp-build-")
     .tempdir_in(out.parent().unwrap())?;

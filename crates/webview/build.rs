@@ -5,7 +5,16 @@ fn main() {
       .flag("-fobjc-arc")
       .compile("omapp_webview");
     println!("cargo:rerun-if-changed=src/platform/macos.m");
-    for framework in ["AppKit", "WebKit", "Foundation"] {
+    println!("cargo:rerun-if-changed=src/platform/recording.h");
+    for framework in [
+      "AppKit",
+      "WebKit",
+      "Foundation",
+      "AVFoundation",
+      "CoreMedia",
+      "CoreVideo",
+      "QuartzCore",
+    ] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
   }

@@ -231,6 +231,25 @@ fn each_tool_answers_over_http_without_windows() {
       false,
       "No JavaScript context for Main",
     ),
+    ("execute", "", false, "Expected JavaScript code"),
+    (
+      "execute",
+      r#"{"code":42}"#,
+      false,
+      "Expected JavaScript code",
+    ),
+    (
+      "execute",
+      r#"{"code":"return 1","preload":true}"#,
+      false,
+      "Pass a window for preload",
+    ),
+    (
+      "execute",
+      r#"{"code":"return 1"}"#,
+      false,
+      "No JavaScript context for Main",
+    ),
     (
       "wait",
       r#"{"expression":"true"}"#,
@@ -343,7 +362,7 @@ fn mcp_clients_list_and_call_the_tools() {
     .iter()
     .map(|tool| tool["name"].as_str().unwrap().to_owned())
     .collect();
-  assert_eq!(names.len(), 21, "{names:?}");
+  assert_eq!(names.len(), 22, "{names:?}");
   for params in [
     r#"{"name":"missing"}"#,
     r#"{"name":"windows","arguments":[]}"#,

@@ -165,7 +165,11 @@ impl NodePass<'_> {
       .collect();
     // Named `style()` queries put the values of containers into the chain, so all chains change with them.
     let named_queries = style_cache.scopes.iter().any(|scope| scope.named);
-    let mut all = std::mem::replace(&mut style_cache.named, named_queries) != named_queries;
+    let path = context.map_or(&[][..], |context| context.path);
+    let mut all = style_cache.named != named_queries;
+    if path.is_empty() {
+      style_cache.named = named_queries;
+    }
     let mut root = FontUnits::new(16.);
     let mut font_metrics = HashMap::new();
     let mut passed_on = FxHashMap::default();
@@ -229,9 +233,10 @@ impl NodePass<'_> {
                     let host = shadows.roots.contains_key(&id);
                     let vars = previous.vars.get(id);
                     let kept = vars.is_some_and(|old| Rc::ptr_eq(old, &custom[id]));
-                    // Children don't take the custom properties that are registered as not inherited.
+                    // A registered local property reaches children only through explicit inheritance.
                     let handed = kept
                         || !host
+                            && !inheriting[id]
                             && !local.is_empty()
                             && vars.is_some_and(|old| {
                                 let inherits = |entry: &&(Prop, Rc<str>)| local.binary_search(&entry.0).is_err();
@@ -296,7 +301,7 @@ impl NodePass<'_> {
     // A pass with animated values must leave the dirty marks, as the next stored pass starts again from the
     // last stored one.
     let mut moving = Vec::new();
-    if fast && !stored {
+    if fast && !stored && path.is_empty() {
       moving.resize(doc.nodes.len(), false);
       for &id in context
         .into_iter()
@@ -310,7 +315,9 @@ impl NodePass<'_> {
     // A fast pass visits only the dirty and moving nodes and the nodes below a changed one. The document and
     // the root elements are in the list because they set the root font size.
     let mut seeds: Vec<u32> = Vec::new();
-    if fast {
+    if !path.is_empty() {
+      seeds.extend(path.iter().rev().filter_map(|&id| walk.walk.place(id)));
+    } else if fast {
       let animated = context.filter(|_| !stored);
       let animated = animated
         .into_iter()
@@ -341,7 +348,11 @@ impl NodePass<'_> {
         scan = scan.max(at + walk.walk.span(id));
       }
       let mut reached = true;
-      if fast && !all && next >= scan {
+      if !path.is_empty() {
+        let Some(&at) = seeds.get(seed) else { break };
+        next = at as usize;
+        seed += 1;
+      } else if fast && !all && next >= scan {
         while seeds.get(seed).is_some_and(|&at| (at as usize) < next) {
           seed += 1;
         }
@@ -1128,6 +1139,7 @@ impl NodePass<'_> {
       );
       let explicit_size = cascade.contains_key(&Prop::FONT_SIZE);
       let mut reads = Some(style_reads.take());
+      let mut keyword = false;
       let mut missing = Vec::new();
       let mut media = false;
       let mut owned = Vec::new();
@@ -1135,6 +1147,7 @@ impl NodePass<'_> {
       let mut fallback = Vec::new();
       for (prop, (_, value)) in &cascade {
         if prop.is_custom() {
+          keyword |= &**value == "inherit" && local.binary_search(prop).is_ok();
           if matches!(
             &**value,
             "inherit" | "initial" | "unset" | "revert" | "revert-layer"
@@ -1351,7 +1364,7 @@ impl NodePass<'_> {
         }
       }
       let parent_units = up.map(|up| lengths[up]);
-      let mut keyword = resolve_keywords(
+      keyword |= resolve_keywords(
         &mut style,
         parent_style.map(Rc::as_ref),
         parent_units.as_ref(),

@@ -27,8 +27,18 @@ unsafe extern "C" {
     context: *mut c_void,
   ) -> *mut c_void;
   fn omapp_browser_destroy(handle: *mut c_void);
+  fn omapp_browser_state(handle: *mut c_void, key: *const c_char) -> bool;
   fn omapp_browser_attach(handle: *mut c_void, parent: *mut c_void);
-  fn omapp_browser_bounds(handle: *mut c_void, x: f64, y: f64, width: f64, height: f64);
+  fn omapp_browser_layout(
+    handle: *mut c_void,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    edges: *const f64,
+    edge_count: usize,
+  );
+  fn omapp_browser_read_bounds(handle: *mut c_void, bounds: *mut f64);
   fn omapp_browser_command(
     handle: *mut c_void,
     operation: *const c_char,
@@ -312,22 +322,58 @@ impl Browser {
     }
   }
 
+  #[cfg(target_os = "macos")]
+  pub fn bounds(&self) -> [f64; 4] {
+    let browser = Native(self.handle.as_ptr());
+    sync_main(move || {
+      let mut bounds = [0.; 4];
+      unsafe { omapp_browser_read_bounds(browser.get(), bounds.as_mut_ptr()) };
+      bounds
+    })
+  }
+
   pub fn set_bounds(&self, bounds: [f64; 4]) -> Result<()> {
+    self.set_layout(bounds, None)
+  }
+
+  pub fn set_layout(&self, bounds: [f64; 4], anchors: Option<Vec<Option<f64>>>) -> Result<()> {
     ensure!(
       bounds.iter().all(|v| v.is_finite()) && bounds[2] >= 0. && bounds[3] >= 0.,
       "Invalid browser bounds"
     );
     #[cfg(target_os = "macos")]
     {
+      let edges = anchors.map(|edges| {
+        edges
+          .into_iter()
+          .map(|n| n.unwrap_or(f64::NAN))
+          .collect::<Vec<_>>()
+      });
+      if let Some(edges) = &edges {
+        ensure!(
+          edges.len() >= 6 && (edges.len() - 6).is_multiple_of(5),
+          "Invalid view anchors"
+        );
+      }
       let browser = Native(self.handle.as_ptr());
       let set = move || unsafe {
-        omapp_browser_bounds(browser.get(), bounds[0], bounds[1], bounds[2], bounds[3]);
+        omapp_browser_layout(
+          browser.get(),
+          bounds[0],
+          bounds[1],
+          bounds[2],
+          bounds[3],
+          edges.as_ref().map_or(std::ptr::null(), |a| a.as_ptr()),
+          edges.as_ref().map_or(0, Vec::len),
+        );
       };
       match off_main() {
         Some(post) => post(Box::new(set)),
         None => set(),
       }
     }
+    #[cfg(not(target_os = "macos"))]
+    ensure!(anchors.is_none(), "Web view anchors require macOS");
     #[cfg(target_os = "linux")]
     self.backend.window.set_bounds(bounds)?;
     #[cfg(target_os = "windows")]
@@ -383,6 +429,15 @@ impl Browser {
     Ok(())
   }
 
+  #[cfg(target_os = "macos")]
+  pub fn state(&self, key: &str) -> Result<bool> {
+    let key = CString::new(key)?;
+    let browser = Native(self.handle.as_ptr());
+    Ok(sync_main(move || unsafe {
+      omapp_browser_state(browser.get(), key.as_ptr())
+    }))
+  }
+
   pub fn command(&self, operation: &str, arguments: &Value) -> Result<()> {
     match operation {
       "loadURL" => {
@@ -394,6 +449,11 @@ impl Browser {
           "Expected HTML and optional base URL"
         );
       }
+      #[cfg(target_os = "macos")]
+      "send" => ensure!(
+        arguments["channel"].is_string() && arguments["args"].is_array(),
+        "Expected a channel and arguments"
+      ),
       "evaluate" => {
         ensure!(
           arguments["id"].is_u64() && arguments["script"].is_string(),
@@ -447,6 +507,15 @@ impl Browser {
       }
       "clearStorage" | "cookies.flush" => {
         ensure!(arguments["id"].is_u64(), "Expected storage request id");
+        ensure!(
+          arguments.get("cache").is_none_or(Value::is_boolean)
+            && arguments.get("storages").is_none_or(|types| {
+              types
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+            }),
+          "Invalid storage types"
+        );
       }
       "capture" => {
         ensure!(arguments["id"].is_u64(), "Expected capture id");
@@ -480,6 +549,51 @@ impl Browser {
         arguments["id"].is_u64() && arguments["allow"].is_boolean(),
         "Expected navigation decision"
       ),
+      #[cfg(target_os = "macos")]
+      "record" => ensure!(
+        arguments["id"].is_u64()
+          && arguments["path"]
+            .as_str()
+            .is_some_and(|s| s.starts_with('/') && !s.contains('\0'))
+          && arguments["frameRate"]
+            .as_u64()
+            .is_some_and(|n| (1..=60).contains(&n)),
+        "Expected an absolute output path and frame rate from 1 to 60"
+      ),
+      #[cfg(target_os = "macos")]
+      "recordingOverlay" => ensure!(
+        arguments.is_null() || arguments.is_string(),
+        "Expected a PNG or null"
+      ),
+      #[cfg(target_os = "macos")]
+      "finishRecording" => ensure!(arguments["id"].is_u64(), "Expected recording request id"),
+      #[cfg(target_os = "macos")]
+      "mute" | "inspector" => ensure!(arguments.is_boolean(), "Expected boolean"),
+      #[cfg(target_os = "macos")]
+      "viewport" => ensure!(
+        arguments.is_null()
+          || ["width", "height"].iter().all(|&key| arguments[key]
+            .as_u64()
+            .is_some_and(|n| n > 0 && n <= i32::MAX as u64)),
+        "Expected a positive integer viewport size or null"
+      ),
+      #[cfg(target_os = "macos")]
+      "exclude" => ensure!(
+        arguments
+          .as_array()
+          .is_some_and(|rects| rects.iter().all(|rect| {
+            rect["x"].is_number()
+              && rect["y"].is_number()
+              && rect
+                .get("radius")
+                .is_none_or(|r| r.as_f64().is_some_and(|n| n >= 0.))
+              && rect["width"].as_f64().is_some_and(|n| n >= 0.)
+              && rect["height"].as_f64().is_some_and(|n| n >= 0.)
+          })),
+        "Expected view rectangles"
+      ),
+      #[cfg(target_os = "macos")]
+      "reloadOrigin" | "blur" => {}
       "back" | "forward" | "reload" | "stop" | "focus" => {}
       _ => bail!("Unknown browser command: {operation}"),
     }

@@ -343,6 +343,59 @@ unsafe extern "C" fn encode_into(
   })
 }
 
+thread_local! {
+  static DECODERS: std::cell::RefCell<rustc_hash::FxHashMap<(usize, u64), encoding_rs::Decoder>> = Default::default();
+}
+
+pub(super) fn forget(ctx: Ptr) {
+  DECODERS.with_borrow_mut(|map| map.retain(|&(owner, _), _| owner != ctx as usize));
+}
+
+// Keep the state of multi-byte encodings only between streaming calls.
+unsafe extern "C" fn multibyte(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, arg| {
+    let key = (ctx as usize, number(api, ctx, arg(0)) as u64);
+    let decoder = DECODERS.with_borrow_mut(|map| map.remove(&key));
+    if count == 1 {
+      return Ok(unsafe { (api.undefined)(ctx) });
+    }
+    let label = api.text(ctx, arg(1));
+    let Some(encoding) = encoding_rs::Encoding::for_label_no_replacement(label.as_bytes()) else {
+      return Ok(unsafe { (api.undefined)(ctx) });
+    };
+    if count == 2 {
+      return api.latin1(ctx, encoding.name().to_ascii_lowercase().as_bytes());
+    }
+    let mut decoder = decoder.unwrap_or_else(|| encoding.new_decoder_without_bom_handling());
+    let fatal = unsafe { (api.to_boolean)(ctx, arg(3)) };
+    let stream = unsafe { (api.to_boolean)(ctx, arg(4)) };
+    let bytes = api
+      .view(ctx, arg(2))
+      .context("Expected an ArrayBuffer or a view")?;
+    let mut text = String::with_capacity(
+      decoder
+        .max_utf8_buffer_length(bytes.len())
+        .context("Input too large")?,
+    );
+    let (result, _, errors) = decoder.decode_to_string(bytes, &mut text, !stream);
+    ensure!(
+      result == encoding_rs::CoderResult::InputEmpty && !(fatal && errors),
+      INVALID
+    );
+    if stream {
+      DECODERS.with_borrow_mut(|map| map.insert(key, decoder));
+    }
+    api.utf8(ctx, text.as_bytes())
+  })
+}
+
 unsafe extern "C" fn decode(
   ctx: Ptr,
   _: Ptr,
@@ -715,7 +768,7 @@ unsafe extern "C" fn memory(
   exception: *mut Ptr,
 ) -> Ptr {
   native(ctx, count, args, exception, |api, _| unsafe {
-    Ok((api.memory)(ctx))
+    Ok((api.heap_sizes)(ctx))
   })
 }
 
@@ -727,6 +780,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("encode", encode as Callback),
       ("encodeInto", encode_into),
       ("decode", decode),
+      ("multibyte", multibyte),
       ("utf8Length", utf8_length),
       ("valid", valid),
       ("indexOf", index_of),

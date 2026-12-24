@@ -24,6 +24,8 @@ typedef struct {
   uint8_t cursor_visible, alternate, mouse, bottom;
   uint64_t total, offset;
   GhosttyString title, pwd;
+  uint32_t selection[4];
+  bool selected;
 } VtInfo;
 
 typedef struct {
@@ -790,6 +792,22 @@ void vt_info(Vt *vt, VtInfo *info) {
   info->offset = bar.offset;
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_TITLE, &info->title);
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_PWD, &info->pwd);
+  GhosttySelection selection = {0};
+  GhosttyPointCoordinate a, b;
+  if (ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS &&
+      ghostty_terminal_point_from_grid_ref(terminal, &selection.start, GHOSTTY_POINT_TAG_SCREEN, &a) == GHOSTTY_SUCCESS &&
+      ghostty_terminal_point_from_grid_ref(terminal, &selection.end, GHOSTTY_POINT_TAG_SCREEN, &b) == GHOSTTY_SUCCESS) {
+    if (a.y > b.y || (a.y == b.y && a.x > b.x)) {
+      GhosttyPointCoordinate tmp = a;
+      a = b;
+      b = tmp;
+    }
+    info->selected = true;
+    info->selection[0] = a.x;
+    info->selection[1] = a.y;
+    info->selection[2] = b.x;
+    info->selection[3] = b.y;
+  }
 }
 
 static GhosttyKittyGraphics graphics(Vt *vt) {

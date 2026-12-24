@@ -15,7 +15,7 @@
       assert(calls.length === 1 && calls[0][0] === 'native.menu.set', 'Install the menu once at startup');
       const menu = shell.Menu.getApplicationMenu();
       if (mode === 'removed') assert(menu === null && calls[0][1] === null, 'Respect explicit menu removal');
-      else if (mode === 'custom') assert(menu === custom && JSON.stringify(calls[0][1]) === JSON.stringify([{ label: 'Custom', type: 'submenu', enabled: true, visible: true, checked: false, click: calls[0][1][0].click, submenu: [{ label: 'Copy', type: 'normal', role: 'copy', accelerator: 'CommandOrControl+C', enabled: true, visible: true, checked: false, click: calls[0][1][0].submenu[0].click }] }]), 'Preserve a menu set before startup');
+      else if (mode === 'custom') assert(menu === custom && JSON.stringify(calls[0][1]) === JSON.stringify([{ label: 'Custom', type: 'submenu', enabled: true, visible: true, checked: false, click: calls[0][1][0].click, submenu: [{ label: 'Copy', type: 'normal', role: 'copy', accelerator: 'CommandOrControl+C', acceleratorWorksWhenHidden: true, enabled: true, visible: true, checked: false, click: calls[0][1][0].submenu[0].click }] }]), 'Preserve a menu set before startup');
       else {
         assert(menu.items.map(item => item.label).join(',') === 'Menu Test,File,Edit,View,Window,Help', 'Default menu sections');
         const quit = menu.items[0].submenu.items.find(item => item.role === 'quit');

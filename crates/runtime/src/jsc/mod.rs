@@ -1,4 +1,5 @@
 pub mod aot;
+pub(crate) mod cache;
 pub(crate) mod context;
 pub(crate) mod encoding;
 pub(crate) mod payload;
@@ -188,7 +189,11 @@ pub struct JavaScriptCore {
   group: Ptr,
   group_release: unsafe extern "C" fn(Ptr),
   garbage_collect: unsafe extern "C" fn(Ptr),
-  shrink: unsafe extern "C" fn(Ptr),
+  shrink: unsafe extern "C" fn(Ptr, bool),
+  heap_usage: unsafe extern "C" fn(Ptr, *mut usize) -> u64,
+  trimmed_capacity: std::cell::Cell<Option<u64>>,
+  bundled: std::cell::OnceCell<Option<cache::CompileCache>>,
+  bytecode: RefCell<rustc_hash::FxHashMap<[u8; 32], bytes::Bytes>>,
   drain: unsafe extern "C" fn(Ptr),
   async_context: unsafe extern "C" fn(Ptr) -> Ptr,
   set_async_context: unsafe extern "C" fn(Ptr, Ptr),
@@ -270,6 +275,7 @@ pub struct JavaScriptCore {
   make_array: unsafe extern "C" fn(Ptr, usize, *const Ptr, *mut Ptr) -> Ptr,
   typed_from_buffer: unsafe extern "C" fn(Ptr, u32, Ptr, usize, usize, *mut Ptr) -> Ptr,
   memory: unsafe extern "C" fn(Ptr) -> Ptr,
+  heap_sizes: unsafe extern "C" fn(Ptr) -> Ptr,
   proxy_target: unsafe extern "C" fn(Ptr) -> Ptr,
   pub(crate) json_string: unsafe extern "C" fn(Ptr, Ptr, u32, *mut Ptr) -> Ptr,
   get_chars: unsafe extern "C" fn(Ptr, Ptr, *mut usize, *mut bool) -> *const c_void,
@@ -420,10 +426,11 @@ pub unsafe fn open_library(path: &Path) -> std::result::Result<Library, libloadi
   unsafe { Library::new(path) }
 }
 
+// One library for all engines, never unloaded, so tables of its functions stay valid.
+static LIBRARY: std::sync::OnceLock<(Library, PathBuf)> = std::sync::OnceLock::new();
+
 impl JavaScriptCore {
   pub fn load() -> Result<Rc<Self>> {
-    // One library for all engines, never unloaded, so tables of its functions stay valid.
-    static LIBRARY: std::sync::OnceLock<(Library, PathBuf)> = std::sync::OnceLock::new();
     // The options are in the environment from the load of the library to its first group. Threads that load
     // at the same time, as tests do, must not read the environment while another one changes it.
     static FIRST: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -448,6 +455,9 @@ impl JavaScriptCore {
       // Sweep after each collection: JSC's timer never fires on the generic event loop, leaving
       // dead cells resident.
       ("JSC_sweepSynchronously", "1"),
+      // Let cold bytecode and idle regular expressions go while active functions stay compiled.
+      ("JSC_useUnlinkedCodeBlockJettisoning", "1"),
+      ("JSC_releaseIdleRegExpCodeWhenShrinkingFootprint", "1"),
       // In JSC's cell cage every block the heap holds stays resident. AOT images use wide
       // references, which need no cage.
       ("JSC_markedBlockCageSizeInMB", "0"),
@@ -470,7 +480,7 @@ impl JavaScriptCore {
           .with_context(|| format!("Cannot load Bun JavaScriptCore from {}", path.display()))?;
         // The newest function of scripts/jsc-patches.
         ensure!(
-          unsafe { library.get::<Ptr>(b"JSGlobalContextSetGlobalPrototype\0") }.is_ok(),
+          unsafe { library.get::<Ptr>(b"JSContextGroupHeapUsage\0") }.is_ok(),
           "{} is older than this runtime. Run bash scripts/build-jsc.sh",
           path.display()
         );
@@ -528,7 +538,11 @@ impl JavaScriptCore {
         execution_limit: *library.get(b"JSContextGroupSetExecutionTimeLimit\0")?,
         group_release: *library.get(b"JSContextGroupRelease\0")?,
         garbage_collect: *library.get(b"JSSynchronousGarbageCollectForDebugging\0")?,
-        shrink: *library.get(b"JSContextGroupShrinkFootprint\0")?,
+        shrink: *library.get(b"JSContextGroupTrimIdleHeap\0")?,
+        heap_usage: *library.get(b"JSContextGroupHeapUsage\0")?,
+        trimmed_capacity: Default::default(),
+        bundled: Default::default(),
+        bytecode: Default::default(),
         drain: *library.get(b"JSGlobalContextDrainMicrotasks\0")?,
         async_context: *library.get(b"JSGlobalContextGetAsyncContext\0")?,
         set_async_context: *library.get(b"JSGlobalContextSetAsyncContext\0")?,
@@ -587,6 +601,7 @@ impl JavaScriptCore {
         make_array: *library.get(b"JSObjectMakeArray\0")?,
         typed_from_buffer: *library.get(b"JSObjectMakeTypedArrayWithArrayBufferAndOffset\0")?,
         memory: *library.get(b"JSGetMemoryUsageStatistics\0")?,
+        heap_sizes: *library.get(b"JSGetHeapSizeStatistics\0")?,
         proxy_target: *library.get(b"JSObjectGetProxyTarget\0")?,
         json_string: *library.get(b"JSValueCreateJSONString\0")?,
         get_chars: *library.get(b"JSValueGetStringCharacters\0")?,
@@ -775,7 +790,7 @@ impl JavaScriptCore {
     ran.div_f64(now.duration_since(at).as_secs_f64().max(1.))
   }
 
-  // When `shrink_due` can be true next, if no script runs before. A busy rate first needs a sample 1 s after the
+  // When `shrink_if_due` can be true next, if no script runs before. A busy rate first needs a sample 1 s after the
   // last, and a lower rate can't change what the sample decides.
   pub(crate) fn shrink_at(&self) -> Option<std::time::Instant> {
     self
@@ -786,7 +801,11 @@ impl JavaScriptCore {
   fn next_shrink(&self, now: std::time::Instant) -> std::time::Instant {
     use std::time::Duration;
     let next = self.busy_mark.get().0 + Duration::from_secs(1);
-    if self.busy_rate(now) >= Duration::from_millis(20) {
+    if self.busy_rate(now) >= Duration::from_millis(20)
+      || self
+        .bundle_cache()
+        .is_some_and(|cache| !cache.pending.borrow().is_empty())
+    {
       return next;
     }
     let late = self.shrunk.get() + Duration::from_secs(300);
@@ -808,11 +827,7 @@ impl JavaScriptCore {
 
   // JSC's GC timers never fire here. Ignore idle polls and timers when scheduling costly collections that
   // discard compiled code.
-  pub(crate) fn shrink_due(&self) -> bool {
-    self.sample_shrink(std::time::Instant::now())
-  }
-
-  fn sample_shrink(&self, now: std::time::Instant) -> bool {
+  pub(crate) fn sample_shrink(&self, now: std::time::Instant) -> bool {
     use std::time::Duration;
     if !self.shrink_pending()
       || now.duration_since(self.busy_mark.get().0) < Duration::from_millis(900)
@@ -832,18 +847,55 @@ impl JavaScriptCore {
     now >= self.quiet_deadline() || late
   }
 
-  pub(crate) fn shrink(&self) {
+  pub(crate) fn shrink_if_due(&self, keep_active_code: bool) -> bool {
     let now = std::time::Instant::now();
+    // Publish startup bytecode at the first quiet sample, even if the heap is still warm.
+    if let Some(cache) = self.bundle_cache()
+      && !cache.pending.borrow().is_empty()
+      && now.duration_since(self.busy_mark.get().0) >= std::time::Duration::from_secs(1)
+      && self.busy_rate(now) < std::time::Duration::from_millis(20)
+    {
+      cache.flush(self);
+    }
+    if !self.sample_shrink(now) {
+      return false;
+    }
     self.busy.set(Default::default());
     self.busy_mark.set((now, Default::default()));
     self.burst.set(false);
+    self.quiet.set(now);
+    // Reusing space within the heap does not need another trim.
+    let mut live = 0;
+    let capacity = unsafe { (self.heap_usage)(self.group, &mut live) };
+    let growth = self
+      .trimmed_capacity
+      .get()
+      .map(|before| capacity.saturating_sub(before));
+    if std::env::var_os("OMAPP_TRACE_GC").is_some() {
+      eprintln!(
+        "omapp: {:?} live={live} capacity={capacity} growth={growth:?}",
+        std::thread::current().name()
+      );
+    }
+    if now.duration_since(self.shrunk.get()).as_secs() < 300
+      && growth.is_some_and(|bytes| bytes < (live as u64 / 4).clamp(2 << 20, 16 << 20))
+    {
+      return false;
+    }
     self.shrunk.set(now);
-    unsafe { (self.shrink)(self.group) };
+    unsafe { (self.shrink)(self.group, keep_active_code) };
+    self
+      .trimmed_capacity
+      .set(Some(unsafe { (self.heap_usage)(self.group, &mut live) }));
+    true
   }
 }
 
 impl Drop for JavaScriptCore {
   fn drop(&mut self) {
+    if let Some(cache) = self.bundle_cache() {
+      cache.flush(self);
+    }
     if self.deferred_waker.get().is_some() {
       unsafe { (self.set_deferred)(self.group, None, ptr::null_mut()) };
     }
@@ -1015,6 +1067,7 @@ pub(crate) fn register(ctx: Ptr, api: Rc<JavaScriptCore>, data: Rc<dyn std::any:
 }
 
 pub(crate) fn forget(ctx: Ptr) -> Option<Rc<dyn std::any::Any>> {
+  encoding::forget(ctx);
   CONTEXTS.with_borrow_mut(|contexts| contexts.remove(&(ctx as usize)).map(|(_, data)| data))
 }
 

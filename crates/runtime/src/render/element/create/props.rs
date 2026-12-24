@@ -446,8 +446,13 @@ pub(super) fn props(
         }
       }
       Prop::OPACITY if effect_layer.is_none() => el = el.opacity(opacity),
-      Prop::WHITE_SPACE if matches!(value, "nowrap" | "pre") => {
-        el = el.whitespace_nowrap().flex_nowrap()
+      Prop::WHITE_SPACE => {
+        if value == "pre" || value.ends_with("nowrap") {
+          el = el.whitespace_nowrap().flex_nowrap();
+        } else {
+          el.text_style()
+            .set_white_space(renderer::WhiteSpace::Normal);
+        }
       }
       Prop::TEXT_WRAP if value.contains("nowrap") => el = el.whitespace_nowrap().flex_nowrap(),
       Prop::WORD_BREAK | Prop::OVERFLOW_WRAP | Prop::LINE_BREAK => {
@@ -894,7 +899,8 @@ pub(super) fn natural_box(
       })
       .collect();
     if !terms.is_empty() {
-      terms.push(renderer::Bound::Term(0., natural[0] + chrome[0] - inner[0]));
+      let width = content_width.map_or(natural[0], |width| width.min(natural[0]));
+      terms.push(renderer::Bound::Term(0., width + chrome[0] - inner[0]));
       el.style().bounds.push(renderer::Bound::Min(terms));
       el = el.min_w(renderer::Length::Bound(index));
     }

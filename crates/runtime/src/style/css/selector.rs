@@ -501,7 +501,7 @@ impl Selector {
         let mut link = &self.previous;
         while let Some((combinator, previous)) = link {
           if !matches!(combinator, ' ' | '>') {
-            return None;
+            break;
           }
           let mut kinds = 1 << 1;
           for simple in &previous.simple {
@@ -526,8 +526,8 @@ impl Selector {
                 };
                 feature(&mut bloom, 3, &lowercase(name));
               }
-              SimpleSelector::Universal => {}
-              _ => return None,
+              // A pseudo-class can narrow the match, but the other keys are still required.
+              _ => {}
             }
           }
           if *combinator == '>' && rest == 0 {

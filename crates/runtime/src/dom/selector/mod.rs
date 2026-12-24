@@ -21,7 +21,8 @@ use std::{
 
 // Match results by selector, node, and scope with a flag: the place of their dependencies in `found`, and the
 // result in the top bit of the length.
-type Matches = rustc_hash::FxHashMap<(usize, u32, u32), (u32, u32)>;
+type MatchKey = (usize, u32, u32);
+type Matches = rustc_hash::FxHashMap<MatchKey, (u32, u32)>;
 
 const MATCHED: u32 = 1 << 31;
 
@@ -120,7 +121,7 @@ pub(crate) struct SelectorCache {
   positions: rustc_hash::FxHashMap<usize, (u32, Positions)>,
   nth: rustc_hash::FxHashMap<(usize, usize, Option<usize>), NthPositions>,
   dependencies: Vec<Dependency>,
-  // The last record that held each dependency key, by record generation, for `finish_repeated`.
+  // The last record that held each dependency key, by record generation.
   unique: Vec<(u32, u32)>,
   generation: u32,
   revision: u32,
@@ -130,7 +131,6 @@ pub(crate) struct SelectorCache {
   dirty: Vec<bool>,
   // The nodes that read each node, with a bit for each kind that they read.
   dependents: Vec<(u32, Vec<(u32, u16)>)>,
-  children: Vec<(u32, Vec<u32>)>,
   hosts: Rc<rustc_hash::FxHashMap<usize, usize>>,
   blooms: Vec<(Bloom, u32)>,
   pass: u32,
@@ -160,7 +160,6 @@ impl SelectorCache {
       "selector changes": self.changes,
       "selector dirty": self.dirty,
       "selector dependents": self.dependents,
-      "selector children": self.children,
       "selector blooms": self.blooms,
       "selector stamps": self.stamps,
       "selector watched": self.watched,
@@ -210,20 +209,17 @@ impl SelectorCache {
   }
 
   fn record(&mut self, mut changes: Vec<u32>, quiet: Vec<u32>) {
-    for &change in &changes {
-      let (node, kind) = (change as usize / KINDS, change as usize % KINDS);
-      // Other nodes read a style attribute only through `[style]` selectors, so a new one restyles the
-      // node, and its children only by inheritance.
-      if kind == 6
-        && self
-          .watched
-          .get(node)
-          .is_some_and(|watched| watched & STYLED == 0)
-      {
+    // Snapshot changes arrive together. Visit the readers of each node once for all changed kinds.
+    for group in changes.chunk_by(|a, b| *a as usize / KINDS == *b as usize / KINDS) {
+      let node = group[0] as usize / KINDS;
+      let bits = group
+        .iter()
+        .fold(0u16, |bits, &key| bits | 1 << (key as usize % KINDS));
+      if bits == 1 << 6 && self.watched[node] & STYLED == 0 {
         self.dirty[node] = true;
-        continue;
+      } else {
+        self.mark_kinds(node, bits);
       }
-      self.mark_kind(node, kind);
     }
     for &change in &quiet {
       if let Some(dirty) = self.dirty.get_mut(change as usize / KINDS) {
@@ -248,32 +244,17 @@ impl SelectorCache {
       self.mark(id);
       // Clear the lists of a forgotten node, or a node that reuses its id marks them again.
       self.dependents[id] = Default::default();
-      self.children[id] = Default::default();
       self.within.remove(&id);
     }
   }
 
   // Marks the node and all nodes that read it.
   pub(crate) fn mark(&mut self, id: usize) {
-    self.mark_kind(id, KINDS);
+    self.mark_kinds(id, u16::MAX);
   }
 
-  // Marks the node, the nodes that read a place among its children, and the nodes that read `kind` of it.
-  fn mark_kind(&mut self, id: usize, kind: usize) {
-    if let Some(dirty) = self.dirty.get_mut(id) {
-      *dirty = true;
-    }
-    if let Some((_, list)) = self.children.get(id) {
-      for &node in list {
-        if let Some(dirty) = self.dirty.get_mut(node as usize) {
-          *dirty = true;
-        }
-      }
-    }
-    if matches!(kind, 2 | EDGE..=INDEX) {
-      return;
-    }
-    let bits = if kind == KINDS { u16::MAX } else { 1 << kind };
+  fn mark_kinds(&mut self, id: usize, bits: u16) {
+    self.touch(id);
     if let Some((_, list)) = self.dependents.get(id) {
       for &(node, read) in list {
         if read & bits != 0
@@ -294,22 +275,29 @@ impl SelectorCache {
     &self.dependencies
   }
 
-  // Ends the record of node `id` like `finish`, for a record where most entries repeat: each candidate
-  // selector reads the node again. It drops them in one pass before sorting.
-  pub(crate) fn finish_repeated(&mut self, id: usize) {
-    self.generation = self.generation.wrapping_add(1);
-    if self.generation == 0 {
-      self.unique.fill((0, 0));
-      self.generation = 1;
+  fn first_reads<'a>(
+    unique: &'a mut Vec<Dependency>,
+    generation: &mut u32,
+  ) -> impl FnMut(&Dependency) -> bool + 'a {
+    *generation = generation.wrapping_add(1);
+    if *generation == 0 {
+      unique.fill((0, 0));
+      *generation = 1;
     }
-    let (unique, generation) = (&mut self.unique, self.generation);
-    self.dependencies.retain(|&(key, revision)| {
+    let generation = *generation;
+    move |&(key, revision)| {
       let key = key as usize;
       if key >= unique.len() {
         unique.resize(key + 1, (0, 0));
       }
       std::mem::replace(&mut unique[key], (generation, revision)) != (generation, revision)
-    });
+    }
+  }
+
+  pub(crate) fn finish_repeated(&mut self, id: usize) {
+    self
+      .dependencies
+      .retain(Self::first_reads(&mut self.unique, &mut self.generation));
     self.dependencies.sort_unstable();
     self.register(id);
   }
@@ -371,27 +359,6 @@ impl SelectorCache {
         continue;
       }
       let entry = id as u32;
-      let place = |&(kind, _): &Dependency| matches!(kind as usize % KINDS, 2 | EDGE..=INDEX);
-      if group.iter().any(place) {
-        let Some((compacted, list)) = self.children.get_mut(node) else {
-          continue;
-        };
-        if list.last() != Some(&entry) {
-          list.push(entry);
-          if list.len() >= 16.max(*compacted as usize * 2) {
-            // Drop forgotten nodes during compaction, or parents retain dependencies on every past
-            // child.
-            let stamp = next_stamp(&mut self.stamp, &mut self.stamps, self.seen.len());
-            let (seen, stamps) = (&self.seen, &mut self.stamps);
-            list.retain(|&node| {
-              seen.get(node as usize).is_some_and(|&seen| seen != 0)
-                && std::mem::replace(&mut stamps[node as usize], stamp) != stamp
-            });
-            *compacted = list.len() as u32;
-          }
-        }
-        continue;
-      }
       let read = group
         .iter()
         .fold(0u16, |read, &(kind, _)| read | 1 << (kind as usize % KINDS));
@@ -434,8 +401,6 @@ impl SelectorCache {
     self.dirty.fill(true);
     self.dependents.truncate(len);
     self.dependents.shrink_to_fit();
-    self.children.truncate(len);
-    self.children.shrink_to_fit();
     self.watched.truncate(len);
     self.watched.shrink_to_fit();
     self.blooms.truncate(len);
@@ -466,9 +431,6 @@ impl SelectorCache {
     self
       .dependents
       .resize_with(doc.nodes.len().max(self.dependents.len()), Default::default);
-    self
-      .children
-      .resize_with(doc.nodes.len().max(self.children.len()), Default::default);
     self
       .watched
       .resize(doc.nodes.len().max(self.watched.len()), 0);
@@ -668,6 +630,8 @@ impl SelectorCache {
     }
     // Retag each parent once per update to avoid revisiting its dependents for every child.
     for parent in retagged {
+      // Replacing text with an element at the same id changes sibling positions.
+      moved.push(parent);
       if let Some(slot) = self.nodes.get_mut(parent)
         && slot.revisions[2].wrapping_sub(start).wrapping_sub(1)
           >= self.revision.wrapping_sub(start)
@@ -825,7 +789,7 @@ impl SelectorCache {
   }
 
   // Depend on a place kind of `id`. The first read below a parent sets the kind on all its children.
-  fn placed(&mut self, doc: &Document, id: usize, kind: usize) {
+  fn placed(&mut self, doc: &Document, id: usize, kind: usize) -> Option<u32> {
     let bit = 1 << (kind - EDGE);
     if let Some(parent) = doc.nodes[id].parent
       && self
@@ -837,6 +801,8 @@ impl SelectorCache {
       self.place(doc, parent, bit, &mut Vec::new());
     }
     self.depend(id, kind);
+    // Standalone selector queries have no style snapshots.
+    self.nodes.get(id).map(|node| node.values[kind])
   }
 
   fn positions(&mut self, doc: &Document, parent: usize) -> Positions {
@@ -904,18 +870,20 @@ impl SelectorCache {
   }
 
   pub(crate) fn reject(&mut self, doc: &Document, id: usize, (_, steps, _): &Ancestry, rest: u16) {
-    let depend = |this: &mut Self, at: usize, kinds: u16| {
-      for kind in 0..KINDS {
-        if kinds >> kind & 1 == 1 {
-          this.depend(at, kind);
-        }
+    if steps.is_empty() && rest == 0 {
+      return;
+    }
+    let depend = |this: &mut Self, at: usize, mut kinds: u16| {
+      while kinds != 0 {
+        this.depend(at, kinds.trailing_zeros() as usize);
+        kinds &= kinds - 1;
       }
     };
     self.depend(id, 1);
     let mut node = doc.nodes[id].parent;
     for &kinds in steps.iter() {
       let Some(at) = node else { return };
-      depend(self, at, kinds);
+      depend(self, at, kinds | rest);
       node = doc.nodes[at].parent;
     }
     while let Some(at) = node.filter(|_| rest != 0) {
@@ -1101,25 +1069,30 @@ impl SelectorCache {
     })
   }
 
-  // Keeps a result with the dependencies recorded since `from`.
-  fn store(&mut self, key: (usize, u32, u32), result: bool, from: usize) {
+  // Ancestors read overlapping suffixes. Store them in reverse so every match shares one prefix.
+  fn store(&mut self, visited: &[(MatchKey, usize)], result: bool) {
+    let Some(&(_, from)) = visited.first() else {
+      return;
+    };
     if self.found.len() + self.dependencies.len() - from > 2_000_000 {
       self.values.clear();
       self.found.clear();
     }
     let start = self.found.len();
-    self.found.extend_from_slice(&self.dependencies[from..]);
-    self.found[start..].sort_unstable();
-    let mut end = start;
-    for at in start..self.found.len() {
-      if end == start || self.found[at] != self.found[end - 1] {
-        self.found[end] = self.found[at];
-        end += 1;
-      }
+    let mut end = self.dependencies.len();
+    let mut first = Self::first_reads(&mut self.unique, &mut self.generation);
+    for &(key, from) in visited.iter().rev() {
+      self.found.extend(
+        self.dependencies[from..end]
+          .iter()
+          .rev()
+          .copied()
+          .filter(&mut first),
+      );
+      let len = (self.found.len() - start) as u32 | if result { MATCHED } else { 0 };
+      self.values.insert(key, (start as u32, len));
+      end = from;
     }
-    self.found.truncate(end);
-    let len = (end - start) as u32 | if result { MATCHED } else { 0 };
-    self.values.insert(key, (start as u32, len));
   }
 
   pub(crate) fn valid_since(

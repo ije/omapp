@@ -25,6 +25,8 @@ declare namespace NodeJS {
     readonly electron: string
   }
   interface Process {
+    /** The folder that contains the app bundle, or the project folder in development. */
+    readonly resourcesPath: string
     /** `browser` in main, `renderer` in preload scripts. */
     readonly type: 'browser' | 'renderer' | 'utility'
     /** In a process from `utilityProcess.fork()`. */
@@ -58,8 +60,8 @@ interface TerminalSessionEventMap {
   /** The program ended. */
   exit: Event & { readonly exitCode: number | null; readonly signal: string | null }
   /** Input for the program of a session that has no program: keys, pastes and answers of the terminal. */
-  data: Event & { readonly data: string }
-  /** `cols` or `rows` changed. */
+  data: Event & { readonly data: string; readonly reply: boolean }
+  /** The grid size or available space changed. */
   resize: Event
   titlechange: Event
   cwdchange: Event
@@ -69,7 +71,7 @@ interface TerminalSessionEventMap {
   /** The program copied text with OSC 52. The clipboard does not change unless the app writes the text. */
   copy: Event & { readonly text: string }
   /** A click on a link of the program (OSC 8). Nothing opens unless the app opens the URL. */
-  link: Event & { readonly url: string }
+  link: Event & Pick<MouseEvent, 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'> & { readonly url: string }
   /** The input queue of the program is full, so input was not sent. */
   error: Event & { readonly message: string }
   /** The session ended: `close()` was called. */
@@ -97,6 +99,10 @@ interface TerminalSession extends EventTarget {
   /** The size of the grid: 80 by 24, and then the size of the element as of its last frame. */
   readonly cols: number
   readonly rows: number
+  readonly availableCols: number
+  readonly availableRows: number
+  /** Limit the displayed grid for a shared PTY. Omit a limit or use 0 to fit that axis. */
+  setGridLimit(cols?: number, rows?: number): void
   /** The cursor in the grid. */
   readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean }
   /** The process ID of the program, or `null` when no program runs. */
@@ -111,6 +117,10 @@ interface TerminalSession extends EventTarget {
   readonly programStatus: readonly TerminalProgramStatus[]
   /** A full-screen program like `vim` uses the alternate screen. */
   readonly alternateScreen: boolean
+  /** The viewport is at the bottom of the screen. */
+  readonly atBottom: boolean
+  /** The selected cells, inclusive, from the top of the scrollback. */
+  readonly selection: Pick<TerminalMatch, 'start' | 'end'> | null
   /** All text, with the scrollback. */
   readonly text: string
   readonly selectedText: string

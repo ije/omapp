@@ -21,7 +21,8 @@ const define = definition => {
   if (definition.source !== undefined) { definition.factory = compile(`(${definition.source})`, ''); delete definition.source; }
   if (definition.code === undefined) return;
   // JSC ignores a sourceMappingURL that contains a quote, and encodeURIComponent keeps `'`.
-  const debug = definition.map && devtools ? `\n//# sourceURL=${definition.url}\n//# sourceMappingURL=data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(definition.map)).replaceAll("'", '%27')}\n` : '';
+  const map = devtools && definition.map;
+  const debug = map ? `\n//# sourceURL=${definition.url}\n//# sourceMappingURL=${typeof map === 'string' ? map : 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(map)).replaceAll("'", '%27')}\n` : '';
   // Pages compile only while their own script runs, so development modules compile here, before any of them runs.
   let source;
   if (definition.commonjs) source = `(function(exports,require,module,__filename,__dirname,$omappRequire,$omappImport){\n${definition.code}\n})${debug}`;

@@ -656,8 +656,14 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each, 
     websocket(socket, key, protocol) {
       const id = socket._socket;
       if (id === undefined) throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
-      sockets.delete(id); socket._socket = undefined; socket.destroy();
-      return __omappAcceptSocket(call('web.tcp.websocket', id, key, protocol));
+      const ws = __omappAcceptSocket(call('web.tcp.websocket', id, key, protocol));
+      sockets.delete(id);
+      socket._socket = undefined;
+      // HTTP upgrade handlers still track the connection through the original socket.
+      ws.addEventListener('close', () => socket.destroy(), { once: true });
+      socket.once('close', () => ws.close());
+      socket.once('finish', () => ws.close());
+      return ws;
     },
     poll() {
       if (!sockets.size && !servers.size) return;

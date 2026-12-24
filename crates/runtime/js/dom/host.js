@@ -1,5 +1,7 @@
 const internal = globalThis.__omappInternal;
 const host = globalThis.__omappDOM,
+  scriptsEnabled = globalThis.__omappScripts,
+  remoteScripts = globalThis.__omappRemoteScripts,
   eventState = globalThis.__omappEventState,
   droppedFiles = globalThis.__omappFiles,
   blobs = globalThis.__omappBlobs,
@@ -7,6 +9,8 @@ const host = globalThis.__omappDOM,
   microtask = queueMicrotask,
   json = JSON.parse;
 delete globalThis.__omappDOM;
+delete globalThis.__omappScripts;
+delete globalThis.__omappRemoteScripts;
 delete globalThis.__omappEventState;
 delete globalThis.__omappFiles;
 delete globalThis.__omappBlobs;
@@ -241,10 +245,13 @@ const call = (name, ...args) => {
     shape++;
   }
   if (name === 'dom.scroll') {
+    const offset = host(name, ...args);
+    if (offset === null) return null;
     scrolled = true;
     scrollsRead = -1;
     scrolledAt = geometry[2];
     version++;
+    return offset;
   } else if (
     name === 'dom.html' ||
     name === 'dom.focus' ||

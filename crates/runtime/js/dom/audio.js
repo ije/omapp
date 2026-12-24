@@ -738,6 +738,154 @@ class ScriptProcessorNode extends AudioNode {
     });
   }
 }
+// One worker per context owns the processor instances. Its first script is the first module.
+internal.__omappAudioScope = sampleRate => {
+  const types = new Map(), nodes = new Map();
+  let port;
+  Object.assign(globalThis, {
+    sampleRate, currentFrame: 0, currentTime: 0,
+    AudioWorkletProcessor: class AudioWorkletProcessor {
+      constructor() {
+        if (!port) throw new TypeError('Illegal constructor');
+        this.port = port;
+        port = null;
+      }
+    },
+    registerProcessor(name, type) {
+      if (!name || types.has(name)) throw new DOMException('Invalid or duplicate processor', 'NotSupportedError');
+      if (typeof type?.prototype?.process !== 'function') throw new TypeError('Expected a process method');
+      types.set(name, type);
+    }
+  });
+  globalThis.onmessage = ({ data: { id, url, name, options, input, frame, parameters, channel } }) => {
+    try {
+      if (url) {
+        if (url !== location.href) importScripts(url);
+        postMessage({ url, types: [...types].map(([key, type]) => [key, type.parameterDescriptors ?? []]) });
+      } else if (channel) {
+        port = channel;
+        const Processor = types.get(name);
+        nodes.set(id, new Processor(options));
+        port = null;
+      } else {
+        const node = nodes.get(id);
+        if (!node) return;
+        const output = Array.from({ length: options }, () => new Float32Array(input[0].length));
+        for (let i = 0; i < input[0].length; i += 128) {
+          globalThis.currentFrame = frame + i;
+          globalThis.currentTime = currentFrame / sampleRate;
+          const block = data => data.subarray(i, i + 128);
+          node.process([input.map(block)], output.length ? [output.map(block)] : [], parameters);
+        }
+        if (output.length) postMessage({ id, output, frame }, output.map(data => data.buffer));
+      }
+    } catch (error) {
+      port = null;
+      nodes.delete(id);
+      postMessage({ url, id, error: String(error) });
+    }
+  };
+};
+class AudioWorklet {
+  _modules = new Map();
+  _nodes = new Map();
+  _types = new Map();
+  _next = 0;
+  constructor(context) {
+    this._context = context;
+  }
+  async addModule(source) {
+    const url = new URL(source, location.href).href;
+    if (this._context.state === 'closed') throw new DOMException('The context is closed', 'InvalidStateError');
+    if (this._modules.has(url)) return this._modules.get(url).promise;
+    if (!this._worker) {
+      const worker = this._worker = internal.__omappAudioWorker(url, this._context.sampleRate);
+      // Only a load failure stops the worklet. An uncaught error leaves the worker alive.
+      worker.onerror = event => event instanceof ErrorEvent || this._close();
+      worker.onmessage = ({ data: { id, url, types, error, output, frame } }) => {
+        if (url) {
+          const pending = this._modules.get(url);
+          if (error) return pending.reject(new DOMException(error, 'AbortError'));
+          this._types = new Map(types);
+          pending.resolve();
+          return;
+        }
+        const node = this._nodes.get(id)?.deref();
+        if (!node) return;
+        if (error) {
+          this._nodes.delete(id);
+          node.dispatchEvent(new Event('processorerror'));
+        } else this._context._flow(node, output, frame / this._context.sampleRate);
+      };
+    }
+    const pending = Promise.withResolvers();
+    this._modules.set(url, pending);
+    this._worker.postMessage({ url });
+    return pending.promise;
+  }
+  _close() {
+    this._worker?.terminate();
+    this._worker = null;
+    for (const pending of this._modules.values())
+      pending.reject(new DOMException('Audio worklet stopped', 'AbortError'));
+    this._modules.clear();
+    this._nodes.clear();
+    this._types.clear();
+  }
+}
+class AudioWorkletNode extends AudioNode {
+  parameters = new Map();
+  _fill = 0;
+  constructor(context, name, options = {}) {
+    super(context);
+    const worklet = context.audioWorklet, descriptors = worklet._types.get(name);
+    if (!descriptors) throw new DOMException('Unknown processor', 'InvalidStateError');
+    if ((options.numberOfInputs ?? 1) !== 1 || options.numberOfOutputs > 1)
+      throw new DOMException('Expected one input and at most one output', 'NotSupportedError');
+    this.channelCount = options.channelCount ?? 2;
+    this.channelCountMode = options.channelCountMode ?? 'max';
+    this._outputsCount = options.numberOfOutputs ?? 1;
+    this._channels = options.outputChannelCount?.[0];
+    for (const { name, defaultValue = 0, minValue = -Infinity, maxValue = Infinity } of descriptors) {
+      const param = new AudioParam(context, defaultValue, minValue, maxValue);
+      if (options.parameterData?.[name] != null) param.value = options.parameterData[name];
+      this.parameters.set(name, param);
+    }
+    const { port1, port2 } = new MessageChannel();
+    this.port = port1;
+    this._id = ++worklet._next;
+    worklet._worker.postMessage({ id: this._id, name, options, channel: port2 }, [port2]);
+    worklet._nodes.set(this._id, new WeakRef(this));
+  }
+  get numberOfOutputs() { return this._outputsCount; }
+  _process(channels, start, rate) {
+    const worklet = this.context.audioWorklet, count = channels[0].length;
+    if (worklet._nodes.has(this._id)) {
+      const frames = this._fill + count, size = frames - frames % 128;
+      const input = channels.map((data, i) => {
+        const samples = new Float32Array(frames);
+        if (this._fill) samples.set(this._tail[i] ?? this._tail[0]);
+        samples.set(data, this._fill);
+        return samples;
+      });
+      this._tail = frames === size ? null : input.map(data => data.slice(size));
+      // Follow the context clock after a gap in the input, such as a suspend.
+      const frame = Math.max(0, Math.round(start * rate) - count - this._fill);
+      if (!(Math.abs(frame - this._frame) < rate / 10)) this._frame = frame;
+      this._fill = frames - size;
+      if (size) {
+        const parameters = {};
+        for (const [name, param] of this.parameters) parameters[name] = Float32Array.of(param.value);
+        worklet._worker.postMessage({
+          id: this._id, input: input.map(data => data.subarray(0, size)), frame: this._frame, parameters,
+          options: this.numberOfOutputs ? this._channels ?? input.length : 0
+        }, input.map(data => data.buffer));
+        this._frame += size;
+      }
+    }
+    return [new Float32Array(0)];
+  }
+}
 // A 32-bit float WAV file of interleaved channels.
 const wav = (channels, rate) => {
   const frames = channels[0].length,
@@ -765,6 +913,7 @@ const wav = (channels, rate) => {
   return bytes.buffer;
 };
 class AudioContext extends EventTarget {
+  audioWorklet = new AudioWorklet(this);
   state = 'running';
   sampleRate = 48000;
   baseLatency = 0.01;
@@ -788,7 +937,10 @@ class AudioContext extends EventTarget {
     // The samples that came while the context was suspended are dropped.
     if (state === 'running') this._pump();
     this.state = state;
-    if (state === 'closed') for (const node of [...this._lives]) node.disconnect();
+    if (state === 'closed') {
+      this.audioWorklet._close();
+      for (const node of [...this._lives]) node.disconnect();
+    }
     this._wire();
     const event = new Event('statechange');
     this.dispatchEvent(event);
@@ -837,6 +989,7 @@ class AudioContext extends EventTarget {
     const reach = new Set(this._lives);
     for (const node of reach) {
       if (node instanceof ScriptProcessorNode) size = Math.min(size, node.bufferSize);
+      if (node instanceof AudioWorkletNode) size = Math.min(size, 512);
       for (const next of node._outputs) reach.add(next);
     }
     const pace = this.state === 'running' ? (size / this.sampleRate) * 1000 : Infinity;
@@ -1065,5 +1218,6 @@ class OfflineAudioContext extends AudioContext {
 }
 internal.__omappHandlers(AudioScheduledSourceNode.prototype, ['ended']);
 internal.__omappHandlers(ScriptProcessorNode.prototype, ['audioprocess']);
+internal.__omappHandlers(AudioWorkletNode.prototype, ['processorerror']);
 internal.__omappHandlers(AudioContext.prototype, ['statechange']);
 internal.__omappHandlers(OfflineAudioContext.prototype, ['complete']);

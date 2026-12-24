@@ -186,16 +186,14 @@ impl Context {
     let source_url = api.string(url);
     let result = api.timed(|| match compiled {
       Some(module) => api.run_aot(self.ctx, module, this, exception),
-      None if in_place(source.as_bytes()) => unsafe {
-        api.evaluate_latin1(
-          self.ctx,
-          source.as_bytes(),
-          this,
-          source_url,
-          &[],
-          exception,
-        )
-      },
+      None if in_place(source.as_bytes()) => api.bundled_script(
+        self.ctx,
+        url,
+        source.as_bytes(),
+        (this, source_url),
+        None,
+        exception,
+      ),
       _ => {
         let script = api.string(source);
         let result = unsafe { (api.evaluate)(self.ctx, script, this, source_url, 1, exception) };
@@ -269,17 +267,30 @@ impl JavaScriptCore {
       return self.timed(|| self.run_aot(ctx, module, ptr::null_mut(), exception));
     }
     let source_text = source();
-    let bytecode = runtime_bytecode((url, source));
     let source_url = self.string(url);
-    let result = self.timed(|| unsafe {
-      self.evaluate_latin1(
-        ctx,
-        source_text.as_bytes(),
-        ptr::null_mut(),
-        source_url,
-        bytecode,
-        exception,
-      )
+    let result = self.timed(|| {
+      if let Some(cache) = self.bundle_cache() {
+        cache.evaluate(
+          self,
+          ctx,
+          url,
+          source_text.as_bytes(),
+          (ptr::null_mut(), source_url),
+          exception,
+        )
+      } else {
+        let bytecode = runtime_bytecode((url, source));
+        unsafe {
+          self.evaluate_latin1(
+            ctx,
+            source_text.as_bytes(),
+            ptr::null_mut(),
+            source_url,
+            bytecode,
+            exception,
+          )
+        }
+      }
     });
     unsafe { (self.string_release)(source_url) };
     result
@@ -307,12 +318,28 @@ impl JavaScriptCore {
     }
   }
 
+  fn bundled_script(
+    &self,
+    ctx: Ptr,
+    origin: &str,
+    source: &[u8],
+    (this, url): (Ptr, Ptr),
+    cache: Option<&super::cache::CompileCache>,
+    exception: *mut Ptr,
+  ) -> Ptr {
+    match cache.or_else(|| self.bundle_cache()) {
+      Some(cache) => cache.evaluate(self, ctx, origin, source, (this, url), exception),
+      None => unsafe { self.evaluate_latin1(ctx, source, this, url, &[], exception) },
+    }
+  }
+
   // Runs a script chunk of the bundle. The VM keeps the bytes of an ASCII chunk, because JSC reads them in place.
   pub(crate) fn run_chunk(
     &self,
     ctx: Ptr,
     name: &str,
     source: bytes::Bytes,
+    cache: Option<&super::cache::CompileCache>,
     exception: *mut Ptr,
   ) -> Ptr {
     match self.compiled_module(&source) {
@@ -323,11 +350,18 @@ impl JavaScriptCore {
         return ptr::null_mut();
       }
     }
-    let url = self.string(&format!("app:///{name}"));
+    let origin = format!("app:///{name}");
+    let url = self.string(&origin);
     // JSEvaluateScript copies source and uses UTF-16 for NUL or non-ASCII input.
     let result = if source.is_ascii() {
-      let result =
-        unsafe { self.evaluate_latin1(ctx, &source[..], ptr::null_mut(), url, &[], exception) };
+      let result = self.bundled_script(
+        ctx,
+        &origin,
+        &source,
+        (ptr::null_mut(), url),
+        cache,
+        exception,
+      );
       let mut chunks = self.chunks.borrow_mut();
       if !chunks
         .iter()

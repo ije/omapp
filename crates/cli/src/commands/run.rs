@@ -57,7 +57,11 @@ pub fn run(
   )?;
   let library = omapp_runtime::jsc::library_path(&runtime, std::env::consts::OS)?;
   let mut files = Rc::new(RefCell::new(BTreeSet::new()));
-  let cache = Some(Rc::new(bundler::Cache::persistent()));
+  let mut cache = bundler::Cache::persistent();
+  if watch {
+    cache.dev_maps = Some(tempfile::NamedTempFile::new()?);
+  }
+  let cache = Some(Rc::new(cache));
   let started = Instant::now();
   let compile = |files: Rc<RefCell<BTreeSet<PathBuf>>>| {
     if rust.is_some() {
@@ -198,6 +202,9 @@ pub fn run(
       }
       if let Some(files) = bundle.take() {
         let mut cmd = Command::new(binary.as_ref().unwrap());
+        if let Some(maps) = cache.as_ref().and_then(|cache| cache.dev_maps.as_ref()) {
+          cmd.env("OMAPP_DEV_MAPS", maps.path());
+        }
         // The bundle and its updates go on their own pipe, so the app reads the terminal on stdin.
         let (reader, sender) = std::io::pipe()?;
         // Keep the number of the pipe: a descriptor that the CLI inherited, like a Node IPC channel, stays.

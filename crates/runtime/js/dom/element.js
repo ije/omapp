@@ -446,6 +446,7 @@ class Element extends Node {
     );
   }
   scrollIntoView(options = {}) {
+    if (!this.isConnected) return;
     if (typeof options === 'boolean') options = { block: options ? 'start' : 'end' };
     const target = this.getBoundingClientRect(),
       own = getComputedStyle(this),
@@ -469,8 +470,11 @@ class Element extends Node {
         }) === child
       )
         continue;
+      const root = p === docView.documentElement;
+      // A zero-range box can stop a nearest-container search, but cannot move the target. The range of a box that
+      // the layout did not place is not known.
+      if (!root && options.container !== 'nearest' && marks?.[p._id] & 1 && !overflows(p._id)) continue;
       const style = getComputedStyle(p),
-        root = p === docView.documentElement,
         z = zoomOf(p),
         bounds = root ? new DOMRect() : p.getBoundingClientRect(),
         [viewWidth, viewHeight] = root ? viewSize() : [],
@@ -875,7 +879,7 @@ class SVGElement extends Element {
   constructor(id, tag) {
     super(id, tag);
     this.namespaceURI = SVG;
-    this.nodeName = this.tagName = tag;
+    this._nodeName = this.tagName = tag;
   }
   get className() {
     return (this._className ??= new SVGAnimatedString(this));

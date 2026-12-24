@@ -7,6 +7,22 @@ pub(super) fn compact(url: &str) -> Option<String> {
 }
 
 fn decode(url: &str) -> Option<Vec<u8>> {
+  if let Some(range) = url.strip_prefix("omapp-map:") {
+    use std::io::{Read, Seek, SeekFrom};
+    let (offset, len) = range
+      .strip_prefix("own:")
+      .unwrap_or(range)
+      .split_once(':')?;
+    let (offset, len) = (offset.parse::<u64>().ok()?, len.parse::<u64>().ok()?);
+    let mut file = std::fs::File::open(std::env::var_os("OMAPP_DEV_MAPS")?).ok()?;
+    if offset.checked_add(len)? > file.metadata().ok()?.len() {
+      return None;
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(len).read_to_end(&mut bytes).ok()?;
+    return Some(bytes);
+  }
   let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
   if head.ends_with(";base64") {
     return base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).ok();

@@ -1036,8 +1036,7 @@ impl Main {
         return;
       };
       main.shrink.set(None);
-      if main.api.shrink_due() {
-        main.api.shrink();
+      if main.api.shrink_if_due(false) {
         #[cfg(target_os = "macos")]
         crate::native::malloc::flush();
       } else if let Some(next) = main.api.shrink_at() {

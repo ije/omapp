@@ -17,6 +17,7 @@ pub(super) struct Binding {
   pub(super) web: RefCell<crate::web::State>,
   pub(super) ffi: crate::node::ffi::State,
   pub(super) node: RefCell<crate::node::State>,
+  pub(super) cache: std::cell::OnceCell<jsc::cache::CompileCache>,
   pub(super) inspector: std::cell::Cell<Ptr>,
   internal: Ptr,
   hooks: RefCell<HashMap<&'static str, Ptr>>,
@@ -181,7 +182,7 @@ unsafe extern "C" fn chunk(
   drop(host);
   let name = name.strip_prefix("app:///").unwrap_or(&name);
   match source.filter(|source| source.is_ascii() || std::str::from_utf8(source).is_ok()) {
-    Some(source) => api.run_chunk(ctx, name, source, exception),
+    Some(source) => api.run_chunk(ctx, name, source, binding.cache.get(), exception),
     None => {
       api.throw(
         ctx,
@@ -274,6 +275,9 @@ impl JsContext {
     role: Role,
     interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
   ) -> Result<Self> {
+    if host.borrow().app.packaged {
+      api.cache_bundle();
+    }
     let devtools = !host.borrow().app.production;
     // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
     let worker = interrupt.is_some();
@@ -307,6 +311,7 @@ impl JsContext {
       )),
       ffi: Default::default(),
       node: RefCell::default(),
+      cache: Default::default(),
       inspector: std::cell::Cell::new(ptr::null_mut()),
       internal: engine.internal(),
       hooks: RefCell::default(),
@@ -549,8 +554,7 @@ impl JsContext {
       }
       jsc::idle(true);
       let got = wait(api.wait(delay));
-      if api.shrink_due() {
-        api.shrink();
+      if api.shrink_if_due(false) {
         #[cfg(target_os = "macos")]
         crate::native::malloc::flush();
       }
@@ -746,6 +750,9 @@ impl JsContext {
 
 impl Drop for JsContext {
   fn drop(&mut self) {
+    if let Some(cache) = self.binding.cache.get() {
+      cache.flush(self.engine.api());
+    }
     if let Some(napi) = &self.napi {
       napi.close();
     }

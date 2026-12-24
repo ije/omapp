@@ -259,6 +259,19 @@ impl Builder {
       specifier
     };
     if PACKAGES.contains(&specifier) || specifier.starts_with("node:") {
+      if matches!(self.realm, Realm::Guest | Realm::GuestPage) {
+        ensure!(
+          self.realm == Realm::Guest && matches!(specifier, "electron" | "omapp"),
+          "{specifier} is unavailable in a sandboxed web view"
+        );
+        return Ok((
+          PathBuf::from("omapp:guest"),
+          Some(
+            "export const ipcRenderer=globalThis.__omapp.ipcRenderer;export default {ipcRenderer}"
+              .into(),
+          ),
+        ));
+      }
       // Like Vite, a package of page code gets an empty module for a Node.js built-in.
       if self.realm == Realm::Renderer && specifier.starts_with("node:") && in_packages(base) {
         eprintln!(
@@ -425,11 +438,16 @@ impl Builder {
       return Ok((path, Some(source)));
     }
     if let Some((file, query)) = specifier.split_once('?') {
-      let kind = query.split('&').next().unwrap_or_default();
+      let mut flags = query.split('&');
+      let mut kind = flags.next().unwrap_or_default();
+      if matches!(kind, "worker" | "sharedworker") && flags.any(|flag| flag == "url") {
+        kind = "url";
+      }
       if matches!(
         kind,
         "url" | "raw" | "sheet" | "json" | "worker" | "sharedworker"
-      ) {
+      ) || kind == "inline" && file.ends_with(".css")
+      {
         let (path, _) = self.locate(base, file, require)?;
         let source = match kind {
           "url" => {
@@ -442,6 +460,10 @@ impl Builder {
             self.shared.files.borrow_mut().insert(path.clone());
             format!("export default {};", json!(fs::read_to_string(&path)?))
           }
+          "inline" => format!(
+            "export default {};",
+            json!(super::css::css(&path, None, &mut Vec::new(), &self.shared)?)
+          ),
           "sheet" => {
             ensure!(
               self.realm == Realm::Renderer,

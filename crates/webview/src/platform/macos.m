@@ -1,14 +1,129 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <CommonCrypto/CommonCrypto.h>
 #import <objc/message.h>
 #include <stdlib.h>
 #include <string.h>
+#import "recording.h"
+
+// Optional WebKit interfaces on macOS. Keep unrelated capture flags when muting output.
+@protocol OmappInspector
+- (void)show;
+- (void)close;
+- (BOOL)isVisible;
+@end
+@interface WKPreferences (Omapp)
+- (void)_setDeveloperExtrasEnabled:(BOOL)enabled;
+@end
+@interface WKWebView (Omapp)
+- (NSUInteger)_mediaMutedState;
+- (void)_setPageMuted:(NSUInteger)state;
+- (BOOL)_isPlayingAudio;
+- (id<OmappInspector>)_inspector;
+@end
 
 typedef void (*OmappCallback)(void *, const char *);
 
+// Renderer popovers and scroll containers can cover parts of a native view.
+@interface OmappViewport : NSView
+@property(nonatomic, copy) NSArray<NSDictionary *> *exclusions;
+@property(nonatomic) NSSize logicalSize;
+@property(nonatomic) NSRect requested;
+@property(nonatomic) NSEdgeInsets anchors;
+@property(nonatomic) NSSize maximum;
+@property(nonatomic, strong) NSData *widthRules;
+@property(nonatomic) BOOL anchored;
+@end
+
+@implementation OmappViewport
+- (BOOL)isFlipped { return YES; }
+- (void)place {
+    NSView *parent = self.superview;
+    NSRect frame = _requested;
+    if (_anchored && parent) {
+        NSSize size = parent.bounds.size;
+        if (isfinite(_anchors.left)) frame.origin.x = _anchors.left;
+        if (isfinite(_anchors.top)) frame.origin.y = _anchors.top;
+        if (isfinite(_anchors.left) && isfinite(_anchors.right)) {
+            frame.size.width = MIN(_maximum.width, MAX(0, size.width - _anchors.right - frame.origin.x));
+        }
+        const double *rules = _widthRules.bytes;
+        for (NSUInteger i = 0; i < _widthRules.length / sizeof(double); i += 5) {
+            if (size.width > rules[i]) continue;
+            CGFloat width = MIN(rules[i + 3], MAX(rules[i + 2], size.width * rules[i + 1]));
+            frame.size.width = MAX(0, round(width + rules[i + 4]));
+            break;
+        }
+        if (isfinite(_anchors.right)) frame.origin.x = size.width - _anchors.right - frame.size.width;
+        if (isfinite(_anchors.bottom)) {
+            CGFloat end = size.height - _anchors.bottom;
+            if (isfinite(_anchors.top)) frame.size.height = MIN(_maximum.height, MAX(0, end - frame.origin.y));
+            frame.origin.y = end - frame.size.height;
+        }
+    }
+    if (parent && !parent.isFlipped) frame.origin.y = NSHeight(parent.bounds) - NSMaxY(frame);
+    if (!NSEqualRects(self.frame, frame)) self.frame = frame;
+}
+- (void)resizeWithOldSuperviewSize:(NSSize)size {
+    if (_anchored) [self place];
+    else [super resizeWithOldSuperviewSize:size];
+}
+- (void)updateClip API_AVAILABLE(macos(13.0)) {
+    if (!_exclusions.count || NSIsEmptyRect(self.frame)) {
+        self.layer.mask = nil;
+        return;
+    }
+    self.wantsLayer = YES;
+    CGFloat sx = NSWidth(self.bounds) / NSWidth(self.frame), sy = NSHeight(self.bounds) / NSHeight(self.frame);
+    CGMutablePathRef holes = CGPathCreateMutable();
+    for (NSDictionary *rect in _exclusions) {
+        NSRect area = NSMakeRect([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"width"] doubleValue], [rect[@"height"] doubleValue]);
+        CGFloat radius = MIN([rect[@"radius"] doubleValue], MIN(NSWidth(area), NSHeight(area)) / 2);
+        area = NSRectFromCGRect(CGRectApplyAffineTransform(area, CGAffineTransformMakeScale(sx, sy)));
+        CGPathAddRoundedRect(holes, NULL, [self convertRectToLayer:area], radius * sx, radius * sy);
+    }
+    CGPathRef bounds = CGPathCreateWithRect(self.layer.bounds, NULL);
+    CGPathRef visible = CGPathCreateCopyBySubtractingPath(bounds, holes, false);
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = self.layer.bounds;
+    mask.path = visible;
+    self.layer.mask = mask;
+    CGPathRelease(bounds);
+    CGPathRelease(holes);
+    CGPathRelease(visible);
+}
+- (void)sizePage {
+    // WebKit lays out in whole points. Scale the parent so the page keeps its logical size.
+    if (!NSIsEmptyRect(self.frame)) {
+        NSSize size = _logicalSize.width ? _logicalSize : self.frame.size;
+        [self setBoundsSize:size];
+        self.subviews.firstObject.frame = NSMakeRect(0, 0, size.width, size.height);
+    }
+    if (@available(macOS 13.0, *)) {
+        if (_exclusions.count) [self updateClip];
+    }
+}
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self sizePage];
+}
+- (NSView *)hitTest:(NSPoint)point {
+    if (_exclusions.count) {
+        CAShapeLayer *mask = (CAShapeLayer *)self.layer.mask;
+        NSPoint local = [self convertPointToLayer:[self convertPoint:point fromView:self.superview]];
+        if (!mask.path || !CGPathContainsPoint(mask.path, NULL, local, false)) return nil;
+    }
+    NSView *hit = [super hitTest:point];
+    return hit == self ? nil : hit;
+}
+@end
+
 @interface OmappBrowser : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate>
 @property(nonatomic, strong) WKWebView *view;
+@property(nonatomic, strong) OmappViewport *viewport;
+@property(nonatomic, strong) WKContentWorld *preload;
+@property(nonatomic, strong) OmappRecording *recording;
 // A browser with `store` has no view: it reads and clears the data of its partition.
 @property(nonatomic, strong) WKWebsiteDataStore *store;
 @property(nonatomic, strong) NSWindow *window;
@@ -42,7 +157,7 @@ static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     // A snapshot has the size of the view, so only its encoding can fail.
     BOOL capture = [event[@"value"] isKindOfClass:[NSDictionary class]] && event[@"value"][@"png"];
     if (!data || (data.length > 4 * 1024 * 1024 && !capture)) {
-        if ([event[@"type"] isEqual:@"message"]) event = @{ @"type": @"message", @"data": @{ @"kind": @"error", @"message": data ? @"A message of the page exceeds 4 MiB and was dropped" : @"A message of the page cannot be serialized and was dropped" }, @"url": event[@"url"], @"mainFrame": event[@"mainFrame"] };
+        if ([event[@"type"] isEqual:@"message"] || [event[@"type"] isEqual:@"guest-ipc"]) event = @{ @"type": @"message", @"data": @{ @"kind": @"error", @"message": data ? @"A message of the page exceeds 4 MiB and was dropped" : @"A message of the page cannot be serialized and was dropped" }, @"url": event[@"url"] ?: @"", @"mainFrame": event[@"mainFrame"] ?: @YES };
         else if ([event[@"type"] isEqual:@"evaluation"]) event = @{ @"type": @"evaluation", @"id": event[@"id"], @"error": data ? @"Browser result exceeds 4 MiB" : @"Browser result cannot be serialized" };
         else return;
         data = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
@@ -102,6 +217,11 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
 - (void)windowWillClose:(NSNotification *)notification { OmappEmit(self, @{ @"type": @"closed" }); }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
+    if ([message.name isEqual:@"omappGuest"]) {
+        if (message.frameInfo.mainFrame && message.world == self.preload && [message.body[@"channel"] isKindOfClass:NSString.class] && [message.body[@"args"] isKindOfClass:NSArray.class])
+            OmappEmit(self, @{ @"type": @"guest-ipc", @"data": message.body });
+        return;
+    }
     if ([message.body[@"kind"] isEqual:@"dom-ready"]) { if (message.frameInfo.mainFrame) OmappEmit(self, @{ @"type": @"dom-ready" }); return; }
     OmappEmit(self, @{ @"type": @"message", @"data": message.body, @"url": message.frameInfo.request.URL.absoluteString ?: @"", @"mainFrame": @(message.frameInfo.mainFrame) });
 }
@@ -124,7 +244,8 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     OmappEmit(self, @{ @"type": @"did-navigate", @"url": view.URL.absoluteString ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(WKWebView *)view change:(NSDictionary *)change context:(void *)context {
-    if ([path isEqual:@"title"]) { if (view.title.length) OmappEmit(self, @{ @"type": @"page-title-updated", @"title": view.title }); }
+    if ([path isEqual:@"_isPlayingAudio"]) OmappEmit(self, @{ @"type": @"audio-state-changed", @"audible": @([view _isPlayingAudio]) });
+    else if ([path isEqual:@"title"]) { if (view.title.length) OmappEmit(self, @{ @"type": @"page-title-updated", @"title": view.title }); }
     else if ([path hasPrefix:@"can"]) OmappEmit(self, @{ @"type": @"history", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
     // Defer the check until URL and history updates settle. A load that the app started sets the URL before
     // the navigation begins, and that is no navigation inside a page.
@@ -182,20 +303,31 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     preferences.allowsContentJavaScript = options[@"javascript"] ? [options[@"javascript"] boolValue] : YES;
     configuration.defaultWebpagePreferences = preferences;
     [configuration.userContentController addScriptMessageHandler:owner name:@"omapp"];
+    if (options[@"pageScript"]) {
+        [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:options[@"pageScript"] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    }
+    if (options[@"preload"]) {
+        owner.preload = [WKContentWorld worldWithName:@"omapp.preload"];
+        [configuration.userContentController addScriptMessageHandler:owner contentWorld:owner.preload name:@"omappGuest"];
+        [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:options[@"preload"] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:owner.preload]];
+    }
     if (script) [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:@(script) injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
-    owner.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) configuration:configuration];
+    owner.viewport = [[OmappViewport alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    owner.view = [[WKWebView alloc] initWithFrame:owner.viewport.bounds configuration:configuration];
+    [owner.viewport addSubview:owner.view];
     owner.view.navigationDelegate = owner;
+    if ([owner.view respondsToSelector:@selector(_isPlayingAudio)]) [owner.view addObserver:owner forKeyPath:@"_isPlayingAudio" options:0 context:NULL];
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view addObserver:owner forKeyPath:path options:0 context:NULL];
     owner.view.UIDelegate = owner;
     if ([options[@"userAgent"] isKindOfClass:[NSString class]]) owner.view.customUserAgent = options[@"userAgent"];
     if (parent) {
-        [(__bridge NSView *)parent addSubview:owner.view];
+        [(__bridge NSView *)parent addSubview:owner.viewport];
     } else {
         owner.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 650) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
         owner.window.releasedWhenClosed = NO;
         owner.window.delegate = owner;
         owner.window.title = options[@"title"] ?: @"Browser";
-        owner.window.contentView = owner.view;
+        owner.window.contentView = owner.viewport;
         [owner.window center];
         if (!options[@"show"] || [options[@"show"] boolValue]) [owner.window makeKeyAndOrderFront:nil];
     }
@@ -210,35 +342,77 @@ void omapp_browser_destroy(void *handle) {
     for (void (^decide)(WKNavigationActionPolicy) in owner.decisions.allValues) decide(WKNavigationActionPolicyCancel);
     [owner.decisions removeAllObjects];
     [owner.view stopLoading];
+    [owner.recording invalidate];
+    if ([owner.view respondsToSelector:@selector(_isPlayingAudio)]) [owner.view removeObserver:owner forKeyPath:@"_isPlayingAudio"];
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view removeObserver:owner forKeyPath:path];
     owner.view.navigationDelegate = nil;
     owner.view.UIDelegate = nil;
     [owner.view.configuration.userContentController removeScriptMessageHandlerForName:@"omapp"];
-    [owner.view removeFromSuperview];
+    if (owner.preload) [owner.view.configuration.userContentController removeScriptMessageHandlerForName:@"omappGuest" contentWorld:owner.preload];
+    [owner.viewport removeFromSuperview];
     [owner.window close];
 }
 
 void omapp_browser_attach(void *handle, void *parent) {
     OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     if (!owner.view) return;
-    NSView *previous = owner.view.superview, *next = (__bridge NSView *)parent;
-    NSRect frame = owner.view.frame;
+    NSView *previous = owner.viewport.superview, *next = (__bridge NSView *)parent;
+    NSRect frame = owner.viewport.frame;
     double top = previous && !previous.isFlipped ? previous.bounds.size.height - NSMaxY(frame) : frame.origin.y;
-    [owner.view removeFromSuperview];
-    [next addSubview:owner.view];
+    [owner.viewport removeFromSuperview];
+    [next addSubview:owner.viewport];
     frame.origin.y = !next || next.isFlipped ? top : next.bounds.size.height - top - frame.size.height;
-    owner.view.frame = frame;
+    if (owner.viewport.anchored) [owner.viewport place];
+    else owner.viewport.frame = frame;
     owner.window.delegate = nil;
     [owner.window close];
     owner.window = nil;
 }
 
-void omapp_browser_bounds(void *handle, double x, double y, double width, double height) {
+void omapp_browser_layout(void *handle, double x, double y, double width, double height, const double *edges, size_t count) {
     OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     if (!owner.view) return;
-    NSView *parent = owner.view.superview;
-    owner.view.hidden = !owner.visible || width <= 0 || height <= 0;
-    owner.view.frame = NSMakeRect(x, parent && !parent.isFlipped ? parent.bounds.size.height - y - height : y, MAX(0, width), MAX(0, height));
+    OmappViewport *viewport = owner.viewport;
+    viewport.requested = NSMakeRect(x, y, width, height);
+    viewport.anchored = edges != NULL;
+    viewport.widthRules = count > 6 ? [NSData dataWithBytes:edges + 6 length:(count - 6) * sizeof(double)] : nil;
+    if (edges) {
+        viewport.anchors = NSEdgeInsetsMake(edges[1], edges[0], edges[3], edges[2]);
+        viewport.maximum = NSMakeSize(isfinite(edges[4]) ? edges[4] : CGFLOAT_MAX, isfinite(edges[5]) ? edges[5] : CGFLOAT_MAX);
+    }
+    [viewport place];
+    viewport.hidden = !owner.visible || (!edges && NSIsEmptyRect(viewport.frame));
+}
+
+void omapp_browser_bounds(void *handle, double x, double y, double width, double height) {
+    omapp_browser_layout(handle, x, y, width, height, NULL, 0);
+}
+
+void omapp_browser_read_bounds(void *handle, double *bounds) {
+    OmappViewport *viewport = ((__bridge OmappBrowser *)handle).viewport;
+    NSView *parent = viewport.superview;
+    NSRect frame = viewport.frame;
+    bounds[0] = NSMinX(frame);
+    bounds[1] = parent && !parent.isFlipped ? NSHeight(parent.bounds) - NSMaxY(frame) : NSMinY(frame);
+    bounds[2] = NSWidth(frame);
+    bounds[3] = NSHeight(frame);
+}
+
+bool omapp_browser_state(void *handle, const char *key) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    WKWebView *view = owner.view;
+    if (!strcmp(key, "focused")) {
+        NSResponder *responder = view.window.firstResponder;
+        return view.window.isKeyWindow && [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view];
+    }
+    if (!strcmp(key, "inspector") && [view respondsToSelector:@selector(_inspector)]) {
+        id<OmappInspector> inspector = [view _inspector];
+        return [(id)inspector respondsToSelector:@selector(isVisible)] && inspector.isVisible;
+    }
+    if (!strcmp(key, "recording")) return owner.recording.timer && !owner.recording.started;
+    if (!strcmp(key, "muted")) return [view respondsToSelector:@selector(_mediaMutedState)] && ([view _mediaMutedState] & 1);
+    if (!strcmp(key, "audible")) return [view respondsToSelector:@selector(_isPlayingAudio)] && [view _isPlayingAudio];
+    return false;
 }
 
 // Returns NULL, or an error message for omapp_browser_free.
@@ -265,18 +439,106 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     } else if ([op isEqualToString:@"back"]) [view goBack];
     else if ([op isEqualToString:@"forward"]) [view goForward];
     else if ([op isEqualToString:@"reload"]) [view reload];
+    else if ([op isEqualToString:@"reloadOrigin"]) [view reloadFromOrigin];
+    else if ([op isEqualToString:@"mute"]) {
+        if (![view respondsToSelector:@selector(_setPageMuted:)] || ![view respondsToSelector:@selector(_mediaMutedState)]) return strdup("This WebKit cannot mute a tab");
+        NSUInteger state = [view _mediaMutedState];
+        [view _setPageMuted:[args boolValue] ? state | 1 : state & ~(NSUInteger)1];
+    }
+    else if ([op isEqualToString:@"inspector"]) {
+        if (![view respondsToSelector:@selector(_inspector)]) return strdup("Web Inspector unavailable");
+        WKPreferences *preferences = view.configuration.preferences;
+        if ([args boolValue]) {
+            if (![preferences respondsToSelector:@selector(_setDeveloperExtrasEnabled:)]) return strdup("Web Inspector unavailable");
+            [preferences _setDeveloperExtrasEnabled:YES];
+        }
+        id<OmappInspector> inspector = [view _inspector];
+        if (![(id)inspector respondsToSelector:[args boolValue] ? @selector(show) : @selector(close)]) return strdup("Web Inspector unavailable");
+        if ([args boolValue]) [inspector show]; else [inspector close];
+    }
+    else if ([op isEqualToString:@"record"]) {
+        if (owner.recording) return strdup("This view is already recording");
+        NSNumber *request = args[@"id"];
+        OmappRecording *capture = [OmappRecording new];
+        owner.recording = capture;
+        __weak OmappRecording *weak = capture;
+        capture.started = ^(NSString *error) {
+            weak.started = nil;
+            if (error) {
+                [weak invalidate];
+                owner.recording = nil;
+                OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"error": error });
+            } else OmappEmit(owner, @{ @"type": @"evaluation", @"id": request });
+        };
+        NSString *error = [capture begin:view path:args[@"path"] rate:[args[@"frameRate"] integerValue]];
+        if (error) capture.started(error);
+        else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            OmappRecording *pending = weak;
+            if (pending.started) pending.started(@"Recording timed out waiting for the first frame");
+        });
+    }
+    else if ([op isEqualToString:@"recordingOverlay"]) {
+        if (!owner.recording) return strdup("No active web view recording");
+        if (args == NSNull.null) owner.recording.overlay = nil;
+        else {
+            NSData *data = [[NSData alloc] initWithBase64EncodedString:args options:0];
+            NSBitmapImageRep *image = data ? [[NSBitmapImageRep alloc] initWithData:data] : nil;
+            if (!image.CGImage) return strdup("Invalid recording overlay");
+            owner.recording.overlay = image;
+        }
+    }
+    else if ([op isEqualToString:@"finishRecording"]) {
+        OmappRecording *capture = owner.recording;
+        if (!capture || capture.started) return strdup("No active web view recording");
+        owner.recording = nil;
+        [capture.timer invalidate];
+        capture.timer = nil;
+        AVAssetWriter *writer = capture.writer;
+        if (writer.status != AVAssetWriterStatusWriting) return strdup(writer.error.localizedDescription.UTF8String ?: "Recording failed");
+        [writer endSessionAtSourceTime:CMTimeMakeWithSeconds(NSProcessInfo.processInfo.systemUptime - capture.start, 60000)];
+        [capture.pixels.assetWriterInput markAsFinished];
+        NSNumber *request = args[@"id"];
+        [writer finishWritingWithCompletionHandler:^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (writer.status == AVAssetWriterStatusCompleted)
+                    OmappEmit(owner, @{ @"type": @"evaluation", @"id": request });
+                else OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"error": writer.error.localizedDescription ?: @"Cannot finish video file" });
+            });
+        }];
+    }
     else if ([op isEqualToString:@"stop"]) [view stopLoading];
     else if ([op isEqualToString:@"focus"]) [view.window makeFirstResponder:view];
+    else if ([op isEqualToString:@"blur"]) {
+        NSResponder *responder = view.window.firstResponder;
+        if ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view])
+            [view.window makeFirstResponder:owner.viewport.superview];
+    }
     // The clipboard commands of the Edit menu act on the selection of the page.
     else if ([op isEqualToString:@"edit"]) [view tryToPerform:NSSelectorFromString(args) with:nil];
     else if ([op isEqualToString:@"visible"]) {
         owner.visible = [args boolValue];
-        view.hidden = !owner.visible || view.frame.size.width <= 0 || view.frame.size.height <= 0;
+        owner.viewport.hidden = !owner.visible || (!owner.viewport.anchored && NSIsEmptyRect(owner.viewport.frame));
+    }
+    else if ([op isEqualToString:@"viewport"]) {
+        owner.viewport.logicalSize = args == NSNull.null ? NSZeroSize : NSMakeSize([args[@"width"] doubleValue], [args[@"height"] doubleValue]);
+        [owner.viewport sizePage];
+    }
+    else if ([op isEqualToString:@"exclude"]) {
+        if (@available(macOS 13.0, *)) {
+            owner.viewport.exclusions = args;
+            [owner.viewport updateClip];
+        } else return strdup("View exclusions require macOS 13");
     }
     else if ([op isEqualToString:@"appearance"]) {
         view.appearance = [args isEqual:@"dark"] ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : [args isEqual:@"light"] ? [NSAppearance appearanceNamed:NSAppearanceNameAqua] : nil;
     }
     else if ([op isEqualToString:@"zoom"]) view.pageZoom = [args doubleValue];
+    else if ([op isEqualToString:@"send"]) {
+        if (!owner.preload) return strdup("Missing web view preload");
+        [view callAsyncJavaScript:@"__omappDeliver(channel,args)" arguments:args inFrame:nil inContentWorld:owner.preload completionHandler:^(__unused id result, NSError *error) {
+            if (error) OmappEmit(owner, @{ @"type": @"preload-error", @"error": error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription });
+        }];
+    }
     else if ([op isEqualToString:@"evaluate"]) {
         NSNumber *request = args[@"id"];
         NSDictionary *arguments = @{ @"source": args[@"script"] };
@@ -332,7 +594,26 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
         });
     } else if ([op isEqualToString:@"clearStorage"]) {
         NSNumber *request = args[@"id"];
-        [owner.store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
+        NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
+        if ([args[@"cache"] boolValue]) {
+            types = [NSSet setWithObjects:WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, nil];
+        } else if (args[@"storages"]) {
+            NSDictionary *names = @{
+                @"cookies": WKWebsiteDataTypeCookies,
+                @"localstorage": WKWebsiteDataTypeLocalStorage,
+                @"indexdb": WKWebsiteDataTypeIndexedDBDatabases,
+                @"websql": WKWebsiteDataTypeWebSQLDatabases,
+                @"cachestorage": WKWebsiteDataTypeFetchCache,
+                @"serviceworkers": WKWebsiteDataTypeServiceWorkerRegistrations,
+            };
+            NSMutableSet *selected = [NSMutableSet set];
+            for (NSString *name in args[@"storages"]) {
+                NSString *type = names[name.lowercaseString];
+                if (type) [selected addObject:type];
+            }
+            types = selected;
+        }
+        [owner.store removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
     } else if ([op isEqualToString:@"capture"]) {
         NSNumber *request = args[@"id"];
         WKSnapshotConfiguration *configuration = [WKSnapshotConfiguration new];
@@ -355,7 +636,7 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
 void omapp_browser_snapshot(void *handle, void (*done)(void *, const uint8_t *, size_t, size_t), void *context) {
     __weak OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     WKWebView *view = owner.view;
-    if (!view || view.hidden || !view.window) { done(context, NULL, 0, 0); return; }
+    if (!view || owner.viewport.hidden || !view.window) { done(context, NULL, 0, 0); return; }
     CGFloat scale = view.window.backingScaleFactor;
     [view takeSnapshotWithConfiguration:[WKSnapshotConfiguration new] completionHandler:^(NSImage *image, NSError *error) {
         size_t width = (size_t)round(image.size.width * scale), height = (size_t)round(image.size.height * scale);

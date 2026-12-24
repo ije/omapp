@@ -43,7 +43,10 @@ A JavaScript call already holds its VM lock when it enters a native function. om
 | File | Place | Reason |
 |---|---|---|
 | `API/JSBase.cpp` | `BytecodeSourceProvider`, `JSEvaluateScriptLatin1`, `JSScriptCreateBytecodeLatin1` | Run Latin-1 source in place with cached bytecode, and make that bytecode. |
-| `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSContextGroupShrinkFootprint`, `JSGlobalContextDrainMicrotasks` | Let Rust shrink the heap and drain microtasks. |
+| `API/JSBase.cpp` | `JSContextGroupHeapUsage` | Read current heap capacity and live heap size after the last full collection. |
+| `API/JSBase.cpp` | `JSGetHeapSizeStatistics` | Read heap size, capacity and external memory for Node without counting each object by type. DevTools still uses the full statistics. |
+| `API/JSBase.cpp` | `RecordingSourceProvider`, `JSEvaluateScriptLatin1WithRecording`, `JSCommitScriptBytecode` | Record bytecode as a bundled script runs. Collect the program and compiled functions at flush. |
+| `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSContextGroupTrimIdleHeap`, `JSContextGroupShrinkFootprint`, `JSGlobalContextDrainMicrotasks` | Mark idle collections and return recoverable bytecode to the cache. Allow the window VM to keep active code linked. Let Rust drain microtasks. |
 
 ## 05-inspector
 

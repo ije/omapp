@@ -809,8 +809,8 @@ fn zstd_decodes_in_zlib_and_fetch_as_in_node() {
         assert.throws(()=>zlib.zstdDecompressSync(Buffer.concat([hello,Buffer.from('junk')]),{rejectGarbageAfterEnd:true}),{code:'ERR_TRAILING_JUNK_AFTER_STREAM_END'});
         assert.strictEqual(zlib.zstdDecompressSync(Buffer.concat([hello,Buffer.from('junk')])).toString(),'hello hello hello hello');
         assert.throws(()=>zlib.zstdDecompressSync(Buffer.from('hello world')),{code:'ZSTD_error_prefix_unknown',errno:10});
-        assert.throws(()=>zlib.zstdCompressSync('x'),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
-        await assert.rejects(new Promise((resolve,reject)=>zlib.zstdCompress('x',(error,data)=>error?reject(error):resolve(data))),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        assert.strictEqual(zlib.zstdDecompressSync(zlib.zstdCompressSync('x')).toString(),'x');
+        assert.strictEqual(zlib.zstdDecompressSync(await new Promise((resolve,reject)=>zlib.zstdCompress('x',(error,data)=>error?reject(error):resolve(data)))).toString(),'x');
         assert.strictEqual((await new Promise((resolve,reject)=>zlib.zstdDecompress(hello,(error,data)=>error?reject(error):resolve(data)))).toString(),'hello hello hello hello');
         const stream=zlib.createZstdDecompress({chunkSize:4096}),sizes=[];
         stream.on('data',chunk=>sizes.push(chunk.length));

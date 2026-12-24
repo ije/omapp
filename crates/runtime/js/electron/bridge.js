@@ -113,6 +113,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     return['pending'];
   };
   let lastRef=0;
+  const domListeners=new Map();
   const out=value=>{
     if(typeof value==='function')return{$method:1};
     if(Array.isArray(value))return value.map(out);
@@ -128,11 +129,38 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     if(kind==='post'){if(emitter)enqueue(()=>{const[message,ids]=value(),eventObject=event(sender);eventObject.ports=receivePorts(sender,ids);emit(extra,eventObject,false,message);});return null;}
     if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data,ids=[]]=value(),ports=receivePorts(sender,ids);if(role==='main')port._receive(data,ports);else port._post(data,ports);return;}links.delete(extra);if(role==='main')port._end();else{port._remote=null;port.close();}});return null;}
     if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,true,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
+    if(kind==='frame'&&role==='main'){
+      try{
+        const page=event(sender).sender;
+        if(!page||!['setZoomLevel','setZoomFactor','_insertCSS','_removeInsertedCSS'].includes(extra))
+          throw new Error('Invalid frame operation');
+        return ['value',...encode(page[extra](...value()),sender)];
+      }catch(error){return ['thrown',...encode(error,sender)];}
+    }
     if(kind==='expose'){if(extra!=null)return extra in globalThis;internal.__omappSyncBridge();return null;}
     if(kind==='release'){for(const id of value()){const entry=functions.get(id);if(entry?.recipient===sender&&!entry.persistent&&--entry.count<=0)functions.delete(id);}return null;}
     if(kind==='dom'){
       if(typeof role!=='object'||!('renderer'in role)||sender!=='preload:'+role.renderer)throw new Error('DOM access is only available to the preload');
-      try{const[op,ref,key,data]=value(),object=ref?refs.get(ref):globalThis.document;if(op==='release'){for(const id of data){refIds.delete(refs.get(id));refs.delete(id);}return['value',...encode(undefined,sender)];}if(!object)throw new Error('Unknown DOM object');return['value',...encode(op==='set'?void(object[key]=data):out(op==='call'?object[key](...data):object[key]),sender)];}
+      const [op,ref,key,data]=value();
+      if(op==='listen'||op==='unlisten'){
+        const object=ref?refs.get(ref):globalThis.document;
+        const {listener,capture,once,passive}=data;
+        const id=JSON.stringify([ref,key,listener,capture]);
+        const previous=domListeners.get(id);
+        if(op==='unlisten'){
+          if(previous)object.removeEventListener(key,previous,capture);
+          domListeners.delete(id);
+        }else if(!previous){
+          const handler=event=>{
+            if(once)domListeners.delete(id);
+            rpc(sender,'call',listener,encode([out(event)],sender));
+          };
+          object.addEventListener(key,handler,{capture,once,passive});
+          domListeners.set(id,handler);
+        }
+        return ['value',...encode(undefined,sender)];
+      }
+      try{const object=ref?refs.get(ref):globalThis.document;if(op==='release'){for(const id of data){refIds.delete(refs.get(id));refs.delete(id);}return['value',...encode(undefined,sender)];}if(!object)throw new Error('Unknown DOM object');return['value',...encode(op==='set'?void(object[key]=data):out(op==='call'?object[key](...data):object[key]),sender)];}
       catch(error){return['thrown',...encode(error,sender)];}
     }
     if(kind==='call'){
@@ -164,6 +192,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     }
   };
   const preload=typeof role==='object'&&'preload'in role,page='renderer:'+role?.preload;
+  if(preload)hooks.frame=(method,...args)=>answer(send('main','frame',0,method,encode(args,'main')),'main');
   if(preload)globalThis.__omappPublishPreload=value=>{native('bridge.preload',...encode(value,page,false,true));try{send(page,'expose');}catch{}};
   const contextBridge={exposeInMainWorld(name,value){
     if(!preload)throw new Error('contextBridge requires a preload context');
@@ -181,9 +210,34 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     // Page objects never enter the preload realm: the preload `document` is a proxy, and the page answers with clones and object handles.
     const remote=(...args)=>answer(send(page,'dom',0,null,encode(args,page)),page);
     const read=value=>Array.isArray(value)?value.map(read):value&&typeof value==='object'&&'$ref'in value?facade(value.$ref):value;
+    // A facade with listeners stays alive, so the page keeps its ref.
+    const listeners=new WeakMap(),held=new Map();
+    const listen=(ref,remove)=>(type,callback,options)=>{
+      if(callback==null)return;
+      const capture=typeof options==='boolean'?options:!!options?.capture;
+      const key=JSON.stringify([ref,String(type),capture]);
+      let entries=listeners.get(callback);
+      if(!entries)listeners.set(callback,entries=new Map());
+      const previous=entries.get(key);
+      if(remove){
+        if(previous){remote('unlisten',ref,String(type),{listener:previous,capture});entries.delete(key);functions.delete(previous);held.delete(previous);}
+        return;
+      }
+      if(previous||options?.signal?.aborted)return;
+      const once=!!options?.once;
+      const listener=capability(event=>{
+        if(once){entries.delete(key);held.delete(listener);}
+        if(typeof callback==='function')callback.call(facade(ref),read(event));
+        else callback.handleEvent(read(event));
+      },page,once);
+      entries.set(key,listener);
+      held.set(listener,facade(ref));
+      remote('listen',ref,String(type),{listener,capture,once,passive:options?.passive});
+      options?.signal?.addEventListener('abort',()=>listen(ref,true)(type,callback,capture),{once:true});
+    };
     const released=new Set(),flush=()=>{if(!released.size)return;const ids=[...released];released.clear();try{remote('release',0,null,ids);}catch{}};
     const handles=new FinalizationRegistry(ref=>{if(facades.get(ref)?.deref())return;facades.delete(ref);if(released.add(ref).size===1)queueMicrotask(flush);});
-    const facade=ref=>{let proxy=facades.get(ref)?.deref();if(!proxy){proxy=new Proxy({},{get:(_,key)=>{if(typeof key!=='string'||key==='then')return undefined;const value=remote('get',ref,key);return value?.$method?(...args)=>read(remote('call',ref,key,args)):read(value);},set:(_,key,value)=>{if(typeof key!=='string')return false;remote('set',ref,key,value);return true;}});facades.set(ref,new WeakRef(proxy));handles.register(proxy,ref);released.delete(ref);}return proxy;};
+    const facade=ref=>{let proxy=facades.get(ref)?.deref();if(!proxy){proxy=new Proxy({},{get:(_,key)=>{if(typeof key!=='string'||key==='then')return undefined;if(key==='addEventListener'||key==='removeEventListener')return listen(ref,key==='removeEventListener');const value=remote('get',ref,key);return value?.$method?(...args)=>read(remote('call',ref,key,args)):read(value);},set:(_,key,value)=>{if(typeof key!=='string')return false;remote('set',ref,key,value);return true;}});facades.set(ref,new WeakRef(proxy));handles.register(proxy,ref);released.delete(ref);}return proxy;};
     globalThis.window??=globalThis;
     Object.defineProperty(globalThis,'document',{get:()=>facade(0),configurable:true});
   }

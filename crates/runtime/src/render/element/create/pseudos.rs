@@ -271,13 +271,21 @@ pub(super) fn generated(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> rend
     && pseudo
       .get(Prop::WHITE_SPACE)
       .is_none_or(|value| !matches!(value, "pre" | "pre-wrap" | "pre-line" | "break-spaces"));
-  if matches!(pseudo.get(Prop::WHITE_SPACE), Some("nowrap" | "pre")) {
+  if pseudo
+    .get(Prop::WHITE_SPACE)
+    .is_some_and(|value| value == "pre" || value.ends_with("nowrap"))
+  {
     el = el.whitespace_nowrap().flex_nowrap();
     if pseudo.get(Prop::TEXT_OVERFLOW) == Some("ellipsis")
+      && !own.is_flex()
+      && !own.is_grid()
       && el.style_ref().overflow.x != renderer::Overflow::Visible
     {
       el.text_style().set_text_overflow(Some("…".into()));
     }
+  } else if pseudo.contains(Prop::WHITE_SPACE) {
+    el.text_style()
+      .set_white_space(renderer::WhiteSpace::Normal);
   }
   el = match (pseudo.get(Prop::TEXT_ALIGN), rtl) {
     (Some("center" | "-webkit-center"), _) => el.text_center(),

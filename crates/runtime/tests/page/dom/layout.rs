@@ -148,6 +148,13 @@ fn scrolling_snaps_to_device_pixels_and_respects_scroll_margins() {
     {
       dom.geometry.mirror.insert(id, bounds);
     }
+    // Only a box with a scroll range moves its content into view.
+    let scroll = renderer::ScrollRef::default();
+    scroll.set_range(
+      renderer::Rect::default(),
+      renderer::point(renderer::px(1000.), renderer::px(0.)),
+    );
+    dom.geometry.scroll.insert(ids[0], scroll);
   }
   engine.eval(r#"
         const box = document.getElementById('box');

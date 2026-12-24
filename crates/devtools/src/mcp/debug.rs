@@ -169,6 +169,10 @@ fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
     let mut locations = Vec::new();
     let mut best = (u32::MAX, true, u32::MAX);
     for (id, script) in &session.scripts {
+      // A module that maps only to its own URL needs no disk read for other source files.
+      if script.raw.borrow().starts_with("omapp-map:own:") && !matches(&script.url) {
+        continue;
+      }
       let Some(((row, col), (original, offset))) =
         source_map(script).and_then(|map| map.generated(matches, line, column))
       else {

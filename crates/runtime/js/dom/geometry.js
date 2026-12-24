@@ -45,6 +45,10 @@ const textCall = (op, ...args) => {
 };
 // As in Chrome, the contents that a box skips get a layout when a script reads their geometry.
 const slot = node => {
+  if (node._placed !== version) {
+    if (!node.isConnected) return -1;
+    node._placed = version;
+  }
   layout();
   const i = 4 + node._id * 8;
   if (
@@ -52,16 +56,11 @@ const slot = node => {
     (marks[node._id] & 16 &&
       !(
         !observing &&
-        node.isConnected &&
         call('dom.skipped', node._id, true) > 0 &&
         ((stale = true), (staleAt = geometry[2]), layout(), !(marks[node._id] & 16))
       ))
   )
     return -1;
-  if (node._placed !== version) {
-    if (!node.isConnected) return -1;
-    node._placed = version;
-  }
   return i;
 };
 const metric = (node, k) => {
@@ -95,6 +94,15 @@ const pageScroll = k => {
 // and its offset stays in its range.
 const scrollTo = (node, left, top, behavior = null, by = null) => {
   const fresh = !rootElement(node) && !(marks?.[node._id] & 2);
+  // A new box is already at the origin. A pending scroll or snap still needs its range.
+  if (
+    fresh &&
+    by === null &&
+    (left === 0 || left === null) &&
+    (top === 0 || top === null) &&
+    !call('dom.scrolled', node._id)
+  )
+    return [0, 0];
   if (fresh) layout();
   if (moves[2]) {
     const z = zoomOf(node);

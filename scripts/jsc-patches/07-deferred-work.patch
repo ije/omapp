@@ -35,9 +35,9 @@ diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/
 +    return queue ? queue->delay() : -1;
 +}
 +
- void JSContextGroupShrinkFootprint(JSContextGroupRef group)
+ extern "C" JS_EXPORT void JSContextGroupTrimIdleHeap(JSContextGroupRef group, bool keepActiveCode);
+ void JSContextGroupTrimIdleHeap(JSContextGroupRef group, bool keepActiveCode)
  {
-     VM& vm = *toJS(group);
 @@ -135,6 +151,26 @@ void JSContextGroupTerminate(JSContextGroupRef group)
      toJS(group)->notifyNeedTermination();
  }

@@ -288,6 +288,11 @@ const inDocument = rec => {
   while (rec.up) if ((rec = rec.up).tag === 'template') return false;
   return rec === records[0];
 };
+// A document without a window, as from `DOMParser`, is not the page.
+const inPage = rec => {
+  while (rec.up ?? rec.host) rec = rec.up ?? rec.host;
+  return rec === records[0];
+};
 const treeOrder = list => {
   const paths = new Map();
   for (const rec of list) {

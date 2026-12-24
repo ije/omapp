@@ -792,7 +792,7 @@ fn links_underline_under_the_pointer_and_a_click_reports_them() {
   // A click gives the link to the app, and a drag selects text.
   mouse(0, 1, 15., true);
   mouse(1, 1, 15., false);
-  assert_eq!(test.poll(), r#"[["link","https://a.test/"]]"#);
+  assert_eq!(test.poll(), r#"[["link","https://a.test/",0]]"#);
   mouse(0, 1, 5., true);
   mouse(2, 0, 25., true);
   mouse(1, 1, 25., false);

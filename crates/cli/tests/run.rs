@@ -564,11 +564,13 @@ mod process {
     )
     .unwrap();
     assert!(
-      module["map"]["sourcesContent"][0]
+      module["code"]
         .as_str()
         .unwrap()
-        .contains(&value)
+        .contains(&value.replace('🫖', "\\u{1FAD6}"))
     );
+    // The map is in the file of the development maps.
+    assert!(module["map"].as_str().unwrap().starts_with("omapp-map:"));
     assert_eq!(fs::read_dir(&app.root).unwrap().count(), 1);
   }
 
@@ -726,8 +728,8 @@ mod process {
     else {
       panic!("Expected a patch");
     };
-    assert!(middle.as_str().unwrap().contains("page 2"));
-    assert!(middle.as_str().unwrap().len() < 1000);
+    // The map is not in the script, so only the changed text is in the patch.
+    assert_eq!(middle, "2");
     let update = next(&|| fs::write(app.root.join("other.js"), "console.log('other 2');").unwrap());
     assert_eq!(update["pages"], serde_json::json!({"other.html": "reload"}));
     let update = next(&|| fs::write(app.root.join("a.css"), "p{color:blue}").unwrap());
