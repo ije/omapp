@@ -29,6 +29,10 @@ unsafe extern "C" {
   fn omapp_browser_destroy(handle: *mut c_void);
   fn omapp_browser_state(handle: *mut c_void, key: *const c_char) -> bool;
   fn omapp_browser_attach(handle: *mut c_void, parent: *mut c_void);
+  fn omapp_browser_attach_below(handle: *mut c_void, parent: *mut c_void);
+  fn omapp_browser_place(handle: *mut c_void, bounds: *const f64, clip: *const f64);
+  fn omapp_browser_show(handle: *mut c_void, state: std::ffi::c_int);
+  fn omapp_browser_raise(handle: *mut c_void);
   fn omapp_browser_layout(
     handle: *mut c_void,
     x: f64,
@@ -163,6 +167,99 @@ unsafe extern "C" fn receive(context: *mut c_void, message: *const c_char) {
 /// The size and the premultiplied RGBA pixels of a view.
 pub type Snapshot = ([u32; 2], Vec<u8>);
 
+/// Places a view of any owner below the page that shows it. The calls run on the main thread, later when they come
+/// from another one, and do nothing once the view is destroyed.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct Place(std::sync::Arc<std::sync::atomic::AtomicPtr<c_void>>);
+
+#[cfg(target_os = "macos")]
+impl Place {
+  fn run(&self, f: impl FnOnce(*mut c_void) + Send + 'static) {
+    let place = self.0.clone();
+    let run = move || {
+      let handle = place.load(std::sync::atomic::Ordering::Acquire);
+      if !handle.is_null() {
+        f(handle);
+      }
+    };
+    match off_main() {
+      Some(post) => post(Box::new(run)),
+      None => run(),
+    }
+  }
+
+  /// The view must not outlive the window: its owner destroys it, or attaches it elsewhere.
+  pub fn attach(&self, window: &impl HasWindowHandle) -> Result<()> {
+    let raw_window_handle::RawWindowHandle::AppKit(parent) = window.window_handle()?.as_raw()
+    else {
+      bail!("Expected an AppKit window");
+    };
+    let parent = Native(parent.ns_view.as_ptr());
+    self.run(move |handle| unsafe { omapp_browser_attach_below(handle, parent.get()) });
+    Ok(())
+  }
+
+  /// `clip` is the part of the window that shows the view, and the radius of its corners.
+  pub fn set(&self, bounds: [f64; 4], ([x, y, width, height], radius): ([f64; 4], f64)) {
+    let clip = [x, y, width, height, radius];
+    self.run(move |handle| unsafe {
+      omapp_browser_place(handle, bounds.as_ptr(), clip.as_ptr());
+    });
+  }
+
+  pub fn show(&self, shows: Shows) {
+    self.run(move |handle| unsafe { omapp_browser_show(handle, shows as _) });
+  }
+
+  /// Puts the view above the other views of the page.
+  pub fn raise(&self) {
+    self.run(|handle| unsafe { omapp_browser_raise(handle) });
+  }
+
+  /// Gives `done` the pixels of the shown view as premultiplied RGBA in device pixels, or `None`. It runs on the
+  /// main thread, later.
+  pub fn snapshot(&self, done: impl FnOnce(Option<Snapshot>) + Send + 'static) {
+    let place = self.0.clone();
+    let take = move || match NonNull::new(place.load(std::sync::atomic::Ordering::Acquire)) {
+      Some(handle) => snapshot(handle, done),
+      None => done(None),
+    };
+    match off_main() {
+      Some(post) => post(Box::new(take)),
+      None => take(),
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shows {
+  Nothing,
+  View,
+  // The page doesn't show the view, but it goes on painting.
+  Clear,
+}
+
+// Main thread.
+#[cfg(target_os = "macos")]
+fn snapshot(handle: NonNull<c_void>, done: impl FnOnce(Option<Snapshot>) + Send + 'static) {
+  type Done = Box<dyn FnOnce(Option<Snapshot>) + Send>;
+  unsafe extern "C" fn finish(context: *mut c_void, rgba: *const u8, width: usize, height: usize) {
+    let done = unsafe { Box::from_raw(context.cast::<Done>()) };
+    let pixels =
+      (!rgba.is_null()).then(|| unsafe { std::slice::from_raw_parts(rgba, width * height * 4) });
+    done(pixels.map(|pixels| ([width as u32, height as u32], pixels.to_vec())));
+  }
+  let done: Done = Box::new(done);
+  unsafe {
+    omapp_browser_snapshot(
+      handle.as_ptr(),
+      finish,
+      Box::into_raw(Box::new(done)).cast(),
+    )
+  };
+}
+
 pub struct Browser {
   #[cfg(target_os = "linux")]
   backend: wry::Browser,
@@ -173,6 +270,8 @@ pub struct Browser {
   events: std::sync::Arc<wry::Events>,
   #[cfg(target_os = "macos")]
   handle: NonNull<c_void>,
+  #[cfg(target_os = "macos")]
+  place: Place,
   #[cfg(target_os = "macos")]
   events: Box<Mutex<VecDeque<Value>>>,
 }
@@ -282,6 +381,7 @@ impl Browser {
     Ok(Self {
       handle: NonNull::new(handle)
         .context("WebKit requires a running native app on the main thread")?,
+      place: Place(std::sync::Arc::new(handle.into())),
       events,
     })
   }
@@ -320,6 +420,11 @@ impl Browser {
         backend.0.window.attach(parent.0, scale)
       })
     }
+  }
+
+  #[cfg(target_os = "macos")]
+  pub fn place(&self) -> Place {
+    self.place.clone()
   }
 
   #[cfg(target_os = "macos")]
@@ -383,33 +488,8 @@ impl Browser {
 
   /// Gives `done` the pixels of the shown view as premultiplied RGBA in device pixels, or `None`. It runs on the
   /// main thread, later.
+  #[cfg(not(target_os = "macos"))]
   pub fn snapshot(&self, done: impl FnOnce(Option<Snapshot>) + Send + 'static) {
-    #[cfg(target_os = "macos")]
-    {
-      type Done = Box<dyn FnOnce(Option<Snapshot>) + Send>;
-      unsafe extern "C" fn finish(
-        context: *mut c_void,
-        rgba: *const u8,
-        width: usize,
-        height: usize,
-      ) {
-        let done = unsafe { Box::from_raw(context.cast::<Done>()) };
-        let pixels = (!rgba.is_null())
-          .then(|| unsafe { std::slice::from_raw_parts(rgba, width * height * 4) });
-        done(pixels.map(|pixels| ([width as u32, height as u32], pixels.to_vec())));
-      }
-      let done: Done = Box::new(done);
-      let (browser, context) = (
-        Native(self.handle.as_ptr()),
-        Native(Box::into_raw(Box::new(done)).cast()),
-      );
-      let take = move || unsafe { omapp_browser_snapshot(browser.get(), finish, context.get()) };
-      match off_main() {
-        Some(post) => post(Box::new(take)),
-        None => take(),
-      }
-    }
-    #[cfg(not(target_os = "macos"))]
     done(None);
   }
 
@@ -546,7 +626,8 @@ impl Browser {
         "Unknown edit command"
       ),
       "decide" => ensure!(
-        arguments["id"].is_u64() && arguments["allow"].is_boolean(),
+        arguments["id"].is_u64()
+          && (arguments["allow"].is_boolean() || arguments["allow"].is_null()),
         "Expected navigation decision"
       ),
       #[cfg(target_os = "macos")]
@@ -592,6 +673,8 @@ impl Browser {
           })),
         "Expected view rectangles"
       ),
+      #[cfg(target_os = "macos")]
+      "run" | "userAgent" => ensure!(arguments.is_string(), "Expected text"),
       #[cfg(target_os = "macos")]
       "reloadOrigin" | "blur" => {}
       "back" | "forward" | "reload" | "stop" | "focus" => {}
@@ -674,9 +757,12 @@ impl Drop for Browser {
   fn drop(&mut self) {
     #[cfg(target_os = "macos")]
     {
-      let browser = Native(self.handle.as_ptr());
+      let (browser, place) = (Native(self.handle.as_ptr()), self.place.clone());
       let events = std::mem::take(&mut self.events);
       let destroy = move || {
+        place
+          .0
+          .store(std::ptr::null_mut(), std::sync::atomic::Ordering::Release);
         unsafe { omapp_browser_destroy(browser.get()) };
         drop(events);
       };
@@ -701,6 +787,7 @@ mod tests {
   fn invalid_bounds_fail_before_native_dispatch() {
     let browser = std::mem::ManuallyDrop::new(Browser {
       handle: NonNull::dangling(),
+      place: Place(Default::default()),
       events: Box::default(),
     });
     assert!(browser.set_bounds([0., 0., -1., 10.]).is_err());
@@ -722,6 +809,7 @@ mod tests {
     *POSTED.lock().unwrap() = Some(Vec::new());
     let browser = std::mem::ManuallyDrop::new(Browser {
       handle: NonNull::dangling(),
+      place: Place(Default::default()),
       events: Box::default(),
     });
     browser.command("visible", &Value::Bool(false)).unwrap();

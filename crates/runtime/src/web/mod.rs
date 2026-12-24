@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http_body_util::BodyExt;
 use hyper_util::client::legacy::Client;
-use net::hooks;
+use net::{hooks, scheme};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -340,14 +340,15 @@ async fn respond(
   url: &str,
   from: Option<u64>,
   kind: Option<&str>,
-) -> Result<(Url, hyper::Response<hyper::body::Incoming>)> {
+) -> Result<(Url, hyper::Response<scheme::Body>)> {
   let mut url = Url::parse(url)?;
   let mut hook = 0;
+  let mut from_web = false;
   for _ in 0..20 {
-    ensure!(
-      matches!(url.scheme(), "http" | "https"),
-      "Cannot download {url}"
-    );
+    let custom = kind.is_some() && scheme::handled(url.scheme());
+    let web = scheme::web(url.scheme());
+    ensure!(web || custom && !from_web, "Cannot download {url}");
+    from_web = web;
     let mut headers = vec![("user-agent".to_owned(), user_agent(None).to_string())];
     if let Some(from) = from {
       headers.push(("range".into(), format!("bytes={from}-")));
@@ -358,11 +359,16 @@ async fn respond(
       url = next;
       continue;
     }
-    let mut request = hyper::Request::get(url.as_str());
-    for (name, value) in &headers {
-      request = request.header(name, value);
-    }
-    let mut response = client.request(request.body(Default::default())?).await?;
+    let mut response = if custom {
+      scheme::request(&url, "GET", &headers, Default::default()).await?
+    } else {
+      let mut request = hyper::Request::get(url.as_str());
+      for (name, value) in &headers {
+        request = request.header(name, value);
+      }
+      let response = client.request(request.body(Default::default())?).await?;
+      response.map(|body| body.map_err(anyhow::Error::from).boxed_unsync())
+    };
     if let Some(kind) = kind {
       hooks::received(&mut hook, &url, kind, "GET", None, &mut response).await?;
     }
@@ -395,10 +401,7 @@ fn page_getter() -> &'static Getter {
 }
 
 // Requests a media file of a page from byte `from` on.
-pub(crate) async fn media_request(
-  url: &str,
-  from: u64,
-) -> Result<hyper::Response<hyper::body::Incoming>> {
+pub(crate) async fn media_request(url: &str, from: u64) -> Result<hyper::Response<scheme::Body>> {
   Ok(
     respond(page_getter(), url, Some(from), Some("media"))
       .await?
@@ -925,7 +928,7 @@ pub struct State {
   servers: net::serve::State,
   sockets: net::websocket::State,
   workers: worker::State,
-  tcp: net::tcp::State,
+  pub(crate) tcp: net::tcp::State,
   storage: storage::State,
   indexeddb: storage::indexeddb::State,
   next_id: u64,
@@ -1042,9 +1045,13 @@ impl State {
       "fetch.start" => {
         ensure!(self.fetches.len() < 256, "Too many active fetch requests");
         let mut url = Url::parse(args[0]["url"].as_str().context("Expected URL")?)?;
+        let page = self.role.window();
+        // The API of a page request: none for `fetch()`, or like `xhr` or `image`.
+        let kind = args[0]["kind"].as_str();
         ensure!(
-          matches!(url.scheme(), "http" | "https"),
-          "Fetch supports HTTP and HTTPS URLs"
+          scheme::web(url.scheme()) || page.is_some() && scheme::allowed(url.scheme(), kind),
+          "URL scheme {:?} is not supported",
+          url.scheme()
         );
         ensure!(
           url.username().is_empty() && url.password().is_none(),
@@ -1084,7 +1091,6 @@ impl State {
         let redirect = args[0]["redirect"].as_str().unwrap_or("follow").to_owned();
         let network = network()?;
         let renderer = !self.role.has_node_apis();
-        let page = self.role.window();
         let agent = self
           .agent
           .get_or_insert_with(|| {
@@ -1107,17 +1113,18 @@ impl State {
         // XHR reports upload progress: a body in memory goes in parts, and each part that hyper takes is an event.
         let progress = args[0]["progress"] == true;
         let wake = crate::jsc::Waker::current();
-        let record = crate::native::devtools::request(
-          self.role.window(),
-          match args[0]["kind"].as_str() {
-            Some("xhr") => "xhr",
-            Some("eventsource") => "eventsource",
-            _ => "fetch",
-          },
-          &method,
-          url.as_str(),
-          body.len() as u64,
-        );
+        // The names of the request in devtools and in `webRequest`.
+        let (label, kind) = match kind {
+          Some("xhr") => ("xhr", "xhr"),
+          Some("eventsource") => ("eventsource", "xhr"),
+          Some("image") => ("image", "image"),
+          Some("font") => ("font", "font"),
+          Some("stylesheet") => ("stylesheet", "stylesheet"),
+          Some("media") => ("media", "media"),
+          _ => ("fetch", "xhr"),
+        };
+        let record =
+          crate::native::devtools::request(page, label, &method, url.as_str(), body.len() as u64);
         let task = network.spawn(boxed(async move {
                     let result: Result<()> = async {
                         if upload_rx.is_some() { for _ in 0..16 { if events_tx.send(json!({"kind":"upload"}).into()).await.is_err() { return Ok(()); } } wake.wake(); }
@@ -1127,8 +1134,8 @@ impl State {
                             let has = |name: &str| headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
                             if !has("accept") { sent.push(("accept".into(), "*/*".into())); }
                             if !has("accept-encoding") && !has("range") { sent.push(("accept-encoding".into(), "gzip, zstd".into())); }
-                            if let Some(window) = page && let Some(next) = hooks::before(&mut hook, &url, "xhr", &method, Some(window), &mut sent).await? {
-                                ensure!(redirects < 20 && matches!(next.scheme(), "http" | "https"), "Invalid redirect {next}");
+                            if let Some(window) = page && let Some(next) = hooks::before(&mut hook, &url, kind, &method, Some(window), &mut sent).await? {
+                                ensure!(redirects < 20 && scheme::redirects(&url, &next), "Invalid redirect {next}");
                                 url = next;
                                 redirects += 1;
                                 continue;
@@ -1160,8 +1167,12 @@ impl State {
                                     Some((Ok::<_, std::io::Error>(hyper::body::Frame::data(chunk)), (receiver, sender)))
                                 })).boxed_unsync()
                             } else { http_body_util::Full::new(body.clone()).map_err(|never| match never {}).boxed_unsync() };
-                            let mut response = agent.request(request.body(request_body)?).await?;
-                            if let Some(window) = page { hooks::received(&mut hook, &url, "xhr", &method, Some(window), &mut response).await?; }
+                            let mut response = if page.is_some() && scheme::handled(url.scheme()) {
+                                scheme::request(&url, &method, &sent, request_body.collect().await?.to_bytes()).await?
+                            } else {
+                                agent.request(request.body(request_body)?).await?.map(|body| body.map_err(anyhow::Error::from).boxed_unsync())
+                            };
+                            if let Some(window) = page { hooks::received(&mut hook, &url, kind, &method, Some(window), &mut response).await?; }
                             let status = response.status().as_u16();
                             if !matches!(status, 301 | 302 | 303 | 307 | 308) { break response; }
                             ensure!(redirect != "error", "Redirect is not allowed");
@@ -1169,7 +1180,7 @@ impl State {
                             let Some(location) = response.headers().get("location") else { break response; };
                             ensure!(redirects < 20, "Too many redirects");
                             let mut next = url.join(location.to_str()?)?;
-                            ensure!(matches!(next.scheme(), "http" | "https"), "Invalid redirect scheme");
+                            ensure!(scheme::redirects(&url, &next), "Invalid redirect scheme");
                             ensure!(next.username().is_empty() && next.password().is_none(), "Redirect credentials are not supported");
                             next.set_fragment(None);
                             if url.origin() != next.origin() {
@@ -1323,6 +1334,9 @@ impl State {
           }
         });
         Ok(json!(events))
+      }
+      "standard" => {
+        Ok((self.role.window().is_some() && args[0].as_str().is_some_and(scheme::standard)).into())
       }
       // Main sets the user agent of a window, or with no window the one of the app. A page reads its own.
       "userAgent" => {

@@ -8,7 +8,7 @@ use omapp_runtime::{
 use serde_json::{Value, json};
 use std::{
   cell::RefCell,
-  collections::{BTreeSet, HashMap},
+  collections::{BTreeMap, BTreeSet, HashMap},
   io::{BufWriter, PipeWriter, Write},
   path::{Path, PathBuf},
   process::Command,
@@ -52,6 +52,11 @@ pub fn run(
   let root = rust
     .or_else(|| entry.parent())
     .context("Missing project directory")?;
+  // The app path and the working directory, also when the entry is in a folder like src.
+  let project = root
+    .ancestors()
+    .find(|folder| folder.join("package.json").is_file())
+    .unwrap_or(root);
   let runtime = runtime.canonicalize().context(
     "Cannot find the runtime. Build the workspace or set OMAPP_RUNTIME to an executable",
   )?;
@@ -115,21 +120,17 @@ pub fn run(
     signal.store(true, Ordering::Relaxed);
     let _ = wake.send(Wake::Stop);
   })?;
-  let mut watcher = if watch {
-    let tx = tx.clone();
-    Some(notify::recommended_watcher(move |event| {
-      let _ = tx.send(Wake::Watch(event));
-    })?)
-  } else {
-    None
-  };
-  let mut watched = BTreeSet::<PathBuf>::new();
+  // An FSEvents stream takes at most 4096 folders, so a large app has more than one watcher.
+  const WATCHER_FOLDERS: usize = 4096;
+  let mut watchers = Vec::<notify::RecommendedWatcher>::new();
+  // The watched folders and the watcher of each.
+  let mut watched = BTreeMap::<PathBuf, usize>::new();
   let mut child = None;
   let mut writer = None;
   let mut input: Option<PipeWriter> = None;
   let mut running: Option<BBTreeMap<String, String>> = None;
   // The variables of the `.env` files that the app started with. The real environment wins.
-  let mut env = std::collections::BTreeMap::new();
+  let mut env = BTreeMap::new();
   // Whether the running app got an update line.
   let mut updated = false;
   let children = bundle
@@ -165,7 +166,7 @@ pub fn run(
       }
       if fresh {
         fresh = false;
-        if let Some(watcher) = &mut watcher {
+        if watch {
           let mut directories: BTreeSet<_> = files
             .borrow()
             .iter()
@@ -177,17 +178,41 @@ pub fn run(
           if rust.is_some() && src.is_dir() {
             directories.insert(src.clone());
           }
-          if directories != watched {
-            let mut paths: Vec<_> = watched
-              .difference(&directories)
-              .map(PathOp::unwatch)
-              .collect();
-            for path in directories.difference(&watched) {
-              paths.push(if rust.is_some() && path == &src {
-                PathOp::watch_recursive(path)
-              } else {
-                PathOp::watch_non_recursive(path)
-              });
+          let mut changes: Vec<Vec<PathOp>> = watchers.iter().map(|_| Vec::new()).collect();
+          let mut counts = vec![0; watchers.len()];
+          watched.retain(|path, index| {
+            let keep = directories.remove(path);
+            if keep {
+              counts[*index] += 1;
+            } else {
+              changes[*index].push(PathOp::unwatch(path));
+            }
+            keep
+          });
+          for path in directories {
+            let index = match counts.iter().position(|count| *count < WATCHER_FOLDERS) {
+              Some(index) => index,
+              None => {
+                let tx = tx.clone();
+                watchers.push(notify::recommended_watcher(move |event| {
+                  let _ = tx.send(Wake::Watch(event));
+                })?);
+                changes.push(Vec::new());
+                counts.push(0);
+                counts.len() - 1
+              }
+            };
+            counts[index] += 1;
+            changes[index].push(if rust.is_some() && path == src {
+              PathOp::watch_recursive(&path)
+            } else {
+              PathOp::watch_non_recursive(&path)
+            });
+            watched.insert(path, index);
+          }
+          for (watcher, mut paths) in watchers.iter_mut().zip(changes) {
+            if paths.is_empty() {
+              continue;
             }
             while let Err(error) = watcher.update_paths(paths) {
               // A removed directory may already have lost its watch.
@@ -196,7 +221,6 @@ pub fn run(
               }
               paths = error.remaining;
             }
-            watched = directories;
           }
         }
       }
@@ -276,7 +300,7 @@ pub fn run(
         cmd.env("NODE_ENV", bundler::mode(production));
         // As with Electron, a script run as Node.js keeps the working directory of the caller.
         if !as_node {
-          cmd.current_dir(root);
+          cmd.current_dir(project);
         }
         if mcp.is_some() && !as_node {
           let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
@@ -384,7 +408,7 @@ pub fn run(
         Ok(Wake::Watch(Ok(event))) if !matches!(event.kind, notify::EventKind::Access(_)) => {
           for path in &event.paths {
             if !path.exists() {
-              watched.retain(|directory| !directory.starts_with(path));
+              watched.retain(|directory, _| !directory.starts_with(path));
             }
           }
           let files = files.borrow();

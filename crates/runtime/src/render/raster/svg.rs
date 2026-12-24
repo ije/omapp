@@ -284,6 +284,90 @@ pub fn render_svg_at(
   Ok(Arc::new(renderer::RenderImage::new_precise(w, h, planes)))
 }
 
+/// The matrix of the viewport of an `<svg>` of `size` and the size of its user space.
+pub(crate) fn viewport(
+  aspect: Option<&str>,
+  view_box: Option<[f32; 4]>,
+  [width, height]: [f32; 2],
+) -> ([f32; 6], [f32; 2]) {
+  let Some([vx, vy, vw, vh]) = view_box else {
+    return ([1., 0., 0., 1., 0., 0.], [width, height]);
+  };
+  let [mut a, mut d] = [width / vw, height / vh];
+  let mut origin = [0.; 2];
+  let aspect = aspect.map_or("", |v| v.trim());
+  if !aspect.starts_with("none") {
+    let scale = match aspect.ends_with("slice") {
+      true => a.max(d),
+      false => a.min(d),
+    };
+    let align = |min, max| match () {
+      _ if aspect.contains(min) => 0.,
+      _ if aspect.contains(max) => 1.,
+      _ => 0.5,
+    };
+    origin = [
+      (width - vw * scale) * align("xMin", "xMax"),
+      (height - vh * scale) * align("YMin", "YMax"),
+    ];
+    [a, d] = [scale; 2];
+  }
+  (
+    [a, 0., 0., d, origin[0] - vx * a, origin[1] - vy * d],
+    [vw, vh],
+  )
+}
+
+/// The fit and the matrix of `render_svg` for the `area` of a box of `size`, both in CSS pixels. The view box of an
+/// SVG `image` keeps its ratio in the box. A file without a view box stretches, as in Chrome.
+pub(crate) fn placement(
+  tree: &usvg::Tree,
+  image: Option<&str>,
+  size: [f32; 2],
+  area: [f32; 4],
+  raster: [u32; 2],
+) -> Option<([f32; 2], [f32; 6])> {
+  let own = [tree.size().width(), tree.size().height()];
+  let mut place = [size[0] / own[0], size[1] / own[1], 0., 0.];
+  if let Some(source) = image
+    && (place[0] / place[1] - 1.).abs() > 1e-3
+    && let Ok(file) = usvg::roxmltree::Document::parse_with_options(
+      source,
+      usvg::roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+      },
+    )
+  {
+    let root = file.root_element();
+    let parts: Option<Vec<f32>> = root.attribute("viewBox").and_then(|value| {
+      value
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().ok())
+        .collect()
+    });
+    if let Some(view_box) = parts
+      .and_then(|parts| <[f32; 4]>::try_from(parts).ok())
+      .filter(|parts| parts[2] > 0. && parts[3] > 0.)
+    {
+      let [from, to] = [own, size]
+        .map(|size| viewport(root.attribute("preserveAspectRatio"), Some(view_box), size).0);
+      let [x, y] = [to[0] / from[0], to[3] / from[3]];
+      place = [x, y, to[4] - from[4] * x, to[5] - from[5] * y];
+    }
+  }
+  let [x, y, left, top] = place;
+  if area == [0., 0., size[0], size[1]] && [x * own[0], y * own[1]] == size {
+    return None;
+  }
+  let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
+  Some((
+    [own[0] * x * kx, own[1] * y * ky],
+    [1., 0., 0., 1., (left - area[0]) * kx, (top - area[1]) * ky],
+  ))
+}
+
 /// The size of an SVG raster for a wanted size. A side can reach 8192 pixels, which all GPUs take, but the raster
 /// holds no more pixels than a square of `RASTER_MAX`.
 pub(crate) fn raster_size(size: [f32; 2]) -> [u32; 2] {

@@ -279,3 +279,14 @@ const call = (name, ...args) => {
   }
   return host(name, ...args);
 };
+// Asks a permission handler of main. Without one this returns `true`, else a promise.
+const permissionAnswers = new Map();
+let lastPermission = 0;
+const permitted = (kind, permission, details = {}) =>
+  !call('dom.permission', ++lastPermission, kind, permission, details) ||
+  new Promise(resolve => permissionAnswers.set(lastPermission, resolve));
+internal.__omappPermitted = permitted;
+internal.__omappPermission = (id, granted) => {
+  permissionAnswers.get(id)?.(granted);
+  permissionAnswers.delete(id);
+};

@@ -877,6 +877,8 @@ impl renderer::View for PageView {
     if self.input.accessibility.borrow().active() {
       accessibility(&self.input, window, cx);
     }
+    #[cfg(target_os = "macos")]
+    self.page.place_frames(window);
     crate::native::devtools::frame(self.input.id, false);
     // Both entries can belong to the first frame.
     if let Some(timing) = window.paint_timing()
@@ -1169,6 +1171,28 @@ impl renderer::View for PageView {
     ))
   }
 
+  // The web view of a frame takes the pointer only where the frame is the topmost element.
+  #[cfg(target_os = "macos")]
+  fn passes(&mut self, at: Point<Pixels>, _: &mut Window, _: &mut App) -> bool {
+    let Ok(store) = self.page.store.try_borrow() else {
+      return true;
+    };
+    let viewport = *(store.viewports.get(&self.page.id)).unwrap_or(&[800., 600.]);
+    let Some(page) = store.pages.get(&self.page.id) else {
+      return false;
+    };
+    let state = &page.state;
+    let seen = state.layout.cull.seen.as_ref().map(|seen| &seen.2);
+    let Some(computed) = seen.or(state.styles.computed.as_ref()) else {
+      return false;
+    };
+    use crate::render::hit::{Hit, hit_test};
+    let at = [at.x, at.y].map(f32::from);
+    let hit = hit_test(&page.doc, state, computed, viewport, at, Hit::First);
+    let frames = self.page.frames.borrow();
+    hit.first().is_some_and(|id| frames.contains_key(id))
+  }
+
   fn index_at(&mut self, point: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {
     let mut state = self.input.editing(Some(0..0))?;
     let id = state["id"].as_u64()? as usize;
@@ -1368,8 +1392,17 @@ fn events(data: PageView) -> renderer::Node {
                 }
             }
             if wheel {
+                // Like Chrome, a notch of a wheel is 120 in `wheelDelta`: one line on macOS, three lines elsewhere. 40 px
+                // are a notch on macOS, and a pinch step is one too.
+                let legacy = delta.map(|value| match (pinch, lines) {
+                    (true, _) if value == 0. => 0.,
+                    (true, _) => 120f32.copysign(value),
+                    (_, true) => value * if cfg!(target_os = "macos") { 120. } else { 40. },
+                    _ => value * if cfg!(target_os = "macos") { 3. } else { 1. },
+                });
                 let delta = if lines { delta.map(|value| value * 16.) } else { delta };
                 let mut fields = view.pointer(window, position, modifiers, None);
+                (fields["wheelDeltaX"], fields["wheelDeltaY"]) = (legacy.x.into(), legacy.y.into());
                 (fields["deltaX"], fields["deltaY"]) = ((-delta.x).into(), (-delta.y).into());
                 if !Desktop::dispatch(view.desktop.clone(), view.id, "wheel", target.as_slice(), fields, Some(window), cx) {
                     cx.stop_event();
@@ -1386,6 +1419,7 @@ fn events(data: PageView) -> renderer::Node {
                 let mods = u32::from(modifiers.shift()) | u32::from(modifiers.ctrl()) << 1 | u32::from(modifiers.alt()) << 2 | u32::from(modifiers.command()) << 3;
                 let rows = delta.y * if lines { 16. } else { 1. };
                 terminal.wheel(-rows, mods, position.x.into(), position.y.into());
+                crate::jsc::Waker::current().wake();
                 cx.stop_event();
                 window.refresh();
             }

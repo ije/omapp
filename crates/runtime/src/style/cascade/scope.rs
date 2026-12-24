@@ -223,7 +223,8 @@ impl StyleScope {
   ) -> Option<bool> {
     let block = self.block;
     let generated = move |key: &u128| Some((key >> 64) as u64) == block && *key as u64 != 0;
-    let layer = self.rules[self.keys.iter().position(generated)?].2;
+    // The rule can be deleted: its class went from the page.
+    let layer = self.rules[self.keys.iter().position(generated)?].2.kept();
     for (old, new) in &update.added {
       let index = self
         .sheets
@@ -270,7 +271,7 @@ impl StyleScope {
           let order =
             (self.rules.iter()).position(|rule| Rc::as_ptr(&rule.0) as usize == update.theme)?;
           theme = Some(self.keys[order]);
-          self.rules[order].2
+          self.rules[order].2.kept()
         }
       };
       rules.push((

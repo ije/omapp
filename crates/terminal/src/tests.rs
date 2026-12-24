@@ -29,6 +29,26 @@ extern "C" fn decode_png(
   true
 }
 
+// Reads a file of `I`, the width and the height in units of 10 pixels, and the gray of all pixels.
+extern "C" fn decode_image(
+  data: *const u8,
+  length: usize,
+  size: *mut u32,
+  output: *mut c_void,
+  alloc: Alloc,
+) -> bool {
+  let &[b'I', width, height, gray] = (unsafe { std::slice::from_raw_parts(data, length) }) else {
+    return false;
+  };
+  if output.is_null() {
+    unsafe { size.copy_from([width, height].map(|side| u32::from(side) * 10).as_ptr(), 2) };
+  } else {
+    let length = unsafe { *size * *size.add(1) * 4 } as usize;
+    unsafe { alloc(output, length).write_bytes(gray, length) };
+  }
+  true
+}
+
 struct Test(*mut Terminal);
 
 impl Drop for Test {
@@ -44,6 +64,7 @@ impl Test {
       wake,
       drop_waker: wake,
       decode_png,
+      decode_image,
     };
     let terminal = unsafe { omapp_terminal_new(&host, cols, rows) };
     assert!(!terminal.is_null());
@@ -324,7 +345,7 @@ fn the_mouse_selects_text_or_goes_to_the_program() {
   assert_eq!(test.text(true).unwrap(), "hello world\nsecond line");
   unsafe { omapp_terminal_control(test.0, SELECT_NONE, 0.) };
   assert_eq!(test.text(true), None);
-  assert_eq!(test.poll(), "[]");
+  assert_eq!(test.poll(), r#"[["selectionchange"]]"#);
   // With mouse tracking, the program gets the buttons and the wheel.
   test.feed("\x1b[?1000h\x1b[?1006h");
   assert!(mouse(0, 1, 25., 30., true));
@@ -796,7 +817,7 @@ fn links_underline_under_the_pointer_and_a_click_reports_them() {
   mouse(0, 1, 5., true);
   mouse(2, 0, 25., true);
   mouse(1, 1, 25., false);
-  assert_eq!(test.poll(), "[]");
+  assert_eq!(test.poll(), r#"[["selectionchange"]]"#);
   assert_eq!(test.text(true).unwrap(), "li");
   assert_eq!(mouse(2, 0, 75., false), 2);
   assert_eq!(underlined(&test), [false; 6]);
@@ -860,4 +881,640 @@ fn the_scrollback_size_is_an_option() {
     test.feed(&format!("{row}\r\n"));
   }
   assert!(test.info().contains(r#""total":2,"#), "{}", test.info());
+}
+
+impl Test {
+  fn write(&self, kind: u32, text: &str) {
+    unsafe { omapp_terminal_write(self.0, kind, text.as_ptr(), text.len()) };
+  }
+
+  fn control(&self, op: u32, value: f64) {
+    unsafe { omapp_terminal_control(self.0, op, value) };
+  }
+
+  fn read(&self, normal: bool, start: f64, end: f64, styles: bool) -> String {
+    let mut out = Vec::new();
+    assert!(unsafe {
+      omapp_terminal_read(
+        self.0,
+        normal,
+        start,
+        end,
+        styles,
+        (&raw mut out).cast(),
+        alloc,
+      )
+    });
+    String::from_utf8(out).unwrap()
+  }
+
+  fn serialize(&self, scrollback: usize) -> String {
+    let mut out = Vec::new();
+    assert!(unsafe { omapp_terminal_serialize(self.0, scrollback, (&raw mut out).cast(), alloc) });
+    String::from_utf8(out).unwrap()
+  }
+
+  // What a restored terminal has like the first one.
+  fn state(&self) -> [String; 4] {
+    let info = self.info();
+    let part = |from: &str, to: &str| {
+      let start = info.find(from).unwrap();
+      info[start..start + info[start..].find(to).unwrap()].to_owned()
+    };
+    [
+      self.read(false, 0., f64::INFINITY, true),
+      self.read(true, 0., f64::INFINITY, true),
+      part("\"cursor\"", ",\"mouse\""),
+      part("\"modes\"", ",\"title\""),
+    ]
+  }
+}
+
+#[test]
+fn reads_give_a_range_of_rows() {
+  let test = Test::new(6, 3);
+  test.feed("abcdefgh\r\n日x \r\n\x1b[1;31mR\x1b[0;44m \x1b[0m\x1b[4:3;58;2;1;2;3mu\x1b[0m\r\n\x1b[42m\x1b[K");
+  assert_eq!(
+    test.read(false, 0., 3., false),
+    r#"[["abcdef",6,0,0],["gh",2,1,0],["日x ",4,0,[0, 2, 3]]]"#
+  );
+  assert_eq!(
+    test.read(false, -2., f64::INFINITY, true),
+    concat!(
+      r#"[["R u",3,0,0,[[0,1,1,30172774,0,0],[1,2,0,0,25273022,0],[2,3,768,0,0,16843267]]],"#,
+      r#"["",0,0,0,[[0,6,0,0,28687720,0]]]]"#
+    )
+  );
+  assert_eq!(test.read(false, 9., 12., true), "[]");
+  // The normal screen stays readable behind the alternate one, also in the middle of a sequence.
+  let normal = test.read(false, 0., f64::INFINITY, true);
+  test.feed("\x1b[?1049halt\x1b[3");
+  assert_eq!(
+    test.read(false, -1., f64::INFINITY, false),
+    r#"[["alt",3,0,0]]"#
+  );
+  assert_eq!(test.read(true, 0., f64::INFINITY, true), normal);
+  test.feed("1mred\x1b[?1049l");
+  assert_eq!(test.read(false, 0., f64::INFINITY, true), normal);
+}
+
+#[test]
+fn serialized_terminals_come_back() {
+  let normal = "\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b]133;A\x07$ ls\r\n\x1b[1;32mgreen \x1b[48;5;20mlong wrapped line that goes on\x1b[0m\r\n日本語 e\u{301}\r\n\r\n   indented\r\n\x1b]8;;https://a.test/\x07link\x1b]8;;\x07\r\n1\r\n2\r\n3\r\n4\r\n5\r\n\x1b[7mprompt\x1b[0m $ \x1b[3m";
+  for (name, output) in [
+    ("empty", String::new()),
+    ("normal", normal.to_owned()),
+    ("cursor up", format!("{normal}\x1b[2;3H")),
+    ("blank rows", "a\r\n\r\n\r\n\x1b[1;1H".to_owned()),
+    ("pending wrap", "0123456789abcdefghij".to_owned()),
+    (
+      "region",
+      format!("{normal}\x1b[2;4r\x1b[?6h\x1b[?1h\x1b=\x1b[2;2H"),
+    ),
+    (
+      "alternate",
+      format!("{normal}\x1b[?1049h\x1b[>1u\x1b[2J\x1b[2;5H\x1b[44mTUI\x1b[0m\x1b[?25l\x1b[?7l"),
+    ),
+    ("alternate 47", format!("{normal}\x1b[?47hx")),
+  ] {
+    let (test, copy) = (Test::new(20, 5), Test::new(20, 5));
+    test.feed(&output);
+    let text = test.serialize(usize::MAX);
+    copy.write(REPLAY, &text);
+    assert_eq!(copy.state(), test.state(), "{name}: {text:?}");
+    assert!(!copy.poll().contains("data"), "{name}");
+    // Both go on in the same way.
+    for terminal in [&test, &copy] {
+      terminal.feed("z\x1b[?1049l\x1b[?47lback");
+    }
+    assert_eq!(copy.state(), test.state(), "{name} later: {text:?}");
+  }
+  let test = Test::new(20, 5);
+  test.feed(&"row\r\n".repeat(50));
+  let copy = Test::new(20, 5);
+  copy.write(REPLAY, &test.serialize(10));
+  assert!(copy.info().contains("\"total\":15,"), "{}", copy.info());
+  // A color and a cursor that the program changed.
+  test.feed("\x1b]4;1;rgb:12/34/56\x07\x1b]11;rgb:01/02/03\x07\x1b[5 q");
+  let text = test.serialize(0);
+  assert!(
+    text.contains("\x1b]4;1;rgb:12/34/56\x1b\\\x1b]11;rgb:01/02/03\x1b\\\x1b[5 q"),
+    "{text:?}"
+  );
+}
+
+#[test]
+fn old_output_has_no_effects() {
+  let test = Test::new(20, 5);
+  let output = "\x1b[c\x1b[6n\x07\x1b]52;c;aGk=\x07\x1b]2;a\x07\x1b]2;b\x07";
+  test.write(REPLAY, output);
+  assert_eq!(test.poll(), r#"[["title","b"]]"#);
+  test.feed(output);
+  assert_eq!(
+    test.poll(),
+    r#"[["data","\u001b[?62;22c",true],["data","\u001b[1;1R",true],["bell"],["copy","hi"],["title","a"],["title","b"]]"#
+  );
+  unsafe { omapp_terminal_list(test.0, ATTRIBUTES, [1, 2].as_ptr(), 2) };
+  test.feed("\x1b[c\x1b[>c");
+  assert_eq!(
+    test.poll(),
+    r#"[["data","\u001b[?1;2c",true],["data","\u001b[>1;0;0c",true]]"#
+  );
+}
+
+#[test]
+fn moves_give_events() {
+  let test = Test::new(10, 3);
+  test.feed("1\r\n2\r\n3");
+  assert_eq!(test.poll(), "[]");
+  test.feed("\r\n4\r\n5");
+  assert_eq!(test.poll(), r#"[["scroll"]]"#);
+  test.control(SCROLL_TOP, 0.);
+  test.control(SELECT_ALL, 0.);
+  assert_eq!(test.poll(), r#"[["scroll"],["selectionchange"]]"#);
+  test.control(SCROLL_TOP, 0.);
+  assert_eq!(test.poll(), "[]");
+  // Input scrolls to the bottom only when it should.
+  test.control(FOLLOW, 0.);
+  test.write(INPUT, "x");
+  assert_eq!(test.poll(), r#"[["data","x"]]"#);
+  test.control(FOLLOW, 1.);
+  test.write(INPUT, "x");
+  assert_eq!(test.poll(), r#"[["data","x"],["scroll"]]"#);
+  test.feed("\x1b[?1049h");
+  assert_eq!(
+    test.poll(),
+    r#"[["scroll"],["screenchange"],["selectionchange"]]"#
+  );
+}
+
+#[test]
+fn rows_and_marks_follow_the_text() {
+  let test = Test::new(10, 3);
+  test.control(SCROLLBACK_LINES, 100.);
+  test.feed("one\r\ntwo\r\n");
+  let row = unsafe { omapp_terminal_track(test.0, 1) };
+  let at = |end| unsafe { omapp_terminal_tracked(test.0, row, end) };
+  assert_eq!(unsafe { omapp_terminal_track(test.0, 99) }, 0);
+  let marks = [1, 1, 2, 1, 0x01ff0000, 0x0100ff00, 1];
+  unsafe { omapp_terminal_mark(test.0, 7, marks.as_ptr(), 1) };
+  let marked = || {
+    test
+      .frame()
+      .1
+      .into_iter()
+      .flat_map(|(y, cells)| {
+        cells
+          .into_iter()
+          .enumerate()
+          .filter(|(_, cell)| cell.bg == 0x0100ff00)
+          .map(move |(x, cell)| (y, x, cell.fg, cell.flags))
+      })
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(marked(), [(1, 1, 0x01ff0000, 256), (1, 2, 0x01ff0000, 256)]);
+  test.feed("3\r\n");
+  assert_eq!(
+    (at(false), marked().first().map(|cell| cell.0)),
+    (1, Some(0))
+  );
+  test.control(SCROLL_TOP, 0.);
+  assert_eq!(marked().first().map(|cell| cell.0), Some(1));
+  // The marks of the normal screen are not on the alternate one.
+  test.feed("\x1b[?1049h");
+  assert!(marked().is_empty());
+  test.feed("\x1b[?1049l");
+  test.control(SCROLL_TOP, 0.);
+  assert_eq!(marked().len(), 2);
+  unsafe { omapp_terminal_mark(test.0, 7, std::ptr::null(), 0) };
+  let (_, rows) = test.frame();
+  assert_eq!(rows.len(), 3);
+  assert!(marked().is_empty());
+  test.feed(&"x\r\n".repeat(5000));
+  assert_eq!(at(true), -1);
+  assert_eq!(at(false), -1);
+  let info = test.info();
+  let total: usize = info[info.find("\"total\":").unwrap() + 8..]
+    .split(',')
+    .next()
+    .unwrap()
+    .parse()
+    .unwrap();
+  assert!((100..1500).contains(&total), "{total}");
+}
+
+#[test]
+fn links_have_a_url_and_a_range() {
+  let test = Test::new(10, 3);
+  test.feed("ab\x1b]8;;https://a.test/\x07 long link here\x1b]8;;\x07 x");
+  let link = |x, y| {
+    let mut out = Vec::new();
+    unsafe { omapp_terminal_link(test.0, x, y, (&raw mut out).cast(), alloc) }
+      .then(|| String::from_utf8(out).unwrap())
+  };
+  assert_eq!(link(1, 0), None);
+  assert_eq!(link(5, 0).unwrap(), r#"["https://a.test/",2,0,6,1]"#);
+  assert_eq!(link(0, 1), link(5, 0));
+  assert_eq!(link(7, 1), None);
+}
+
+#[test]
+fn bold_text_can_be_bright() {
+  let test = Test::new(10, 3);
+  let mut colors = [0x01000000; 19];
+  colors[4] = 0x01aa0000;
+  colors[12] = 0x01ff0000;
+  for (bright, color) in [(false, 0x01aa0000), (true, 0x01ff0000)] {
+    unsafe { omapp_terminal_theme(test.0, colors.as_ptr(), true, 5, bright) };
+    test.feed("\r\x1b[1;31mb\x1b[0;31mn");
+    let (frame, rows) = test.frame();
+    assert_eq!((rows[0].1[0].fg, rows[0].1[1].fg), (color, 0x01aa0000));
+    assert_eq!((frame.cursor, frame.cursor_blinks), (1, 1));
+  }
+  test.feed("\x1b[2 q");
+  assert_eq!(test.frame().0.cursor, 2);
+  test.feed("\x1b[4 q");
+  test.frame();
+  assert!(test.info().starts_with("{\"cursor\":[2,0,true,3]"));
+}
+
+fn image(test: &Test, placement: &Placement) -> Option<([u32; 2], Vec<u8>)> {
+  let (mut size, mut out) = ([0u32; 2], Vec::<u8>::new());
+  unsafe {
+    omapp_terminal_image(
+      test.0,
+      placement.id,
+      placement.image,
+      size.as_mut_ptr(),
+      (&raw mut out).cast(),
+      alloc,
+    )
+  }
+  .then_some((size, out))
+}
+
+fn placed(test: &Test) -> Vec<Placement> {
+  let (frame, _) = test.frame();
+  match frame.placed {
+    0 => Vec::new(),
+    count => unsafe { std::slice::from_raw_parts(frame.placements, count as usize) }.to_vec(),
+  }
+}
+
+fn inline(arguments: &str, file: &[u8]) -> String {
+  let mut data = Vec::new();
+  images::encode(file, &mut data);
+  let data = String::from_utf8(data).unwrap();
+  format!("\x1b]1337;File=inline=1;{arguments}:{data}\x07")
+}
+
+#[test]
+fn sixel_decoder_reads_colors_repeats_and_sizes() {
+  let decode = |data: &str| {
+    // The result does not depend on how the data arrives.
+    let mut whole = Sixel::new(false);
+    whole.feed(data.as_bytes());
+    let mut parts = Sixel::new(false);
+    data.bytes().for_each(|byte| parts.feed(&[byte]));
+    let whole = whole.finish();
+    assert_eq!(whole, parts.finish());
+    whole
+  };
+  let (red, green, none) = ([255, 0, 0, 255], [0, 255, 0, 255], [0; 4]);
+  // A red column of 6 pixels, then the top pixel in green 2 times, and an empty column.
+  let (pixels, size) = decode("#1;2;100;0;0~#2;2;0;100;0!2@?").unwrap();
+  assert_eq!(size, [3, 6]);
+  assert_eq!(pixels[..6], [red, green, green, red, none, none]);
+  // `$` goes to the start of the band, `-` to the next band. The height ends at the last pixel.
+  let (pixels, size) = decode("#1;2;100;0;0@$#2;2;0;100;0A-#1@").unwrap();
+  assert_eq!(size, [1, 7]);
+  assert_eq!(pixels, [red, green, none, none, none, none, red]);
+  // The raster attributes give the least size, and a wide image after a narrow one keeps its rows.
+  let (pixels, size) = decode("\"1;1;2;3#1;2;100;0;0@-!100@").unwrap();
+  assert_eq!(size, [100, 7]);
+  assert_eq!(
+    (pixels[0], pixels[1], pixels[600], pixels[699]),
+    (red, none, red, red)
+  );
+  assert_eq!(decode("\"1;1;4;9#1;2;100;0;0@").unwrap().1, [4, 9]);
+  // HLS starts at blue: 120 is red and 240 is green.
+  let (pixels, _) = decode("#1;1;0;50;100@#1;1;120;50;100@#1;1;240;50;100@").unwrap();
+  assert_eq!(pixels, [[0, 0, 255, 255], red, green]);
+  // Sizes that no terminal shows take no memory.
+  assert_eq!(
+    decode("\"1;1;99999999;99999999#1!99999999~").unwrap().1,
+    [10000, 6]
+  );
+  assert_eq!(decode("!99999999999?"), None);
+  let mut long = Sixel::new(false);
+  for _ in 0..4000 {
+    long.feed(b"!10000~-");
+  }
+  assert!(long.finish().unwrap().0.len() * 4 <= images::LIMIT);
+}
+
+#[test]
+fn base64_and_sizes_of_inline_images() {
+  for file in [&b""[..], b"a", b"ab", b"abc", b"abcd\xff\x00\xfe"] {
+    let mut data = Vec::new();
+    images::encode(file, &mut data);
+    for size in 1..6 {
+      let mut read = Base64::default();
+      data.chunks(size).for_each(|part| read.feed(part));
+      assert_eq!(read.bytes, file);
+    }
+  }
+  let mut read = Base64::default();
+  read.feed(b"YWI=YW\r\nJj");
+  assert_eq!(read.bytes, b"ababc");
+  // An image of 100 by 50 CSS pixels in a grid of 80 by 24 cells of 10 by 20, with 2 pixels for a CSS pixel.
+  let fit = |arguments| images::fit(arguments, [100, 50], [10, 20], [80, 24], 2.);
+  assert_eq!(fit(""), [200., 100.]);
+  assert_eq!(fit("width=auto;height=auto"), [200., 100.]);
+  assert_eq!(fit("width=10"), [100., 50.]);
+  assert_eq!(fit("height=10px"), [40., 20.]);
+  assert_eq!(fit("width=50%"), [400., 200.]);
+  assert_eq!(fit("width=10;height=10"), [100., 50.]);
+  assert_eq!(
+    fit("width=10;height=10;preserveAspectRatio=0"),
+    [100., 200.]
+  );
+  assert_eq!(
+    images::fit("", [1000, 50], [10, 20], [80, 24], 2.),
+    [800., 40.]
+  );
+}
+
+#[test]
+fn sixel_images_are_placed_and_scroll() {
+  let test = Test::new(10, 4);
+  unsafe { omapp_terminal_resize(test.0, 10, 4, 10, 20) };
+  // 12 by 24 pixels are 2 by 2 cells. The sequence comes in parts, and the cursor goes to the last row.
+  let sixel = "\x1bPq#1;2;100;0;0!12~-!12~-!12~-!12~\x1b\\";
+  test.feed("abcd\r\nab");
+  for part in sixel.as_bytes().chunks(3) {
+    test.feed(std::str::from_utf8(part).unwrap());
+  }
+  test.feed("x");
+  let found = placed(&test);
+  assert_eq!(found.len(), 1);
+  let at = found[0];
+  assert_eq!(
+    (at.col, at.row, at.width, at.height, at.layer),
+    (2, 1, 12, 24, 1)
+  );
+  let (size, pixels) = image(&test, &at).unwrap();
+  assert_eq!((size, &pixels[..4]), ([12, 24], &[0, 0, 255, 255][..]));
+  assert_eq!(test.text(false).unwrap(), "abcd\nab\n  x");
+  // It scrolls into the scrollback and back, and `CSI 2 J` removes it.
+  test.feed("\r\n\n\n");
+  assert_eq!(placed(&test)[0].row, -1);
+  test.feed("\n\n");
+  assert_eq!(placed(&test).len(), 0);
+  unsafe { omapp_terminal_control(test.0, SCROLL_TOP, 0.) };
+  assert_eq!(placed(&test)[0].row, 1);
+  unsafe { omapp_terminal_control(test.0, SCROLL_BOTTOM, 0.) };
+  test.feed("\x1b[3J");
+  unsafe { omapp_terminal_control(test.0, SCROLL_TOP, 0.) };
+  assert_eq!(placed(&test).len(), 0);
+  unsafe { omapp_terminal_control(test.0, SCROLL_BOTTOM, 0.) };
+  test.feed(&format!("\x1b[H{sixel}"));
+  assert_eq!(placed(&test).len(), 1);
+  test.feed("\x1b[2J");
+  assert_eq!(placed(&test).len(), 0);
+  // An image at the bottom scrolls the screen.
+  test.feed(&format!("\x1b[4;1H{sixel}"));
+  assert_eq!(placed(&test)[0].row, 2);
+  assert!(test.info().contains("\"cursor\":[0,3,"), "{}", test.info());
+  // The display mode (DECSDM) shows it at the top left and keeps the cursor.
+  test.feed(&format!("\x1b[2J\x1b[3;4H\x1b[?80h{sixel}"));
+  assert_eq!((placed(&test)[0].col, placed(&test)[0].row), (0, 0));
+  assert!(test.info().contains("\"cursor\":[3,2,"), "{}", test.info());
+  // CAN cancels an image, and an ESC that starts another sequence ends it.
+  test.feed("\x1b[2J\x1b[?80l\x1b[H\x1bPq~~\x18A\x1bPq~~\x1b[2CB");
+  assert_eq!(placed(&test).len(), 1);
+  assert_eq!(test.text(false).unwrap().trim_start(), "A  B");
+}
+
+#[test]
+fn inline_images_fit_their_cells() {
+  let test = Test::new(20, 10);
+  unsafe { omapp_terminal_resize(test.0, 20, 10, 10, 20) };
+  // 30 by 50 pixels take 3 by 3 cells and keep their height, and the cursor goes to the right.
+  test.feed(&inline("", b"I\x03\x05\x07"));
+  test.feed("x");
+  let at = placed(&test)[0];
+  assert_eq!((at.col, at.row, at.width, at.height), (0, 0, 30, 50));
+  assert_eq!(image(&test, &at), Some(([30, 50], vec![7; 6000])));
+  assert_eq!(test.text(false).unwrap(), "\n\n   x");
+  // Parts, an argument that keeps the cursor, and a file that is not inline.
+  test.feed("\x1b[2J\x1b[H\x1b]1337;MultipartFile=inline=1;width=2;doNotMoveCursor=1\x07");
+  test.feed("\x1b]1337;FilePart=SQE=\x1b\\\x1b]1337;FilePart=AQk=\x07\x1b]1337;FileEnd\x07y");
+  let at = placed(&test)[0];
+  assert_eq!((at.width, at.height), (20, 20));
+  assert_eq!(test.text(false).unwrap(), "y");
+  test.feed("\x1b[2J\x1b[H\x1b]1337;File=name=eA==:SQEBCQ==\x07\x1b]1337;File=inline=1:AAAA\x07z");
+  assert_eq!(placed(&test).len(), 0);
+  assert_eq!(test.text(false).unwrap(), "z");
+}
+
+#[test]
+fn large_inline_images_get_their_pixels_later() {
+  let test = Test::new(20, 10);
+  unsafe { omapp_terminal_resize(test.0, 20, 10, 10, 20) };
+  let ready = |test: &Test| {
+    for _ in 0..500 {
+      if let Some(found) = placed(test).first().and_then(|at| image(test, at)) {
+        return found;
+      }
+      std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("no pixels");
+  };
+  // 2000 by 1000 pixels show in 200 by 100, so only these stay in memory.
+  test.feed(&inline("", b"I\xc8\x64\x07"));
+  let at = placed(&test)[0];
+  assert_eq!((at.width, at.height), (200, 100));
+  assert_eq!(ready(&test), ([200, 100], vec![7; 80000]));
+  // The pixels come while the other screen is active.
+  test.feed(&format!(
+    "\x1b[2J\x1b[H{}\x1b[?1049h",
+    inline("", b"I\xc8\x64\x08")
+  ));
+  std::thread::sleep(Duration::from_millis(100));
+  assert_eq!(placed(&test).len(), 0);
+  test.feed("\x1b[?1049l");
+  assert_eq!(ready(&test).1[0], 8);
+}
+
+#[test]
+fn image_queries_and_the_option() {
+  let test = Test::new(20, 10);
+  unsafe { omapp_terminal_resize(test.0, 20, 10, 10, 20) };
+  test.poll();
+  test.feed("\x1b[?1;1;0S\x1b[?2;1S\x1b[?2;4;0S\x1b[?3;1;0S\x1b[14t\x1b[16t");
+  let events = test.poll();
+  for answer in [
+    "[?1;0;1024S",
+    "[?2;0;200;200S",
+    "[?2;0;10000;10000S",
+    "[?3;1S",
+    "[4;200;200t",
+    "[6;20;10t",
+  ] {
+    assert!(events.contains(answer), "{answer} in {events}");
+  }
+  test.feed("\x1bPq~~\x1b\\");
+  assert_eq!(placed(&test).len(), 1);
+  unsafe { omapp_terminal_control(test.0, IMAGES, 0.) };
+  assert_eq!(placed(&test).len(), 0);
+  test.poll();
+  test.feed("\x1bPq~~\x1b\\\x1b[?1;1;0S\x1b_Ga=T,f=32,s=1,v=1,i=3;AAAAAA==\x1b\\a");
+  test.feed(&inline("", b"I\x03\x05\x07"));
+  assert_eq!(placed(&test).len(), 0);
+  assert!(!test.poll().contains("data"));
+  assert_eq!(test.text(false).unwrap(), "a");
+  unsafe { omapp_terminal_control(test.0, IMAGES, 1.) };
+  test.feed("\x1bPq~~\x1b\\");
+  assert_eq!(placed(&test).len(), 1);
+}
+
+#[test]
+fn the_app_answers_for_kitty_files() {
+  let test = Test::new(20, 4);
+  let answer = |id: u32, kind: u32, data: &[u8]| unsafe {
+    omapp_terminal_file(test.0, id, kind, data.as_ptr(), data.len());
+  };
+  let path = std::env::temp_dir().join(format!("omapp-image-{}", std::process::id()));
+  std::fs::write(&path, [1, 2, 3, 4]).unwrap();
+  let mut name = Vec::new();
+  images::encode(path.to_str().unwrap().as_bytes(), &mut name);
+  let name = String::from_utf8(name).unwrap();
+  let file = |id: u32| format!("\x1b_Ga=T,t=f,f=32,s=1,v=1,i={id},S=4,O=0;{name}\x1b\\");
+  // Without an app that answers, no file is read.
+  test.feed(&file(1));
+  assert!(test.poll().contains("EINVAL"));
+  assert_eq!(placed(&test).len(), 0);
+  unsafe { omapp_terminal_control(test.0, FILES, 1.) };
+  // The output waits for each answer.
+  test.feed(&format!("a{}b{}c{}d", file(2), file(3), file(4)));
+  let events = test.poll();
+  assert!(
+    events.contains("[\"file\",1,\"file\",") && events.contains(",0,4]"),
+    "{events}"
+  );
+  assert_eq!(test.text(false).unwrap(), "a");
+  answer(9, REFUSE, b"");
+  assert_eq!(test.text(false).unwrap(), "a");
+  answer(1, REFUSE, b"");
+  let events = test.poll();
+  assert!(
+    events.contains("i=2;EINVAL") && events.contains("[\"file\",2,"),
+    "{events}"
+  );
+  assert_eq!(test.text(false).unwrap(), "ab");
+  answer(2, BYTES, &[5, 6, 7, 8]);
+  assert!(test.poll().contains("i=3;OK"));
+  answer(3, READ, b"");
+  assert!(test.poll().contains("i=4;OK"));
+  assert!(test.text(false).unwrap().ends_with('d'));
+  let mut found = placed(&test);
+  found.sort_by_key(|at| at.id);
+  let pixels: Vec<_> = found.iter().map(|at| image(&test, at).unwrap().1).collect();
+  assert_eq!(pixels, [[7, 6, 5, 8], [3, 2, 1, 4]]);
+  // A large PNG file decodes on another thread, and the output after it waits.
+  test.feed(&format!(
+    "\x1b[2J\x1b[H\x1b_Ga=T,t=t,f=100,i=5;{name}\x1b\\"
+  ));
+  test.feed("end");
+  assert!(test.poll().contains("\"temporary-file\""));
+  answer(4, BYTES, &[0; 70000]);
+  for _ in 0..500 {
+    if test.text(false).unwrap().contains("end") {
+      break;
+    }
+    std::thread::sleep(Duration::from_millis(2));
+  }
+  assert_eq!(test.text(false).unwrap(), " end");
+  assert_eq!(
+    image(&test, &placed(&test)[0]),
+    Some(([1, 1], vec![3, 2, 1, 4]))
+  );
+  // Old output gets no reply.
+  let old = file(7);
+  unsafe { omapp_terminal_write(test.0, REPLAY, old.as_ptr(), old.len()) };
+  assert!(test.poll().contains("[\"file\",5,"));
+  answer(5, BYTES, &[5, 6, 7, 8]);
+  assert!(!test.poll().contains("i=7"));
+  // An app that stops to answer refuses the file.
+  test.feed(&format!("{}!", file(6)));
+  unsafe { omapp_terminal_control(test.0, FILES, 0.) };
+  assert!(test.poll().contains("i=6;EINVAL"));
+  assert!(test.text(false).unwrap().ends_with('!'));
+  std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn image_speed() {
+  // 1000 by 1000 pixels in 256 colors with much noise, as img2sixel writes a photo.
+  let mut data = String::from("\"1;1;1000;1000");
+  for color in 0..256 {
+    data.push_str(&format!(
+      "#{color};2;{};{};{}",
+      color % 101,
+      color * 7 % 101,
+      color * 13 % 101
+    ));
+  }
+  for band in 0..167 {
+    for pass in 0..32 {
+      let _ = write!(data, "#{}", (band * 5 + pass * 7) % 256);
+      for x in 0..250 {
+        let bits = (x * 7 + pass * 13 + band) % 64;
+        if x % 3 == 0 {
+          let _ = write!(data, "!2{}", (63 + bits as u8) as char);
+        } else {
+          data.push((63 + bits as u8) as char);
+        }
+      }
+      data.push('$');
+    }
+    data.push('-');
+  }
+  let start = Instant::now();
+  let mut sixel = Sixel::new(false);
+  sixel.feed(data.as_bytes());
+  let size = sixel.finish().unwrap().1;
+  eprintln!(
+    "Sixel {size:?} of {} KB: {:?}",
+    data.len() / 1000,
+    start.elapsed()
+  );
+  let test = Test::new(80, 24);
+  let start = Instant::now();
+  test.feed(&format!("\x1bPq{data}\x1b\\"));
+  eprintln!("Sixel to its place: {:?}", start.elapsed());
+  let bytes = vec![9; 8 << 20];
+  let mut text = Vec::new();
+  images::encode(&bytes, &mut text);
+  let start = Instant::now();
+  let mut read = Base64::default();
+  read.feed(&text);
+  eprintln!("Base64 of 8 MB: {:?}", start.elapsed());
+  let output =
+    "\x1b[38;5;12mword\x1b[0m and \x1b[1mmore\x1b[0m text in a line of output\r\n".repeat(400_000);
+  for images in [0., 1., 0., 1.] {
+    let test = Test::new(80, 24);
+    unsafe { omapp_terminal_control(test.0, IMAGES, images) };
+    let start = Instant::now();
+    for part in output.as_bytes().chunks(65536) {
+      unsafe { omapp_terminal_write(test.0, OUTPUT, part.as_ptr(), part.len()) };
+    }
+    eprintln!(
+      "{} MB of output, images {images}: {:?}",
+      output.len() >> 20,
+      start.elapsed()
+    );
+  }
 }

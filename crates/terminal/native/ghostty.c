@@ -3,6 +3,7 @@
 #include <ghostty/vt.h>
 #include "terminal_records.h"
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,11 +23,40 @@ typedef uint8_t *(*VtAlloc)(void *out, size_t len);
 typedef struct {
   uint16_t cols, rows, cursor_x, cursor_y;
   uint8_t cursor_visible, alternate, mouse, bottom;
+  // The cursor of the last frame, as for vt_theme, or 0.
+  uint8_t cursor_style;
   uint64_t total, offset;
   GhosttyString title, pwd;
   uint32_t selection[4];
   bool selected;
+  // One bit for each mode of the list in vt_info, and the flags of the Kitty keyboard protocol.
+  uint32_t modes, kitty;
 } VtInfo;
+
+// A range of cells that the app marks. The colors are 0 for none, and an underline of 1 has the color of the text.
+typedef struct {
+  uint32_t set, color, background, underline;
+  GhosttyTerminalScreen screen;
+  GhosttyTrackedGridRef from, to;
+} Mark;
+
+// The cells of a mark in one row of the viewport.
+typedef struct {
+  uint16_t y, from, to;
+  uint32_t color, background, underline;
+} Span;
+
+// An image that src/images.rs read. It fills the part `width` by `height` of its cells.
+typedef struct {
+  uint64_t generation;
+  float width, height;
+  uint32_t id;
+  GhosttyTerminalScreen screen;
+  // The pixels come later. They wait here while the other screen is active.
+  bool waiting;
+  uint8_t *pixels;
+  size_t len;
+} Own;
 
 typedef struct {
   GhosttyTerminal terminal;
@@ -46,6 +76,7 @@ typedef struct {
   bool dark;
   // Reset and theme changes set it under the lock, and vt_frame_end takes it without the lock.
   atomic_bool full;
+  atomic_uchar cursor_style;
   uint64_t ticked;
   uint16_t *ys;
   size_t ys_cap;
@@ -63,6 +94,30 @@ typedef struct {
   // For each cell of the screen, 1 when it is part of the link under the pointer.
   uint8_t *linked;
   size_t linked_cap;
+  Mark *marks;
+  size_t marks_len, marks_cap;
+  // The marks in the viewport of the last frame. Only the thread that draws uses them.
+  Span *spans;
+  size_t spans_len, spans_cap;
+  // A copy of the terminal that shows the normal screen, while the alternate screen is active. A change of the
+  // terminal frees it.
+  GhosttyTerminal normal;
+  // What the rows are read from, and its colors.
+  GhosttyTerminal source;
+  GhosttyColorRgb palette[256];
+  uint16_t attributes[64];
+  size_t attributes_len;
+  bool bold_bright;
+  // The default style of the cursor, as the digit of DECSCUSR.
+  char cursor;
+  // Takes the reply to a query of this file.
+  char *probe;
+  size_t probe_len;
+  Own *own;
+  size_t own_len, own_cap;
+  // A copy for the last frame. Only the thread that draws uses it.
+  Own *shown;
+  size_t shown_len, shown_cap;
 } Vt;
 
 static bool (*decode_png)(const uint8_t *data, size_t len, uint32_t *size, void *out, VtAlloc alloc);
@@ -101,7 +156,49 @@ void vt_png(bool (*decode)(const uint8_t *data, size_t len, uint32_t *size, void
 
 static void on_write(GhosttyTerminal terminal, void *user, const uint8_t *data, size_t len) {
   Vt *vt = user;
+  if (vt->probe) {
+    vt->probe_len = len < 32 ? len : 32;
+    memcpy(vt->probe, data, vt->probe_len);
+    return;
+  }
   vt->host.reply(vt->host.user, data, len);
+}
+
+static bool on_attributes(GhosttyTerminal terminal, void *user, GhosttyDeviceAttributes *attributes) {
+  Vt *vt = user;
+  if (!vt->attributes_len) return false;
+  memset(attributes, 0, sizeof(*attributes));
+  attributes->primary.conformance_level = vt->attributes[0];
+  attributes->primary.num_features = vt->attributes_len - 1;
+  memcpy(attributes->primary.features, vt->attributes + 1, (vt->attributes_len - 1) * sizeof(uint16_t));
+  attributes->secondary.device_type = GHOSTTY_DA_DEVICE_TYPE_VT220;
+  return true;
+}
+
+// Sets the answer to the device attributes query (DA1): the level and the features, 64 at most.
+void vt_attributes(Vt *vt, const uint16_t *codes, size_t len) {
+  vt->attributes_len = len < 64 ? len : 64;
+  memcpy(vt->attributes, codes, vt->attributes_len * sizeof(uint16_t));
+}
+
+// Removes the marks of a set, or all with 0.
+void vt_unmark(Vt *vt, uint32_t set) {
+  size_t kept = 0;
+  for (size_t i = 0; i < vt->marks_len; i++) {
+    if (set && vt->marks[i].set != set) {
+      vt->marks[kept++] = vt->marks[i];
+      continue;
+    }
+    ghostty_tracked_grid_ref_free(vt->marks[i].from);
+    ghostty_tracked_grid_ref_free(vt->marks[i].to);
+  }
+  vt->marks_len = kept;
+}
+
+// The copy of the normal screen is old after a change.
+static void forget_normal(Vt *vt) {
+  ghostty_terminal_free(vt->normal);
+  vt->normal = NULL;
 }
 
 static void on_bell(GhosttyTerminal terminal, void *user) {
@@ -179,6 +276,13 @@ static bool on_scheme(GhosttyTerminal terminal, void *user, GhosttyColorScheme *
 
 void vt_free(Vt *vt) {
   if (!vt) return;
+  forget_normal(vt);
+  for (size_t i = 0; i < vt->own_len; i++) free(vt->own[i].pixels);
+  free(vt->own);
+  free(vt->shown);
+  vt_unmark(vt, 0);
+  free(vt->marks);
+  free(vt->spans);
   for (int i = 0; i < 4; i++) ghostty_selection_gesture_event_free(vt->gestures[i]);
   ghostty_selection_gesture_free(vt->gesture, vt->terminal);
   ghostty_mouse_event_free(vt->mouse_event);
@@ -208,6 +312,7 @@ Vt *vt_new(uint16_t cols, uint16_t rows, const VtHost *host) {
   vt->rows = rows;
   vt->cell_w = 8;
   vt->cell_h = 16;
+  vt->cursor = '2';
   atomic_init(&vt->full, true);
   GhosttyTerminal terminal = NULL;
   bool ok = ghostty_terminal_new(NULL, &terminal, cols, rows) == GHOSTTY_SUCCESS;
@@ -250,6 +355,10 @@ Vt *vt_new(uint16_t cols, uint16_t rows, const VtHost *host) {
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_scheme);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)on_copy);
+  ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES, (const void *)on_attributes);
+  // A copy of the terminal in the middle of a sequence needs the bytes of the sequence.
+  size_t continuation = 1 << 16;
+  ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &continuation);
   // The default of 10 MB is less than one image of the size of a large window.
   uint64_t limit = 64 << 20;
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &limit);
@@ -257,11 +366,13 @@ Vt *vt_new(uint16_t cols, uint16_t rows, const VtHost *host) {
 }
 
 void vt_write(Vt *vt, const uint8_t *data, size_t len) {
+  forget_normal(vt);
   ghostty_terminal_vt_write(vt->terminal, data, len);
 }
 
 // Clears the screen and the scrollback, and sets all modes to their defaults.
 void vt_reset(Vt *vt) {
+  forget_normal(vt);
   ghostty_terminal_reset(vt->terminal);
   atomic_store_explicit(&vt->full, true, memory_order_release);
 }
@@ -271,6 +382,7 @@ void vt_resize(Vt *vt, uint16_t cols, uint16_t rows, uint32_t cell_w, uint32_t c
   vt->rows = rows;
   vt->cell_w = cell_w;
   vt->cell_h = cell_h;
+  forget_normal(vt);
   ghostty_terminal_resize(vt->terminal, cols, rows, cell_w, cell_h);
 }
 
@@ -284,8 +396,16 @@ static GhosttyColorRgb rgb(uint32_t color) {
   return (GhosttyColorRgb){color >> 16, color >> 8, color};
 }
 
-// colors: foreground, background, cursor, then the first 16 palette colors.
-void vt_theme(Vt *vt, const uint32_t *colors, bool dark) {
+// colors: foreground, background, cursor, then the first 16 palette colors. cursor: the style of a program that
+// sets none, as 1 bar, 2 block, 3 underline, and 4 more when it blinks. bold_bright: bold text in one of the
+// first 8 palette colors gets the bright color.
+void vt_theme(Vt *vt, const uint32_t *colors, bool dark, uint32_t cursor, bool bold_bright) {
+  GhosttyCursorStyle style = (cursor & 3) - 1;
+  bool blink = cursor & 4;
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style);
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
+  vt->bold_bright = bold_bright;
+  vt->cursor = '0' + (style == GHOSTTY_CURSOR_STYLE_BAR ? 6 : style == GHOSTTY_CURSOR_STYLE_BLOCK ? 2 : 4) - blink;
   GhosttyColorRgb color = rgb(colors[0]);
   ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &color);
   color = rgb(colors[1]);
@@ -733,9 +853,256 @@ int32_t vt_row(Vt *vt, uint32_t y, uint32_t *points, uint16_t *cols, size_t cap,
   return (wrap ? 1 : 0) | (prompt == GHOSTTY_ROW_SEMANTIC_PROMPT ? 2 : 0);
 }
 
-// Sets the most bytes that the scrollback keeps.
-void vt_scrollback(Vt *vt, size_t bytes) {
+// Sets the most bytes and the most rows that the scrollback keeps. SIZE_MAX is no limit.
+void vt_scrollback(Vt *vt, size_t bytes, size_t lines) {
+  forget_normal(vt);
   ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &bytes);
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines);
+}
+
+static bool alternate(Vt *vt) {
+  GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+  return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+}
+
+// The terminal with its normal screen active. The library reads only the active screen, so behind the alternate
+// screen this is a copy that left it. Returns NULL when the terminal can't be copied.
+static GhosttyTerminal normal_of(Vt *vt) {
+  if (!alternate(vt)) return vt->terminal;
+  if (vt->normal) return vt->normal;
+  uint8_t *data = NULL;
+  size_t len = 0;
+  GhosttySnapshotDecoder decoder = NULL;
+  if (ghostty_snapshot_encode_alloc(vt->terminal, NULL, &data, &len) != GHOSTTY_SUCCESS) return NULL;
+  if (ghostty_snapshot_decoder_new_buf(NULL, &decoder, data, len) == GHOSTTY_SUCCESS) {
+    uint64_t images = 0;
+    ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images);
+    if (ghostty_snapshot_decoder_decode(decoder, &vt->normal) != GHOSTTY_SUCCESS) vt->normal = NULL;
+    ghostty_snapshot_decoder_free(decoder);
+  }
+  ghostty_free(NULL, data, len);
+  if (vt->normal) {
+    // CAN ends a sequence that is not complete.
+    const char *leave = mode(vt, GHOSTTY_MODE_ALT_SCREEN_SAVE_CURSOR_CLEAR_ENTER) ? "\x18\x1b[?1049l"
+                        : mode(vt, GHOSTTY_MODE_ALT_SCREEN)                      ? "\x18\x1b[?1047l"
+                                                                                : "\x18\x1b[?47l";
+    ghostty_terminal_vt_write(vt->normal, (const uint8_t *)leave, strlen(leave));
+  }
+  return vt->normal;
+}
+
+// Starts a read of rows with vt_line, from the active screen or from the normal one. Returns the count of rows
+// with the scrollback, or -1.
+int64_t vt_lines(Vt *vt, bool normal) {
+  vt->source = normal ? normal_of(vt) : vt->terminal;
+  size_t total = 0;
+  if (!vt->source ||
+      ghostty_terminal_get(vt->source, GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &total) != GHOSTTY_SUCCESS)
+    return -1;
+  ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, vt->palette);
+  return total;
+}
+
+static uint32_t color(GhosttyColorRgb rgb) {
+  return 0x01000000u | (uint32_t)rgb.r << 16 | (uint32_t)rgb.g << 8 | rgb.b;
+}
+
+static uint32_t style_color(Vt *vt, GhosttyStyleColor value) {
+  return value.tag == GHOSTTY_STYLE_COLOR_RGB       ? color(value.value.rgb)
+         : value.tag == GHOSTTY_STYLE_COLOR_PALETTE ? color(vt->palette[value.value.palette])
+                                                    : 0;
+}
+
+// Reads row `y` after vt_lines, from the top of the scrollback. It writes the codepoints up to the last cell with
+// text and the column of each, `cap` at most, and their count to `len`. An empty cell between is a space, and the
+// spacer of a wide cell has none. `width` gets the count of columns that the text takes. `styles` is NULL or has
+// one cell for each column, and gets the colors and the flags. Returns -1 for a row that is not there, or else bit
+// 0 when the row continues the row above.
+int32_t vt_line(Vt *vt, uint32_t y, uint32_t *points, uint16_t *cols, size_t cap, size_t *len, uint16_t *width,
+                VtCell *styles) {
+  GhosttyGridRef ref = {0};
+  GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_SCREEN};
+  point.value.coordinate.y = y;
+  GhosttyRow row = 0;
+  *len = *width = 0;
+  if (ghostty_terminal_grid_ref(vt->source, point, &ref) != GHOSTTY_SUCCESS ||
+      ghostty_grid_ref_row(&ref, &row) != GHOSTTY_SUCCESS)
+    return -1;
+  bool wrapped = false, graphemes = false;
+  ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &wrapped);
+  ghostty_row_get(row, GHOSTTY_ROW_DATA_GRAPHEME, &graphemes);
+  size_t end = 0, count = 0;
+  for (uint16_t x = 0; x < vt->cols && count < cap; x++) {
+    ref.x = x;
+    GhosttyCell cell = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+    uint32_t code = 0;
+    bool styled = false;
+    if (ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS) break;
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag);
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_STYLING, &styled);
+    if (styles) {
+      memset(styles + x, 0, sizeof(VtCell));
+      GhosttyStyle style;
+      if (styled && ghostty_grid_ref_style(&ref, &style) == GHOSTTY_SUCCESS) {
+        styles[x].fg = style_color(vt, style.fg_color);
+        styles[x].bg = style_color(vt, style.bg_color);
+        styles[x].underline = style_color(vt, style.underline_color);
+        styles[x].flags = style.flags & 0x7ff;
+      }
+      // An erased cell has its background in place of text.
+      GhosttyColorRgb background;
+      GhosttyColorPaletteIndex index = 0;
+      if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB &&
+          ghostty_cell_get(cell, GHOSTTY_CELL_DATA_COLOR_RGB, &background) == GHOSTTY_SUCCESS)
+        styles[x].bg = color(background);
+      if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE &&
+          ghostty_cell_get(cell, GHOSTTY_CELL_DATA_COLOR_PALETTE, &index) == GHOSTTY_SUCCESS)
+        styles[x].bg = color(vt->palette[index]);
+    }
+    if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+    size_t more = 0;
+    if (!graphemes || ghostty_grid_ref_graphemes(&ref, points + count, cap - count, &more) != GHOSTTY_SUCCESS ||
+        !more) {
+      if (tag == GHOSTTY_CELL_CONTENT_CODEPOINT || tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME)
+        ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &code);
+      points[count] = code ? code : ' ';
+      more = 1;
+    } else {
+      code = points[count];
+    }
+    for (size_t i = 0; i < more; i++) cols[count + i] = x;
+    count += more;
+    if (code) {
+      end = count;
+      *width = x + (wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : 1);
+    }
+  }
+  *len = end;
+  return wrapped;
+}
+
+static GhosttyPoint cell_at(uint32_t x, uint32_t y) {
+  GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_SCREEN};
+  point.value.coordinate.x = x;
+  point.value.coordinate.y = y;
+  return point;
+}
+
+// Finds the link (OSC 8) of a cell, as x and y from the top of the scrollback. It writes its first and last cell to
+// `range`, and returns the URL, which the caller frees with free().
+uint8_t *vt_link(Vt *vt, uint32_t x, uint32_t y, size_t *len, uint32_t *range) {
+  uint8_t *url = NULL, *other = NULL;
+  size_t cap = 0, other_cap = 0;
+  if (x >= vt->cols || !(*len = link_at(vt, cell_at(x, y), &url, &cap))) {
+    free(url);
+    return NULL;
+  }
+  range[0] = range[2] = x;
+  range[1] = range[3] = y;
+  // A link can go on in the next row. The limit keeps a screen full of one link cheap.
+  for (int end = 0; end < 2; end++)
+    for (size_t i = 0; i < 8192; i++) {
+      uint32_t at_x = range[end * 2], at_y = range[end * 2 + 1];
+      if (end) {
+        if (++at_x == vt->cols) at_x = 0, at_y++;
+      } else {
+        if (!at_x && !at_y) break;
+        if (at_x) at_x--;
+        else at_x = vt->cols - 1, at_y--;
+      }
+      if (link_at(vt, cell_at(at_x, at_y), &other, &other_cap) != *len || memcmp(url, other, *len)) break;
+      range[end * 2] = at_x;
+      range[end * 2 + 1] = at_y;
+    }
+  free(other);
+  return url;
+}
+
+// Follows a row of the active screen, counted from the top of the scrollback. Returns NULL when it is not there.
+void *vt_track(Vt *vt, uint32_t y) {
+  GhosttyTrackedGridRef ref = NULL;
+  return ghostty_terminal_grid_ref_track(vt->terminal, cell_at(0, y), &ref) == GHOSTTY_SUCCESS ? ref : NULL;
+}
+
+// The row now, or -1 when it is gone.
+int64_t vt_tracked(void *ref) {
+  GhosttyPointCoordinate at;
+  return ghostty_tracked_grid_ref_point(ref, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS ? (int64_t)at.y : -1;
+}
+
+void vt_untrack(void *ref) {
+  ghostty_tracked_grid_ref_free(ref);
+}
+
+// Adds `count` marks to a set. Each has 7 numbers: the first cell and the last cell as x and y from the top of the
+// scrollback, the color, the background and the underline.
+void vt_mark(Vt *vt, uint32_t set, const uint32_t *marks, size_t count) {
+  if (vt->marks_len + count > vt->marks_cap) {
+    Mark *grown = realloc(vt->marks, (vt->marks_len + count) * sizeof(Mark));
+    if (!grown) return;
+    vt->marks = grown;
+    vt->marks_cap = vt->marks_len + count;
+  }
+  GhosttyTerminalScreen screen = alternate(vt) ? GHOSTTY_TERMINAL_SCREEN_ALTERNATE : GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  for (; count--; marks += 7) {
+    Mark mark = {set, marks[4], marks[5], marks[6], screen, NULL, NULL};
+    if (ghostty_terminal_grid_ref_track(vt->terminal, cell_at(marks[0], marks[1]), &mark.from) != GHOSTTY_SUCCESS)
+      continue;
+    if (ghostty_terminal_grid_ref_track(vt->terminal, cell_at(marks[2], marks[3]), &mark.to) != GHOSTTY_SUCCESS) {
+      ghostty_tracked_grid_ref_free(mark.from);
+      continue;
+    }
+    vt->marks[vt->marks_len++] = mark;
+  }
+}
+
+// Finds the marks in the viewport. Returns true when they are not as in the last frame.
+static bool find_spans(Vt *vt) {
+  size_t count = 0;
+  bool changed = false;
+  GhosttyTerminalScreen screen = alternate(vt) ? GHOSTTY_TERMINAL_SCREEN_ALTERNATE : GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  for (size_t i = 0; i < vt->marks_len; i++) {
+    const Mark *mark = vt->marks + i;
+    GhosttyPointCoordinate a, b;
+    if (mark->screen != screen ||
+        ghostty_tracked_grid_ref_point(mark->from, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS ||
+        ghostty_tracked_grid_ref_point(mark->to, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS)
+      continue;
+    uint32_t top = vt->scroll[1];
+    for (uint32_t y = a.y > top ? a.y : top; y <= b.y && y < top + vt->rows; y++) {
+      Span span = {0};
+      span.y = y - top;
+      span.from = y == a.y ? a.x : 0;
+      span.to = y == b.y ? b.x : vt->cols - 1;
+      span.color = mark->color, span.background = mark->background, span.underline = mark->underline;
+      if (count == vt->spans_cap) {
+        size_t cap = vt->spans_cap ? vt->spans_cap * 2 : 16;
+        Span *grown = realloc(vt->spans, cap * sizeof(Span));
+        if (!grown) break;
+        vt->spans = grown;
+        vt->spans_cap = cap;
+      }
+      changed |= count >= vt->spans_len || memcmp(vt->spans + count, &span, sizeof(span));
+      vt->spans[count++] = span;
+    }
+  }
+  changed |= count != vt->spans_len;
+  vt->spans_len = count;
+  return changed;
+}
+
+// Sets the characters that end a word for a double click, or the default ones with a length of 0.
+void vt_separators(Vt *vt, const uint32_t *points, size_t len) {
+  GhosttyCodepoints list = {points, len};
+  static const int events[3] = {0, 2, 3};
+  for (int i = 0; i < 3; i++)
+    ghostty_selection_gesture_event_set(vt->gestures[events[i]],
+                                        GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS,
+                                        len ? &list : NULL);
 }
 
 void vt_select(Vt *vt, bool all) {
@@ -762,6 +1129,136 @@ bool vt_text(Vt *vt, bool selected, uint8_t **text, size_t *len) {
   return ok;
 }
 
+typedef void (*VtOut)(void *user, const uint8_t *data, size_t len);
+
+// Formats the rows `from..=to` of the active screen of a terminal as VT text.
+static bool format(GhosttyTerminal terminal, const uint32_t *rows, uint16_t cols, GhosttyFormatterExtras extras,
+                   uint8_t **text, size_t *len) {
+  GhosttySelection selection = {0};
+  GhosttyFormatter formatter = NULL;
+  *text = NULL;
+  *len = 0;
+  if (ghostty_terminal_grid_ref(terminal, cell_at(0, rows[0]), &selection.start) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_grid_ref(terminal, cell_at(cols - 1, rows[1]), &selection.end) != GHOSTTY_SUCCESS ||
+      ghostty_formatter_terminal_new(NULL, &formatter, terminal) != GHOSTTY_SUCCESS)
+    return false;
+  GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_VT;
+  bool unwrap = true, trim = false;
+  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
+  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
+  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
+  ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+  bool ok = ghostty_formatter_format_alloc(formatter, NULL, text, len) == GHOSTTY_SUCCESS;
+  ghostty_formatter_free(formatter);
+  return ok;
+}
+
+// Writes the state in `extras` without the rows. The library gives the modes before the rows and all other state
+// after them, so this formats one row with the state and takes the row away. `modes` writes only the modes.
+static bool format_state(GhosttyTerminal terminal, uint32_t row, uint16_t cols, GhosttyFormatterExtras extras,
+                         bool modes, void *user, VtOut write) {
+  const uint32_t rows[2] = {row, row};
+  uint8_t *plain, *before, *all = NULL;
+  size_t plain_len, before_len, len = 0;
+  bool ok = format(terminal, rows, cols, 0, &plain, &plain_len);
+  ok = format(terminal, rows, cols, extras & GHOSTTY_FORMATTER_EXTRA_MODES, &before, &before_len) && ok;
+  ok = ok && (modes || format(terminal, rows, cols, extras, &all, &len)) && before_len >= plain_len;
+  if (ok && !modes && len >= before_len) write(user, all + before_len, len - before_len);
+  // Each mode is `ESC [ ? n h` or `ESC [ n l`.
+  for (size_t at = 0, end; ok && modes && at < before_len - plain_len; at = end) {
+    for (end = at; end < before_len && before[end] != 'h' && before[end] != 'l'; end++) {}
+    end++;
+    // Not the modes that change the screen, the cursor save, the column count, the blink of the cursor, which
+    // comes with its style, and a synchronized update, which nobody would end.
+    static const char *const skipped[] = {"\x1b[?47", "\x1b[?1047", "\x1b[?1048", "\x1b[?1049", "\x1b[?3",
+                                          "\x1b[?40", "\x1b[?12", "\x1b[?2026"};
+    bool skip = end > before_len;
+    for (size_t i = 0; i < sizeof(skipped) / sizeof(skipped[0]); i++)
+      skip |= strlen(skipped[i]) == end - at - 1 && !memcmp(skipped[i], before + at, end - at - 1);
+    if (!skip) write(user, before + at, end - at);
+  }
+  ghostty_free(NULL, plain, plain_len);
+  ghostty_free(NULL, before, before_len);
+  ghostty_free(NULL, all, len);
+  return ok;
+}
+
+// Writes VT text that restores the screens, the scrollback of the normal screen up to `scrollback` rows, the modes
+// and the cursor in a new terminal of the same size. Returns false when the library can't read the terminal.
+bool vt_serialize(Vt *vt, size_t scrollback, void *user, VtOut write) {
+  GhosttyTerminal terminal = vt->terminal, normal = normal_of(vt);
+  if (!normal) return false;
+  uint8_t *text = NULL;
+  size_t len = 0;
+  for (int i = 0; i < 2; i++) {
+    GhosttyTerminal screen = i ? terminal : normal;
+    if (i && terminal == normal) break;
+    size_t total = 0;
+    ghostty_terminal_get(screen, GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, &total);
+    if (total < vt->rows) return false;
+    size_t history = total - vt->rows;
+    uint32_t rows[2] = {i ? history : history > scrollback ? history - scrollback : 0, total - 1};
+    if (!format(screen, rows, vt->cols, 0, &text, &len)) return false;
+    write(user, text, len);
+    ghostty_free(NULL, text, len);
+    if (!i && screen != terminal) {
+      if (!format_state(screen, total - 1, vt->cols,
+                        GHOSTTY_FORMATTER_EXTRA_CURSOR | GHOSTTY_FORMATTER_EXTRA_STYLE |
+                            GHOSTTY_FORMATTER_EXTRA_PROTECTION,
+                        false, user, write))
+        return false;
+      const char *enter = mode(vt, GHOSTTY_MODE_ALT_SCREEN_SAVE_CURSOR_CLEAR_ENTER) ? "\x1b[?1049h"
+                          : mode(vt, GHOSTTY_MODE_ALT_SCREEN)                      ? "\x1b[?1047h"
+                                                                                  : "\x1b[?47h";
+      write(user, (const uint8_t *)enter, strlen(enter));
+      write(user, (const uint8_t *)"\x1b[0m\x1b[0\"q\x1b[H", 12);
+    } else {
+      // The colors that the program changed.
+      static const GhosttyTerminalData pairs[3][2] = {
+          {GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT},
+          {GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT},
+          {GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT},
+      };
+      GhosttyColorRgb now[259], usual[259];
+      memset(now, 0, sizeof(now));
+      memset(usual, 0, sizeof(usual));
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, now);
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, usual);
+      for (int c = 0; c < 3; c++) {
+        ghostty_terminal_get(terminal, pairs[c][0], &now[256 + c]);
+        ghostty_terminal_get(terminal, pairs[c][1], &usual[256 + c]);
+      }
+      for (int c = 0; c < 259; c++) {
+        if (!memcmp(&now[c], &usual[c], sizeof(now[c]))) continue;
+        char set[48];
+        int size = snprintf(set, sizeof(set), c < 256 ? "\x1b]4;%d;rgb:%02x/%02x/%02x\x1b\\"
+                                                      : "\x1b]%d;rgb:%02x/%02x/%02x\x1b\\",
+                            c < 256 ? c : c - 246, now[c].r, now[c].g, now[c].b);
+        write(user, (const uint8_t *)set, size);
+      }
+      // Only a query gives the style of the cursor, and it can't be in the middle of a sequence.
+      bool ground = false;
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_VT_GROUND, &ground);
+      char reply[32] = {0};
+      vt->probe = reply;
+      vt->probe_len = 0;
+      if (ground) ghostty_terminal_vt_write(terminal, (const uint8_t *)"\x1bP$q q\x1b\\", 8);
+      vt->probe = NULL;
+      // `ESC P 1 $ r n SP q ESC \`, where n is 1 and 2 for a block, 3 and 4 for an underline, and 5 and 6 for a bar.
+      if (vt->probe_len > 7 && reply[5] >= '1' && reply[5] <= '6' && reply[5] != vt->cursor)
+        write(user, (const uint8_t[]){0x1b, '[', reply[5], ' ', 'q'}, 5);
+      const GhosttyFormatterExtras state =
+          GHOSTTY_FORMATTER_EXTRAS_ALL &
+          ~(GHOSTTY_FORMATTER_EXTRA_PALETTE | GHOSTTY_FORMATTER_EXTRA_TABSTOPS | GHOSTTY_FORMATTER_EXTRA_PWD);
+      if (!format_state(terminal, total - 1, vt->cols, state, true, user, write) ||
+          !format_state(terminal, total - 1, vt->cols, state, false, user, write))
+        return false;
+    }
+  }
+  return true;
+}
+
 void vt_text_free(uint8_t *text, size_t len) {
   ghostty_free(NULL, text, len);
 }
@@ -779,6 +1276,7 @@ void vt_info(Vt *vt, VtInfo *info) {
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &info->cursor_y);
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE, &flag);
   info->cursor_visible = flag;
+  info->cursor_style = atomic_load_explicit(&vt->cursor_style, memory_order_relaxed);
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
   info->alternate = screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
   flag = false;
@@ -792,6 +1290,20 @@ void vt_info(Vt *vt, VtInfo *info) {
   info->offset = bar.offset;
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_TITLE, &info->title);
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_PWD, &info->pwd);
+  // The bits of VtInfo.modes, in this order.
+  const GhosttyMode modes[] = {
+      GHOSTTY_MODE_CURSOR_KEYS,        GHOSTTY_MODE_KEYPAD_KEYS,        GHOSTTY_MODE_BRACKETED_PASTE,
+      GHOSTTY_MODE_FOCUS_EVENT,        GHOSTTY_MODE_INSERT,             GHOSTTY_MODE_ORIGIN,
+      GHOSTTY_MODE_WRAPAROUND,         GHOSTTY_MODE_REVERSE_WRAP,       GHOSTTY_MODE_SYNCHRONIZED_OUTPUT,
+      GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL, GHOSTTY_MODE_REPORT_COLOR_SCHEME, GHOSTTY_MODE_MOUSE_EVENT_X10,
+      GHOSTTY_MODE_MOUSE_EVENT_NORMAL, GHOSTTY_MODE_MOUSE_EVENT_BUTTON, GHOSTTY_MODE_MOUSE_EVENT_ANY,
+      GHOSTTY_MODE_MOUSE_FORMAT_UTF8,  GHOSTTY_MODE_MOUSE_FORMAT_URXVT, GHOSTTY_MODE_MOUSE_FORMAT_SGR,
+      GHOSTTY_MODE_MOUSE_FORMAT_SGR_PIXELS,
+  };
+  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) info->modes |= (uint32_t)mode(vt, modes[i]) << i;
+  uint8_t kitty = 0;
+  ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty);
+  info->kitty = kitty;
   GhosttySelection selection = {0};
   GhosttyPointCoordinate a, b;
   if (ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS &&
@@ -816,6 +1328,85 @@ static GhosttyKittyGraphics graphics(Vt *vt) {
   return graphics;
 }
 
+static uint64_t generation_of(GhosttyKittyGraphicsImage image) {
+  uint64_t generation = 0;
+  ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &generation);
+  return generation;
+}
+
+// Remembers an image that the last write added. Returns its generation, or 0 when the library did not take it.
+uint64_t vt_own(Vt *vt, uint32_t id, float width, float height, bool waiting) {
+  Own own = {0};
+  own.generation = generation_of(ghostty_kitty_graphics_image(graphics(vt), id));
+  own.width = width, own.height = height, own.id = id, own.waiting = waiting;
+  own.screen = alternate(vt) ? GHOSTTY_TERMINAL_SCREEN_ALTERNATE : GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  // An image that fills its cells is like the images of the library.
+  if (!own.generation || (!waiting && width == 1 && height == 1)) return own.generation;
+  if (vt->own_len == vt->own_cap) {
+    size_t cap = vt->own_cap ? vt->own_cap * 2 : 8;
+    Own *grown = realloc(vt->own, cap * sizeof(Own));
+    if (!grown) return own.generation;
+    vt->own = grown;
+    vt->own_cap = cap;
+  }
+  vt->own[vt->own_len++] = own;
+  return own.generation;
+}
+
+// Gives the pixels to the images of the active screen, and forgets the images that are gone.
+static void settle_images(Vt *vt) {
+  GhosttyTerminalScreen screen = alternate(vt) ? GHOSTTY_TERMINAL_SCREEN_ALTERNATE : GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+  size_t kept = 0;
+  for (size_t i = 0; i < vt->own_len; i++) {
+    Own own = vt->own[i];
+    if (own.screen == screen) {
+      GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(graphics(vt), own.id);
+      if (!image || generation_of(image) != own.generation) {
+        free(own.pixels);
+        continue;
+      }
+      if (own.pixels) {
+        GhosttyString pixels = {0};
+        ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &pixels);
+        // The library owns this memory, but only reads it, and the lock is held.
+        if (pixels.len == own.len) memcpy((uint8_t *)pixels.ptr, own.pixels, own.len);
+        free(own.pixels);
+        own.pixels = NULL;
+        own.waiting = false;
+      }
+    }
+    vt->own[kept++] = own;
+  }
+  vt->own_len = kept;
+}
+
+// Gives an image its RGBA pixels. Without pixels it stays transparent.
+void vt_fill(Vt *vt, uint32_t id, uint64_t generation, const uint8_t *pixels, size_t len) {
+  for (size_t i = 0; i < vt->own_len; i++) {
+    Own *own = vt->own + i;
+    if (own->id != id || own->generation != generation || !own->waiting || own->pixels) continue;
+    if (!len || !(own->pixels = malloc(len))) return;
+    memcpy(own->pixels, pixels, len);
+    own->len = len;
+    settle_images(vt);
+    return;
+  }
+}
+
+// Sets the most bytes of the images of a screen. 0 removes all images and takes no new ones.
+void vt_images(Vt *vt, uint64_t limit) {
+  forget_normal(vt);
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &limit);
+}
+
+// Lets the library read images from files, from temporary files in a directory, and from shared memory.
+void vt_media(Vt *vt, bool on, const uint8_t *directory, size_t len) {
+  GhosttyString path = {directory, len};
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE, &on);
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, on ? &path : NULL);
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, &on);
+}
+
 // `now` is a time in ms that never goes back. It moves the animated images to their next picture.
 void vt_frame_begin(Vt *vt, uint64_t now) {
   uint64_t next = 0;
@@ -826,7 +1417,18 @@ void vt_frame_begin(Vt *vt, uint64_t now) {
   ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
   vt->scroll[0] = bar.total, vt->scroll[1] = bar.offset, vt->scroll[2] = bar.len;
   // Output and scrolling move the link under the pointer.
+  if ((vt->marks_len || vt->spans_len) && find_spans(vt)) atomic_store_explicit(&vt->full, true, memory_order_release);
   if (vt->hover && mark_link(vt)) atomic_store_explicit(&vt->full, true, memory_order_release);
+  if (vt->own_len) settle_images(vt);
+  vt->shown_len = 0;
+  if (vt->own_len > vt->shown_cap) {
+    Own *grown = realloc(vt->shown, vt->own_cap * sizeof(Own));
+    if (grown) vt->shown = grown, vt->shown_cap = vt->own_cap;
+  }
+  if (vt->own_len && vt->own_len <= vt->shown_cap) {
+    memcpy(vt->shown, vt->own, vt->own_len * sizeof(Own));
+    vt->shown_len = vt->own_len;
+  }
   ghostty_render_state_begin_update(vt->render, vt->terminal);
 }
 
@@ -839,6 +1441,8 @@ bool vt_image(Vt *vt, uint32_t id, uint64_t generation, uint32_t *size, void *ou
   GhosttyString pixels = {0};
   ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &found);
   if (!image || found != generation) return false;
+  for (size_t i = 0; i < vt->own_len; i++)
+    if (vt->own[i].generation == generation && vt->own[i].waiting) return false;
   ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &size[0]);
   ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &size[1]);
   ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format);
@@ -866,10 +1470,6 @@ static int by_layer(const void *a, const void *b) {
   return (left->z > right->z) - (left->z < right->z);
 }
 
-static uint32_t color(GhosttyColorRgb rgb) {
-  return 0x01000000u | (uint32_t)rgb.r << 16 | (uint32_t)rgb.g << 8 | rgb.b;
-}
-
 // Reads the rows that changed since the last frame. Only the thread that draws calls this, after
 // vt_frame_begin, and it needs no lock. The pointers of `frame` are valid until the next call.
 bool vt_frame_end(Vt *vt, VtFrame *frame) {
@@ -888,6 +1488,7 @@ bool vt_frame_end(Vt *vt, VtFrame *frame) {
   frame->cursor_color = colors.cursor_has_value ? color(colors.cursor) : 0;
   GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
   ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor);
+  atomic_store_explicit(&vt->cursor_style, 1 + cursor.visual_style, memory_order_relaxed);
   if (cursor.visible && cursor.viewport_has_value) {
     frame->cursor = 1 + cursor.visual_style;
     frame->cursor_x = cursor.viewport_x;
@@ -923,6 +1524,11 @@ bool vt_frame_end(Vt *vt, VtFrame *frame) {
       for (int i = 0; i < 4; i++)
         ghostty_render_state_image_get(iter, GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_X + i,
                                        &placement->source[i]);
+      for (size_t i = 0; i < vt->shown_len; i++)
+        if (vt->shown[i].generation == placement->image) {
+          placement->width = placement->width * vt->shown[i].width + 0.5f;
+          placement->height = placement->height * vt->shown[i].height + 0.5f;
+        }
     }
   qsort(vt->placed, frame->placed, sizeof(VtPlacement), by_layer);
   // An animation that is not on the screen needs no frames.
@@ -1014,10 +1620,34 @@ bool vt_frame_end(Vt *vt, VtFrame *frame) {
       if (ghostty_render_state_row_cells_get(vt->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
                                              &value) == GHOSTTY_SUCCESS)
         cell->fg = color(value);
+      if (vt->bold_bright && style.flags & GHOSTTY_STYLE_FLAG_BOLD &&
+          style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette < 8)
+        cell->fg = color(colors.palette[style.fg_color.value.palette + 8]);
       if (style.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB)
         cell->underline = color(style.underline_color.value.rgb);
       else if (style.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE)
         cell->underline = color(colors.palette[style.underline_color.value.palette]);
+    }
+    for (const Span *span = vt->spans, *end = span + vt->spans_len; span < end; span++) {
+      if (span->y != y) continue;
+      for (size_t x = span->from; x <= span->to && x < cols; x++) {
+        VtCell *cell = row + x;
+        if (span->background || span->color) {
+          // The colors of the mark are the ones on the screen, so an inverse cell becomes a plain one.
+          if (cell->flags & GHOSTTY_STYLE_FLAG_INVERSE) {
+            uint32_t fg = cell->fg ? cell->fg : frame->foreground;
+            cell->fg = cell->bg ? cell->bg : frame->background;
+            cell->bg = fg;
+            cell->flags &= ~GHOSTTY_STYLE_FLAG_INVERSE;
+          }
+          if (span->background) cell->bg = span->background;
+          if (span->color) cell->fg = span->color;
+        }
+        if (span->underline) {
+          cell->flags = (cell->flags & ~GHOSTTY_STYLE_UNDERLINE_MASK) | 1 << GHOSTTY_STYLE_UNDERLINE_SHIFT;
+          cell->underline = span->underline > 1 ? span->underline : 0;
+        }
+      }
     }
   }
   ghostty_render_state_clean(render);

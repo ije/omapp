@@ -36,7 +36,7 @@ class FontFace {
           }
           let bytes = value;
           if (kind === 'url') {
-            const response = await fetch(value);
+            const response = await internal.__omappLoad(value, 'font');
             if (!response.ok) throw new DOMException('Font request failed', 'NetworkError');
             bytes = await response.arrayBuffer();
           }

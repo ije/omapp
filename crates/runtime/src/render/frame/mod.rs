@@ -1,6 +1,6 @@
 pub(crate) mod anchor;
 mod changes;
-mod iframes;
+pub(crate) mod iframes;
 mod lint;
 mod motion;
 mod page;
@@ -464,6 +464,7 @@ impl ViewState {
       &dom.layout.cull.iframes,
       &styles,
       &paint,
+      &dom.media.guests,
       window,
     );
     let (html, body, background) =

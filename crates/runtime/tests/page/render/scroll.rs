@@ -1506,3 +1506,44 @@ fn a_scroll_and_a_change_above_in_one_task_keep_the_scroll_anchor_where_spacers_
     assert_eq!(line, Some(ys), "{text}");
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn svg_shapes_and_inline_boxes_out_of_view_move_with_a_script_scroll() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const places = () => run(`(() => {
+          const box = document.querySelector('div');
+          return [0, 5, 30].map(at => {
+            const row = box.children[at];
+            const top = row.getBoundingClientRect().y;
+            const range = document.createRange();
+            range.selectNodeContents(row.querySelector('code').firstChild);
+            return [top, ...[row.querySelector('svg'), row.querySelector('path'), range, row.querySelector('code'), row.querySelector('b'), row.querySelector('u')].map(item => item.getBoundingClientRect().y - top)];
+          }).join(' ');
+        })()`);
+        for (const [top, want] of [
+          [0, '0,0,2,0.5,0.5,16.5,32.5 250,0,2,0.5,0.5,16.5,32.5 1500,0,2,0.5,0.5,16.5,32.5'],
+          [600, '-600,0,2,0.5,0.5,16.5,32.5 -350,0,2,0.5,0.5,16.5,32.5 900,0,2,0.5,0.5,16.5,32.5'],
+          [1300, '-1300,0,2,0.5,0.5,16.5,32.5 -1050,0,2,0.5,0.5,16.5,32.5 200,0,2,0.5,0.5,16.5,32.5'],
+          [100, '-100,0,2,0.5,0.5,16.5,32.5 150,0,2,0.5,0.5,16.5,32.5 1400,0,2,0.5,0.5,16.5,32.5'],
+        ]) {
+          await run(`document.querySelector('div').scrollTop = ${top}`);
+          let got = await places();
+          if (got !== want) fail(top + ': ' + got);
+          await draw();
+          got = await places();
+          if (got !== want) fail(top + ' after a frame: ' + got);
+        }
+    "#,
+    &[(
+      "page.html",
+      &format!(
+        "<!doctype html><style>*{{margin:0}}div{{width:300px;height:200px;overflow:auto}}section{{height:50px;font:13px/16px Menlo}}\
+         i{{display:block;overflow:hidden}}svg,code{{vertical-align:top;font:inherit}}</style><div>{}</div>",
+        "<section><p><svg width=16 height=16 viewBox='0 0 16 16'><path d='M2 2h4v4H2z'/></svg><code>text</code><span><br>a <b>text</b></span></p><i><u>text</u></i></section>".repeat(40)
+      ),
+    )],
+  );
+}

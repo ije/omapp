@@ -879,7 +879,7 @@ pub(crate) fn resolve_style(
   let colored = |prop: Prop| {
     let name = prop.name();
     name.ends_with("color")
-      || name.starts_with("-terminal-")
+      || crate::css::properties::terminal_color(name)
       || matches!(prop, Prop::FILL | Prop::STROKE)
   };
   let mixed = |value: &str| {

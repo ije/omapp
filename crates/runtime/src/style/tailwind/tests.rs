@@ -2275,6 +2275,27 @@ fn removed_classes_leave_no_rules_in_the_chunks() {
 }
 
 #[test]
+fn classes_added_after_removed_ones_stay_below_author_rules() {
+  let mut doc =
+    Document::parse("<style>@import 'tailwindcss'; b { line-height: 3 }</style><p></p><b></b>");
+  let [p, b] = ["p", "b"].map(|tag| id(&doc, tag));
+  let (mut sheets, mut cache) = (HashMap::new(), StyleCache::default());
+  let mut compute = |doc: &Document| {
+    let styles = compute_styles(doc, 800., 600., None, &mut sheets, &mut cache, None);
+    cache.finish();
+    styles.values[b].get(Prop::LINE_HEIGHT).map(str::to_owned)
+  };
+  // The second set is large enough to remove the first.
+  for (prefix, count) in [("w", 1100), ("m", 2200)] {
+    let classes: Vec<_> = (0..count).map(|i| format!("{prefix}-[{i}px]")).collect();
+    doc.nodes[p].attrs.set("class", &classes.join(" "));
+    compute(&doc);
+  }
+  doc.nodes[b].attrs.set("class", "leading-none");
+  assert_eq!(compute(&doc).as_deref(), Some("3"));
+}
+
+#[test]
 fn incremental_inserts_match_a_fresh_compile() {
   let classes: Vec<_> = (0..300)
     .map(|i| match i / 100 {

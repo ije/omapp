@@ -677,6 +677,130 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
 
 #[test]
 #[ignore = "requires a window server"]
+fn pages_load_files_from_protocol_handlers() {
+  let _windows = window_lock();
+  let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let clip = root.join("tests/media/long.mp4");
+  let font = root.join("tests/fonts/test.woff2");
+  let main = format!(
+    r##"
+      const {{ app, BrowserWindow, protocol, net, session }} = __omapp, {{ pathToFileURL }} = __omapp.url;
+      protocol.registerSchemesAsPrivileged([{{ scheme: 'test-api', privileges: {{ supportFetchAPI: true }} }}]);
+      protocol.registerSchemesAsPrivileged([{{ scheme: 'test-media', privileges: {{ standard: true, secure: true, stream: true }} }}, {{ scheme: 'app', privileges: {{ standard: true }} }}, {{ scheme: 'test-api', privileges: {{ supportFetchAPI: true }} }}]);
+      const fail = what => {{ console.error('PROTOCOL_FAIL ' + what); process.exit(2); }};
+      app.whenReady().then(async () => {{
+        setTimeout(() => fail('timeout'), 20000);
+        const win = new BrowserWindow({{ width: 400, height: 268, show: false, focusable: false }});
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms)), run = code => win.webContents.executeJavaScript(code);
+        const appears = async (look, done, what) => {{
+          for (const end = Date.now() + 5000; ; await wait(20)) {{
+            await win.webContents.capturePage({{ x: 0, y: 0, width: 1, height: 1 }});
+            const value = await look();
+            if (done(value)) return value;
+            if (Date.now() > end) fail(what + ': ' + value);
+          }}
+        }};
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', 'base64');
+        const log = [], ranges = [], waves = [];
+        let canceled = 0, served = 0, made = 0;
+        const waveHeader = Buffer.alloc(44);
+        waveHeader.write('RIFF'); waveHeader.writeUInt32LE(100e6 - 8, 4); waveHeader.write('WAVEfmt ', 8); waveHeader.writeUInt32LE(16, 16);
+        waveHeader.writeUInt16LE(1, 20); waveHeader.writeUInt16LE(1, 22); waveHeader.writeUInt32LE(8000, 24); waveHeader.writeUInt32LE(16000, 28);
+        waveHeader.writeUInt16LE(2, 32); waveHeader.writeUInt16LE(16, 34); waveHeader.write('data', 36); waveHeader.writeUInt32LE(100e6 - 44, 40);
+        if (session.defaultSession.protocol !== protocol) fail('session.protocol');
+        protocol.handle('test-media', async request => {{
+          const url = new URL(request.url);
+          log.push(url.pathname);
+          if (url.pathname === '/clip') {{ ranges.push(request.headers.get('range')); return net.fetch(pathToFileURL({clip:?}).href, {{ headers: request.headers }}); }}
+          if (url.pathname === '/wave') {{
+            waves.push(request.headers.get('range'));
+            let at = Number(/\d+/.exec(waves.at(-1))[0]);
+            return new Response(new ReadableStream({{ pull(controller) {{
+              const chunk = new Uint8Array(Math.min(1 << 16, 100e6 - at));
+              if (!chunk.length) return controller.close();
+              if (at < 44) chunk.set(waveHeader.subarray(at));
+              at += chunk.length; made += chunk.length; controller.enqueue(chunk);
+            }} }}), {{ status: 206, headers: {{ 'content-range': `bytes ${{at}}-${{100e6 - 1}}/${{100e6}}` }} }});
+          }}
+          if (url.pathname === '/font') return net.fetch(pathToFileURL({font:?}).href);
+          if (url.pathname === '/image') return new Response(png, {{ headers: {{ 'content-type': 'image/png' }} }});
+          if (url.pathname === '/moved') return Response.redirect('test-media://host/image');
+          if (url.pathname === '/sheet') return new Response('#styled {{ width: 123px }}');
+          if (url.pathname === '/missing') return new Response(png, {{ status: 404 }});
+          if (url.pathname === '/throws') throw new Error('secret of main');
+          if (url.pathname === '/nothing') return;
+          if (url.pathname === '/never') return new Promise((resolve, reject) => request.signal.addEventListener('abort', () => {{ canceled++; reject(request.signal.reason); }}));
+          if (url.pathname === '/endless') return new Response(new ReadableStream({{ pull(controller) {{ served += 1 << 16; controller.enqueue(new Uint8Array(1 << 16)); }}, cancel() {{ canceled++; }} }}));
+        }});
+        protocol.handle('app', () => fail('omapp loads the files of the bundle itself'));
+        protocol.handle('test-api', async request => new Response([request.method, request.headers.get('x-test'), await request.text(), request.url].join('|'), {{ status: 201, headers: {{ 'x-reply': 'yes', 'content-type': 'text/plain' }} }}));
+        await win.loadFile('app:///index.html');
+        const check = async (name, code, expected) => {{
+          const value = JSON.stringify(await run(code));
+          if (value !== JSON.stringify(expected)) fail(name + ': ' + value);
+        }};
+        await run(`globalThis.image = (name, set = 'src') => new Promise(resolve => {{ const image = new Image(); image.onload = () => resolve([image.naturalWidth, image.naturalHeight]); image.onerror = () => resolve('error'); image[set] = name; }}); 1`);
+        await check('image', `Promise.all(['/image', '/moved', '/missing', '/throws', '/nothing'].map(path => image('test-media://host' + path)))`, [[1, 1], [1, 1], 'error', 'error', 'error']);
+        await check('srcset', `image('test-media://host/image 1x', 'srcset')`, [1, 1]);
+        await check('no handler', `image('test-none://host/image')`, 'error');
+        await check('fetch without supportFetchAPI', `fetch('test-media://host/image').then(() => 'loaded', error => error.name)`, 'TypeError');
+        await check('fetch', `fetch('test-api://host/a?b#c', {{ method: 'POST', headers: {{ 'x-test': '1' }}, body: 'data' }}).then(async r => [r.status, r.headers.get('x-reply'), r.url, await r.text()])`, [201, 'yes', 'test-api://host/a?b', 'POST|1|data|test-api://host/a?b']);
+        await check('XMLHttpRequest', `new Promise(resolve => {{ const xhr = new XMLHttpRequest(); xhr.onloadend = () => resolve([xhr.status, xhr.responseText]); xhr.open('GET', 'test-api://host/x'); xhr.send(); }})`, [201, 'GET|||test-api://host/x']);
+        await check('standard URL', `[new URL('test-media://HOST/a/../b').href, new URL('test-media://host').origin, new URL('test-api://host/x').origin]`, ['test-media://host/b', 'test-media://host', 'null']);
+        await check('FontFace', `(async () => {{ const face = new FontFace('Custom', 'url(test-media://host/font)'); await face.load(); return face.status; }})()`, 'loaded');
+        await check('font error', `new FontFace('Bad', 'url(test-media://host/missing)').load().then(() => 'loaded', () => 'failed')`, 'failed');
+        await appears(() => run(`[...document.fonts].find(face => face.family.includes('Rule'))?.status`), status => status === 'loaded', '@font-face');
+        await appears(async () => (await win.webContents.capturePage({{ x: 5, y: 5, width: 1, height: 1 }})).toBitmap().subarray(0, 3).join(), color => color !== '255,255,255', 'background');
+        await check('stylesheet', `new Promise(resolve => {{ const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'test-media://host/sheet'; link.onload = () => resolve(document.getElementById('styled').offsetWidth); link.onerror = () => resolve('error'); document.head.append(link); }})`, 123);
+        // An abort and a body that nobody reads reach the handler.
+        await run(`globalThis.stuck = image('test-media://host/never'); globalThis.video = document.createElement('video'); video.muted = true; video.src = 'test-media://host/endless'; document.body.append(video); 1`);
+        await wait(300);
+        const read = served;
+        await wait(200);
+        if (!read || read > 64 << 20) fail('read-ahead ' + read);
+        await run(`video.removeAttribute('src'); video.load(); 1`);
+        await appears(() => canceled, count => count === 1, 'the end of a body');
+        await run(`globalThis.clip = document.createElement('video'); clip.muted = true; clip.preload = 'auto'; clip.src = 'test-media://host/clip'; document.body.append(clip); 1`);
+        const duration = await appears(() => run('clip.readyState >= 2 && clip.duration'), Boolean, 'video');
+        await run(`clip.onseeked = () => globalThis.seeked = clip.currentTime; clip.currentTime = ${{duration * 0.8}}; 1`);
+        const seeked = await appears(() => run('globalThis.seeked'), Boolean, 'seek');
+        if (Math.abs(seeked - duration * 0.8) > 0.5) fail('seeked to ' + seeked);
+        if (ranges[0] !== 'bytes=0-') fail('ranges ' + ranges);
+        // A seek in a file of 100 MB asks for the bytes there, and main makes only what the player reads.
+        await run(`globalThis.long = new Audio('test-media://host/wave'); long.muted = true; long.preload = 'auto'; long.onseeked = () => globalThis.sought = long.currentTime; 1`);
+        const length = await appears(() => run('long.readyState >= 2 && long.duration'), Boolean, 'audio');
+        await run(`long.currentTime = ${{length * 0.9}}; 1`);
+        await appears(() => run('globalThis.sought'), time => Math.abs(time - length * 0.9) < 1, 'far seek');
+        const starts = waves.map(range => Number(/^bytes=(\d+)-$/.exec(range)[1]));
+        if (starts[0] !== 0 || !starts.some(start => Math.abs(start - 90e6) < 2e6) || made > 50e6) fail('wave ranges ' + waves + ' ' + made);
+        console.log('RANGES ' + [read, waves.join(), made].join(' '));
+        await check('media error', `new Promise(resolve => {{ const video = document.createElement('video'); video.muted = true; video.onerror = () => resolve(video.error.code); video.src = 'test-media://host/missing'; }})`, 4);
+        // A window that closes drops its requests.
+        const other = new BrowserWindow({{ show: false, focusable: false }});
+        await other.loadFile('app:///index.html');
+        other.webContents.executeJavaScript(`new Image().src = 'test-media://host/never'; 1`);
+        await appears(() => log.filter(path => path === '/never').length, count => count === 2, 'the request');
+        other.destroy();
+        await appears(() => canceled, count => count === 2, 'the end of a request');
+        protocol.unhandle('test-media');
+        await check('app URLs', `[location.href, new URL('b.png', location.href).href]`, ['app:///index.html', 'app:///b.png']);
+        await check('app files', `image('app:///b.png')`, 'error');
+        await check('unhandle', `image('test-media://host/image')`, 'error');
+        console.log('PROTOCOL_OK'); app.quit();
+      }}).catch(error => fail(error.stack));
+    "##
+  );
+  let page = "<style>@font-face{font-family:Rule;src:url(test-media://host/font)}#box{width:20px;height:20px;background:url(test-media://host/image)}#styled{font-family:Rule}</style><body style='margin:0;background:#fff'><div id=box></div><div id=styled>text</div></body>";
+  let output = run_window_bundle(&main, page, r#"{"features":["media"]}"#, false);
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("PROTOCOL_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires a window server"]
 fn send_input_event_reaches_the_page_as_real_input() {
   let _windows = window_lock();
   let main = r#"

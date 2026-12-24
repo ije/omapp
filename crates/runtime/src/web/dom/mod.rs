@@ -73,6 +73,15 @@ pub fn call(
       };
       Ok(Value::Null)
     }
+    "dom.webview" => {
+      let id = id()?;
+      state
+        .media
+        .guests
+        .insert(id, args[1].as_u64().context("Expected a browser id")?);
+      state.dirty = true;
+      Ok(Value::Null)
+    }
     "dom.declare" => css::declare(args),
     "dom.longhand" => css::longhand(args),
     "dom.constructed" | "dom.adopt" | "dom.supports" | "dom.registerProperty" => {

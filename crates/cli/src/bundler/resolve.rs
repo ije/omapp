@@ -167,6 +167,7 @@ pub(super) const ELECTRON: &[&str] = &[
   "View",
   "WebContentsView",
   "webContents",
+  "webFrameMain",
   "serve",
   "Glob",
   "contextBridge",
@@ -267,7 +268,7 @@ impl Builder {
         return Ok((
           PathBuf::from("omapp:guest"),
           Some(
-            "export const ipcRenderer=globalThis.__omapp.ipcRenderer;export default {ipcRenderer}"
+            "export const {ipcRenderer,contextBridge,webFrame}=globalThis.__omapp;export default {ipcRenderer,contextBridge,webFrame}"
               .into(),
           ),
         ));
@@ -445,8 +446,9 @@ impl Builder {
       }
       if matches!(
         kind,
-        "url" | "raw" | "sheet" | "json" | "worker" | "sharedworker"
+        "url" | "raw" | "sheet" | "json" | "worker" | "sharedworker" | "guest"
       ) || kind == "inline" && file.ends_with(".css")
+        || kind == "asset" && self.realm != Realm::Renderer
       {
         let (path, _) = self.locate(base, file, require)?;
         let source = match kind {
@@ -455,6 +457,21 @@ impl Builder {
               .url_of(&path)?
               .with_context(|| format!("Cannot bundle {} as a URL", path.display()))?;
             format!("export default {};", json!(url))
+          }
+          // Like electron-vite, the path of the file in the app.
+          "asset" => {
+            let url = self
+              .url_of(&path)?
+              .with_context(|| format!("Cannot bundle {} as an asset", path.display()))?;
+            format!(
+              "import{{fileURLToPath}}from'node:url';export default fileURLToPath({});",
+              json!(url)
+            )
+          }
+          // The preload script of a `<webview>`.
+          "guest" => {
+            let index = self.shared.chunk(path.clone(), Realm::Guest)?;
+            format!("export default \"app:///script-{index}.js\";")
           }
           "raw" => {
             self.shared.files.borrow_mut().insert(path.clone());

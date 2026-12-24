@@ -40,6 +40,10 @@ pub(crate) struct View {
   preload: Option<Rc<JsContext>>,
   // The bundled chunk of `webPreferences.preload`.
   script: Option<String>,
+  // `webPreferences.additionalArguments`, which the preload has at the end of `process.argv`.
+  arguments: Option<serde_json::Value>,
+  // Whether the page has the `<webview>` element.
+  webviews: bool,
   renderer: Option<Rc<JsContext>>,
   fullscreen: HtmlFullscreen,
   focused: bool,
@@ -585,6 +589,8 @@ impl Desktop {
             let name = match args[2].as_str() {
               Some("filesPicked") => "__omappFilesPicked",
               Some("selectPicked") => "__omappSelectPicked",
+              Some("webview") => "__omappWebviewEvent",
+              Some("permission") => "__omappPermission",
               _ => continue,
             };
             let mut args = args.clone();
@@ -1211,8 +1217,8 @@ impl Desktop {
             .flat_map(|(&node, frame)| {
               frame
                 .browser
-                .poll()
-                .into_iter()
+                .iter()
+                .flat_map(crate::webview::Browser::poll)
                 .map(move |event| (node, event))
             })
             .collect::<Vec<_>>();
@@ -1694,9 +1700,9 @@ fn shrink_when_quiet(
 
 pub(super) type Frame = ([u32; 2], Vec<u8>);
 
-// Draws a snapshot of each shown `<iframe>` view into the captured `frame` at its place, as the window shows them
-// above the page. `scale` is device pixels per point. Without views it gives the frame back; with views, `done`
-// gets it later on the main thread.
+// Draws a snapshot of each web view of the page below the captured `frame`, which has holes for them, as the window
+// shows them. `scale` is device pixels per point. Without views it gives the frame back; with views, `done` gets it
+// later on the main thread. On other systems the snapshots are empty.
 pub(super) fn with_views(
   data: Option<&crate::render::ViewState>,
   scale: f64,
@@ -1704,32 +1710,46 @@ pub(super) fn with_views(
   done: impl FnOnce(Result<Frame>) + Send + 'static,
 ) -> Option<Result<Frame>> {
   let frames = data.map(|data| data.frames.borrow());
+  #[cfg(target_os = "macos")]
+  let shown: Vec<_> = data
+    .iter()
+    .flat_map(|data| data.holes.borrow().1.clone())
+    .filter(|(_, hole)| hole.clip.is_some())
+    .filter_map(|(id, hole)| {
+      let frame = frames.as_ref()?.get(&id)?;
+      Some((hole.bounds, frame.native.place.clone()))
+    })
+    .collect();
+  #[cfg(not(target_os = "macos"))]
   let shown: Vec<_> = (frames.iter().flat_map(|frames| frames.values()))
     .filter(|frame| frame.shown && frame.bounds.iter().all(|value| value.is_finite()))
+    .filter_map(|frame| Some((frame.bounds, frame.browser.as_ref()?)))
     .collect();
   let frame = match frame {
     Ok(frame) if !shown.is_empty() => frame,
     frame => return Some(frame),
   };
-  type Pending<D> = (usize, Frame, Vec<([f64; 4], Frame)>, Option<D>);
+  // The number of missing snapshots, the frame, and the place in the order and the bounds of each snapshot.
+  type Pending<D> = (usize, Frame, Vec<(usize, [f64; 4], Frame)>, Option<D>);
   let pending = Arc::new(std::sync::Mutex::new((
     shown.len(),
     frame,
     Vec::new(),
     Some(done),
   )));
-  for view in shown {
-    let (pending, bounds) = (pending.clone(), view.bounds.map(|value| value * scale));
-    view.browser.snapshot(move |shot| {
+  for (at, (bounds, view)) in shown.into_iter().enumerate() {
+    let (pending, bounds) = (pending.clone(), bounds.map(|value| value * scale));
+    view.snapshot(move |shot| {
       let mut state = pending
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
       let state: &mut Pending<_> = &mut state;
       state.0 -= 1;
-      state.2.extend(shot.map(|shot| (bounds, shot)));
+      state.2.extend(shot.map(|shot| (at, bounds, shot)));
       if state.0 > 0 {
         return;
       }
+      state.2.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
       let (([width, height], pixels), shots) =
         (std::mem::take(&mut state.1), std::mem::take(&mut state.2));
       let Some(done) = state.3.take() else {
@@ -1740,7 +1760,7 @@ pub(super) fn with_views(
         .and_then(|size| skia::Pixmap::from_vec(pixels, size))
         .context("Invalid frame");
       if let Ok(image) = &mut image {
-        for ([x, y, w, h], ([shot_width, shot_height], pixels)) in shots {
+        for (_, [x, y, w, h], ([shot_width, shot_height], pixels)) in shots {
           let Some(shot) = skia::IntSize::from_wh(shot_width, shot_height)
             .and_then(|size| skia::Pixmap::from_vec(pixels, size))
           else {
@@ -1756,6 +1776,7 @@ pub(super) fn with_views(
           );
           let paint = skia::PixmapPaint {
             quality: skia::FilterQuality::Bilinear,
+            blend_mode: skia::BlendMode::DestinationOver,
             ..Default::default()
           };
           image.draw_pixmap(0, 0, shot.as_ref(), &paint, place, None);

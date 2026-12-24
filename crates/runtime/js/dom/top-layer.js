@@ -378,9 +378,10 @@ const exitFullscreen = (all, native = false) => {
     }, 0)
   );
 };
-const requestFullscreen = function () {
+const enterFullscreen = function (allowed) {
   return new Promise((resolve, reject) => {
     if (
+      !allowed ||
       !this.isConnected ||
       (this.localName === 'dialog' && this._modal) ||
       (this.namespaceURI !== XHTML && this.localName !== 'svg' && this.localName !== 'math')
@@ -390,7 +391,7 @@ const requestFullscreen = function () {
           this.isConnected ? this : document,
           trusted(new Event('fullscreenerror', { bubbles: true, composed: true }))
         );
-        reject(new TypeError('The element cannot enter fullscreen'));
+        reject(new TypeError(allowed ? 'The element cannot enter fullscreen' : 'Permissions check failed'));
       }, 0);
       return;
     }
@@ -408,6 +409,12 @@ const requestFullscreen = function () {
       resolve();
     }, 0);
   });
+};
+const requestFullscreen = function () {
+  const allowed = permitted('request', 'fullscreen');
+  return allowed === true
+    ? enterFullscreen.call(this, true)
+    : allowed.then(allowed => enterFullscreen.call(this, allowed));
 };
 Object.assign(Element.prototype, {
   requestFullscreen,

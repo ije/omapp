@@ -101,9 +101,8 @@ pub enum Command {
     instances: Range<u32>,
     mask_page: Option<u32>,
     color_page: Option<u32>,
-    // All the instances are `Instance::plain`.
     #[cfg(target_os = "macos")]
-    plain: bool,
+    shader: Shader,
   },
   Blur {
     src: Target,
@@ -128,8 +127,17 @@ pub enum Command {
 // Metal draws plain instances with a small shader.
 const PLAIN: bool = cfg!(target_os = "macos");
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shader {
+  Draw,
+  // All the instances are `Instance::plain`.
+  Plain,
+  // All the instances are `Instance::hole`.
+  Hole,
+}
+
 // Shader, pages, bounds, and the count of instances, which becomes the next place in the batch.
-type Batch = (bool, [Option<u32>; 2], Rect<f32>, u32);
+type Batch = (Shader, [Option<u32>; 2], Rect<f32>, u32);
 
 #[derive(Default)]
 pub struct RenderFrame {
@@ -1225,6 +1233,7 @@ impl RenderFrame {
         && let Some((area, fill)) = self.pending.last()
         && *area == bounds
         && fill.kind() == BOX
+        && !fill.hole()
         && fill.color[3] == 1.
         && fill.plain()
         && fill.radii == [0.; 8]
@@ -1258,13 +1267,17 @@ impl RenderFrame {
     batches.clear();
     slots.clear();
     for (bounds, instance) in &pending {
-      let plain = PLAIN && instance.plain();
+      let shader = match () {
+        _ if instance.hole() => Shader::Hole,
+        _ if PLAIN && instance.plain() => Shader::Plain,
+        _ => Shader::Draw,
+      };
       let page = instance.page();
       let mut slot = None;
       for (at, batch) in batches.iter().enumerate().rev().take(16) {
         let fits = page
           .is_none_or(|(color, page)| batch.1[color as usize].is_none_or(|bound| bound == page));
-        if batch.0 == plain && fits {
+        if batch.0 == shader && fits {
           slot = Some(at);
         }
         if batch.2.intersects(*bounds) {
@@ -1272,7 +1285,7 @@ impl RenderFrame {
         }
       }
       let at = slot.unwrap_or_else(|| {
-        batches.push((plain, [None; 2], *bounds, 0));
+        batches.push((shader, [None; 2], *bounds, 0));
         batches.len() - 1
       });
       let batch = &mut batches[at];
@@ -1293,7 +1306,7 @@ impl RenderFrame {
         mask_page: batch.1[0],
         color_page: batch.1[1],
         #[cfg(target_os = "macos")]
-        plain: batch.0,
+        shader: batch.0,
       });
     }
     self.instances.resize(end as usize, Instance::default());

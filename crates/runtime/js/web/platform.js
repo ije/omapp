@@ -408,10 +408,10 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     const granted = new Set(['clipboard-read', 'clipboard-write', 'storage-access']);
     const known = new Set([...granted, 'accelerometer', 'ambient-light-sensor', 'background-fetch', 'background-sync', 'bluetooth', 'camera', 'captured-surface-control', 'display-capture', 'geolocation', 'gyroscope', 'idle-detection', 'keyboard-lock', 'local-fonts', 'magnetometer', 'microphone', 'midi', 'nfc', 'notifications', 'payment-handler', 'periodic-background-sync', 'persistent-storage', 'pointer-lock', 'push', 'screen-wake-lock', 'speaker-selection', 'system-wake-lock', 'window-management']);
     // Only a page has the microphone.
-    const microphone = () => { try { return call('media.input.access'); } catch { return 'denied'; } };
+    const internal = globalThis.__omappInternal, microphone = () => { try { return call('media.input.access'); } catch { return 'denied'; } };
     class PermissionStatus extends EventTarget {
       #name; #state; onchange = null;
-      constructor(key, name) { if (key !== illegal) throw new TypeError('Illegal constructor'); super(); this.#name = name; this.#state = granted.has(name) ? 'granted' : name === 'microphone' ? microphone() : 'denied'; }
+      constructor(key, name, allowed = true) { if (key !== illegal) throw new TypeError('Illegal constructor'); super(); this.#name = name; this.#state = !allowed ? 'denied' : granted.has(name) ? 'granted' : name === 'microphone' ? microphone() : 'denied'; }
       get name() { return this.#name; }
       get state() { return this.#state; }
     }
@@ -420,7 +420,8 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       query(descriptor) {
         const name = descriptor?.name;
         if (!known.has(name)) return Promise.reject(new TypeError(`The provided value '${name}' is not a valid enum value of type PermissionName.`));
-        return Promise.resolve(new PermissionStatus(illegal, name));
+        const status = new PermissionStatus(illegal, name), ask = internal.__omappPermitted;
+        return status.state === 'denied' || !ask ? Promise.resolve(status) : Promise.resolve(ask('check', name === 'microphone' ? 'media' : name === 'clipboard-write' ? 'clipboard-sanitized-write' : name, name === 'microphone' ? { mediaType: 'audio' } : {})).then(allowed => allowed ? status : new PermissionStatus(illegal, name, false));
       }
     }
     // Locks of this page. Other pages and workers have their own.

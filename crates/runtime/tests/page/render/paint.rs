@@ -23,6 +23,41 @@ fn scrollbars_fade_after_a_drag_that_ends_outside_the_window() {
   );
 }
 
+// The places come from Chrome with overlay scroll bars on macOS, in CSS pixels at scale 2.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the macOS window server"]
+fn overlay_scrollbars_have_the_places_of_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const shot = async rect => (await win.webContents.capturePage(rect)).toBitmap().filter((_, index) => index % 4 === 0);
+        const across = async (x, y) => [...(await shot({ x: x + 80, y, width: 20, height: 1 })).subarray(0, 40)];
+        const knob = row => [row.findIndex(value => value < 160) / 2 - 20, row.findLastIndex(value => value < 160) / 2 - 19.5].join();
+        const down = async x => {
+          const values = [...await shot({ x, y: 0, width: 1, height: 200 })].filter((_, index) => index % 2 === 0);
+          return [values.findIndex(value => value < 160) / 2, values.findLastIndex(value => value < 160) / 2 + .5].join();
+        };
+        await run("for (const box of document.querySelectorAll('div div')) box.scrollTop = 20");
+        await draw();
+        const idle = [knob(await across(0, 24)), await down(94), knob(await across(150, 24)), await down(245)].join(' ');
+        if (idle !== '-9,-2 6,42 -7.5,-1.5 6,42') fail('idle: ' + idle);
+        for (const [left, want] of [[0, '-13,-2'], [150, '-11,-2']]) {
+          await MCP('input', { window: win.id, action: 'move', x: left + 95, y: 25 });
+          await draw();
+          const [thumb, track] = [knob(await across(left, 24)), await across(left, 150)];
+          const edge = track.findIndex(value => value < 240) / 2 - 20;
+          if (thumb !== want || edge !== (left ? -14 : -16)) fail('hovered: ' + thumb + ' ' + edge);
+        }
+        "#,
+    &[(
+      "page.html",
+      "<!doctype html><body style='margin:0;background:#fff'><style>div div{position:absolute;top:0;width:100px;height:200px;overflow:auto}\
+             p{margin:0;height:1000px}</style><div><div><p></p></div><div style='left:150px;scrollbar-width:thin'><p></p></div></div></body>",
+    )],
+  );
+}
+
 #[test]
 #[ignore = "requires the macOS window server"]
 fn background_images_decode_and_draw() {
@@ -3111,5 +3146,32 @@ fn pseudo_elements_take_clip_path_and_outline_like_chrome() {
   assert!(
     text.contains("PIXELS 255,255,255 255,0,0 0,0,255 0,0,255 0,255,0 255,255,255 255,0,0"),
     "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn selections_of_inputs_have_the_normal_line_height() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        // The blue rows of each field in CSS pixels.
+        const rows = async id => {
+          await run(`document.getElementById('${id}').focus(); document.getElementById('${id}').select()`);
+          await draw();
+          const bytes = (await win.webContents.capturePage({ x: 2, y: 0, width: 1, height: 180 })).toBitmap();
+          let count = 0;
+          for (let at = 0; at < bytes.length; at += 4) if (bytes[at] > 200 && bytes[at + 1] < 80 && bytes[at + 2] < 80) count++;
+          return count / (bytes.length / 4 / 180);
+        };
+        const [tall, normal, area] = [await rows('tall'), await rows('normal'), await rows('area')];
+        // Like Chrome, only the input leaves out its line height.
+        if (Math.abs(tall - normal) > 0.5 || normal > 20 || area !== 40) fail('selection heights: ' + [tall, normal, area]);
+        "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0}input,textarea{display:block;box-sizing:border-box;width:200px;height:60px;padding:0;border:0;outline:0;resize:none;color:transparent;font:14px/40px Helvetica}\
+             ::selection{background:#00f}</style><input id=tall value=demo><input id=normal value=demo style='line-height:normal'><textarea id=area>demo</textarea>",
+    )],
   );
 }

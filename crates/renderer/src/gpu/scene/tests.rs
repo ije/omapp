@@ -1039,3 +1039,45 @@ fn copied_spans_keep_their_drawing_hashes() {
     );
   }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn holes_reach_the_window_layer_at_the_place_and_clip_of_their_layers() {
+  let all = Clip::from(bounds([0., 0., 400., 400.]));
+  let mut moved = [0.; 16];
+  [moved[0], moved[5], moved[10], moved[15], moved[12]] = [1., 1., 1., 1., 100.];
+  let mut scene = Scene::default();
+  scene.begin_paint(1, &mut Vec::new());
+  let mut hole = Instance::new(BOX, bounds([0., -40., 200., 160.]), all);
+  (hole.color, hole.info[2]) = ([0., 0., 0., 1.], 1.);
+  let paint = |scene: &mut Scene, transform| {
+    let mut hole = hole;
+    scene.push_effect(
+      EffectState {
+        transform: Some(transform),
+        ..effect(all)
+      },
+      None,
+    );
+    // The scroll container shows the first 100 pixels of an area that paints more.
+    scene.begin_scroll(
+      1,
+      Clip::from(bounds([0., 0., 200., 100.])),
+      point(0., 40.),
+      true,
+    );
+    let shows = scene.push_hole(&mut hole);
+    scene.end_scroll();
+    scene.pop_effect();
+    (shows, hole)
+  };
+  let (shows, placed) = paint(&mut scene, moved);
+  assert!(shows);
+  assert_eq!(placed.rect, [100., -40., 200., 160.]);
+  assert_eq!(scene.holes, [bounds([100., 0., 200., 100.])]);
+  assert_eq!(scene.layers[0].instances.len(), 1);
+  let mut turned = moved;
+  [turned[0], turned[1], turned[4], turned[5]] = [0., 1., -1., 0.];
+  assert!(!paint(&mut scene, turned).0);
+  assert_eq!((scene.holes.len(), scene.layers[0].instances.len()), (1, 1));
+}

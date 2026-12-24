@@ -59,10 +59,20 @@ interface TerminalProgramStatus {
 interface TerminalSessionEventMap {
   /** The program ended. */
   exit: Event & { readonly exitCode: number | null; readonly signal: string | null }
-  /** Input for the program of a session that has no program: keys, pastes and answers of the terminal. */
+  /**
+   * Input for the program of a session that has no program: keys, pastes, mouse and wheel reports, and answers of
+   * the terminal. `reply` is `true` for data that the user did not cause: the answers to queries, one event for each
+   * answer, and the reports of the focus, the size and the color scheme.
+   */
   data: Event & { readonly data: string; readonly reply: boolean }
-  /** The grid size or available space changed. */
+  /** The grid size, the available space or the cell size changed. */
   resize: Event
+  /** `scrollRow` changed: the user or a call scrolled, or output added rows. One event for each call or task. */
+  scroll: Event
+  /** `alternateScreen` changed. */
+  screenchange: Event
+  /** `selection` changed. Output that only moves the selected rows gives no event. */
+  selectionchange: Event
   titlechange: Event
   cwdchange: Event
   bell: Event
@@ -88,23 +98,160 @@ interface TerminalMatch {
   readonly count: number
 }
 
+/** An image file that the program names in Kitty graphics. */
+interface TerminalImageFileRequest {
+  /** `temporary-file` asks to delete the file after the read, which the app does when it reads the file. */
+  readonly medium: 'file' | 'temporary-file' | 'shared-memory'
+  /** The path from the program, without any check, or the name of the shared memory. It can be on another computer. */
+  readonly path: string
+  /** The part of the file to return: `length` bytes from `offset`, or all after it without a length. */
+  readonly offset: number
+  readonly length: number | undefined
+  /** Aborts when the time is over or the session closes. */
+  readonly signal: AbortSignal
+}
+
+type TerminalImageFileAnswer = ArrayBuffer | ArrayBufferView | boolean | null | undefined
+
+/** A cell. The column `x` and the row `y` count from 0, and rows from the top of the scrollback. */
+interface TerminalPosition {
+  readonly x: number
+  readonly y: number
+}
+
+/** Cells of a row with the same style, from column `start` up to `end`, not included. */
+interface TerminalStyleRun {
+  readonly start: number
+  readonly end: number
+  readonly bold: boolean
+  readonly italic: boolean
+  readonly dim: boolean
+  readonly blink: boolean
+  readonly inverse: boolean
+  readonly invisible: boolean
+  readonly strikethrough: boolean
+  readonly overline: boolean
+  readonly underline: 'none' | 'single' | 'double' | 'curly' | 'dotted' | 'dashed'
+  /** A color as `0xRRGGBB`, also for a color of the palette, or `null` for the default color. */
+  readonly foreground: number | null
+  readonly background: number | null
+  /** `null` is the color of the text. */
+  readonly underlineColor: number | null
+}
+
+/** A row of the terminal. */
+interface TerminalRow {
+  /** The text up to the last cell that the program wrote. An empty cell before it is a space. */
+  readonly text: string
+  /** The count of columns that `text` takes. */
+  readonly length: number
+  /** The row continues the row above, which was too long. */
+  readonly wrapped: boolean
+  /** The column of each UTF-16 unit of `text`, or `null` when unit `n` is in column `n`. */
+  readonly columns: readonly number[] | null
+  /** With the `styles` option: the cells that don't have the default style. */
+  readonly styles?: readonly TerminalStyleRun[]
+}
+
+/** The modes that the program set. */
+interface TerminalModes {
+  /** DECCKM (`CSI ? 1 h`). */
+  readonly applicationCursor: boolean
+  /** DECKPAM (`ESC =`). */
+  readonly applicationKeypad: boolean
+  /** `CSI ? 2004 h`. */
+  readonly bracketedPaste: boolean
+  /** `CSI ? 1004 h`. */
+  readonly focusReporting: boolean
+  /** IRM (`CSI 4 h`). */
+  readonly insert: boolean
+  /** DECOM (`CSI ? 6 h`). */
+  readonly origin: boolean
+  /** DECAWM (`CSI ? 7 h`). */
+  readonly wraparound: boolean
+  /** `CSI ? 45 h`. */
+  readonly reverseWraparound: boolean
+  /** The program holds the screen (`CSI ? 2026 h`). The element draws nothing new until it ends, or for 1 s at most. */
+  readonly synchronizedOutput: boolean
+  /** The wheel sends arrow keys on the alternate screen (`CSI ? 1007 h`). */
+  readonly alternateScroll: boolean
+  /** `CSI ? 2031 h`. */
+  readonly colorSchemeReporting: boolean
+  /** The mouse events that the program gets: `CSI ? 9 h`, `1000`, `1002` or `1003`. */
+  readonly mouseTracking: 'none' | 'x10' | 'vt200' | 'drag' | 'any'
+  /** `CSI ? 1005 h`, `1015`, `1006` or `1016`. */
+  readonly mouseEncoding: 'default' | 'utf8' | 'urxvt' | 'sgr' | 'sgr-pixels'
+  /** DECTCEM (`CSI ? 25 h`). */
+  readonly cursorVisible: boolean
+  /** The flags of the Kitty keyboard protocol, or 0. */
+  readonly kittyKeyboard: number
+}
+
+/** Cells that `decorate()` draws in another way. */
+interface TerminalDecorationRange {
+  /** The first cell and the last cell, both included. The range can have more than one row. */
+  readonly start: TerminalPosition
+  readonly end: TerminalPosition
+  /** CSS colors without transparency. */
+  readonly color?: string
+  readonly background?: string
+  /** `true` has the color of the text. */
+  readonly underline?: boolean | string
+}
+
+interface TerminalDecoration {
+  /** Replaces the ranges. */
+  update(ranges: Iterable<TerminalDecorationRange>): void
+  dispose(): void
+}
+
+/** A row that keeps its place in the text. */
+interface TerminalTrackedRow {
+  /** Where the row is now, or `null` when the scrollback dropped it, the screen cleared it or the session closed. */
+  readonly row: number | null
+  dispose(): void
+}
+
 /**
  * A terminal with its program. A preload script creates it with `new terminal.Session()` from `omapp`
  * and gives it to the page, where a `<terminal>` element shows it. The page and the preload script have
  * their own object for the same session.
+ *
+ * In a session that never had a program (`manual`), a call that causes events gives them to the listeners of its own
+ * page or preload script before it returns, in order: after `output(data)`, the answers to the queries in `data` had
+ * their `data` events. The same is true for the keys and the mouse. A call in such a listener returns first, and its
+ * events come after the ones before. The other side gets the events in its next task, as do both sides for sessions with
+ * a program, and for the native wheel, the scroll bar and the size of a new frame.
  */
 interface TerminalSession extends EventTarget {
   /** Calls on a closed session throw. */
   readonly closed: boolean
-  /** The size of the grid: 80 by 24, and then the size of the element as of its last frame. */
+  /** The size of the grid: 80 by 24, then the size of the element as of its last frame, or the size of `resize()`. */
   readonly cols: number
   readonly rows: number
+  /**
+   * The cells that have room in the element. In the page that shows the session they come from the current layout, also
+   * before the first frame and in a hidden window. An element without a box (`display: none`) keeps its last values.
+   */
   readonly availableCols: number
   readonly availableRows: number
-  /** Limit the displayed grid for a shared PTY. Omit a limit or use 0 to fit that axis. */
+  /** The size of a cell in CSS pixels, from the same layout. It can have a fraction. */
+  readonly cellSize: { readonly width: number; readonly height: number }
+  /**
+   * Sets the size of the grid at once, also without an element or a frame, and keeps it when the box of the element
+   * changes. The element cuts off a larger grid. Without arguments, the grid fits the element again, at once.
+   */
+  resize(cols: number, rows: number): void
+  resize(): void
+  /** Limit the displayed grid for a shared PTY. Omit a limit or use 0 to fit that axis. `resize(cols, rows)` ignores it. */
   setGridLimit(cols?: number, rows?: number): void
-  /** The cursor in the grid. */
-  readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean }
+  /** The cursor in the grid. The style is the one in the last frame: from the program, or else from the CSS. */
+  readonly cursor: { readonly x: number; readonly y: number; readonly visible: boolean; readonly style: 'block' | 'bar' | 'underline' }
+  /**
+   * The cell of the grid where an input method shows the text that it composes, or `null` for the cursor. Set it for
+   * a program that draws a cursor of its own and leaves the real one at another place.
+   */
+  compositionCell: { readonly x: number; readonly y: number } | null
   /** The process ID of the program, or `null` when no program runs. */
   readonly pid: number | null
   /** The process in the foreground, like `vim` in a shell. */
@@ -119,6 +266,39 @@ interface TerminalSession extends EventTarget {
   readonly alternateScreen: boolean
   /** The viewport is at the bottom of the screen. */
   readonly atBottom: boolean
+  /** The first row of the viewport, as in `scrollToRow()`. */
+  readonly scrollRow: number
+  /** The count of rows of the active screen with its scrollback. The grid is the last `rows` of them. */
+  readonly totalRows: number
+  readonly modes: TerminalModes
+  /**
+   * The answer to a device attributes query (DA1): the level and then the features, so `[1, 2]` answers `CSI ? 1 ; 2 c`.
+   * `null` is the default answer, which does not name Sixel (`4`). To answer another query in the page, drop its `data` event, which has `reply: true`.
+   */
+  deviceAttributes: readonly number[] | null
+  /**
+   * The most rows that the scrollback keeps, or `null` for no limit of rows. The terminal drops blocks of rows, so it
+   * can keep some hundred more. It replaces the default limit of bytes, but not one from the `scrollback` option.
+   */
+  scrollbackLines: number | null
+  /** Keys, `input()` and `paste()` scroll to the bottom. The default is `true`. */
+  scrollOnInput: boolean
+  /**
+   * The terminal shows images: Kitty graphics, Sixel and the inline images of iTerm2. The default is `true`. `false`
+   * removes the images and gives no answers to queries for them. To say that Sixel works, set `4` in
+   * `deviceAttributes`, for example `[62, 4, 22]`.
+   */
+  inlineImages: boolean
+  /**
+   * Decides about Kitty graphics that name a file or shared memory (`t=f`, `t=t` and `t=s`). Without a function, the
+   * program gets an error: the terminal reads no file by itself. The function returns the bytes of the asked part of
+   * the file, or `null` to refuse it. In a preload script it can return `true`, and then the terminal reads the file.
+   * It can return a promise. The output after the image waits for the answer, 5 seconds at most, and an error or no
+   * answer refuses the file. The page and the preload script share one place: the function that was set last answers.
+   */
+  readImageFile: ((request: TerminalImageFileRequest) => TerminalImageFileAnswer | Promise<TerminalImageFileAnswer>) | null
+  /** The characters that end a word for a double click, usually with the space, or `null` for the default ones. */
+  wordSeparators: string | null
   /** The selected cells, inclusive, from the top of the scrollback. */
   readonly selection: Pick<TerminalMatch, 'start' | 'end'> | null
   /** All text, with the scrollback. */
@@ -136,8 +316,38 @@ interface TerminalSession extends EventTarget {
   input(data: string | ArrayBuffer | ArrayBufferView): void
   /** Sends text to the program as a paste. */
   paste(text: string): void
-  /** Shows output on the screen, as if the program wrote it. */
-  output(data: string | ArrayBuffer | ArrayBufferView): void
+  /**
+   * Shows output on the screen, as if the program wrote it. With `replay` it is old output: the terminal gives no
+   * answers, no `bell` and no `copy` events, and at most one `titlechange`, `cwdchange` and `statuschange`.
+   */
+  output(data: string | ArrayBuffer | ArrayBufferView, options?: { replay?: boolean }): void
+  /**
+   * Reads the rows from `start` up to `end`, not included, from the top of the scrollback. As in `Array.slice()`, a
+   * negative number counts from the end, so `readRows(-session.rows)` is the grid. The time depends only on the count
+   * of rows. The screen `normal` is the one with the scrollback also while the alternate screen is active. The first
+   * read of it after new output then copies the terminal, which takes some milliseconds for each MB of scrollback.
+   */
+  readRows(start?: number, end?: number, options?: { styles?: boolean; screen?: 'active' | 'normal' }): TerminalRow[]
+  /**
+   * Returns output that restores the terminal in a new session of the same size: both screens, `scrollback` rows at
+   * most (all by default), the modes, the cursor and the colors that the program changed. It has no images of any
+   * protocol, and their cells are empty. It also has no prompts, tab stops, title or directory. Show it with `output(text, { replay: true })`.
+   */
+  serialize(options?: { scrollback?: number }): string
+  /** The link of the program (OSC 8) in a cell, with its first and its last cell. */
+  linkAt(x: number, row: number): { readonly url: string; readonly start: TerminalPosition; readonly end: TerminalPosition } | null
+  /** Follows a row of the active screen while the scrollback drops rows. Returns `null` when the row is not there. */
+  track(row: number): TerminalTrackedRow | null
+  /**
+   * Draws ranges of the active screen with other colors or an underline, without the selection, like the matches of a
+   * search. They follow their text, and a later range is on top. Throws for a color that is not valid.
+   */
+  decorate(ranges: Iterable<TerminalDecorationRange>): TerminalDecoration
+  /**
+   * Turns the wheel by rows, down when positive: it scrolls, or goes to a program that tracks the mouse, at the place
+   * of `event`. Parts of a row add up. To change the speed, cancel the `wheel` event of the element and call this.
+   */
+  wheel(rows: number, event?: Partial<Pick<MouseEvent, 'clientX' | 'clientY' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>>): void
   /** Clears the screen and the scrollback. */
   reset(): void
   selectAll(): void
@@ -158,6 +368,8 @@ interface TerminalSession extends EventTarget {
    * start of the last match. Returns `null` and clears the selection when nothing matches.
    */
   find(text: string, options?: { caseSensitive?: boolean; regex?: boolean; backwards?: boolean }): TerminalMatch | null
+  /** All matches of `find()` without a change of the selection, from the top of the scrollback, for `decorate()`. */
+  findAll(text: string, options?: { caseSensitive?: boolean; regex?: boolean }): { readonly start: TerminalPosition; readonly end: TerminalPosition }[]
   /** Ends the program and the session. */
   close(): void
   addEventListener<K extends keyof TerminalSessionEventMap>(type: K, listener: (this: TerminalSession, event: TerminalSessionEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void
@@ -168,7 +380,7 @@ interface TerminalSession extends EventTarget {
 
 /**
  * A `<terminal>` element. It needs the `terminal` feature. A cell is `1ch` wide and `1lh` tall, and the
- * `-terminal-*` properties set the 16 colors.
+ * `-terminal-*` properties set the 16 colors, the bold text, the cursor and the least contrast.
  */
 interface HTMLTerminalElement extends HTMLElement {
   /**
@@ -178,8 +390,124 @@ interface HTMLTerminalElement extends HTMLElement {
   session: TerminalSession | null
 }
 
+/** The image of `capturePage()` of a `<webview>`. */
+interface WebviewImage {
+  isEmpty(): boolean
+  getSize(): { width: number; height: number }
+  getAspectRatio(): number
+  toDataURL(): string
+  toPNG(): Uint8Array
+}
+
+/**
+ * macOS. A `<webview>` element, in a window with `webPreferences.webviewTag`. The methods throw while the element has
+ * no web contents, before `did-attach`.
+ */
+interface HTMLWebViewElement extends HTMLElement {
+  src: string
+  partition: string
+  /** A path from `import preload from './guest.ts?guest'`. */
+  preload: string
+  useragent: string
+  webpreferences: string
+  httpreferrer: string
+  allowpopups: boolean
+  nodeintegration: boolean
+  plugins: boolean
+  disablewebsecurity: boolean
+  getWebContentsId(): number
+  loadURL(url: string): Promise<void>
+  getURL(): string
+  getTitle(): string
+  isLoading(): boolean
+  isLoadingMainFrame(): boolean
+  isCrashed(): boolean
+  reload(): void
+  reloadIgnoringCache(): void
+  stop(): void
+  canGoBack(): boolean
+  canGoForward(): boolean
+  goBack(): void
+  goForward(): void
+  getUserAgent(): string
+  setUserAgent(userAgent: string): void
+  /** The result is a JSON value. */
+  executeJavaScript(code: string): Promise<any>
+  insertCSS(css: string): Promise<string>
+  removeInsertedCSS(key: string): Promise<void>
+  insertText(text: string): Promise<void>
+  /** Sends JSON values to the preload of the guest. */
+  send(channel: string, ...args: any[]): Promise<void>
+  /** Gives the `requestId` of the `found-in-page` event. */
+  findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
+  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
+  capturePage(rect?: { x: number; y: number; width: number; height: number }): Promise<WebviewImage>
+  getZoomFactor(): number
+  setZoomFactor(factor: number): void
+  getZoomLevel(): number
+  setZoomLevel(level: number): void
+  setAudioMuted(muted: boolean): void
+  isAudioMuted(): boolean
+  isCurrentlyAudible(): boolean
+  openDevTools(): void
+  closeDevTools(): void
+  isDevToolsOpened(): boolean
+  downloadURL(url: string): void
+  undo(): void
+  redo(): void
+  cut(): void
+  copy(): void
+  paste(): void
+  pasteAndMatchStyle(): void
+  delete(): void
+  selectAll(): void
+  unselect(): void
+  replace(text: string): void
+  scrollToTop(): void
+  scrollToBottom(): void
+  centerSelection(): void
+  addEventListener<K extends keyof HTMLWebViewElementEventMap>(type: K, listener: (this: HTMLWebViewElement, event: HTMLWebViewElementEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void
+  removeEventListener<K extends keyof HTMLWebViewElementEventMap>(type: K, listener: (this: HTMLWebViewElement, event: HTMLWebViewElementEventMap[K]) => any, options?: boolean | EventListenerOptions): void
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void
+}
+
+interface WebviewNavigation extends Event {
+  readonly url: string
+  readonly isInPlace: boolean
+  readonly isMainFrame: boolean
+  readonly frameProcessId: number
+  readonly frameRoutingId: number
+}
+
+interface HTMLWebViewElementEventMap extends Omit<HTMLElementEventMap, 'focus' | 'blur'> {
+  'did-attach': Event
+  'load-commit': Event & { readonly url: string; readonly isMainFrame: boolean }
+  'dom-ready': Event
+  'will-navigate': Event & { readonly url: string }
+  'did-start-navigation': WebviewNavigation
+  'did-redirect-navigation': WebviewNavigation
+  'did-navigate': Event & { readonly url: string; readonly httpResponseCode: number; readonly httpStatusText: string }
+  'did-navigate-in-page': Event & { readonly url: string; readonly isMainFrame: boolean; readonly frameProcessId: number; readonly frameRoutingId: number }
+  'did-start-loading': Event
+  'did-stop-loading': Event
+  'did-finish-load': Event
+  'did-fail-load': Event & { readonly errorCode: number; readonly errorDescription: string; readonly validatedURL: string; readonly isMainFrame: boolean }
+  'page-title-updated': Event & { readonly title: string; readonly explicitSet: boolean }
+  'page-favicon-updated': Event & { readonly favicons: string[] }
+  'found-in-page': Event & { readonly result: { requestId: number; activeMatchOrdinal: number; matches: number; selectionArea: { x: number; y: number; width: number; height: number }; finalUpdate: boolean } }
+  'ipc-message': Event & { readonly channel: string; readonly args: any[] }
+  /** `level` is 0 for debug, 1 for info, 2 for a warning and 3 for an error. */
+  'console-message': Event & { readonly level: number; readonly message: string; readonly line: number; readonly sourceId: string }
+  'render-process-gone': Event & { readonly details: { reason: string; exitCode: number } }
+  destroyed: Event
+  focus: Event
+  blur: Event
+}
+
 interface HTMLElementTagNameMap {
   terminal: HTMLTerminalElement
+  webview: HTMLWebViewElement
 }
 
 /** The last drawing of a drawable element of a canvas, from `captureElementImage()`. It can go to a worker. */
@@ -274,6 +602,12 @@ declare module '*?url' {
 declare module '*?worker' {
   const WorkerClass: new (options?: { name?: string }) => Worker
   export default WorkerClass
+}
+
+/** The path of a bundled preload script for a `<webview>`. */
+declare module '*?guest' {
+  const path: string
+  export default path
 }
 
 declare module '*?sharedworker' {

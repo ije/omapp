@@ -4,7 +4,7 @@ mod textures;
 use crate::{
   Color, Rect, Size,
   gpu::atlas::{self, PageKind, PageList, PageStore, Tile},
-  gpu::frame::{Command, FrameHistory, Mask, Pool, RenderFrame, Target},
+  gpu::frame::{Command, FrameHistory, Mask, Pool, RenderFrame, Shader, Target},
   gpu::scene::{Scene, shift_copies},
   gpu::{ATTRIBUTES, Globals, Instance, MAX_INSTANCE_BYTES, bytes},
 };
@@ -242,6 +242,7 @@ type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 struct Pipelines {
   draw: Pipeline,
   plain: Pipeline,
+  hole: Pipeline,
   composite: Pipeline,
   blur: Pipeline,
   copy: Pipeline,
@@ -266,7 +267,10 @@ impl Pipelines {
     };
     let library = library.context("the shaders don't build")?;
     // Shaders return premultiplied colors. Blurs and copies replace what the target holds.
-    let pipeline = |name: &str, blend: bool, vertex: Option<&MTLVertexDescriptor>| -> Result<_> {
+    let pipeline = |name: &str,
+                    blend: Option<MTLBlendFactor>,
+                    vertex: Option<&MTLVertexDescriptor>|
+     -> Result<_> {
       let function = |stage: &str| {
         let name = format!("{name}_{stage}");
         library
@@ -280,10 +284,10 @@ impl Pipelines {
       // SAFETY: index zero is within the color attachment array.
       let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
       attachment.setPixelFormat(FORMAT);
-      if blend {
+      if let Some(source) = blend {
         attachment.setBlendingEnabled(true);
-        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
-        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        attachment.setSourceRGBBlendFactor(source);
+        attachment.setSourceAlphaBlendFactor(source);
         attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
       }
@@ -306,15 +310,18 @@ impl Pipelines {
     // SAFETY: the stride is the size of an instance.
     unsafe { layout.setStride(mem::size_of::<Instance>()) };
     layout.setStepFunction(MTLVertexStepFunction::PerInstance);
+    let over = Some(MTLBlendFactor::One);
     Ok(Self {
-      draw: pipeline("draw", true, Some(&instances))?,
-      plain: pipeline("plain", true, Some(&instances))?,
-      composite: pipeline("composite", true, None)?,
-      blur: pipeline("blur", false, None)?,
-      copy: pipeline("copy", false, None)?,
+      draw: pipeline("draw", over, Some(&instances))?,
+      plain: pipeline("plain", over, Some(&instances))?,
+      // Only takes the coverage of the box out of the target.
+      hole: pipeline("draw", Some(MTLBlendFactor::Zero), Some(&instances))?,
+      composite: pipeline("composite", over, None)?,
+      blur: pipeline("blur", None, None)?,
+      copy: pipeline("copy", None, None)?,
       clear: [
-        pipeline("clear", false, None)?,
-        pipeline("erase", false, None)?,
+        pipeline("clear", None, None)?,
+        pipeline("erase", None, None)?,
       ],
     })
   }
@@ -597,6 +604,11 @@ impl Renderer {
     }
     if self.layer.drawableSize() != size {
       self.layer.setDrawableSize(size);
+    }
+    // Core Animation leaves out what is below an opaque layer.
+    let opaque = self.opaque && scene.holes.is_empty();
+    if self.layer.isOpaque() != opaque {
+      self.layer.setOpaque(opaque);
     }
     let wide = (self.layer.colorspace()).is_some_and(|space| ptr::eq(&*space, color_space(true)));
     if wide != self.wide {
@@ -1240,12 +1252,13 @@ impl Renderer {
           instances: range,
           mask_page,
           color_page,
-          plain,
+          shader,
         } => {
           let encoder = pass!();
-          encoder.setRenderPipelineState(match plain {
-            true => &pipelines.plain,
-            false => &pipelines.draw,
+          encoder.setRenderPipelineState(match shader {
+            Shader::Draw => &pipelines.draw,
+            Shader::Plain => &pipelines.plain,
+            Shader::Hole => &pipelines.hole,
           });
           // SAFETY: the buffer holds this frame's instances, and the command buffer retains the
           // buffer and the textures.

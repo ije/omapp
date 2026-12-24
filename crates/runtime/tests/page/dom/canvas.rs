@@ -990,11 +990,11 @@ fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
         steps.push(await done, name(plain));
         done = settle(plain); plain.removeAttribute('srcset'); steps.push(await done, name(plain));
         // One task with three changes makes one load.
-        const bytes = await (await new OffscreenCanvas(300, 10).convertToBlob()).arrayBuffer(), real = globalThis.fetch;
-        let fetches = 0; globalThis.fetch = () => { fetches++; return Promise.resolve(new Response(bytes)); };
-        const counted = document.createElement('img'), remote = 'http://images.test/';
+        const remote = URL.createObjectURL(await new OffscreenCanvas(300, 10).convertToBlob()) + '#/', real = Response.prototype.arrayBuffer;
+        let fetches = 0; Response.prototype.arrayBuffer = function () { fetches++; return real.call(this); };
+        const counted = document.createElement('img');
         done = settle(counted); counted.src = remote + 's.png'; counted.srcset = `${remote}b.png 300w, ${remote}d.png 400w`; counted.sizes = 'calc(50vw - 300px)'; document.body.append(counted);
-        steps.push(await done, name(counted), counted.complete, fetches); globalThis.fetch = real;
+        steps.push(await done, name(counted), counted.complete, fetches); Response.prototype.arrayBuffer = real;
         const invalid = document.createElement('img'); invalid.src = 's.png'; invalid.srcset = 'd.png 2x 3x, b.png 0x, v.png 400.5w'; done = settle(invalid);
         steps.push(await done, name(invalid));
         return steps.join();

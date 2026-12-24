@@ -46,7 +46,7 @@ internal.__omappClipboard = (type, items = {}, plain = false) => {
           : internal.__omappEditing(),
       text = data.getData('text/plain');
     if (terminalOf(target)) {
-      if (type === 'paste') call('terminal.write', terminalOf(target), 1, text);
+      if (type === 'paste') terminalCall('write', terminalOf(target), 1, text);
       else data.setData('text/plain', call('terminal.text', terminalOf(target), true) ?? '');
     } else if (type === 'paste') {
       if (state) internal.__omappInput(text, undefined, undefined, false, null, 'insertFromPaste', data);
@@ -225,17 +225,20 @@ class ClipboardItem {
   }
 }
 // The clipboard of the system, while a page script runs from the app's event loop.
-const systemClipboard = (...items) => {
+const systemClipboard = async (...items) => {
+  const allowed = permitted('request', items.length ? 'clipboard-sanitized-write' : 'clipboard-read');
+  if (allowed !== true && !(await allowed))
+    throw new DOMException(`${items.length ? 'Write' : 'Read'} permission denied.`, 'NotAllowedError');
   const result = call('dom.clipboard', ...items);
   if (result === false) throw new DOMException('The clipboard needs user input', 'NotAllowedError');
   return result;
 };
 class Clipboard extends EventTarget {
   async writeText(text) {
-    systemClipboard({ 'text/plain': String(text) });
+    await systemClipboard({ 'text/plain': String(text) });
   }
   async readText() {
-    return systemClipboard()['text/plain'] ?? '';
+    return (await systemClipboard())['text/plain'] ?? '';
   }
   async write(items) {
     const item = items[0],
@@ -247,11 +250,11 @@ class Clipboard extends EventTarget {
       result[type.replace(/^web /, '')] =
         type === 'image/png' ? new Uint8Array(await blob.arrayBuffer()).toBase64() : await blob.text();
     }
-    systemClipboard(result);
+    await systemClipboard(result);
   }
   async read() {
     const items = {};
-    for (const [type, value] of Object.entries(systemClipboard())) {
+    for (const [type, value] of Object.entries(await systemClipboard())) {
       const name = ClipboardItem.supports(type) ? type : 'web ' + type;
       items[name] = new Blob([type === 'image/png' ? Uint8Array.fromBase64(value) : value], { type: name });
     }

@@ -15,6 +15,19 @@ enum Attach {
   Attached,
 }
 
+// The places of the views, for the pages that show them.
+#[cfg(target_os = "macos")]
+static PLACES: std::sync::Mutex<std::collections::BTreeMap<u64, crate::webview::Place>> =
+  std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(target_os = "macos")]
+pub(crate) fn place(id: u64) -> Option<crate::webview::Place> {
+  let places = PLACES
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  places.get(&id).cloned()
+}
+
 #[derive(Default)]
 pub struct State {
   views: HashMap<u64, Browser>,
@@ -54,6 +67,11 @@ impl State {
         options.insert("application".into(), application.into());
         let browser = Browser::detached(&Value::Object(options))?;
         self.next_id += 1;
+        #[cfg(target_os = "macos")]
+        PLACES
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .insert(self.next_id, browser.place());
         self.views.insert(self.next_id, browser);
         Ok(self.next_id.into())
       }
@@ -77,6 +95,11 @@ impl State {
         let id = arguments[0].as_u64().context("Expected browser id")?;
         self.views.remove(&id);
         self.parents.remove(&id);
+        #[cfg(target_os = "macos")]
+        PLACES
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .remove(&id);
         Ok(Value::Null)
       }
       _ => {

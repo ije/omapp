@@ -578,13 +578,13 @@ const nativeEvent = (name, ids, data) => {
         return false;
       }
       if (mac && down && event.metaKey && !event.ctrlKey && !event.altKey && lower === 'a') {
-        call('terminal.control', session, 4, 0);
+        terminalCall('control', session, 4, 0);
         return false;
       }
       if (
         !(mac && event.metaKey) &&
-        call(
-          'terminal.key',
+        terminalCall(
+          'key',
           session,
           down ? (event.repeat ? 2 : 1) : 0,
           data.nativeKey,
@@ -994,7 +994,9 @@ const nativeEvent = (name, ids, data) => {
               mouseInit(data, {
                 deltaX: data.deltaX ?? 0,
                 deltaY: data.deltaY ?? 0,
-                deltaMode: data.deltaMode ?? 0
+                deltaMode: data.deltaMode ?? 0,
+                wheelDeltaX: data.wheelDeltaX,
+                wheelDeltaY: data.wheelDeltaY
               })
             )
           )
@@ -1022,10 +1024,12 @@ const nativeEvent = (name, ids, data) => {
       );
     if (name === 'pointerup' && !data.buttons) terminalDrag = null;
   } else if (name === 'pointermove') {
+    // A button that went down elsewhere, as on a splitter, selects nothing here.
+    const move = (terminalHover || terminalOf(element)) && { ...data, buttons: 0 };
     // The terminal that the pointer leaves takes away the underline of its link.
-    if (terminalHover !== element && terminalOf(terminalHover)) terminalMouse(terminalOf(terminalHover), 2, 0, data);
+    if (terminalHover !== element && terminalOf(terminalHover)) terminalMouse(terminalOf(terminalHover), 2, 0, move);
     terminalHover = terminalOf(element) ? element : null;
-    if (terminalHover) terminalMouse(terminalOf(element), 2, 0, data);
+    if (terminalHover) terminalMouse(terminalOf(element), 2, 0, move);
   }
   const target = element ?? sliding?.[0] ?? (selectionDrag ? selectionDrag.host : null),
     button = data.button ?? 0,

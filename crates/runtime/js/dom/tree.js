@@ -69,7 +69,7 @@ const attachDeclarative = () => {
 };
 // The session that a `<terminal>` element shows, and the element that shows a session. `terminalOf` gives
 // the ID of the session, or nothing without a session that is open.
-const terminalSession = globalThis.__omappTerminal,
+const { session: terminalSession, call: terminalCall } = globalThis.__omappTerminal ?? {},
   terminalSessions = new WeakMap(),
   terminalViews = new WeakMap();
 delete globalThis.__omappTerminal;

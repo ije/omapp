@@ -98,6 +98,10 @@ pub trait View: 'static {
   fn end_composition(&mut self, window: &mut Window, app: &mut App);
   fn rect_of(&mut self, range: Range<usize>, window: &mut Window, app: &mut App) -> Option<Rect>;
   fn index_at(&mut self, at: Point<Pixels>, window: &mut Window, app: &mut App) -> Option<usize>;
+  /// Whether the pointer at a point in a hole of the page goes to the native view below it.
+  fn passes(&mut self, _at: Point<Pixels>, _window: &mut Window, _app: &mut App) -> bool {
+    true
+  }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1671,6 +1675,7 @@ impl Window {
       self
         .platform
         .set_controls(controls, self.controls.1.clone());
+      self.platform.set_holes(&self.scene.holes);
     }
     let captures = mem::take(&mut self.captures);
     let mut at = crate::perf::start();
@@ -2193,6 +2198,11 @@ impl Window {
   /// The tokens of `mark` in the last frame.
   pub fn marks(&self) -> Cow<'_, [u64]> {
     self.live.by_depth(&self.live.marks, 1)
+  }
+
+  /// The number of the last paint.
+  pub fn paints(&self) -> u32 {
+    self.paints
   }
 
   /// The content that paint draws now reads state outside the tree, so it can't be copied into later frames.

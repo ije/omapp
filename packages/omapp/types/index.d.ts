@@ -636,8 +636,8 @@ export interface WebPreferences {
   webSecurity?: true
   allowRunningInsecureContent?: false
   experimentalFeatures?: false
-  /** `<webview>` is not supported: use an `<iframe>` or a `WebContentsView`. */
-  webviewTag?: false
+  /** Turns on the `<webview>` element in bundled pages. macOS only. */
+  webviewTag?: boolean
   // Ignored, with a warning in development: pages use the default session.
   partition?: string
   session?: Session
@@ -695,6 +695,20 @@ export interface WebContentsViewWebPreferences {
   allowRunningInsecureContent?: false
   experimentalFeatures?: false
   webviewTag?: false
+}
+
+/** The `webPreferences` of a `<webview>`. Other keys do nothing. */
+export interface WebviewWebPreferences {
+  partition?: string
+  /** A bundled script: a path that the build can read in the listener, or an import with `?guest`. */
+  preload?: string
+  javascript?: boolean
+  devTools?: boolean
+  /** Added to the `process.argv` of the preload. */
+  additionalArguments?: string[]
+  /** True without the `allowpopups` attribute. */
+  disablePopups?: boolean
+  [key: string]: any
 }
 
 /** macOS. Pin edges to window content insets in points. Opposite edges stretch the view. */
@@ -812,8 +826,15 @@ export type WindowOpenHandlerResponse =
 export interface WebContentsEvents {
   'did-start-loading': []
   'did-stop-loading': []
+  /** macOS. A `<webview>` of the page is about to get its web contents. */
+  'will-attach-webview': [event: Event, webPreferences: WebviewWebPreferences, params: Record<string, any>]
+  'did-attach-webview': [event: Event, webContents: WebContentsViewWebContents]
+  /** Only for the web contents of a `<webview>`. */
+  'load-commit': [event: Event, url: string, isMainFrame: boolean]
   'did-start-navigation': [event: Event<{ url: string; isMainFrame: boolean; isSameDocument: boolean }>, url: string, isInPlace: boolean, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'will-navigate': [event: Event<{ url: string; isMainFrame: boolean; isSameDocument: boolean }>, url: string, isInPlace: boolean, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
+  /** Only for the pages of system web views on macOS. */
+  'did-redirect-navigation': [event: Event<{ url: string; isMainFrame: boolean; isSameDocument: boolean }>, url: string, isInPlace: boolean, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'did-navigate': [event: Event, url: string, httpResponseCode: number, httpStatusText: string]
   'did-navigate-in-page': [event: Event, url: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'dom-ready': [event: Event]
@@ -833,14 +854,14 @@ export interface WebContentsEvents {
   'input-event': [event: Event, inputEvent: object]
   'context-menu': [event: Event, params: ContextMenuParams]
   destroyed: []
+  // For the web contents of a `<webview>`.
+  focus: [event: Event]
+  blur: [event: Event]
   // These never fire.
-  focus: []
-  blur: []
   'enter-html-full-screen': []
   'leave-html-full-screen': []
   'did-fail-provisional-load': [event: Event, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'did-frame-navigate': [event: Event, url: string, httpResponseCode: number, httpStatusText: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
-  'did-redirect-navigation': [event: Event, url: string]
   'will-redirect': [event: Event, url: string]
   'will-frame-navigate': [event: Event]
   'frame-created': [event: Event, details: { frame: WebFrameMain }]
@@ -1453,6 +1474,8 @@ export interface IpcMain extends EventEmitter<Record<string, [event: IpcMainEven
 export interface IpcRenderer extends EventEmitter<Record<string, [event: IpcRendererEvent, ...args: any[]]>> {
   invoke(channel: string, ...args: any[]): Promise<any>
   send(channel: string, ...args: any[]): void
+  /** Only in the preload of a `<webview>` or a `WebContentsView`: reaches the element, or `ipc-message` of the view. */
+  sendToHost(channel: string, ...args: any[]): void
   sendSync(channel: string, ...args: any[]): any
   /** Sends ports of the preload to main, where they arrive as `MessagePortMain` objects in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePort[]): void
@@ -1497,6 +1520,13 @@ export interface TerminalSessionOptions {
   manual?: boolean
   /** The most bytes that the scrollback keeps. The default is 10 MB, about 10,000 rows of 100 columns, and 0 keeps no scrollback. */
   scrollback?: number
+  /** The first values of the properties of the session with the same names. */
+  scrollbackLines?: number
+  scrollOnInput?: boolean
+  deviceAttributes?: readonly number[]
+  wordSeparators?: string
+  inlineImages?: boolean
+  readImageFile?: TerminalSession['readImageFile']
 }
 
 /** Preload only. Sessions for the `<terminal>` elements of the page. It needs the `terminal` feature. */

@@ -1,8 +1,9 @@
-// The focus fixup checks the focused element again only after a DOM change, or while its box is hidden or inert.
+// The focus fixup checks the focused element again only after a DOM change, or while its box is hidden or inert. An
+// element that is newer than the layout has no box yet, so the check waits for the next frame.
 let focusAt = -1;
 internal.__omappLayout = resized => {
   if (resized) internal.__omappDispatch('window:resize', [0]);
-  if (active && (focusAt !== version || marks[active._id] & 80)) {
+  if (active && !pending() && (focusAt !== version || marks[active._id] & 80)) {
     focusAt = version;
     observing = true;
     const lost = !focusable(active);

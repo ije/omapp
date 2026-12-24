@@ -88,7 +88,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     isPainting() { return false; }
     getAllSharedWorkers() { return []; }
     get opener() { return null; }
-    getOwnerBrowserWindow() { return null; }
+    getOwnerBrowserWindow() { return this.hostWebContents?.getOwnerBrowserWindow() ?? null; }
     getLastWebPreferences() { return { ...safe, javascript: true }; }
     getMediaSourceId() { return `web-contents-media-stream://${process.pid}:${this.id}`; }
     getOrCreateDevToolsTargetId() { return String(this.id); }
@@ -178,13 +178,16 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #forward = false;
     #open = null;
     #popups = 0;
+    #blocksPopups;
     constructor(options = {}) {
       super();
       // As in Electron, the user agent of the session applies to its new web contents.
-      const agent = agents.get(options.partition || 'persist:default');
+      const agent = options.userAgent || agents.get(options.partition || 'persist:default');
+      this.hostWebContents = options.host ?? null;
+      this.#blocksPopups = !!options.disablePopups;
       this.#preload = options.preload;
       this.#inspectable = options.devTools !== false;
-      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, navigation: true, preload: options.preload, pageScript: options.pageScript, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
+      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, navigation: true, preload: options.preload, pageScript: options.pageScript, arguments: options.additionalArguments, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
       this.#agent = agent;
       this.#partition = options.partition;
       contents.set(this.id, this);
@@ -243,7 +246,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     get mainFrame() {
       if (this.#frame) return this.#frame;
       const contents = this, frame = this.#frame = new EventEmitter();
-      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, get top() { return frame; }, get ipc() { return contents.ipc; }, name: '', parent: null, frames: [], framesInSubtree: [], processId: 0, osProcessId: process.pid, routingId: 1, frameTreeNodeId: this.id, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false,
+      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, get top() { return frame; }, get ipc() { return contents.ipc; }, name: '', parent: null, frames: [], framesInSubtree: [], processId: 0, osProcessId: process.pid, routingId: this.id, frameTreeNodeId: this.id, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false,
         executeJavaScript: code => contents.executeJavaScript(code), send() {}, postMessage() {}, isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '', printToPDF: () => Promise.reject(new Error('webFrameMain.printToPDF() is not supported')), copyVideoFrameAt() {}, saveVideoFrameAs() {} }));
     }
     #frame;
@@ -251,13 +254,17 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     get navigationHistory() { const contents = this; return { canGoBack: () => contents.#back, canGoForward: () => contents.#forward, goBack() { call('browser.command', contents.id, 'back', null); }, goForward() { call('browser.command', contents.id, 'forward', null); }, canGoToOffset: () => false, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }], removeEntryAtIndex: () => false, restore: () => Promise.reject(new Error('navigationHistory.restore() is not supported in a WebContentsView')) }; }
     get debugger() { return this.#debugger ??= new Debugger(this); }
     #debugger;
-    hostWebContents = null;
     devToolsWebContents = null;
-    getType() { return 'browserView'; }
+    getType() { return this.hostWebContents ? 'webview' : 'browserView'; }
     isFocused() { return this.#state('focused'); }
     getOSProcessId() { return process.pid; }
     getProcessId() { return process.pid; }
-    getUserAgent() { return this.#agent ?? this.session.getUserAgent(); }
+    getUserAgent() { return this.#agent || this.session.getUserAgent(); }
+    setUserAgent(agent) {
+      if (__platformName !== 'darwin') return super.setUserAgent(agent);
+      this.#agent = String(agent);
+      call('browser.command', this.id, 'userAgent', this.getUserAgent());
+    }
     #agent;
     getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); }
     setZoomLevel(level) { this.setZoomFactor(1.2 ** level); }
@@ -315,13 +322,18 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       if (event.type === 'closed') { this.close(); return; }
       if (event.type === 'will-navigate') {
         const navigation = eventOf({ url: event.url, isSameDocument: false, isMainFrame: true });
-        try { this.emit('will-navigate', navigation, event.url, false, true, -1, -1); }
+        try { this.emit('will-navigate', navigation, event.url, false, true, 0, this.id); }
         finally { call('browser.command', this.id, 'decide', { id: event.id, allow: !navigation.defaultPrevented && !this.#destroyed }); }
+      }
+      else if (event.type === 'permission') {
+        const answer = allow => { if (!this.#destroyed) call('browser.command', this.id, 'decide', { id: event.id, allow }); };
+        if (!permissions.has(this.session, 'request')) answer(null);
+        else permissions.ask('request', this, 'media', { requestingUrl: event.url, isMainFrame: event.mainFrame, securityOrigin: event.origin, mediaTypes: event.media }, answer);
       }
       else if (event.type === 'window-open') {
         const details = { url: event.url ?? '', frameName: event.frameName ?? '', features: event.features ?? '', disposition: 'new-window', referrer: { url: this.#url, policy: 'strict-origin-when-cross-origin' } };
         // With no handler, a remote page must not open local files or unlimited windows.
-        const result = this.#open ? this.#open(details) : /^https?:/i.test(details.url) && this.#popups < 8 ? { action: 'allow' } : { action: 'deny' };
+        const result = this.#blocksPopups ? null : this.#open ? this.#open(details) : /^https?:/i.test(details.url) && this.#popups < 8 ? { action: 'allow' } : { action: 'deny' };
         if (result?.action === 'allow' && details.url) {
           const child = new WebContents({ partition: this.#partition, show: true });
           this.#popups++;
@@ -331,12 +343,17 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
           this.emit('did-create-window', child, details);
         }
       }
-      else if (event.type === 'did-fail-load') this.emit(event.type, eventOf(), event.code ?? -2, event.error ?? 'Navigation failed', event.url ?? this.#url, true, -1, -1);
+      else if (event.type === 'did-fail-load') this.emit(event.type, eventOf(), event.code ?? -2, event.error ?? 'Navigation failed', event.url ?? this.#url, true, 0, this.id);
       else if (event.type === 'page-title-updated') this.emit(event.type, eventOf(), this.#title, true);
-      else if (event.type === 'did-navigate') this.emit(event.type, eventOf(), this.#url, -1, '');
-      else if (event.type === 'did-navigate-in-page') this.emit('did-navigate-in-page', eventOf({ url: this.#url, isMainFrame: true }), this.#url, true, -1, -1);
+      else if (event.type === 'did-redirect-navigation') this.emit(event.type, eventOf({ url: this.#url, isMainFrame: true, isSameDocument: false }), this.#url, false, true, 0, this.id);
+      else if (event.type === 'did-navigate') {
+        if (this.hostWebContents) this.emit('load-commit', eventOf(), this.#url, true);
+        this.emit(event.type, eventOf(), this.#url, -1, '');
+      }
+      else if (event.type === 'focus' || event.type === 'blur') this.emit(event.type, eventOf());
+      else if (event.type === 'did-navigate-in-page') this.emit('did-navigate-in-page', eventOf({ url: this.#url, isMainFrame: true }), this.#url, true, 0, this.id);
       else if (event.type === 'did-start-loading') {
-        this.emit('did-start-navigation', eventOf({ url: event.url ?? this.#url, isMainFrame: true, isSameDocument: false }), event.url ?? this.#url, false, true, -1, -1);
+        this.emit('did-start-navigation', eventOf({ url: event.url ?? this.#url, isMainFrame: true, isSameDocument: false }), event.url ?? this.#url, false, true, 0, this.id);
         this.emit(event.type, eventOf());
       }
       else if (event.type === 'dom-ready') {
@@ -351,10 +368,27 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       }
       else if (event.type === 'preload-error') this.emit(event.type, eventOf(), this.#preload, new Error(event.error));
       else if (event.type === 'guest-ipc' && this.#preload) {
-        const message = eventOf({ sender: this, senderFrame: this.mainFrame, frameId: 1, processId: 0, reply: (channel, ...args) => this.send(channel, ...args) });
-        const { host, channel, args } = event.data;
+        const message = eventOf({ sender: this, senderFrame: this.mainFrame, frameId: this.id, processId: 0, reply: (channel, ...args) => this.send(channel, ...args) });
+        const { host, channel, args, id } = event.data;
+        if (channel === '\0error') {
+          console.error(`Unable to load preload script: ${this.#preload}\n${args[0]}`);
+          return this.emit('preload-error', message, this.#preload, new Error(args[0]));
+        }
+        if (channel === '\0run') return call('browser.command', this.id, 'run', args[0]);
+        if (id !== undefined) {
+          const handler = channel === '\0execute' ? (_event, code) => this.executeJavaScript(code) : this._ipc?._handlers.get(channel) ?? hooks.ipcMain?._handlers.get(channel);
+          const answer = (value, error) => { if (!this.#destroyed) this.send('\0reply', id, value ?? null, error ?? null); };
+          new Promise(resolve => {
+            if (!handler) throw new Error(`No handler registered for '${channel}'`);
+            resolve(handler(message, ...args));
+          }).then(value => answer(value), error => answer(null, `Error invoking remote method '${channel}': ${error}`));
+          return;
+        }
         if (!host) this.ipc.emit(channel, message, ...args);
-        this.emit('ipc-message', message, channel, ...args);
+        // As in Electron, `sendToHost()` of a `<webview>` reaches only its element.
+        if (host && this.hostWebContents) this.emit('ipc-message-host', message, channel, args);
+        else this.emit('ipc-message', message, channel, ...args);
+        if (!host && this.hostWebContents) hooks.ipcMain?.emit(channel, message, ...args);
       }
       else if (event.type === 'message' && (event.data?.kind === 'console' || event.data?.kind === 'error')) {
         const level = event.data.kind === 'error' ? 'error' : { log: 'info', info: 'info', warn: 'warning', error: 'error', debug: 'debug' }[event.data.level] ?? 'info';
@@ -366,7 +400,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
         let origin = '';
         try { origin = new URL(event.url).origin; } catch {}
         const senderFrame = event.mainFrame === undefined ? null : event.mainFrame ? this.mainFrame : { url: event.url ?? '', origin, top: this.mainFrame, parent: null, frames: [], framesInSubtree: [], processId: 0, routingId: -1, detached: false, isDestroyed: () => this.isDestroyed() };
-        this.emit('ipc-message', eventOf({ senderFrame, frameId: event.mainFrame ? 1 : -1, processId: 0 }), 'message', event.data?.data);
+        this.emit('ipc-message', eventOf({ senderFrame, frameId: event.mainFrame ? this.id : -1, processId: 0 }), 'message', event.data?.data);
       }
       if (event.type === 'did-finish-load' || event.type === 'did-fail-load') this.emit('did-stop-loading');
     }
@@ -523,6 +557,68 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       if (!options.webContents) created(webContents);
     }
   }
+  // The web contents of the `<webview>` elements of each window, by the key of the element. An event reaches the
+  // element with these names for its arguments, as in Electron.
+  const guests = new WeakMap(), frameFields = ['isMainFrame', 'frameProcessId', 'frameRoutingId'];
+  const guestEvents = {
+    'load-commit': ['url', 'isMainFrame'], 'did-finish-load': [], 'did-fail-load': ['errorCode', 'errorDescription', 'validatedURL', ...frameFields], 'did-start-loading': [], 'did-stop-loading': [], 'dom-ready': [],
+    'will-navigate': ['url'], 'did-start-navigation': ['url', 'isInPlace', ...frameFields], 'did-redirect-navigation': ['url', 'isInPlace', ...frameFields], 'did-navigate': ['url', 'httpResponseCode', 'httpStatusText'], 'did-navigate-in-page': ['url', ...frameFields],
+    'page-title-updated': ['title', 'explicitSet'], 'page-favicon-updated': ['favicons'], 'found-in-page': ['result'], 'render-process-gone': ['details'], focus: [], blur: [], destroyed: [], 'ipc-message-host': ['channel', 'args'],
+  };
+  const guestMethods = new Set('loadURL capturePage reload reloadIgnoringCache stop setZoomLevel setZoomFactor getZoomLevel getZoomFactor findInPage stopFindInPage setUserAgent getUserAgent setAudioMuted isAudioMuted isCurrentlyAudible openDevTools closeDevTools isDevToolsOpened isCrashed undo redo cut copy paste pasteAndMatchStyle delete selectAll unselect replace scrollToTop scrollToBottom centerSelection downloadURL executeJavaScript insertCSS removeInsertedCSS insertText send focus blur'.split(' '));
+  const attachGuest = (host, key, params, deliver) => {
+    const flags = {};
+    for (const part of params.webpreferences.split(',')) {
+      const [name, value = 'true'] = part.split('=').map(text => text.trim());
+      if (name) flags[name] = { true: true, yes: true, 1: true, false: false, no: false, 0: false }[value] ?? value;
+    }
+    const preferences = { ...safe, ...flags, nodeIntegration: params.nodeintegration, disablePopups: !params.allowpopups };
+    if (params.partition) preferences.partition = params.partition;
+    if (params.preload) preferences.preload = params.preload;
+    if (params.disablewebsecurity) preferences.webSecurity = false;
+    const event = eventOf();
+    host.emit('will-attach-webview', event, preferences, params);
+    if (event.defaultPrevented || host.isDestroyed()) return;
+    const ignored = (name, text) => { if (!warned.has('webview:' + name)) { warned.add('webview:' + name); console.warn(`omapp: webPreferences.${name} of a <webview> ${text}`); } };
+    for (const name in safe) if (preferences[name] !== undefined && preferences[name] !== safe[name]) ignored(name, `is ignored. Its pages always run with ${name}: ${safe[name]}`);
+    let { preload } = preferences;
+    if (preload != null && !/^app:\/\/\/script-\d+\.js$/.test(preload)) {
+      ignored('preload', `${preload} does not run, because it is not in the bundle. Import it with a ?guest query`);
+      preload = undefined;
+    }
+    const guest = new WebContents({ host, partition: preferences.partition || undefined, preload, javascript: preferences.javascript !== false, devTools: preferences.devTools !== false, disablePopups: preferences.disablePopups, userAgent: params.useragent, additionalArguments: preferences.additionalArguments?.map(String) });
+    const tags = guests.get(host);
+    tags.set(key, guest);
+    const tell = (type, fields = {}, attached) => {
+      if (tags.get(key) === guest && !host.isDestroyed()) deliver(key, { type, fields, ...(attached && { contents: guest.id }), page: { url: guest.getURL(), title: guest.getTitle(), loading: guest.isLoading(), back: guest.navigationHistory.canGoBack(), forward: guest.navigationHistory.canGoForward() } });
+    };
+    for (const [name, fields] of Object.entries(guestEvents)) guest.on(name, (event, ...args) => tell(name === 'ipc-message-host' ? 'ipc-message' : name, Object.fromEntries(fields.map((field, i) => [field, args[i]]))));
+    guest.on('console-message', ({ level, message, lineNumber, sourceId }) => tell('console-message', { level: ['debug', 'info', 'warning', 'error'].indexOf(level), message, line: lineNumber, sourceId }));
+    guest.once('destroyed', () => { if (tags.get(key) === guest) tags.delete(key); });
+    created(guest);
+    host.emit('did-attach-webview', eventOf(), guest);
+    if (guest.isDestroyed()) return;
+    tell('did-attach', {}, true);
+    if (params.src) guest.loadURL(params.src).catch(() => {});
+  };
+  // Runs a call of an element. `reply` is the id of an answer that the page waits for, and without it the value returns.
+  const guestCall = (host, [key, method, args, reply], deliver) => {
+    if (!guests.has(host)) guests.set(host, new Map());
+    const tags = guests.get(host), guest = tags.get(key);
+    if (method === 'attach') return void (guest || attachGuest(host, key, args[0], deliver));
+    if (method === 'detach') { tags.delete(key); return void guest?.close(); }
+    const run = () => {
+      if (!guest) throw new Error('The web contents of the <webview> are destroyed');
+      if (method === 'goBack' || method === 'goForward') return guest.navigationHistory[method]();
+      if (!guestMethods.has(method)) throw new Error(`Unknown <webview> method: ${method}`);
+      return guest[method](...args);
+    };
+    const failed = error => ({ name: error?.name, message: String(error?.message ?? error), code: error?.code, errno: error?.errno, url: error?.url });
+    if (reply === undefined) try { return { value: run() }; } catch (error) { return { error: failed(error).message }; }
+    new Promise(resolve => resolve(run())).then(value => method === 'capturePage' ? { ...value.getSize(), png: value.toPNG().toBase64() } : value)
+      .then(value => deliver(key, { reply, value: value ?? null }), error => deliver(key, { reply, error: failed(error) }));
+  };
+  const closeGuests = host => { const tags = guests.get(host); guests.delete(host); for (const guest of tags?.values() ?? []) { guest.close(); } };
   const poll = () => {
     if (!contents.size) return;
     each(call('browser.poll'), ({ view, event }) => {
@@ -537,6 +633,25 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   const sessions = new Map(), agents = new Map(), warned = new Set(), requestListeners = new Map(), requestEvents = ['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived'];
   // A handler that does nothing must not look like a safety check that works.
   const unapplied = (name, value) => { if (value != null && !warned.has(name)) { warned.add(name); console.warn(`omapp: session.${name}() has no effect`); } };
+  // The permission handlers of each session. Without a handler, everything is granted, as in Electron.
+  const permissions = {
+    request: new WeakMap(), check: new WeakMap(),
+    has: (session, kind) => permissions[kind].has(session),
+    set(session, kind, handler) {
+      if (handler != null && typeof handler !== 'function') throw new TypeError('Expected a handler function');
+      if (handler) permissions[kind].set(session, handler); else permissions[kind].delete(session);
+      if (session === sessions.get('persist:default')) call('app.permissions', permissions.has(session, 'request') || permissions.has(session, 'check'));
+    },
+    ask(kind, contents, permission, details, answer) {
+      const handler = permissions[kind].get(contents.session);
+      if (!handler) return answer(true);
+      let asked = true;
+      const reply = granted => { if (asked) { asked = false; answer(granted === true); } };
+      // A handler that throws grants nothing.
+      try { if (kind === 'check') reply(handler(contents, permission, details.securityOrigin, details)); else handler(contents, permission, reply, details); }
+      catch (error) { reply(false); throw error; }
+    },
+  };
   class Session extends EventEmitter {
     #partition;
     constructor(partition) {
@@ -573,8 +688,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     clearAuthCache() { return Promise.resolve(); }
     clearHostResolverCache() { return Promise.resolve(); }
     flushStorageData() {}
-    setPermissionRequestHandler(handler) { unapplied('setPermissionRequestHandler', handler); }
-    setPermissionCheckHandler(handler) { unapplied('setPermissionCheckHandler', handler); }
+    setPermissionRequestHandler(handler) { permissions.set(this, 'request', handler); }
+    setPermissionCheckHandler(handler) { permissions.set(this, 'check', handler); }
     setDisplayMediaRequestHandler(handler) { unapplied('setDisplayMediaRequestHandler', handler); }
     setDevicePermissionHandler(handler) { unapplied('setDevicePermissionHandler', handler); }
     setCertificateVerifyProc(handler) { unapplied('setCertificateVerifyProc', handler); }
@@ -625,7 +740,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   const unsupportedPreloads = () => new Error('Session preload scripts are not supported. Use webPreferences.preload or a <script type="preload">');
   const warnPreloads = [deprecate('session.getPreloads', 'session.getPreloadScripts'), deprecate('session.setPreloads', 'session.registerPreloadScript')];
   const hooks = { download() {} };
-  const session = Object.freeze({
+  const session = {
     fromPartition(partition) {
       if (typeof partition !== 'string') throw new TypeError('Expected partition name');
       partition ||= 'persist:default';
@@ -634,7 +749,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     },
     get defaultSession() { return this.fromPartition('persist:default'); },
     fromPath() { throw new Error('session.fromPath() is not supported. Use session.fromPartition()'); },
-  });
+  };
   // Linux webviews need GTK pumping from poll; other platforms wake the loop on events.
   // Each request waits for its answer, so a listener that throws or never calls back stops only its own request.
   const webRequest = (id, { event, details }, contents) => {
@@ -644,10 +759,11 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     Object.assign(details, { webContentsId: page?.id, webContents: page ?? undefined, frame: page?.mainFrame ?? null });
     listener(details, answer);
   };
-  return { Contents, View, WebContentsView, session, safe, poll, hooks, webRequest, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
+  return { Contents, View, WebContentsView, askPermission: permissions.ask, guestCall, closeGuests, session, safe, poll, hooks, webRequest, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
     focused(window) {
       if (__platformName !== 'darwin' || !window) return;
       for (const page of contents.values()) {
+        if (page.hostWebContents === window.webContents && page.isFocused()) return page;
         const state = layouts.get(owners.get(page));
         if (state?.window === window && state.shown && page.isFocused()) return page;
       }
@@ -757,7 +873,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     for (const key in pasteboard) if (data?.[key] != null) items[pasteboard[key]] = (key === 'image' ? data.image.toPNG() : Buffer.from(String(data[key]))).toString('base64');
     native(operation, items);
   };
-  const clipboard = Object.freeze({
+  const clipboard = {
     // `selection` is the primary selection of Linux: the last selected text, which a middle click pastes.
     readText: type => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary') : clip ? native('clipboard.readText') : '',
     writeText: (text, type) => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary', String(text)) : write('clipboard.write', { text }),
@@ -789,15 +905,15 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       })();
     },
     read: format => read('clipboard.read', String(format)).toString(),
-  });
-  const shell = Object.freeze({
+  };
+  const shell = {
     async openExternal(url) { if (__platformAvailable('shell.openExternal') && !(process.platform === 'linux' ? await later('shell.openExternal', { url: String(url) }) : native('shell.openExternal', String(url)))) throw new Error('Could not open URL'); },
     async openPath(path) { return (process.platform === 'linux' ? await later('shell.openPath', { path: String(path) }) : native('shell.openPath', String(path))) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
     async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },
     beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
     ...__platformName === 'win32' && { writeShortcutLink: () => false, readShortcutLink() { throw new Error('shell.readShortcutLink() is not supported'); } },
-  });
+  };
   if (preload) return { clipboard, shell };
   // Linux gives the window to the portal, which keeps the dialog above it. On macOS a message box is a sheet of a visible window.
   const parent = win => {
@@ -853,7 +969,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     if (!ArrayBuffer.isView(bytes)) throw new TypeError('Expected encrypted bytes');
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   };
-  const safeStorage = Object.freeze({
+  const safeStorage = {
     isEncryptionAvailable: () => __platformAvailable('safeStorage.isEncryptionAvailable') && native('safeStorage.available'),
     isAsyncEncryptionAvailable: async () => __platformName === 'darwin' ? secureStorage('safeStorage.available') : safeStorage.isEncryptionAvailable(),
     encryptStringAsync: async value => Buffer.from(await secureStorage('safeStorage.encrypt', String(value)), 'base64'),
@@ -862,7 +978,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     getSelectedStorageBackend: () => 'unknown',
     encryptString: value => Buffer.from(native('safeStorage.encrypt', String(value)), 'base64'),
     decryptString: bytes => native('safeStorage.decrypt', encryptedText(bytes)),
-  });
+  };
   class Notification extends EventEmitter {
     #id;
     static isSupported() { return __platformAvailable('Notification.isSupported'); }
@@ -1129,7 +1245,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     if (!native('shortcut.register', { id, accelerator })) return false;
     shortcuts.set(accelerator, { id, callback }); return true;
   };
-  const globalShortcut = Object.freeze({
+  const globalShortcut = {
     register: (accelerator, callback) => register(accelerator, callback),
     registerAll(accelerators, callback) { for (const accelerator of accelerators) register(accelerator, callback); },
     unregister(accelerator) { const item = shortcuts.get(accelerator); if (item) { if (!shortcutsSuspended) native('shortcut.unregister', item.id); shortcuts.delete(accelerator); } },
@@ -1142,10 +1258,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       for (const [accelerator, { id }] of shortcuts) native(suspended ? 'shortcut.unregister' : 'shortcut.register', suspended ? id : { id, accelerator });
     },
     isSuspended: () => shortcutsSuspended,
-  });
+  };
   const blockers = new Map();
   let nextBlocker = 0;
-  const powerSaveBlocker = Object.freeze({
+  const powerSaveBlocker = {
     start(type) {
       if (type !== 'prevent-app-suspension' && type !== 'prevent-display-sleep') throw new TypeError(`Invalid power save blocker type: ${type}`);
       blockers.set(nextBlocker, __platformAvailable('powerSaveBlocker.start') ? native('power.block', type === 'prevent-display-sleep') : null);
@@ -1153,7 +1269,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
     stop: id => { if (!blockers.has(id)) return false; if (__platformAvailable('powerSaveBlocker.stop')) native('power.unblock', blockers.get(id)); return blockers.delete(id); },
     isStarted: id => blockers.has(id),
-  });
+  };
   const defaults = { string: value => typeof value === 'string', boolean: value => typeof value === 'boolean', integer: Number.isInteger, float: Number.isFinite, double: Number.isFinite, url: value => typeof value === 'string', array: Array.isArray, dictionary: value => value !== null && typeof value === 'object' && !Array.isArray(value) };
   const defaultType = type => { if (!Object.hasOwn(defaults, type)) throw new TypeError(`Invalid type: ${type}`); return type; };
   const camel = name => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());

@@ -911,6 +911,7 @@ fn context_bridge_exposes_late_values_promises_and_the_page_dom() {
       "test",
     )
     .unwrap();
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   preload.eval(r#"
         const {contextBridge, ipcRenderer} = __omapp;
         contextBridge.exposeInMainWorld('early', { ready: Promise.resolve(5), fail: () => { throw new TypeError('preload boom'); }, later: () => Promise.reject(new RangeError('no')) });
@@ -922,7 +923,6 @@ fn context_bridge_exposes_late_values_promises_and_the_page_dom() {
             ipcRenderer.send('dom', [node.textContent, document.querySelectorAll('span').length, node.getAttribute('class'), document.getElementById('missing'), process.type, process.versions.electron].join());
         });
     "#, "test").unwrap();
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   page.eval("__omappSyncBridge();globalThis.out=[];early.ready.then(v=>out.push('ready:'+v));try{early.fail()}catch(e){out.push(e.name+':'+e.message)}early.later().catch(e=>out.push(e.name+':'+e.message))", "test").unwrap();
   preload
     .eval("dispatchEvent(new Event('DOMContentLoaded'))", "test")
@@ -1980,6 +1980,8 @@ fn node_fs_descriptors_handles_and_streams() {
         fs.closeSync(fd);
         const lined=path.join(root,'lines.txt');fs.writeFileSync(lined,'a\r\nb\n\nc');const lines=[];for await(const line of (await fsp.open(lined)).readLines())lines.push(line);assert.deepStrictEqual(lines,['a','b','','c']);
         const web=(await fsp.open(lined)).readableWebStream({{autoClose:true}});let streamed='';for await(const chunk of web)streamed+=Buffer.from(chunk);assert.strictEqual(streamed,'a\r\nb\n\nc');
+        const parts=path.join(root,'parts.txt');await fsp.writeFile(parts,(function*(){{yield 'a';yield Buffer.from('b');}})());await fsp.appendFile(parts,__omapp.stream.Readable.from(['c','d']));
+        assert.strictEqual(fs.readFileSync(parts,'utf8'),'abcd');await assert.rejects(fsp.writeFile(parts,{{}}),{{code:'ERR_INVALID_ARG_TYPE'}});assert.throws(()=>fs.writeFileSync(parts,['x']),{{code:'ERR_INVALID_ARG_TYPE'}});
         const moded=path.join(root,'moded.txt'),written=path.join(root,'written.txt');
         fs.closeSync(fs.openSync(moded,'w','600'));fs.writeFileSync(written,'x',{{mode:'640'}});
         assert.deepStrictEqual([moded,written].map(file=>(fs.statSync(file).mode&0o777).toString(8)),['600','640']);
@@ -3252,7 +3254,18 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
         while(replies.length<500||sent<500)await new Promise(resolve=>setTimeout(resolve,5));
         process.off('uncaughtException',note);assert.deepStrictEqual(replies,[...Array(500).keys()]);assert.deepStrictEqual(failures,['listener 0','listener 1','listener 2']);
         noisy.disconnect();await once(noisy,'close');
-        assert.strictEqual(code(()=>fork('x',{{serialization:'advanced'}})),'ERR_INVALID_ARG_VALUE');
+        assert.strictEqual(code(()=>fork('x',{{serialization:'fast'}})),'ERR_INVALID_ARG_VALUE');
+        const cloned=async child=>{{
+            await once(child,'message');const value={{map:new Map([[1,new Set([2n])]]),date:new Date(3),bytes:Buffer.from([0,10,255]),floats:new Float64Array([.5]),error:new RangeError('far'),none:undefined,big:'é✓'.repeat(1<<18)}};
+            child.send(value);const {{echo}}=(await once(child,'message'))[0];
+            assert.deepStrictEqual(echo,value);assert.ok(Buffer.isBuffer(echo.bytes)&&echo.error instanceof RangeError&&'none' in echo);
+            assert.throws(()=>child.send({{fn(){{}}}}),{{name:'DataCloneError'}});child.send('bye');await once(child,'close');
+        }};
+        assert.deepStrictEqual(await talk(fork('app:///child.js',['a','b'],{{execPath:runtime,env,serialization:'advanced'}})),[1,2,'disconnect','exit 3','close']);
+        await cloned(fork('app:///child.js',{{execPath:runtime,env,serialization:'advanced'}}));
+        const absent=spawn('/no/such/program'),absentLog=[];for(const name of ['error','close'])absent.on(name,value=>absentLog.push(value.code??name));absent.stdin.on('error',()=>absentLog.push('stdin'));
+        absent.stdin.write('x');absent.stdin.end('y');await new Promise(resolve=>absent.on('close',resolve));assert.deepStrictEqual(absentLog,['ENOENT','close']);
+
         assert.strictEqual(code(()=>fork('x',{{stdio:'pipe'.split()}})),'ERR_CHILD_PROCESS_IPC_REQUIRED');
         assert.strictEqual(code(()=>spawn('x',{{stdio:['pipe','pipe','pipe','ipc','ipc']}})),'ERR_IPC_ONE_PIPE');
         const utility=utilityProcess.fork('app:///child.js',['a','b'],{{execPath:runtime,env,stdio:'pipe'}});
@@ -3267,6 +3280,7 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
         const portClosed=once(port1,'close');ported.postMessage('bye');await portClosed;
         if(node){{
             assert.deepStrictEqual(await talk(fork(file,['a','b'],{{execPath:'node',env}})),[1,2,'disconnect','exit 3','close']);
+            await cloned(fork(file,{{execPath:'node',env,serialization:'advanced'}}));
             const parent=spawn('node',['-e',`const c=require('child_process').fork('app:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
                 c.on('message',m=>{{log.push(m.big?m.big.length:m);if(m.ready)c.send('big');else if(m.big)c.send('bye');}});
                 let left=2;const end=()=>--left||console.log(JSON.stringify(log));

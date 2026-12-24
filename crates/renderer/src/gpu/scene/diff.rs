@@ -347,6 +347,7 @@ fn instance_hash(instance: &Instance, origin: Point<f32>, viewport: Option<&Clip
 // A box of one color all over.
 fn plain(instance: &Instance) -> bool {
   instance.kind() == crate::gpu::BOX
+    && !instance.hole()
     && instance.radii == [0.; 8]
     && instance.round_radii == [0.; 8]
     && (instance.aux == [0.; 4] || instance.border_color[3] == 0.)

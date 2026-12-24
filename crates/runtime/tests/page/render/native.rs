@@ -564,11 +564,15 @@ fn pinches_are_wheels_with_ctrl_that_scroll_nothing() {
         await load('page.html');
         await MCP('input', { window: win.id, action: 'pinch', x: 20, y: 20, scale: 1.1 });
         const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|") + " " + scrollY), 300))');
-        if (seen !== 'true -9.53 0 0 0') fail('pinch: ' + seen);
+        if (seen !== 'true -9.53 0 0 120 0') fail('pinch: ' + seen);
+        await MCP('input', { window: win.id, action: 'scroll', x: 20, y: 20, delta_y: 40 });
+        // Like Chrome on macOS, 40 px are a notch, which is 120.
+        const scrolled = await run('new Promise(resolve => setTimeout(() => resolve(seen[1]), 300))');
+        if (scrolled !== 'false 40.00 0 0 -120') fail('scroll: ' + scrolled);
         "#,
     &[(
       "page.html",
-      "<body style='height:300vh'><script>globalThis.seen = []; addEventListener('wheel', event => seen.push([event.ctrlKey, event.deltaY.toFixed(2), event.deltaX, event.deltaMode].join(' ')));</script></body>",
+      "<body style='height:300vh'><script>globalThis.seen = []; addEventListener('wheel', event => seen.push([event.ctrlKey, event.deltaY.toFixed(2), event.deltaX, event.deltaMode, event.wheelDeltaY].join(' ')));</script></body>",
     )],
   );
 }
@@ -948,7 +952,7 @@ fn native_content_keeps_the_boxes_around_it() {
       "native.html",
       "<body id=body style='margin:0'><div id=outer><div id=inner>\
              <canvas id=c width=40 height=20 style='display:block'></canvas>\
-             <input id=f value='     ' style='display:block;margin:10px 0 0;padding:0;border:0;width:200px;height:40px;font:20px/40px sans-serif;outline:none'>\
+             <input id=f value='     ' style='display:block;margin:10px 0 0;padding:0;border:0;width:200px;height:24px;font:20px/24px sans-serif;outline:none'>\
              <button id=b style='display:block;margin-top:10px;width:60px;height:30px'>Go</button>\
              <div id=grid style='display:grid;grid-template-columns:100px 100px'><input id=g><i>x</i></div>\
              <textarea id=a rows=1 style='field-sizing:content;font:10px/10px sans-serif'>a</textarea>\
@@ -1301,6 +1305,10 @@ fn terminals_draw_their_grid_and_take_input() {
         await wait(50);
         const selected = await run('t.selectedText');
         if (selected !== 'XXXX') fail('selected ' + JSON.stringify(selected));
+        // A drag that starts outside, as on a splitter, keeps the selection.
+        await input({ action: 'drag', x: 700, y: 500, to_x: 30, to_y: 60 });
+        await wait(50);
+        if ((await run('t.selectedText')) !== 'XXXX') fail('a drag from outside selected ' + JSON.stringify(await run('t.selectedText')));
         const marked = await colors(1);
         await run('t.clearSelection()');
         const cleared = await colors(1);
@@ -1375,6 +1383,194 @@ fn terminals_draw_their_grid_and_take_input() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn terminals_show_sixel_inline_images_and_files() {
+  run_hidden(
+    r#"
+        await load('term.html');
+        // Counts the pixels of a row of cells by color: [red, green, blue].
+        const colors = async row => {
+            const bytes = (await win.webContents.capturePage({ x: 0, y: row * 20, width: 200, height: 20 })).toBitmap();
+            const count = [0, 0, 0];
+            for (let i = 0; i < bytes.length; i += 4) {
+                const [b, g, r] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+                if (r > 200 && g < 60 && b < 60) count[0]++;
+                else if (g > 200 && r < 60 && b < 60) count[1]++;
+                else if (b > 200 && r < 60 && g < 60) count[2]++;
+            }
+            return count;
+        };
+        const near = (name, got, want) => { if (Math.abs(got - want) > want / 8 + 4) fail(name + ': ' + got + ' not ' + want); };
+        await draw();
+        await run(String.raw`t.output('\x1b[41m \x1b[0m')`);
+        const cell = (await colors(0))[0];
+        // A Sixel image of 2 by 2 cells in the size that the terminal reports.
+        const [height, width] = (await run(String.raw`{ let size; const read = ({ data }) => { size = data; }; t.addEventListener('data', read); t.output('\x1b[16t'); t.removeEventListener('data', read); size; }`)).match(/\d+/g).slice(1).map(Number);
+        const bands = Math.ceil(height * 2 / 6);
+        await run(String.raw`t.output('\x1b[2J\x1b[2;3H\x1bP0;1q"1;1;${width * 2};${height * 2}#1;2;0;100;0' + '!${width * 2}~-'.repeat(${bands - 1}) + '\x1b\\')`);
+        if (await run('[t.cursor.x, t.cursor.y].join()') !== '2,2') fail('cursor after Sixel ' + await run('JSON.stringify(t.cursor)'));
+        const sixel = [await colors(0), await colors(1), await colors(2), await colors(3)];
+        if (sixel[0][1] || sixel[3][1]) fail('Sixel in other rows: ' + sixel.join(' / '));
+        near('Sixel', sixel[1][1], cell * 2);
+        // It scrolls with the text.
+        await run(String.raw`t.output('\x1b[5;1H\n')`);
+        near('scrolled Sixel', (await colors(0))[1], cell * 2);
+        // PNG images of iTerm2 by cells, and a large one that decodes later.
+        await run(String.raw`{
+            t.output('\x1b[2J\x1b[H');
+            globalThis.png = (width, height) => {
+                const canvas = document.createElement('canvas');
+                [canvas.width, canvas.height] = [width, height];
+                const context = canvas.getContext('2d');
+                context.fillStyle = '#0000ff';
+                context.fillRect(0, 0, width, height);
+                return canvas.toDataURL().split(',')[1];
+            };
+            t.output('\x1b]1337;File=inline=1;width=4;height=1;preserveAspectRatio=0:' + png(8, 8) + '\x07x\r\n');
+            t.output('\x1b]1337;File=inline=1;width=100%;height=1;preserveAspectRatio=0:' + png(1200, 900) + '\x07');
+        }`);
+        near('inline image', (await colors(0))[2], cell * 4);
+        if (await run('t.readRows(-5)[0].text') !== '    x') fail('text after an image ' + await run('JSON.stringify(t.readRows(-5))'));
+        for (let i = 0; i < 100 && !(await colors(1))[2]; i++) await new Promise(resolve => setTimeout(resolve, 10));
+        near('large inline image', (await colors(1))[2], cell * 20);
+        // Without inline images the element shows none.
+        await run("t.inlineImages = false");
+        if ((await colors(0))[2] || (await colors(1))[2]) fail('images without the option');
+        await run(String.raw`t.inlineImages = true; t.output('\x1b[2J\x1b[H')`);
+        // Kitty graphics from a file: the app gives the bytes at once, later or not at all.
+        const kitty = String.raw`(id, path) => '\x1b_Ga=T,t=f,f=32,s=1,v=1,c=2,r=1,O=4,S=4,i=' + id + ';' + btoa(path) + '\x1b\\'`;
+        const result = JSON.parse(await run(String.raw`(async () => {
+            const kitty = ${kitty}, log = [], replies = [], red = new Uint8Array([255, 0, 0, 255]);
+            const read = ({ data }) => replies.push(data.slice(3, -2));
+            t.addEventListener('data', read);
+            t.output(kitty(1, '/none'));
+            t.readImageFile = ({ path, medium, offset, length, signal }) => {
+                log.push([path, medium, offset, length, signal.aborted].join());
+                return path === '/now' ? red : path === '/later' ? Promise.resolve(red) : path === '/native' ? true : null;
+            };
+            t.output(kitty(2, '/now') + 'a');
+            const now = t.text.trim();
+            t.output(kitty(3, '/later') + 'b');
+            const waits = t.text.trim();
+            t.output('c');
+            await new Promise(resolve => setTimeout(resolve, 20));
+            t.output(kitty(4, '/no') + 'd');
+            return JSON.stringify({ log, replies, now, waits, end: t.text.trim() });
+        })()`));
+        const want = { log: ['/now,file,4,4,false', '/later,file,4,4,false', '/no,file,4,4,false'], replies: ['i=1;EINVAL: unsupported medium', 'i=2;OK', 'i=3;OK', 'i=4;EINVAL: unsupported medium'], now: 'a', waits: 'a', end: 'a  bcd' };
+        if (JSON.stringify(result) !== JSON.stringify(want)) fail('files ' + JSON.stringify(result));
+        near('images from files', (await colors(0))[0], cell * 4);
+        // Only a preload script lets the terminal read a file. Its session starts with a reader.
+        const native = JSON.parse(await run(String.raw`(async () => {
+            const kitty = ${kitty}, replies = [];
+            p.addEventListener('data', ({ data }) => replies.push(data.slice(3, -2)));
+            p.output(kitty(5, FILE));
+            for (let i = 0; i < 100 && !replies.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+            p.output(kitty(6, '/other'));
+            for (let i = 0; i < 100 && replies.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+            return JSON.stringify(replies);
+        })()`));
+        __omapp.module.createRequire()('node:fs').unlinkSync(await run('FILE'));
+        if (native.join() !== 'i=5;OK,i=6;EINVAL: unsupported medium') fail('native files ' + native);
+        "#,
+    &[
+      (
+        "term.html",
+        "<style>:root{-terminal-red:#ff0000}body{margin:0;background:white}\
+                 terminal{display:block;font:16px/20px Menlo;width:20ch;height:5lh;color:#000}</style>\
+                 <terminal id=t></terminal>\
+                 <script type=preload>const require = __omapp.module.createRequire(), { writeFileSync } = require('node:fs'), file = require('node:path').join(require('node:os').tmpdir(), 'omapp-kitty-' + process.pid);\
+                 writeFileSync(file, new Uint8Array(8));\
+                 __omapp.contextBridge.exposeInMainWorld('FILE', file);\
+                 __omapp.contextBridge.exposeInMainWorld('create', read => new __omapp.terminal.Session({ manual: true, readImageFile: read ? ({ path }) => path === file : undefined }));</script>\
+                 <script>globalThis.t = create(false); globalThis.p = create(true); document.getElementById('t').session = t;</script>",
+      ),
+      ("package.json", r#"{"features":["terminal"]}"#),
+    ],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn terminals_keep_a_size_and_follow_their_css() {
+  run_hidden(
+    r#"
+        await load('term.html');
+        // Counts the pixels of a row of cells by color: [red, green, blue, dark].
+        const colors = async row => {
+            const bytes = (await win.webContents.capturePage({ x: 0, y: row * 20, width: 200, height: 20 })).toBitmap();
+            const count = [0, 0, 0, 0];
+            for (let i = 0; i < bytes.length; i += 4) {
+                const [b, g, r] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+                if (r > 200 && g < 60 && b < 60) count[0]++;
+                else if (g > 200 && r < 60 && b < 60) count[1]++;
+                else if (b > 200 && r < 60 && g < 60) count[2]++;
+                else if (r < 60 && g < 60 && b < 60) count[3]++;
+            }
+            return count;
+        };
+        const check = (name, got, want) => { if (got !== want) fail(name + ': ' + got); };
+        // The first task of the page reads the room before any frame, and a held size needs no frame.
+        check('before a frame', await run('first'), '20,5,20,80,24,20,5,30,3');
+        await draw();
+        check('held', await run('[t.cols, t.rows, t.availableCols].join()'), '30,3,20');
+        await run('t.resize()');
+        check('fits again', await run('[t.cols, t.rows].join()'), '20,5');
+        // A new layout counts before its frame, and an element without a box keeps its last room.
+        check('new layout', await run("el.style.width = '10ch'; const wide = t.availableCols; el.style.display = 'none'; [wide, t.availableCols, (t.resize(12, 4), t.cols)].join()"), '10,10,12');
+        await run("el.style.cssText = 'letter-spacing: 5px'");
+        await draw();
+        check('letter spacing', await run('t.availableCols'), 13);
+        await run("el.removeAttribute('style'); t.resize()");
+        await draw();
+        await run(String.raw`t.output('\x1b[?25lab\x1b[1;31mXXXX\x1b[0m\r\n\x1b[38;2;250;250;250mXXXX\x1b[0m\r\n')`);
+        const [bold, faint] = [await colors(0), await colors(1)];
+        if (bold[0] < 40 || bold[1] || faint[3]) fail('plain look: ' + bold + ' / ' + faint);
+        await run("el.style.cssText = '-terminal-bold-bright: true; -terminal-minimum-contrast: 15'");
+        const [bright, dark] = [await colors(0), await colors(1)];
+        if (bright[0] || dark[3] < 40) fail('bright bold and contrast: ' + bright + ' / ' + dark);
+        await run("el.style.cssText = '-terminal-bold-weight: normal'");
+        const light = await colors(0);
+        if (light[0] < 40 || light[0] >= bold[0]) fail('bold weight: ' + light + ' / ' + bold);
+        // A mark follows its text without a change of the cells.
+        await run("globalThis.mark = t.decorate([{ start: { x: 0, y: 2 }, end: { x: 3, y: 2 }, background: '#0000ff' }]); void 0");
+        const cell = (await colors(2))[2] / 4;
+        if (cell < 100) fail('mark: ' + await colors(2));
+        await run('mark.dispose()');
+        if ((await colors(2))[2]) fail('no mark: ' + await colors(2));
+        // An opaque selection leaves half of the background that a cell has.
+        await run("el.insertAdjacentHTML('beforebegin', '<style>terminal::selection{background:#0000ff}</style>'); t.output('\\x1b[H\\x1b[2J\\x1b[48;2;255;0;0mXXXX\\x1b[0m'); t.selectAll()");
+        await draw();
+        const fills = (await win.webContents.capturePage({ x: 0, y: 1, width: 30, height: 1 })).toBitmap();
+        if (!(fills[0] > 100 && fills[0] < 156 && fills[2] > 100 && fills[2] < 156)) fail('selection on a background: ' + Array.from(fills.slice(0, 4)) + ' ' + JSON.stringify(await run('t.selectedText')));
+        await run("t.clearSelection(); t.output('\\x1b[H\\x1b[2J\\r\\n\\r\\n')");
+        await draw();
+        // The cursor without the focus, by its style.
+        await run("t.output('\\x1b[?25h'); el.style.caretColor = '#0000ff'");
+        const cursor = [];
+        for (const style of ['none', 'bar', 'underline', 'auto', 'block']) {
+            await run(`el.style.setProperty('-terminal-cursor-inactive-style', '${style}')`);
+            cursor.push((await colors(2))[2]);
+        }
+        if (cursor[0] || cursor.some((count, index) => index && count <= 0) || Math.abs(cursor[4] - cell) > cell / 4 || cursor[3] >= cell / 1.5) fail('cursors: ' + cursor + ' cell ' + cell);
+        check('computed', await run("[getComputedStyle(el).getPropertyValue('-terminal-cursor-inactive-style'), CSS.supports('-terminal-cursor-style', 'bar'), CSS.supports('-terminal-cursor-style', 'red'), CSS.supports('-terminal-bold-weight', '500')].join()"), 'block,true,false,true');
+        "#,
+    &[
+      (
+        "term.html",
+        "<style>:root{-terminal-red:#ff0000;-terminal-bright-red:#00ff00}body{margin:0;background:white}\
+                 terminal{display:block;font:16px/20px Menlo;width:20ch;height:5lh;color:#000}</style>\
+                 <terminal id=t></terminal>\
+                 <script type=preload>__omapp.contextBridge.exposeInMainWorld('create', options => new __omapp.terminal.Session(options));</script>\
+                 <script>globalThis.el = document.getElementById('t'); globalThis.t = create({ manual: true }); el.session = t;\
+                 globalThis.first = [t.availableCols, t.availableRows, t.cellSize.height, t.cols, t.rows, (t.resize(), t.cols), t.rows, (t.resize(30, 3), t.cols), t.rows].join();</script>",
+      ),
+      ("package.json", r#"{"features":["terminal"]}"#),
+    ],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn bounds_keep_their_width_after_a_zoom_change() {
   run_hidden(
     r#"
@@ -1420,4 +1616,279 @@ fn pretty_rows_rects_and_carets_of_case_mappings_like_chrome() {
              <p id=h style='font:15px/20px Helvetica;width:200px;text-align:justify;text-wrap:wrap'>The quick brown fox jumps over the lazy dog while a small band of otters</p>\
              </body>")],
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn webview_elements_load_events_methods_and_layout_like_electron() {
+  run_hidden(
+    r#"
+        const server = __omapp.http.createServer((request, response) => {
+          if (request.url === '/old') { response.writeHead(302, { location: '/b' }); return response.end(); }
+          response.setHeader('content-type', 'text/html');
+          response.end(`<title>${request.url}</title><body style="margin:0;background:red">find find<script>console.warn('hi', 1)</script>`);
+        });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        const base = `http://127.0.0.1:${server.address().port}`;
+        const host = new BrowserWindow({ width: 400, height: 300, useContentSize: true, show: false, focusable: false, webPreferences: { webviewTag: true } });
+        const page = code => host.webContents.executeJavaScript(code);
+        const frame = () => host.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
+        const seen = [], created = [];
+        app.on('web-contents-created', (_, contents) => created.push(contents));
+        host.webContents.on('will-attach-webview', (event, preferences, params) => {
+          seen.push([params.src, preferences.partition, params.allowpopups, preferences.nodeIntegration].join());
+          if (params.src === 'about:blank#no') event.preventDefault();
+        });
+        host.webContents.on('did-attach-webview', (_, contents) => seen.push([contents.getType(), contents.hostWebContents === host.webContents, __omapp.webContents.fromId(contents.id) === contents, created.at(-1) === contents, BrowserWindow.fromWebContents(contents) === host].join()));
+        await host.loadFile('app:///page.html');
+        await frame();
+        // The guest loads under `display: none` too.
+        await page(`globalThis.view = document.createElement('webview');
+          globalThis.log = [];
+          for (const name of ['did-attach', 'did-start-navigation', 'did-start-loading', 'did-redirect-navigation', 'load-commit', 'did-navigate', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'page-title-updated', 'console-message', 'found-in-page', 'destroyed'])
+            view.addEventListener(name, event => log.push([name, event.url ?? event.title ?? event.message ?? event.result?.matches ?? event.errorCode, event]));
+          view.setAttribute('partition', 'guest'); view.src = '${base}/a';
+          let error = ''; try { view.getURL(); } catch (e) { error = e.message; }
+          if (!error.startsWith('The WebView must be attached')) throw Error('no error before the attach: ' + error);
+          document.getElementById('box').append(view); 1`);
+        const until = async (code, what) => { for (const end = Date.now() + 6000; !await page(code); await frame()) if (Date.now() > end) fail(what + ': ' + await page('JSON.stringify(log.map(item => item.slice(0, 2)))')); };
+        await until(`log.some(([name]) => name === 'did-stop-loading')`, 'load');
+        const names = (await page(`log.map(item => item[0]).filter((name, i, all) => all.indexOf(name) === i).join()`));
+        for (const name of ['did-attach', 'did-start-navigation', 'did-start-loading', 'load-commit', 'did-navigate', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'console-message']) if (!names.split(',').includes(name)) fail(name + ' is missing in ' + names);
+        if (!names.startsWith('did-attach,did-start-navigation,did-start-loading,')) fail('order: ' + names);
+        const guest = created.at(-1), id = await page('view.getWebContentsId()');
+        if (id !== guest.id) fail('id ' + id);
+        const state = await page(`JSON.stringify([view.getURL(), view.getTitle(), view.isLoading(), view.canGoBack(), view.getZoomLevel(), view.constructor.name, view.shadowRoot, view.childNodes.length])`);
+        if (state !== JSON.stringify([base + '/a', '/a', false, false, 0, 'HTMLWebViewElement', null, 0])) fail('state ' + state);
+        await page(`view.loadURL('${base}/old')`);
+        await until(`view.getURL() === '${base}/b' && view.canGoBack()`, 'redirect');
+        if (!await page(`log.some(([name]) => name === 'did-redirect-navigation') && view.getAttribute('src') === '${base}/b'`)) fail('no redirect event');
+        const loads = await page(`log.filter(([name]) => name === 'did-attach').length + ',' + view.findInPage('find')`);
+        if (!/^1,\d+$/.test(loads)) fail('findInPage ' + loads);
+        await until(`log.some(([name, count]) => name === 'found-in-page' && count === 2)`, 'found-in-page');
+        view: {
+          const result = await page(`view.executeJavaScript('innerWidth + document.body.textContent.length * 0')`);
+          if (typeof result !== 'number') fail('executeJavaScript ' + result);
+          const error = await page(`view.executeJavaScript('nothing.here').then(() => '', error => error.message)`);
+          if (!error) fail('no error');
+          const failed = await page(`view.loadURL('http://127.0.0.1:1/').then(() => '', error => 'failed')`);
+          if (failed !== 'failed') fail('a failed load');
+          await until(`log.some(([name]) => name === 'did-fail-load')`, 'did-fail-load');
+        }
+        await page(`view.loadURL('${base}/a')`);
+        // Shown, clipped by its scroller, and below what the page draws later.
+        const bgr = bitmap => [...bitmap].slice(0, 3).reverse().join();
+        const pixel = async (x, y) => bgr((await host.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap());
+        const shows = async (x, y, color, what) => { for (const end = Date.now() + 6000; ;) { const value = await pixel(x, y); if (value === color) return; if (Date.now() > end) fail(what + ': ' + value); } };
+        await page(`document.getElementById('box').style.display = 'block'; 1`);
+        await shows(50, 50, '255,0,0', 'the guest');
+        await shows(20, 15, '0,0,255', 'the menu above the guest');
+        await shows(50, 150, '255,255,255', 'below the box');
+        await page(`document.getElementById('box').scrollTop = 100; 1`);
+        await shows(50, 80, '255,255,255', 'the scrolled box');
+        await page(`document.getElementById('box').scrollTop = 0; document.getElementById('box').style.transform = 'translateX(100px)'; 1`);
+        await shows(50, 50, '255,255,255', 'left of the moved box');
+        await shows(250, 50, '255,0,0', 'the moved box');
+        const shot = await page(`view.capturePage().then(image => { const { width } = image.getSize(); return [image.isEmpty(), width >= 200, image.toDataURL().slice(0, 22)].join(); })`);
+        if (shot !== 'false,true,data:image/png;base64,') fail('capturePage ' + shot);
+        // A guest that main prevents, and one that main closes.
+        await page(`globalThis.other = document.createElement('webview'); other.src = 'about:blank#no'; document.body.append(other); 1`);
+        await until(`log.push(0) > 3`, 'time');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (await page(`(() => { try { return other.getWebContentsId(); } catch { return 'none'; } })()`) !== 'none') fail('a prevented guest');
+        await page('view.remove(); 1');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (!guest.isDestroyed()) fail('a removed element keeps its guest');
+        await page('document.body.append(view); 1');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const again = created.at(-1);
+        if (again === guest || again.isDestroyed()) fail('no new guest');
+        host.webContents.reload();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (!again.isDestroyed()) fail('a reload keeps the guest');
+        if (seen.slice(0, 3).join('|') !== `${base}/a,guest,false,false|webview,true,true,true,true|about:blank#no,,false,false`) fail(seen.join('|'));
+        host.destroy(); server.close();
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><div id='box' style='display:none;width:200px;height:100px;overflow:auto'><style>webview{height:160px;margin-bottom:100px}</style></div><div style='position:absolute;left:10px;top:10px;width:30px;height:10px;background:blue'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires a window server"]
+fn permission_handlers_decide_for_pages() {
+  run_hidden(
+    r#"
+        const { session } = __omapp, asked = [];
+        await load('page.html');
+        const states = `Promise.all(['clipboard-read', 'storage-access', 'camera'].map(name => navigator.permissions.query({ name }).then(status => status.state))).then(String)`;
+        if (await run(states) !== 'granted,granted,denied') fail('without handlers: ' + await run(states));
+        session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => { asked.push(['check', contents === win.webContents, permission, origin === details.securityOrigin].join()); return permission !== 'clipboard-read'; });
+        if (await run(states) !== 'denied,granted,denied') fail('check: ' + await run(states));
+        if (asked.join('|') !== 'check,true,clipboard-read,true|check,true,storage-access,true') fail('checks: ' + asked.join('|'));
+        asked.length = 0;
+        let granted = false;
+        session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+          asked.push([permission, details.isMainFrame, details.mediaTypes?.join()].join());
+          setTimeout(() => { callback(granted); callback(true); }, 5);
+        });
+        const tries = `(async () => {
+          const names = [], attempt = async promise => names.push(await promise.then(() => 'ok', error => error.name));
+          await attempt(navigator.clipboard.readText());
+          await attempt(navigator.mediaDevices.getUserMedia({ audio: true }));
+          await attempt(document.body.requestFullscreen());
+          return names.join();
+        })()`;
+        if (await run(tries) !== 'NotAllowedError,NotAllowedError,TypeError') fail('denied: ' + await run(tries));
+        if (asked.join('|') !== 'clipboard-read,true,|media,true,audio|fullscreen,true,') fail('requests: ' + asked.join('|'));
+        granted = true;
+        if (await run(`navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: 'none' } } }).catch(error => error.name)`) !== 'OverconstrainedError') fail('allowed');
+        let error = '';
+        try { session.defaultSession.setPermissionRequestHandler(1); } catch (thrown) { error = thrown.name; }
+        if (error !== 'TypeError') fail('a handler that is not a function: ' + error);
+        session.defaultSession.setPermissionRequestHandler(null);
+        session.defaultSession.setPermissionCheckHandler(null);
+        if (await run(states) !== 'granted,granted,denied') fail('removed handlers');
+        "#,
+    &[("page.html", "<body>permissions</body>")],
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn webview_preloads_reach_their_element_main_and_page() {
+  run_hidden(
+    r#"
+        // The policy of the page blocks inline scripts, and `eval()` in a strict page, but not the preload.
+        const server = __omapp.http.createServer((request, response) => {
+          response.setHeader('content-type', 'text/html');
+          response.setHeader('content-security-policy', "script-src 'nonce-a'" + (request.url === '/strict' ? '' : " 'unsafe-eval'"));
+          response.end(`<p>guest</p><script>globalThis.blocked = 1</script><script nonce="a">(async () => {
+            while (!globalThis.ran) await new Promise(resolve => setTimeout(resolve, 5));
+            const frozen = Object.isFrozen(api); let error = ''; try { api.fail(); } catch (e) { error = e.message; }
+            document.title = [typeof blocked, ran, api.add(1, 2), await api.later(4), api.list.length, error, frozen, await api.invoke(5), typeof __omapp, document.querySelectorAll('html > script').length].join();
+          })()</script>`);
+        });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        const host = new BrowserWindow({ width: 400, height: 300, show: false, focusable: false, webPreferences: { webviewTag: true } });
+        const page = code => host.webContents.executeJavaScript(code), mains = [];
+        host.webContents.on('will-attach-webview', (event, preferences, params) => {
+          delete params.preload;
+          preferences.preload = 'app:///script-9.js';
+          preferences.additionalArguments = ['--extra'];
+        });
+        host.webContents.on('did-attach-webview', (_, guest) => {
+          guest.on('ipc-message', (_, channel, ...args) => mains.push(channel + args));
+          guest.on('ipc-message-host', (_, channel) => mains.push('host ' + channel));
+          guest.on('preload-error', (_, path, error) => fail('preload: ' + error));
+        });
+        __omapp.ipcMain.on('main', (event, value) => { mains.push(['main', value, event.sender.getType()].join()); event.sender.send('ask', 1); });
+        __omapp.ipcMain.handle('twice', (event, value) => value * 2);
+        await host.loadFile('app:///page.html');
+        const seen = await page(`new Promise(resolve => {
+          const view = document.querySelector('webview'), seen = [];
+          view.src = 'http://127.0.0.1:${server.address().port}/';
+          view.addEventListener('ipc-message', event => {
+            seen.push([event.channel, ...event.args].join());
+            if (event.channel === 'answer' && event.args[0] === 2) view.send('ask', 7);
+            if (event.channel === 'answer' && event.args[0] === 8) resolve(seen.join('|'));
+          });
+        })`);
+        if (seen !== 'hello,--extra,true|answer,2|answer,8') fail('element: ' + seen);
+        const guest = __omapp.webContents.getAllWebContents().find(contents => contents.getType() === 'webview');
+        for (const url of ['', 'strict']) {
+          if (url) await guest.loadURL(guest.getURL() + url);
+          for (const end = Date.now() + 5000; !guest.getTitle().includes(',') && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 20));
+          if (guest.getTitle() !== 'undefined,3,3,8,2,no,true,10,undefined,0') fail('bridge: ' + guest.getTitle());
+          await guest.executeJavaScript('document.title = ""');
+        }
+        if (mains.filter(item => /three/.test(item)).join() !== 'three3,threelater') fail('results: ' + mains.join('|'));
+        if (mains.slice(0, 6).join('|') !== 'three3|main1|main,1,webview|host hello|host answer|host answer') fail('main: ' + mains.join('|'));
+        // A window without the option has no such element.
+        await load('page.html');
+        if (await run(`typeof HTMLWebViewElement + document.querySelector('webview').constructor.name`) !== 'undefinedHTMLUnknownElement') fail('a <webview> without webviewTag');
+        host.destroy(); server.close();
+        "#,
+    &[
+      (
+        "page.html",
+        "<body><webview preload='file:///evil.js'></webview></body>",
+      ),
+      (
+        "script-9.js",
+        "/*omapp:preload*/const { ipcRenderer, contextBridge } = __omapp; const three = contextBridge.executeInMainWorld({ func: (a, add) => { globalThis.ran = add(a, 2); return ran; }, args: [1, (a, b) => a + b] }); contextBridge.exposeInMainWorld('api', { add: (a, b) => a + b, later: async a => a * 2, list: [1, 2], fail() { throw Error('no'); }, invoke: value => ipcRenderer.invoke('twice', value) }); ipcRenderer.send('three', three ?? 'later'); ipcRenderer.on('ask', (event, value) => ipcRenderer.sendToHost('answer', value + 1)); ipcRenderer.send('main', 1); ipcRenderer.sendToHost('hello', process.argv.at(-1), process.isMainFrame);",
+      ),
+    ],
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn pages_paint_above_their_iframes_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
+        await appears(() => pixel(50, 80), value => value === '255,0,0', 'the iframe');
+        for (const [x, y, color, what] of [
+          [20, 20, '0,0,255', 'a box above'], [60, 20, '127,0,128', 'a translucent box above'], [1, 1, '255,255,255', 'a round corner'],
+          [150, 50, '0,128,0', 'the border'], [250, 50, '255,128,128', 'an iframe with opacity'], [250, 150, '255,255,255', 'an iframe under a later box'],
+        ]) {
+          const seen = await pixel(x, y);
+          if (seen.split(',').some((value, i) => Math.abs(value - color.split(',')[i]) > 2)) fail(what + ': ' + seen);
+        }
+        "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0;background:#fff}iframe,div{position:absolute;box-sizing:border-box}</style>\
+       <iframe style='width:160px;height:100px;border:0;border-right:20px solid green;border-radius:20px' srcdoc=\"<body style='background:red'>\"></iframe>\
+       <iframe style='left:200px;width:100px;height:100px;border:0;opacity:.5' srcdoc=\"<body style='background:red'>\"></iframe>\
+       <iframe style='left:200px;top:100px;width:100px;height:100px;border:0' srcdoc=\"<body style='background:red'>\"></iframe>\
+       <div style='left:200px;top:100px;width:100px;height:100px;background:#fff'></div>\
+       <div style='left:10px;top:10px;width:30px;height:30px;background:blue'></div>\
+       <div style='left:50px;top:10px;width:30px;height:30px;background:rgb(0 0 255/.5)'></div>",
+    )],
+  );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the macOS window server"]
+fn hidden_windows_get_animation_frames_for_automation() {
+  run_hidden(
+    r#"
+        // The devtools read DRAW_HIDDEN.
+        await MCP('windows');
+        await load('page.html');
+        const frames = await run("new Promise(resolve => { let count = 0; const next = () => ++count === 10 ? resolve(count) : requestAnimationFrame(next); next(); setTimeout(() => resolve(count), 4000) })");
+        if (frames !== 10) fail('frames: ' + frames);
+        "#,
+    &[("page.html", "<!doctype html><body>text</body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn a_no_drag_box_under_tabs_keeps_their_presses() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        for (const x of [20, 150, 250]) await MCP('input', { window: win.id, action: 'click', x, y: 15 });
+        const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join()), 300))');
+        // Like Chrome, the empty box takes the place of the tab out of the drag area.
+        if (seen !== 'tab,button') fail('presses: ' + seen);
+        "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0}#bar{-webkit-app-region:drag;position:relative;height:30px;display:flex}#bar>*{width:100px}\
+             #hole{app-region:no-drag;pointer-events:none;position:absolute;inset:0 auto 0 0}#tab,#rest{app-region:initial}#button{app-region:no-drag;order:3}</style>\
+             <div id=bar><div id=hole></div><div id=tab>tab</div><div id=rest>rest</div><div id=button>button</div></div>\
+             <script>globalThis.seen = []; addEventListener('mousedown', event => seen.push(event.target.id));</script>",
+    )],
+  );
 }

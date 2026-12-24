@@ -659,7 +659,7 @@ pub fn ffmpeg_name(platform: &str) -> &'static str {
 pub enum Source<'a> {
   File(&'a Path),
   Bytes(&'a [u8]),
-  // An http or https URL, which downloads while the media plays.
+  // An http or https URL, or one of a `protocol.handle()` scheme, which downloads while the media plays.
   Url(&'a str),
 }
 

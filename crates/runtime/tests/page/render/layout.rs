@@ -6089,3 +6089,70 @@ fn table_cells_fill_their_columns_whatever_their_max_width_like_chrome() {
     assert_eq!(rects[id], rect, "{id} {text}");
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn flex_images_with_a_percent_max_width_keep_their_width_in_shrink_to_fit_boxes() {
+  let image = "src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='32'%3E%3C/svg%3E\"";
+  let boxes = [
+    "display:inline-flex|width:16px;height:16px",
+    "display:flex;width:max-content|width:16px;height:16px;padding:0 3px;box-sizing:border-box",
+    "display:flex;width:max-content|width:16px;height:16px;padding:0 3px",
+    "display:flex;width:min-content|width:16px;height:16px",
+    "display:inline-flex|height:16px",
+    "display:inline-flex|width:16px;height:16px;max-width:none",
+    "display:flex;width:12px|width:16px;height:16px",
+  ]
+  .map(|both| {
+    let (outer, inner) = both.split_once('|').unwrap();
+    format!("<div style='{outer}'><img {image} style='{inner}'></div><br>")
+  })
+  .concat();
+  run_hidden(
+    r#"
+        await load('page.html');
+        const widths = () => run("[...document.querySelectorAll('img')].map(img => img.parentElement.getBoundingClientRect().width + ' ' + img.getBoundingClientRect().width).join()");
+        // From Chrome.
+        await appears(widths, value => value === '16 16,16 16,22 22,0 0,10 10,16 16,12 12', 'the images');
+        "#,
+    &[(
+      "page.html",
+      &format!(
+        "<!doctype html><style>body{{margin:0}}img{{display:block;max-width:100%}}</style>{boxes}"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn bounds_with_percentages_in_edges_follow_the_width_of_the_parent() {
+  let boxes = [
+    "padding-left:max(32px, 100% - 500px)",
+    "padding-left:max(32px, 100% - 500px);box-sizing:border-box",
+    "padding:0 clamp(10px, 10%, 50px);box-sizing:border-box;width:200px",
+    "padding-left:calc(100% - 350px)",
+    "margin-left:min(20%, 100px)",
+    "padding-left:max(32px, 100% - 500px);box-sizing:border-box;overflow-y:scroll",
+  ]
+  .map(|style| {
+    format!("<div style='display:flex;flex-direction:column'><div><div class=b style='{style}'><p>x</p></div></div></div>")
+  })
+  .concat();
+  run_hidden(
+    r#"
+        await load('page.html');
+        const places = () => run("[...document.querySelectorAll('p')].map(p => { const {x, width} = p.getBoundingClientRect(); return Math.round(x) + ' ' + Math.round(width) }).join()");
+        // From Chrome.
+        await appears(places, value => value === '100 500,100 500,50 100,250 350,100 500,100 500', 'the wide edges');
+        await run("outer.style.width = '300px'");
+        await appears(places, value => value === '32 268,32 268,30 140,0 300,60 240,32 268', 'the narrow edges');
+        "#,
+    &[(
+      "page.html",
+      &format!(
+        "<!doctype html><style>body,p{{margin:0}}::-webkit-scrollbar{{width:0}}</style><div id=outer style='width:600px'>{boxes}</div>"
+      ),
+    )],
+  );
+}

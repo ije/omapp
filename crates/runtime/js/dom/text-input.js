@@ -46,12 +46,12 @@ internal.__omappInput = (
       );
     composition = mark ? { start: 0, end: text.length, at: 0, removed: '', text } : null;
     call('terminal.preedit', session, (target._preedit = mark ? text : ''));
-    if (!mark && text) call('terminal.write', session, 0, text);
     if (!mark && began)
       dispatch(
         target,
         trusted(new CompositionEvent('compositionend', { bubbles: true, composed: true, data: text }))
       );
+    if (!mark && text && terminalOf(target)) terminalCall('write', terminalOf(target), 0, text);
     return true;
   }
   start ??= composition?.start ?? Math.min(state.start, state.end);

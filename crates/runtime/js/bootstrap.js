@@ -256,8 +256,11 @@
   const download = globalThis.fetch;
   // A module worker tells the modules that did not load from the errors of its module.
   const importFailures = internal.__omappImportFailures = new WeakSet();
+  // The loader of the modules on disk, which Node.js contexts have with the jsExecute feature.
+  let diskModules;
   const moduleLoader = globalThis.__omappModuleLoader = (url, resolve, reject) => {
     const failed = error => { if (Object(error) === error) importFailures.add(error); reject(error); };
+    if (diskModules && /^(?:file|node):/.test(url)) { try { resolve(diskModules().toModule(url)); } catch (error) { failed(error); } return; }
     try { call('web.import', url); } catch (error) { return failed(new TypeError(error.message)); }
     download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, failed);
   };
@@ -282,9 +285,29 @@
   // the page shows it. The page and the preload script each have their own object for a session, and the
   // bridge sends a session as its ID.
   const sessions = new Map();
-  let adopted = 0, sessionId;
+  let adopted = 0, sessionId, terminalFile;
   const terminalBytes = data => typeof data === 'string' ? data : new Uint8Array(ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data);
-  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env && Object.fromEntries(Object.entries(options.env).map(([key, value]) => [key, value ?? null])), scrollback: options?.scrollback === undefined ? undefined : Number(options.scrollback) }];
+  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env && Object.fromEntries(Object.entries(options.env).map(([key, value]) => [key, value ?? null])), scrollback: options?.scrollback === undefined ? undefined : Number(options.scrollback), files: typeof options?.readImageFile === 'function', options: Object.fromEntries(['scrollbackLines', 'scrollOnInput', 'deviceAttributes', 'wordSeparators', 'inlineImages'].filter(name => options?.[name] !== undefined).map(name => [name, options[name]])) }];
+  // The events that the page gets now. Events that a listener causes come after them.
+  let terminalQueue = null;
+  const terminalDeliver = events => {
+    if (!events?.length) return;
+    if (terminalQueue) return void terminalQueue.push(...events);
+    terminalQueue = events;
+    for (let i = 0; i < events.length; i++) try { terminalEvent(events[i]); } catch (error) { fail(error); }
+    terminalQueue = null;
+  };
+  // Runs an operation that can cause events, and gives them to the listeners before it returns.
+  const terminalCall = (op, id, ...args) => {
+    const result = call(`terminal.${op}`, id, ...args);
+    if (op === 'write') return terminalDeliver(result);
+    terminalDeliver(call('terminal.events', id));
+    return result;
+  };
+  const terminalStyle = ([start, end, flags, foreground, background, underlineColor]) => {
+    const color = value => value ? value & 0xffffff : null;
+    return { start, end, bold: !!(flags & 1), italic: !!(flags & 2), dim: !!(flags & 4), blink: !!(flags & 8), inverse: !!(flags & 16), invisible: !!(flags & 32), strikethrough: !!(flags & 64), overline: !!(flags & 128), underline: ['none', 'single', 'double', 'curly', 'dotted', 'dashed'][flags >> 8 & 7], foreground: color(foreground), background: color(background), underlineColor: color(underlineColor) };
+  };
   class Session extends EventTarget {
     #id;
     // The start of the last match of `find`, and its search.
@@ -294,24 +317,112 @@
     // The last `info` without the process, and the version of the session that it is of.
     #state = null;
     #version = -1;
+    #compose = null;
+    #reader = null;
     // 0 for a closed session.
-    static { sessionId = value => typeof value === 'object' && value !== null && #id in value ? sessions.get(value.#id) === value ? value.#id : 0 : undefined; }
+    static { sessionId = value => typeof value === 'object' && value !== null && #id in value ? sessions.get(value.#id) === value ? value.#id : 0 : undefined; terminalFile = (session, ...file) => session.#file(...file); }
     // The native side rejects a new session in a page. Only `adopt` makes the object of a session that exists.
-    constructor(options = {}) { super(); this.#id = adopted || call('terminal.create', !!options?.manual, ...terminalProgram(options?.command, options)); adopted = 0; sessions.set(this.#id, this); }
+    constructor(options = {}) { super(); this.#id = adopted || call('terminal.create', !!options?.manual, ...terminalProgram(options?.command, options)); if (!adopted && typeof options?.readImageFile === 'function') this.#reader = options.readImageFile; adopted = 0; sessions.set(this.#id, this); }
     #info(process = false) {
       if (process) return call('terminal.info', this.#id, true);
       const version = call('terminal.version', this.#id);
       if (version !== this.#version) this.#state = call('terminal.info', this.#id, false), this.#version = version;
       return this.#state;
     }
-    #control(op, value = 0) { call('terminal.control', this.#id, op, value); }
+    #control(op, value = 0) { terminalCall('control', this.#id, op, value); }
+    // The element can have a new layout that no frame drew yet.
+    #measure() { internal.__omappTerminalLayout?.(this); return call('terminal.measure', this.#id); }
+    #option(name, ...value) { return call('terminal.option', this.#id, name, ...value); }
     get closed() { return !sessionId(this); }
     get cols() { return this.#info().cols; }
     get rows() { return this.#info().rows; }
-    get availableCols() { return this.#info().available[0]; }
-    get availableRows() { return this.#info().available[1]; }
-    setGridLimit(cols = 0, rows = 0) { call('terminal.limit', this.#id, cols, rows); }
-    get cursor() { const [x, y, visible] = this.#info().cursor; return { x, y, visible }; }
+    get availableCols() { return this.#measure()[0][0]; }
+    get availableRows() { return this.#measure()[0][1]; }
+    get cellSize() { const [width, height] = this.#measure()[1]; return { width, height }; }
+    setGridLimit(cols = 0, rows = 0) { terminalCall('limit', this.#id, cols, rows); }
+    resize(cols, rows) {
+      if (cols === undefined && rows === undefined) internal.__omappTerminalLayout?.(this);
+      else if (!(cols >= 1 && rows >= 1)) throw new RangeError('Expected a count of columns and rows');
+      terminalCall('resize', this.#id, cols ?? 0, rows ?? 0);
+    }
+    get scrollRow() { return this.#info().offset; }
+    get totalRows() { return this.#info().total; }
+    get modes() {
+      const { modes: [bits, kittyKeyboard], cursor } = this.#info(), on = bit => !!(bits >> bit & 1);
+      return {
+        applicationCursor: on(0), applicationKeypad: on(1), bracketedPaste: on(2), focusReporting: on(3), insert: on(4), origin: on(5), wraparound: on(6), reverseWraparound: on(7), synchronizedOutput: on(8), alternateScroll: on(9), colorSchemeReporting: on(10),
+        mouseTracking: on(14) ? 'any' : on(13) ? 'drag' : on(12) ? 'vt200' : on(11) ? 'x10' : 'none',
+        mouseEncoding: on(18) ? 'sgr-pixels' : on(17) ? 'sgr' : on(16) ? 'urxvt' : on(15) ? 'utf8' : 'default',
+        cursorVisible: cursor[2], kittyKeyboard,
+      };
+    }
+    get deviceAttributes() { return this.#option('deviceAttributes'); }
+    set deviceAttributes(value) { this.#option('deviceAttributes', value); }
+    get scrollbackLines() { return this.#option('scrollbackLines'); }
+    set scrollbackLines(value) { this.#option('scrollbackLines', value); }
+    get scrollOnInput() { return this.#option('scrollOnInput'); }
+    set scrollOnInput(value) { this.#option('scrollOnInput', !!value); }
+    get wordSeparators() { return this.#option('wordSeparators'); }
+    set wordSeparators(value) { this.#option('wordSeparators', value); }
+    get inlineImages() { return this.#option('inlineImages'); }
+    set inlineImages(value) { this.#option('inlineImages', !!value); terminalDeliver(call('terminal.events', this.#id)); }
+    get readImageFile() { return this.#reader; }
+    set readImageFile(value) {
+      if (value !== null && value !== undefined && typeof value !== 'function') throw new TypeError('readImageFile must be a function or null');
+      this.#reader = value ?? null;
+      terminalCall('files', this.#id, !!value);
+    }
+    // The program names an image file, and its output waits for the answer of the app: 5 s at most.
+    #file(id, medium, path, offset, length) {
+      const abort = new AbortController(), stop = () => answer(null);
+      const answer = value => {
+        clearTimeout(timer);
+        this.removeEventListener('close', stop);
+        if (done) return;
+        done = true;
+        if (value === null) abort.abort();
+        if (this.closed) return;
+        try { terminalCall('file', this.#id, id, value === true ? true : value === null || value === undefined || value === false ? null : terminalBytes(value)); }
+        catch (error) { terminalCall('file', this.#id, id, null); fail(error); }
+      };
+      let done = false;
+      const timer = setTimeout(stop, 5000);
+      this.addEventListener('close', stop);
+      try {
+        const value = this.#reader?.({ medium, path, offset, length: length || undefined, signal: abort.signal });
+        if (typeof value?.then === 'function') value.then(answer, stop);
+        else answer(value);
+      } catch { stop(); }
+    }
+    readRows(start = 0, end = Infinity, { styles = false, screen = 'active' } = {}) {
+      const row = value => Math.max(-0x7fffffff, Math.min(0x7fffffff, Math.trunc(value) || 0));
+      const json = call('terminal.read', this.#id, screen === 'normal', row(start), row(end), !!styles);
+      if (json === null) throw new Error('The normal screen is unavailable');
+      return JSON.parse(json).map(([text, length, wrapped, columns, runs]) => ({ text, length, wrapped: !!wrapped, columns: columns || null, ...runs && { styles: runs.map(terminalStyle) } }));
+    }
+    serialize({ scrollback = 0x7fffffff } = {}) {
+      const text = call('terminal.serialize', this.#id, Math.max(0, Math.min(0x7fffffff, scrollback)));
+      if (text === null) throw new Error('The terminal is unavailable');
+      return text;
+    }
+    linkAt(x, row) {
+      const link = x >= 0 && row >= 0 && call('terminal.link', this.#id, x, row);
+      return link ? { url: link[0], start: { x: link[1], y: link[2] }, end: { x: link[3], y: link[4] } } : null;
+    }
+    track(row) {
+      const id = row >= 0 ? call('terminal.track', this.#id, row) : 0, session = this;
+      const read = end => { const at = session.closed ? -1 : call('terminal.tracked', session.#id, id, end); return at < 0 ? null : at; };
+      return id ? { get row() { return read(false); }, dispose() { read(true); } } : null;
+    }
+    decorate(ranges) {
+      const mark = (set, ranges) => call('terminal.mark', this.#id, set, Array.from(ranges, ({ start, end, color, background, underline }) => [start.x, start.y, end.x, end.y, color ?? 0, background ?? 0, underline ?? 0]));
+      const set = mark(0, ranges);
+      return { update: ranges => { mark(set, ranges); }, dispose: () => { if (!this.closed) mark(set, []); } };
+    }
+    wheel(rows, { clientX = 0, clientY = 0, shiftKey, ctrlKey, altKey, metaKey } = {}) { terminalCall('wheel', this.#id, rows, !!shiftKey | !!ctrlKey << 1 | !!altKey << 2 | !!metaKey << 3, clientX, clientY); }
+    get cursor() { const [x, y, visible, style] = this.#info().cursor; return { x, y, visible, style: ['block', 'bar', 'block', 'underline'][style] }; }
+    get compositionCell() { return this.#compose; }
+    set compositionCell(value) { this.#compose = value ? { x: value.x, y: value.y } : null; call('terminal.compose', this.#id, value?.x ?? null, value?.y ?? null); }
     get pid() { return this.#info().pid; }
     get process() { return this.#info(true).process; }
     get cwd() { return this.#info(true).cwd; }
@@ -327,9 +438,9 @@
     get selectedText() { return call('terminal.text', this.#id, true) ?? ''; }
     spawn(command = null, options = {}) { return call('terminal.spawn', this.#id, ...terminalProgram(command, options)); }
     kill(signal = 'SIGHUP') { this.#control(7, String(signal)); }
-    input(data) { call('terminal.write', this.#id, 0, terminalBytes(data)); }
-    paste(text) { call('terminal.write', this.#id, 1, String(text)); }
-    output(data) { call('terminal.write', this.#id, 2, terminalBytes(data)); }
+    input(data) { terminalCall('write', this.#id, 0, terminalBytes(data)); }
+    paste(text) { terminalCall('write', this.#id, 1, String(text)); }
+    output(data, options) { terminalCall('write', this.#id, options?.replay ? 3 : 2, terminalBytes(data)); }
     reset() { this.#control(6); }
     selectAll() { this.#control(4); }
     clearSelection() { this.#control(5); }
@@ -339,28 +450,33 @@
     scrollToRow(row) { this.#control(8, Math.max(0, Math.trunc(row) || 0)); }
     scrollToPrompt(count = -1) { this.#control(10, Math.trunc(count) || 0); }
     get prompts() { return JSON.parse(call('terminal.rows', this.#id, false)).prompts; }
+    // All matches of a text, from the top of the scrollback.
+    findAll(text, { caseSensitive = false, regex = false } = {}) {
+      const matches = [];
+      if (!(text = String(text))) return matches;
+      const pattern = new RegExp(regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
+      if (this.#rows?.revision !== this.#info().revision) this.#rows = JSON.parse(call('terminal.rows', this.#id, true));
+      const { cols, lines } = this.#rows;
+      for (const [row, line, cells] of lines) for (const match of line.matchAll(pattern)) {
+        if (!match[0]) continue;
+        const at = index => { const cell = cells ? cells[index] : index; return { x: cell % cols, y: row + Math.floor(cell / cols) }; };
+        matches.push({ start: at(match.index), end: at(match.index + match[0].length - 1) });
+      }
+      return matches;
+    }
     // Selects the next match after the last one, or the one before it with `backwards`, and scrolls to it.
     find(text, { caseSensitive = false, regex = false, backwards = false } = {}) {
       text = String(text);
-      const search = `${+!!caseSensitive}${+!!regex}${text}`, last = this.#found, matches = [];
+      const search = `${+!!caseSensitive}${+!!regex}${text}`, last = this.#found;
       this.#found = null;
-      if (text) {
-        const pattern = new RegExp(regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
-        if (this.#rows?.revision !== this.#info().revision) this.#rows = JSON.parse(call('terminal.rows', this.#id, true));
-        const { cols, lines } = this.#rows;
-        for (const [row, line, cells] of lines) for (const match of line.matchAll(pattern)) {
-          if (!match[0]) continue;
-          const at = index => { const cell = cells ? cells[index] : index; return { x: cell % cols, y: row + Math.floor(cell / cols) }; };
-          matches.push({ start: at(match.index), end: at(match.index + match[0].length - 1) });
-        }
-      }
+      const matches = this.findAll(text, { caseSensitive, regex });
       if (!matches.length) { this.#control(5); return null; }
       // A new search can match at the start of the last match, and the same search goes past it.
       const order = match => match.start.y - last.y || match.start.x - last.x, same = last?.search === search;
       let index = !last ? (backwards ? matches.length - 1 : 0) : backwards ? matches.findLastIndex(match => order(match) < 0 || (!same && order(match) === 0)) : matches.findIndex(match => order(match) > 0 || (!same && order(match) === 0));
       if (index < 0) index = backwards ? matches.length - 1 : 0;
       const { start, end } = matches[index];
-      call('terminal.select', this.#id, start.x, start.y, end.x, end.y);
+      terminalCall('select', this.#id, start.x, start.y, end.x, end.y);
       this.#found = { ...start, search };
       return { start, end, index, count: matches.length };
     }
@@ -368,14 +484,17 @@
   }
   const adopt = id => sessions.get(id) ?? (call('terminal.open', id) ? (adopted = id, new Session()) : null);
   const terminalEvents = { title: 'titlechange', cwd: 'cwdchange', status: 'statuschange' };
+  const terminalEvent = ([id, kind, ...values]) => {
+    const session = sessions.get(id);
+    if (!session) return;
+    if (kind === 'close') sessions.delete(id);
+    if (kind === 'file') return terminalFile(session, ...values);
+    session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0], reply: values[1] === true } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0], shiftKey: !!(values[1] & 1), ctrlKey: !!(values[1] & 2), altKey: !!(values[1] & 4), metaKey: !!(values[1] & 8) } : kind === 'error' ? { message: values[0] } : null));
+  };
   const terminalPoll = () => {
     if (!sessions.size) return;
-    each(call('terminal.poll'), ([id, kind, ...values]) => {
-      const session = sessions.get(id);
-      if (!session) return;
-      if (kind === 'close') sessions.delete(id);
-      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0], reply: values[1] === true } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0], shiftKey: !!(values[1] & 1), ctrlKey: !!(values[1] & 2), altKey: !!(values[1] & 4), metaKey: !!(values[1] & 8) } : kind === 'error' ? { message: values[0] } : null));
-    });
+    each(terminalQueue = call('terminal.poll'), terminalEvent);
+    terminalQueue = null;
   };
   const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native, context: currentContext, inContext }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
   delete globalThis.__omappBridge;
@@ -549,7 +668,7 @@
     if (!disabled.has('webgpu')) globalThis.__omappGPU = [call, (op, json) => native(0, op, json)];
     else { globalThis.navigator.gpu = feature('webgpu'); globalThis.GPUCanvasContext = feature('webgpu'); }
     globalThis.__omappMedia = !disabled.has('media');
-    globalThis.__omappTerminal = sessionId;
+    globalThis.__omappTerminal = { session: sessionId, call: terminalCall };
     return;
   }
   const info = call('info');
@@ -576,8 +695,8 @@
   globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(fn, args); immediates.set(immediate, [fn, args, currentContext()]); held++; return immediate; };
   globalThis.clearImmediate = immediate => { if (!immediates.delete(immediate) || !(immediate instanceof Immediate)) return; if (immediate.hasRef()) held--; immediate._destroyed = true; };
   const once = make => { let made; return () => made ??= make(); };
-  const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeTest: installTest, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
-  for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeTest', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappIsProxy']) delete globalThis[name];
+  const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeTest: installTest, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappNodeLoader: installLoader, __omappIsProxy: isProxy } = globalThis;
+  for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeTest', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappNodeLoader', '__omappIsProxy']) delete globalThis[name];
   const ffi = once(() => installFFI(ffiNative, codec)), sqlite = once(() => installSQLite(call));
   const events = globalThis.__omappEvents;
   delete globalThis.__omappEvents;
@@ -589,7 +708,7 @@
   delete globalThis.__omappNode;
   node.terminal(() => ({ Socket: netModule().api.Socket, stdin: childProcess().stdin }));
   const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect));
-  const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each));
+  const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each, () => compat().wire));
   let ioMade;
   const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, buffer: node.buffer, typeError: node.typeError, rangeError: node.rangeError, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, cryptoKey: internal.__omappNodeCrypto.keyData, importKey: internal.__omappNodeCrypto.importKey, inspect, codec }));
   // Do not initialize crypto through io() just for this check. No KeyObject can exist before crypto loads.
@@ -630,9 +749,46 @@
   const isOnline = () => !__platformAvailable('net.isOnline') || Object.values(node.os.networkInterfaces()).flat().some(item => !item.internal && !/^(169\.254\.|fe80:)/i.test(item.address));
   const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready, (op, args) => nativeShell.later(op, args));
   delete globalThis.__omappElectron;
-  const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = !init?.bypassCustomProtocolHandlers && electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
+  const electronNet = Object.freeze({
+    async fetch(input, init) {
+      const handler = !init?.bypassCustomProtocolHandlers && electron.handled(input);
+      if (handler) return handler(new Request(input, init));
+      if (!/^file:/i.test(input?.url ?? input)) return fetch(input, init);
+      // As in Electron, a file is a response with its MIME type. Its body streams, and a range gives only its bytes.
+      const request = new Request(input, init), file = node.url.fileURLToPath(request.url.replace(/[?#].*/s, ''));
+      const failed = error => { throw new Error(`net::ERR_${{ ENOENT: 'FILE_NOT_FOUND', EACCES: 'ACCESS_DENIED', EPERM: 'ACCESS_DENIED' }[error.code] ?? 'FAILED'}`, { cause: error }); };
+      const stat = await fs.promises.stat(file).catch(failed), range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
+      if (!stat.isFile()) throw new Error('net::ERR_FILE_NOT_FOUND');
+      const headers = { 'content-type': bytes.types[path.extname(file).slice(1).toLowerCase()] ?? 'application/octet-stream', 'accept-ranges': 'bytes' };
+      let at = 0, end = stat.size;
+      if (range && (range[1] || range[2])) {
+        at = range[1] ? Number(range[1]) : Math.max(0, end - range[2]);
+        if (range[1] && range[2]) end = Math.min(end, Number(range[2]) + 1);
+        if (at >= end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${stat.size}` } });
+        headers['content-range'] = `bytes ${at}-${end - 1}/${stat.size}`;
+      }
+      headers['content-length'] = String(end - at);
+      const options = { status: headers['content-range'] ? 206 : 200, headers };
+      if (request.method === 'HEAD' || at === end) return new Response(null, options);
+      const handle = await fs.promises.open(file).catch(failed);
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          try {
+            const { bytesRead, buffer } = await handle.read(new Uint8Array(Math.min(end - at, 1 << 18)), 0, undefined, at);
+            if (!bytesRead) throw new Error('net::ERR_FAILED');
+            at += bytesRead;
+            controller.enqueue(buffer.subarray(0, bytesRead));
+            if (at < end) return;
+            controller.close();
+          } catch (error) { controller.error(error); }
+          await handle.close();
+        },
+        cancel: () => handle.close(),
+      }, { highWaterMark: 0 }), options);
+    },
+    request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
-  const ptyModule = once(() => pty = installPty(call, each));
+  const ptyModule = once(() => pty = installPty(call, each, events.EventEmitter));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
   for (const name of ['FileReader', 'ProgressEvent', 'XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload']) delete globalThis[name];
   browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc(), each, session => app.emit('session-created', session));
@@ -743,10 +899,10 @@
   process.hrtime.bigint = () => BigInt(Math.floor(performance.now() * 1e6));
   if (role === 'main' && workers.api.isMainThread) node.signals(process);
   Object.defineProperty(process, 'ppid', { get: () => node.details().ppid ?? 0, enumerable: true });
-  if (role === 'main' && env.NODE_CHANNEL_FD && env.NODE_CHANNEL_SERIALIZATION_MODE !== 'advanced') {
-    const fd = +env.NODE_CHANNEL_FD, port = env.OMAPP_PARENT_PORT;
+  if (role === 'main' && env.NODE_CHANNEL_FD) {
+    const fd = +env.NODE_CHANNEL_FD, port = env.OMAPP_PARENT_PORT, advanced = env.NODE_CHANNEL_SERIALIZATION_MODE === 'advanced';
     for (const name of ['NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'OMAPP_PARENT_PORT']) delete env[name];
-    childProcess().connect(fd, port);
+    childProcess().connect(fd, port, advanced);
   }
   if (info.platform !== 'win32') Object.assign(process, { getuid: () => node.details().ids[0], geteuid: () => node.details().ids[1], getgid: () => node.details().ids[2], getegid: () => node.details().ids[3], getgroups: () => call('node.process.groups') });
   // As in Node.js, only the main thread can change the ids.
@@ -949,8 +1105,8 @@
           page.end = page.history.length - 1;
         }
         this.emit('did-start-loading');
-        this.emit('did-start-navigation', Object.assign(event(), { url, isSameDocument: true, isMainFrame: true, frame: this.mainFrame }), url, true, true, info.pid, 1);
-        this.emit('did-navigate-in-page', event(), url, true, info.pid, 1);
+        this.emit('did-start-navigation', Object.assign(event(), { url, isSameDocument: true, isMainFrame: true, frame: this.mainFrame }), url, true, true, info.pid, this.id);
+        this.emit('did-navigate-in-page', event(), url, true, info.pid, this.id);
         return this.emit('did-stop-loading');
       }
       // A load that a later load replaced has failed with ERR_ABORTED already.
@@ -958,10 +1114,12 @@
       if (page.started !== (data.request ?? data.url)) {
         if (page.started == null) this.emit('did-start-loading');
         page.started = data.request ?? data.url;
-        this.emit('did-start-navigation', Object.assign(event(), { url: data.url, isSameDocument: false, isMainFrame: true, frame: this.mainFrame }), data.url, false, true, info.pid, 1);
+        this.emit('did-start-navigation', Object.assign(event(), { url: data.url, isSameDocument: false, isMainFrame: true, frame: this.mainFrame }), data.url, false, true, info.pid, this.id);
       }
       if (name === 'start') return;
       if (name === 'committed') {
+        // The elements of the last page are gone.
+        browsers.closeGuests(this);
         const nav = data.navigation;
         page.resource = nav?.page ?? data.url;
         // A `data:` URL loads as an HTML string, which the page sees as a reload of `app://app/`. It keeps its URL, and
@@ -982,13 +1140,13 @@
       if (load) page.load = null;
       if (name === 'failed') {
         page.traverse = null;
-        this.emit('did-fail-load', event(), data.code, data.description, data.url, true, info.pid, 1);
+        this.emit('did-fail-load', event(), data.code, data.description, data.url, true, info.pid, this.id);
         this.emit('did-stop-loading');
         return load?.reject(loadError(data.code, data.description, data.url));
       }
       this.emit('dom-ready', event());
       this.#frame?.emit('dom-ready');
-      this.emit('did-frame-finish-load', event(), true, info.pid, 1);
+      this.emit('did-frame-finish-load', event(), true, info.pid, this.id);
       this.emit('did-finish-load', event());
       load?.resolve();
       queueMicrotask(() => {
@@ -1023,7 +1181,7 @@
         return Promise.resolve(handler(new Request(url, { method: body ? 'POST' : 'GET', headers, body }))).then(response => response.text()).then(html => this._load('load', html, url));
       }
       const failure = loadError(-301, 'ERR_DISALLOWED_URL_SCHEME', url);
-      this.emit('did-fail-load', event(), failure.errno, failure.code, url, true, info.pid, 1);
+      this.emit('did-fail-load', event(), failure.errno, failure.code, url, true, info.pid, this.id);
       return Promise.reject(failure);
     }
     #input = false; #navigate = false;
@@ -1042,8 +1200,8 @@
     get mainFrame() {
       if (this.#frame) return this.#frame;
       const contents = this, frame = this.#frame = new events.EventEmitter();
-      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get name() { return ''; }, get top() { return frame; }, get parent() { return null; }, frames: [], framesInSubtree: [], get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, processId: info.pid, osProcessId: info.pid, routingId: 1, frameTreeNodeId: 1, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false, ipc: contents.ipc,
-        executeJavaScript: code => contents.executeJavaScript(code), send: (channel, ...args) => contents.send(channel, ...args), postMessage: (channel, message) => contents.send(channel, message), isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '',
+      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get name() { return ''; }, get top() { return frame; }, get parent() { return null; }, frames: [], framesInSubtree: [], get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, processId: info.pid, osProcessId: info.pid, routingId: contents.id, frameTreeNodeId: 1, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false, ipc: contents.ipc,
+        executeJavaScript: code => contents.executeJavaScript(code), send: (channel, ...args) => contents.send(channel, ...args), postMessage: (channel, message, transfer) => contents.postMessage(channel, message, transfer), isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '',
         printToPDF: () => Promise.reject(new Error('webFrameMain.printToPDF() is not supported')), copyVideoFrameAt() {}, saveVideoFrameAs() {} }));
     }
     get focusedFrame() { return this.mainFrame; }
@@ -1212,8 +1370,9 @@
       finish('completed');
     } catch { finish(data.cancelled ? 'cancelled' : 'interrupted'); }
   };
+  browsers.hooks.ipcMain = bridge.ipcMain;
   browsers.hooks.download = (session, url, contents = null) => saveDownload(contents, undefined, url, '', '', null, session);
-  const webContents = Object.freeze({
+  const webContents = {
     getAllWebContents: () => [...[...windows.values()].flatMap(win => win.webContents ?? []), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
     fromFrame: frame => webContents.getAllWebContents().find(contents => contents.mainFrame === frame),
@@ -1222,7 +1381,7 @@
       const win = BaseWindow.getFocusedWindow();
       return browsers.focused(win) ?? win?.webContents ?? null;
     },
-  });
+  };
   const closed = win => {
     const closing = quitting;
     windows.delete(win.id);
@@ -1231,6 +1390,7 @@
     const page = pages.get(win.webContents);
     page?.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
     if (page) page.load = null;
+    if (win.webContents) browsers.closeGuests(win.webContents);
     for (const [id, request] of captures) if (request.win === win.id) { captures.delete(id); request.reject(destroyed()); }
     try { internal.__omappBridgeClosed('preload:' + win.id); } catch (error) { hooks.report(error); }
     for (const [target, name] of [[win.webContents, 'destroyed'], [win, 'closed'], [app, 'window-close']]) try { target?.emit(name); } catch (error) { hooks.report(error); }
@@ -1256,9 +1416,12 @@
     return kind === 'alert' ? null : kind === 'confirm' ? result.response === 0 : result.response === 0 ? result.input : null;
   };
   if (!info.node) dialogs(role === 'main' ? modal : askMain);
+  // Only a window with `webviewTag` has the element.
+  const webview = (win, args) => states.get(win).preferences.webviewTag === true ? browsers.guestCall(win.webContents, args, (...event) => deliver(win, 'webview', ...event)) : undefined;
   internal.__omappWindowOpen = (id, args) => {
     const opener = windows.get(id), [kind, url, frameName, features, disposition] = args;
     if (!opener) return 'null';
+    if (kind === 'webview') return JSON.stringify(webview(opener, url) ?? null);
     // As in Chrome, with `disableDialogs` the dialogs return at once as dismissed.
     if (kind === 'dialog' && states.get(opener)?.preferences.disableDialogs) return 'null';
     if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features, opener)); } catch (error) { dialogFailed(error); return 'null'; }
@@ -1301,7 +1464,7 @@
   let titleBar;
   const windowOptions = new Set(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'x', 'y', 'useContentSize', 'center', 'resizable', 'movable', 'minimizable', 'maximizable', 'closable', 'alwaysOnTop', 'fullscreen', 'show', 'frame', 'transparent', 'hasShadow', 'focusable', 'modal', 'skipTaskbar', 'title', 'opacity', 'parent', 'vibrancy', 'visualEffectState', 'titleBarStyle', 'backgroundColor', 'trafficLightPosition']);
   const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners', 'fullscreenable', 'kiosk', 'hiddenInMissionControl']);
-  const unappliedPreferences = { additionalArguments: null, javascript: true, images: true, textAreasAreResizable: true, offscreen: false, navigateOnDragDrop: false, safeDialogs: false, enablePreferredSizeMode: false, imageAnimationPolicy: 'animate', defaultFontFamily: null, defaultFontSize: null, defaultMonospaceFontSize: null, minimumFontSize: null, enableBlinkFeatures: null, disableBlinkFeatures: null };
+  const unappliedPreferences = { javascript: true, images: true, textAreasAreResizable: true, offscreen: false, navigateOnDragDrop: false, safeDialogs: false, enablePreferredSizeMode: false, imageAnimationPolicy: 'animate', defaultFontFamily: null, defaultFontSize: null, defaultMonospaceFontSize: null, minimumFontSize: null, enableBlinkFeatures: null, disableBlinkFeatures: null };
   const unsupportedViews = () => Error('BrowserView is not supported. Use WebContentsView');
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
   // A parent destroys or keeps its children natively, so they leave it before it closes.
@@ -1337,11 +1500,13 @@
       const { preload, ...preferences } = page && options.webPreferences || {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.production && !warned.has(key)) { warned.add(key); console.warn(text); } };
-      for (const key in preferences) if (key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
+      for (const key in preferences) if (key !== 'sandbox' && !(key === 'webviewTag' && info.platform === 'darwin') && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
       // These change pages in Chromium, so a value other than Electron's default logs a warning.
       for (const key in unappliedPreferences) if (preferences[key] !== undefined && preferences[key] !== unappliedPreferences[key]) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
+      if (preferences.additionalArguments?.length) options.arguments = Array.from(preferences.additionalArguments, String);
+      if (preferences.webviewTag === true) options.webviewTag = true;
       if (/^app:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice('app:///'.length);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
       if (typeof options.backgroundColor === 'string') options.backgroundColor = argb(options.backgroundColor);
@@ -1594,7 +1759,7 @@
     static fromBrowserView() { return null; }
     static getAllWindows() { return super.getAllWindows().filter(win => win instanceof BrowserWindow); }
     static fromId(id) { const win = super.fromId(id); return win instanceof BrowserWindow ? win : null; }
-    static fromWebContents(webContents) { for (const win of windows.values()) if (win.webContents === webContents) return win; return null; }
+    static fromWebContents(webContents) { for (const win of windows.values()) if (win.webContents === webContents || webContents?.hostWebContents && win.webContents === webContents.hostWebContents) return win; return null; }
     static getFocusedWindow() { const win = super.getFocusedWindow(); return win instanceof BrowserWindow ? win : null; }
   }
   __platformWindowOverrides();
@@ -1740,6 +1905,7 @@
     else if (name === 'accessibilityClient' && (id === 0 || win)) accessibilityClient(id, data);
     else if (name === 'ready') { ready = true; resolveReady(); app.emit('ready', event(), {}); }
     else if (name === 'closed') { if (win) closed(win); }
+    else if (name === 'protocol') electron.serve(id, data);
     else if (name === 'webRequest') browsers.webRequest(id, data, window => windows.get(window)?.webContents);
     else if (name === 'resize') win?.contentView.setBounds({ x: 0, y: 0, ...data });
     else if (name === 'state') {
@@ -1776,7 +1942,7 @@
       if (!win) return;
       if (data.reload) return call('window', 'load', id, pages.get(win.webContents).html, 'page', data.token);
       const { url } = data, frame = win.webContents.mainFrame, details = Object.assign(event(), { url, isSameDocument: false, isMainFrame: true, frame, initiator: frame });
-      try { win.webContents.emit('will-navigate', details, url, false, true, info.pid, 1); } catch (error) { hooks.report(error); }
+      try { win.webContents.emit('will-navigate', details, url, false, true, info.pid, win.webContents.id); } catch (error) { hooks.report(error); }
       if (win.isDestroyed()) return;
       if (!details.defaultPrevented && data.allowed) call('window', 'loadFile', id, url, 'page', data.token);
       else {
@@ -1787,6 +1953,12 @@
     else if (name === 'context-menu') win?.webContents.emit('context-menu', event(), { ...data, frame: win.webContents.mainFrame });
     else if (name === 'download') { if (win) saveDownload(win.webContents, win, data.url, data.name, data.type, data.file); else if (data.file) fs.rm(data.file, { force: true }, () => {}); }
     else if (name === 'input-event') win?.webContents.emit('input-event', event(), data);
+    else if (name === 'webview') { if (win) webview(win, data); }
+    else if (name === 'permission') {
+      if (!win) return;
+      const [id, kind, permission, details] = data, url = win.webContents.getURL(), origin = URL.parse(url)?.origin;
+      browsers.askPermission(kind, win.webContents, permission, { ...details, requestingUrl: url, isMainFrame: true, securityOrigin: origin && origin !== 'null' ? origin + '/' : url }, granted => deliver(win, 'permission', id, granted));
+    }
     else if (name === 'file-picker') { if (win) pickFiles(win, data); }
     else if (name === 'select-popup') {
       if (!win) return;
@@ -1969,6 +2141,7 @@
   Object.assign(builtins, { 'stream/web': { ReadableStream, WritableStream, TransformStream, ByteLengthQueuingStrategy, CountQueuingStrategy, TextEncoderStream, TextDecoderStream, CompressionStream, DecompressionStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamBYOBRequest, ReadableStreamDefaultController, ReadableByteStreamController, WritableStreamDefaultWriter, WritableStreamDefaultController, TransformStreamDefaultController }, 'timers/promises': timerModule.promises, 'util/types': node.util.types, 'path/posix': path.posix, 'path/win32': path.win32, 'assert/strict': node.assert.strict });
   lazy(builtins, 'readline/promises', () => io().readline.promises);
   lazy(builtins, 'dns/promises', () => node.dns.promises);
+  lazy(builtins, 'inspector/promises', () => compat().inspectorPromises);
   const prefixed = new Set(['sqlite', 'ffi', 'sea', 'test']), isBuiltin = name => { name = String(name); const key = name.replace(/^node:/, ''); return Object.hasOwn(builtins, key) && (key !== name || !prefixed.has(key)); };
   const missingModule = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
   const builtin = name => { const key = String(name).replace(/^node:/, ''); return key === 'electron' || key === 'omapp' ? globalThis.__omapp : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined; };
@@ -1992,7 +2165,7 @@
       return wrapper.call(this.exports, this.exports, require, this, filename, dirname);
     }
   }
-  const makeRequire = module => Object.assign(id => module.require(id), { resolve: (request, options) => Module._resolveFilename(request, module, false, options), cache: moduleCache, main: undefined, extensions: Module._extensions });
+  const makeRequire = module => Object.assign(id => module.require(id), { resolve: (request, options) => Module._resolveFilename(request, module, false, options), cache: moduleCache, main: process.mainModule, extensions: Module._extensions });
   Object.assign(Module, {
     _load(request, parent) {
       const filename = Module._resolveFilename(request, parent);
@@ -2001,6 +2174,7 @@
       if (packaged(filename)) { const value = builtin(filename); if (value !== undefined) return value; }
       for (const loader of loaders) { const id = loader.find(filename); if (id !== undefined) return loader.direct(id); }
       if (moduleCache[filename]) return moduleCache[filename].exports;
+      if (diskModules && node.path.isAbsolute(filename)) return diskModules().requireFile(filename, parent);
       throw missingModule(request);
     },
     _resolveFilename(request, parent) {
@@ -2008,6 +2182,7 @@
       if (packaged(request)) return request;
       if (waiting?.request === request) return waiting.filename;
       if (parent?.filename) for (const loader of loaders) { const file = loader.resolved(parent.filename, request); if (file !== undefined) return file; }
+      if (diskModules) return diskModules().resolveRequire(request, parent);
       throw missingModule(request);
     },
     _nodeModulePaths(from) {
@@ -2036,9 +2211,10 @@
       for (const folder of Module._nodeModulePaths(node.path.dirname(from))) { const file = node.path.join(folder, name, 'package.json'); if (node.fs.existsSync(file)) return file; }
       return undefined;
     },
-    // Customization hooks change how Node.js reads source files. A bundle has none at run time.
+    // Customization hooks change how Node.js reads source files, and the modules of a bundle have none.
     register() {},
-    registerHooks() { return { deregister() {} }; },
+    runMain(file = process.argv[1]) { if (!diskModules) throw missingModule(file); diskModules().runMain(file); },
+    registerHooks: hooks => diskModules ? diskModules().registerHooks(hooks) : { deregister() {} },
     syncBuiltinESMExports() {},
     constants: Object.freeze({ __proto__: null, compileCacheStatus: Object.freeze({ __proto__: null, FAILED: 0, ENABLED: 1, ALREADY_ENABLED: 2, DISABLED: 3 }) }),
     enableCompileCache(options) {
@@ -2082,6 +2258,7 @@
     try { return parent ? parent.require(request) : Module._load(request, null, false); } finally { waiting = saved; }
   };
   builtins.module = Module;
+  if (nodeRole && !disabled.has('jsExecute')) diskModules = once(() => installLoader({ Module, fs, path, url: node.url, isBuiltin, builtin, bundled: file => loaders.some(loader => loader.find(file) !== undefined) }));
   if (nodeRole && env.NODE_COMPILE_CACHE) Module.enableCompileCache();
   const webFrame = Object.freeze({
     getZoomFactor: () => hooks.frame ? call('bridge.zoom', false) : 1,
@@ -2101,7 +2278,13 @@
     for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) });
   };
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
-  const main = role === 'main' ? { app, BaseWindow, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter,
+  // Pages have one frame, so the frames are the main frames.
+  const frameOf = matches => webContents.getAllWebContents().map(contents => contents.mainFrame).find(matches);
+  const webFrameMain = Object.freeze({
+    fromId: (processId, routingId) => frameOf(frame => frame.processId === processId && frame.routingId === routingId),
+    fromFrameToken: (processId, token) => frameOf(frame => frame.processId === processId && frame.frameToken === token) ?? null,
+  });
+  const main = role === 'main' ? { app, BaseWindow, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, webFrameMain, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter,
     TouchBar: electron.TouchBar, ShareMenu: electron.ShareMenu, pushNotifications: electron.pushNotifications, inAppPurchase: electron.inAppPurchase, ServiceWorkerMain: electron.ServiceWorkerMain, sharedTexture: electron.sharedTexture,
     // It shows no image.
     ImageView: class ImageView extends browsers.View { setImage() {} } } : {};
@@ -2113,7 +2296,7 @@
   lazy(omapp, 'ws', () => http().ws);
   if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
   // An import of these fails at build time, but `require('electron')` reaches them only here.
-  if (role === 'main') for (const name of ['BrowserView', 'webFrameMain', 'contentTracing', 'netLog']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
+  if (role === 'main') for (const name of ['BrowserView', 'contentTracing', 'netLog']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
   // An interface has its name as its tag, as in browsers. A clone finds platform objects by the tag.
   const TypedArray = Object.getPrototypeOf(Uint8Array), untagged = new Set([Object, Function, Array, Number, Boolean, String, Date, RegExp, Error]);
   for (const name of Object.getOwnPropertyNames(globalThis)) {

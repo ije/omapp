@@ -21,6 +21,7 @@
 - (void)_setPageMuted:(NSUInteger)state;
 - (BOOL)_isPlayingAudio;
 - (id<OmappInspector>)_inspector;
+- (void)_setIgnoresMouseMoveEvents:(BOOL)ignores;
 @end
 
 typedef void (*OmappCallback)(void *, const char *);
@@ -119,6 +120,32 @@ typedef void (*OmappCallback)(void *, const char *);
 }
 @end
 
+// Holds the web views of page elements below the page view, which has holes where they show.
+@interface OmappUnderlay : NSView
+@property(nonatomic, weak) NSView *page;
+@end
+
+@implementation OmappUnderlay
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    return hit == self ? nil : hit;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (!self.trackingAreas.count) [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil]];
+}
+// WebKit takes the moves over its view also where the page covers it.
+- (void)mouseMoved:(NSEvent *)event {
+    NSView *content = self.window.contentView;
+    NSView *hit = [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
+    for (NSView *viewport in self.subviews) {
+        WKWebView *view = viewport.subviews.firstObject;
+        if ([view respondsToSelector:@selector(_setIgnoresMouseMoveEvents:)]) [view _setIgnoresMouseMoveEvents:![hit isDescendantOf:view]];
+    }
+}
+@end
+
 @interface OmappBrowser : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate>
 @property(nonatomic, strong) WKWebView *view;
 @property(nonatomic, strong) OmappViewport *viewport;
@@ -127,6 +154,9 @@ typedef void (*OmappCallback)(void *, const char *);
 // A browser with `store` has no view: it reads and clears the data of its partition.
 @property(nonatomic, strong) WKWebsiteDataStore *store;
 @property(nonatomic, strong) NSWindow *window;
+// The window whose focus this view of a page element watches.
+@property(nonatomic, strong) NSWindow *host;
+@property(nonatomic) BOOL focused;
 @property(nonatomic) OmappCallback callback;
 @property(nonatomic) void *context;
 @property(nonatomic) BOOL visible;
@@ -164,6 +194,8 @@ static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     }
     owner.callback(owner.context, [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }
+
+void omapp_browser_layout(void *handle, double x, double y, double width, double height, const double *edges, size_t count);
 
 static NSMutableDictionary<NSString *, WKWebsiteDataStore *> *stores;
 
@@ -231,11 +263,24 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     self.decisions[decision] = [decisionHandler copy];
     OmappEmit(self, @{ @"type": @"will-navigate", @"id": decision, @"url": action.request.URL.absoluteString ?: @"" });
 }
+- (void)webView:(WKWebView *)view requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type decisionHandler:(void (^)(WKPermissionDecision))decisionHandler {
+    if (!self.callback) { decisionHandler(WKPermissionDecisionPrompt); return; }
+    NSNumber *decision = @(++self.nextDecision);
+    void (^decide)(WKNavigationActionPolicy) = ^(WKNavigationActionPolicy policy) { decisionHandler(policy == WKNavigationActionPolicyAllow ? WKPermissionDecisionGrant : policy == WKNavigationActionPolicyCancel ? WKPermissionDecisionDeny : WKPermissionDecisionPrompt); };
+    self.decisions[decision] = [decide copy];
+    NSString *port = origin.port ? [NSString stringWithFormat:@":%ld", (long)origin.port] : @"";
+    OmappEmit(self, @{ @"type": @"permission", @"id": decision, @"url": frame.request.URL.absoluteString ?: @"", @"mainFrame": @(frame.mainFrame),
+        @"origin": [NSString stringWithFormat:@"%@://%@%@/", origin.protocol, origin.host, port],
+        @"media": type == WKMediaCaptureTypeCamera ? @[@"video"] : type == WKMediaCaptureTypeMicrophone ? @[@"audio"] : @[@"audio", @"video"] });
+}
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
     self.provisional = YES;
     NSMutableDictionary *event = [@{ @"type": @"did-start-loading", @"url": view.URL.absoluteString ?: @"" } mutableCopy];
     event[@"load"] = OmappLoad(self, navigation);
     OmappEmit(self, event);
+}
+- (void)webView:(WKWebView *)view didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
+    OmappEmit(self, @{ @"type": @"did-redirect-navigation", @"url": view.URL.absoluteString ?: @"" });
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
     self.programmatic = NO;
@@ -244,7 +289,13 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     OmappEmit(self, @{ @"type": @"did-navigate", @"url": view.URL.absoluteString ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(WKWebView *)view change:(NSDictionary *)change context:(void *)context {
-    if ([path isEqual:@"_isPlayingAudio"]) OmappEmit(self, @{ @"type": @"audio-state-changed", @"audible": @([view _isPlayingAudio]) });
+    if ([path isEqual:@"firstResponder"]) {
+        NSResponder *responder = self.host.firstResponder;
+        BOOL focused = [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:self.view];
+        if (focused != self.focused) OmappEmit(self, @{ @"type": focused ? @"focus" : @"blur" });
+        self.focused = focused;
+    }
+    else if ([path isEqual:@"_isPlayingAudio"]) OmappEmit(self, @{ @"type": @"audio-state-changed", @"audible": @([view _isPlayingAudio]) });
     else if ([path isEqual:@"title"]) { if (view.title.length) OmappEmit(self, @{ @"type": @"page-title-updated", @"title": view.title }); }
     else if ([path hasPrefix:@"can"]) OmappEmit(self, @{ @"type": @"history", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
     // Defer the check until URL and history updates settle. A load that the app started sets the URL before
@@ -284,6 +335,69 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
 }
 @end
 
+static void OmappWatchFocus(OmappBrowser *owner, NSWindow *window) {
+    if (owner.host == window) return;
+    [owner.host removeObserver:owner forKeyPath:@"firstResponder"];
+    owner.host = window;
+    [window addObserver:owner forKeyPath:@"firstResponder" options:0 context:NULL];
+}
+
+// Puts the view below the page view `parent`.
+void omapp_browser_attach_below(void *handle, void *parent) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    NSView *page = (__bridge NSView *)parent, *root = page.superview;
+    if (!owner.view || !root) return;
+    OmappUnderlay *underlay = nil;
+    for (NSView *view in root.subviews) if ([view isKindOfClass:OmappUnderlay.class]) underlay = (OmappUnderlay *)view;
+    if (!underlay) {
+        underlay = [[OmappUnderlay alloc] initWithFrame:page.frame];
+        underlay.page = page;
+        underlay.wantsLayer = YES;
+        underlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:underlay positioned:NSWindowBelow relativeTo:page];
+    }
+    owner.viewport.wantsLayer = YES;
+    [underlay addSubview:owner.viewport];
+    OmappWatchFocus(owner, underlay.window);
+    owner.window.delegate = nil;
+    [owner.window close];
+    owner.window = nil;
+}
+
+// `clip` is the part of the page that shows the view: x, y, width, height and the radius of its corners.
+void omapp_browser_place(void *handle, const double *bounds, const double *clip) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    if (!owner.view) return;
+    omapp_browser_layout(handle, bounds[0], bounds[1], bounds[2], bounds[3], NULL, 0);
+    NSRect frame = owner.viewport.frame, shown = NSMakeRect(clip[0], clip[1], clip[2], clip[3]);
+    CALayer *layer = owner.viewport.layer, *mask = nil;
+    [CATransaction begin];
+    CATransaction.disableActions = YES;
+    if (clip[4] > 0 || !NSContainsRect(NSInsetRect(shown, -1, -1), frame)) {
+        mask = layer.mask ?: [CALayer layer];
+        mask.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+        mask.cornerRadius = clip[4];
+        mask.frame = [owner.viewport convertRectToLayer:[owner.viewport convertRect:shown fromView:owner.viewport.superview]];
+    }
+    layer.mask = mask;
+    [CATransaction commit];
+}
+
+// 0 hides the view, 1 shows it, and 2 keeps it painting without a hole of the page.
+void omapp_browser_show(void *handle, int state) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    owner.visible = state != 0;
+    owner.viewport.alphaValue = state == 2 ? 0 : 1;
+    owner.viewport.hidden = !owner.visible || NSIsEmptyRect(owner.viewport.frame);
+}
+
+void omapp_browser_raise(void *handle) {
+    OmappViewport *viewport = ((__bridge OmappBrowser *)handle).viewport;
+    NSView *parent = viewport.superview;
+    if ([parent isKindOfClass:OmappUnderlay.class] && parent.subviews.lastObject != viewport)
+        [parent addSubview:viewport positioned:NSWindowAbove relativeTo:nil];
+}
+
 void *omapp_browser_create(void *parent, const char *optionsJSON, const char *script, OmappCallback callback, void *context) {
     if (!NSApp || ![NSThread isMainThread]) return NULL;
     NSDictionary *options = OmappValue(optionsJSON) ?: @{};
@@ -309,6 +423,7 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     if (options[@"preload"]) {
         owner.preload = [WKContentWorld worldWithName:@"omapp.preload"];
         [configuration.userContentController addScriptMessageHandler:owner contentWorld:owner.preload name:@"omappGuest"];
+        [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:options[@"bridge"] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:options[@"preload"] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:owner.preload]];
     }
     if (script) [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:@(script) injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
@@ -321,7 +436,7 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     owner.view.UIDelegate = owner;
     if ([options[@"userAgent"] isKindOfClass:[NSString class]]) owner.view.customUserAgent = options[@"userAgent"];
     if (parent) {
-        [(__bridge NSView *)parent addSubview:owner.viewport];
+        omapp_browser_attach_below((__bridge void *)owner, parent);
     } else {
         owner.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 650) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
         owner.window.releasedWhenClosed = NO;
@@ -345,6 +460,7 @@ void omapp_browser_destroy(void *handle) {
     [owner.recording invalidate];
     if ([owner.view respondsToSelector:@selector(_isPlayingAudio)]) [owner.view removeObserver:owner forKeyPath:@"_isPlayingAudio"];
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view removeObserver:owner forKeyPath:path];
+    OmappWatchFocus(owner, nil);
     owner.view.navigationDelegate = nil;
     owner.view.UIDelegate = nil;
     [owner.view.configuration.userContentController removeScriptMessageHandlerForName:@"omapp"];
@@ -435,7 +551,8 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     } else if ([op isEqualToString:@"decide"]) {
         void (^decide)(WKNavigationActionPolicy) = owner.decisions[args[@"id"]];
         [owner.decisions removeObjectForKey:args[@"id"]];
-        if (decide) decide([args[@"allow"] boolValue] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        // With no answer, WebKit asks the user itself.
+        if (decide) decide(args[@"allow"] == NSNull.null ? WKNavigationActionPolicyDownload : [args[@"allow"] boolValue] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
     } else if ([op isEqualToString:@"back"]) [view goBack];
     else if ([op isEqualToString:@"forward"]) [view goForward];
     else if ([op isEqualToString:@"reload"]) [view reload];
@@ -511,8 +628,12 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     else if ([op isEqualToString:@"blur"]) {
         NSResponder *responder = view.window.firstResponder;
         if ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view])
-            [view.window makeFirstResponder:owner.viewport.superview];
+        {
+            NSView *parent = owner.viewport.superview;
+            [view.window makeFirstResponder:[parent isKindOfClass:OmappUnderlay.class] ? ((OmappUnderlay *)parent).page : parent];
+        }
     }
+    else if ([op isEqualToString:@"userAgent"]) view.customUserAgent = [args length] ? args : nil;
     // The clipboard commands of the Edit menu act on the selection of the page.
     else if ([op isEqualToString:@"edit"]) [view tryToPerform:NSSelectorFromString(args) with:nil];
     else if ([op isEqualToString:@"visible"]) {
@@ -539,6 +660,7 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
             if (error) OmappEmit(owner, @{ @"type": @"preload-error", @"error": error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription });
         }];
     }
+    else if ([op isEqualToString:@"run"]) [view evaluateJavaScript:args inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
     else if ([op isEqualToString:@"evaluate"]) {
         NSNumber *request = args[@"id"];
         NSDictionary *arguments = @{ @"source": args[@"script"] };

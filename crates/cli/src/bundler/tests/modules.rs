@@ -1758,9 +1758,12 @@ fn computed_imports_of_packages_load_the_files_they_can_name() {
       None,
     )
     .unwrap();
+    // With `jsExecute`, a name that the build can't read loads the file from disk.
+    let mut host = omapp_runtime::host::Host::default();
+    host.update_app(|app| app.features = omapp_runtime::bundle::Features::NONE);
     let engine = omapp_runtime::host::context::JsContext::new(
       omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
-      Rc::default(),
+      Rc::new(std::cell::RefCell::new(host)),
       omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
@@ -1937,5 +1940,36 @@ fn anonymous_default_exports_have_the_name_default() {
       "default,default,default,own",
       "production={production}"
     );
+  }
+}
+
+#[test]
+fn umd_packages_take_their_browser_code_in_pages() {
+  let dir = tempfile::tempdir().unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(
+    &entry,
+    "import umd from './umd.cjs'; globalThis.result = umd;",
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("umd.cjs"),
+    "module.exports = [typeof __filename, typeof __dirname, (__filename => typeof __filename)(1)].join();",
+  )
+  .unwrap();
+  for (realm, want) in [
+    (Realm::Renderer, "undefined,undefined,number"),
+    (Realm::Main, "string,string,number"),
+  ] {
+    let files = compile(&entry, realm, None, Rc::default(), false, None).unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "test").unwrap();
+    engine.tick().unwrap();
+    assert_eq!(engine.eval("result", "test").unwrap(), want);
   }
 }

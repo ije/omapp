@@ -218,6 +218,8 @@ pub struct Media {
   pub(crate) snapshots: rustc_hash::FxHashMap<usize, (Rc<tiny_skia::Pixmap>, f32)>,
   // The time and the timer of the next frame that lets canvas images drop their pixels.
   pub(crate) settle: Option<(std::time::Instant, renderer::Timer)>,
+  // The browser of main that each frame of a `<webview>` shows, or 0 before it has one.
+  pub(crate) guests: rustc_hash::FxHashMap<usize, u64>,
   // The count of paints, which tells the canvas sources of one frame.
   pub(crate) painted: u64,
   // The last use of a canvas source, which orders them.
@@ -268,6 +270,7 @@ impl Media {
     self.sources.get_mut().remove(&id);
     self.decoding.remove(&id);
     self.densities.remove(&id);
+    self.guests.remove(&id);
   }
 
   pub(crate) fn source_pixels(

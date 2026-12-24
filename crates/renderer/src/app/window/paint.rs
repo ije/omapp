@@ -37,6 +37,15 @@ pub struct Gradient {
   pub texels: u32,
 }
 
+/// The place of a native view below the page, in points from the top left of the window.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+  pub bounds: [f64; 4],
+  /// The part of the window that shows the view and the radius of its corners, or `None` when nothing shows it.
+  pub clip: Option<([f64; 4], f64)>,
+}
+
 impl crate::text::TextCanvas for Window {
   fn text_system(&self) -> &TextSystem {
     &self.text_system
@@ -924,6 +933,37 @@ impl Window {
         | u8::from(image.is_display_p3()) << 3,
     );
     self.scene.push(instance);
+  }
+
+  /// Cuts a hole into all that is painted so far, which shows the native view below the window layer. What paints
+  /// later covers it. Without `shows`, it only gives the place of the view.
+  #[cfg(target_os = "macos")]
+  pub fn draw_hole(
+    &mut self,
+    bounds: Rect<Pixels>,
+    radii: impl Into<Radii<Pixels>>,
+    shows: bool,
+  ) -> Hole {
+    self.paint_volatile();
+    let mut hole = Instance::new(BOX, self.snap_bounds(bounds), self.snapped_content_mask());
+    let radii = radii.into();
+    hole.radii = radii.scale(self.scale_factor).to_array();
+    [hole.shape[0], hole.shape[1]] = radii.shape_array();
+    hole.color = [0., 0., 0., if shows { self.opacity } else { 0. }];
+    hole.info[2] = 1.;
+    let shows = self.scene.push_hole(&mut hole);
+    let scale = f64::from(self.native.1);
+    let points = |rect: [f32; 4]| rect.map(|side| f64::from(side) / scale);
+    let reach = hole.reach().to_array();
+    let radius = match reach {
+      _ if hole.rect == reach => hole.radii[0],
+      _ if hole.round == reach => hole.round_radii[0],
+      _ => 0.,
+    };
+    Hole {
+      bounds: points(hole.rect),
+      clip: shows.then(|| (points(reach), f64::from(radius) / scale)),
+    }
   }
 
   /// Fills `bounds` with the tiles of a gradient, from the colors of its ramp, without a raster.

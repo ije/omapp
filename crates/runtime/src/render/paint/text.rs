@@ -155,6 +155,8 @@ pub(crate) struct TextHighlight {
   pub(crate) stroke: bool,
   /// The background of a custom highlight is as tall as the font, not the line.
   pub(crate) tight: bool,
+  /// The height of the background, in the middle of the line. `None` is the height of the line.
+  pub(crate) height: Option<Pixels>,
   /// The underline, line-through and overline.
   pub(crate) lines: [Option<renderer::Decoration>; 3],
 }
@@ -688,8 +690,12 @@ pub(crate) fn paint_text(
         }
         parts(a, b, hyphen, &mut |x, end_x| {
           if end_x > x && highlight.background.a > 0. {
+            let height = highlight.height.unwrap_or(line_height);
             window.draw_rect(
-              Rect::new(point(row_left + x, top), size(end_x - x, line_height)),
+              Rect::new(
+                point(row_left + x, top + (line_height - height) / 2.),
+                size(end_x - x, height),
+              ),
               highlight.background,
             );
           }
@@ -861,7 +867,7 @@ pub(crate) fn text_rects(
   }
   let mut rects = Vec::new();
   let mut offset = 0;
-  for line in layout.lines().iter() {
+  for line in layout.whole_lines().iter() {
     if offset > end {
       break;
     }
@@ -1771,19 +1777,45 @@ impl renderer::Hooks for InlineText {
     self.skip(exact, window);
   }
 
-  fn shift_inside(&self, by: Point<Pixels>, exact: Rect<Pixels>, window: &mut Window) {
-    self.shift(by, exact, window);
+  // The box around it moved the mirror of its nodes. The renderer moved the text layouts.
+  fn shift_inside(&self, by: Point<Pixels>, _: Rect<Pixels>, _: &mut Window) {
+    if let Some((layout, _)) = &*self.shaped.borrow() {
+      layout.shift(by);
+      self.prepainted.borrow_mut().shaped_at += by;
+    }
   }
 
   fn shifts(&self) -> bool {
     true
   }
 
-  // The renderer moved the text layouts.
-  fn shift(&self, by: Point<Pixels>, _: Rect<Pixels>, _: &mut Window) {
-    if let Some((layout, _)) = &*self.shaped.borrow() {
-      layout.shift(by);
-      self.prepainted.borrow_mut().shaped_at += by;
+  fn shift(&self, by: Point<Pixels>, exact: Rect<Pixels>, window: &mut Window) {
+    self.shift_inside(by, exact, window);
+    let prepainted = self.prepainted.borrow();
+    if prepainted.rects.is_empty() {
+      return;
+    }
+    let view = &*self.view;
+    let mut store = view.store.borrow_mut();
+    let geometry = &mut store.state(view.id).geometry;
+    let by = [by.x, by.y].map(f32::from);
+    let moved = |part: &mut [f32; 4]| (part[0], part[1]) = (part[0] + by[0], part[1] + by[1]);
+    let mut last = None;
+    // The parts of a node are in a row.
+    for &(id, _) in &prepainted.rects {
+      if last.replace(id) == Some(id) {
+        continue;
+      }
+      if self.data.cuts.contains(&id) {
+        (geometry.pieces.get_mut(&id).into_iter().flatten())
+          .filter(|(key, _)| *key == self.data.key)
+          .for_each(|(_, part)| moved(part));
+        continue;
+      }
+      geometry.mirror.shift(id, by);
+      if let Some(parts) = geometry.fragments.get_mut(&id) {
+        parts.iter_mut().for_each(moved);
+      }
     }
   }
 
@@ -3204,6 +3236,7 @@ impl renderer::Hooks for InlineText {
                     background,
                     stroke: true,
                     tight: true,
+                    height: None,
                     lines: [run.underline, run.strikethrough, run.overline],
                   },
                 );
@@ -3233,6 +3266,7 @@ impl renderer::Hooks for InlineText {
                   background: look.background,
                   stroke: true,
                   tight: true,
+                  height: None,
                   lines: look.lines,
                 });
               }
@@ -3281,6 +3315,7 @@ impl renderer::Hooks for InlineText {
               background: Color::hex(background),
               stroke: styles.extras(*id).selection.is_none(),
               tight: false,
+              height: None,
               lines: Default::default(),
             });
           }

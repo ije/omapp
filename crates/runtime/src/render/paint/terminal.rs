@@ -5,7 +5,7 @@ use crate::css;
 use crate::css::properties::Prop;
 use crate::render::media::terminal::{
   BOLD, Cell, FAINT, Frame, INVERSE, INVISIBLE, ITALIC, OVERLINE, Placement, SCROLL_ROW, SELECTED,
-  SPACER, STRIKETHROUGH, Terminals, UNDERLINE,
+  SPACER, STRIKETHROUGH, Terminal, Terminals, UNDERLINE,
 };
 use crate::style;
 use renderer::{
@@ -24,13 +24,25 @@ use std::{
 pub(crate) struct Look {
   font: renderer::Font,
   font_size: f32,
-  /// A cell is `1ch` wide and `1lh` tall, so CSS can size the element in cells.
   cell: [f32; 2],
   /// The default colors for the terminal: foreground, background, cursor and the palette.
   colors: [u32; 19],
   /// The text and background colors of `::selection`.
   selection: (Option<Color>, Color),
   dark: bool,
+  bold: f32,
+  bold_bright: bool,
+  /// The cursor of a program that sets none, as for `Terminal::theme`, and the kind without the focus.
+  cursor: u32,
+  inactive: u8,
+  /// The least contrast ratio of text, or 1.
+  contrast: f32,
+}
+
+impl Look {
+  pub(crate) fn apply(&self, terminal: &mut Terminal) {
+    terminal.theme(&self.colors, self.dark, self.cursor, self.bold_bright);
+  }
 }
 
 // The palette properties, in the order of the 16 colors.
@@ -52,6 +64,12 @@ const PALETTE: [Prop; 16] = [
   Prop::TERMINAL_BRIGHT_CYAN,
   Prop::TERMINAL_BRIGHT_WHITE,
 ];
+
+/// The size of a cell: `1ch` with the letter spacing, and `1lh`.
+pub(crate) fn cell(style: &css::properties::Style, units: &css::value::units::Lengths) -> [f32; 2] {
+  let spacing = f32::from(style::spacing(style, units, Prop::LETTER_SPACING));
+  [(units.font.ch + spacing).max(1.), units.font.lh.max(1.)]
+}
 
 pub(crate) fn look(
   style: &css::properties::Style,
@@ -87,10 +105,33 @@ pub(crate) fn look(
   Look {
     font: style::font(style),
     font_size: units.font.em,
-    cell: [units.font.ch.max(1.), units.font.lh.max(1.)],
+    cell: cell(style, units),
     colors,
     selection: (ink.map(Color::hex), Color::hex(fill)),
     dark: luminance(background) < 0.5,
+    bold: match style.get(Prop::TERMINAL_BOLD_WEIGHT) {
+      Some("normal") => 400.,
+      weight => weight
+        .and_then(|weight| weight.parse().ok())
+        .unwrap_or(700.),
+    },
+    bold_bright: style.get(Prop::TERMINAL_BOLD_BRIGHT) == Some("true"),
+    cursor: match style.get(Prop::TERMINAL_CURSOR_STYLE) {
+      Some("bar") => 1,
+      Some("underline") => 3,
+      _ => 2,
+    } | u32::from(style.get(Prop::TERMINAL_CURSOR_BLINK) == Some("on")) << 2,
+    inactive: match style.get(Prop::TERMINAL_CURSOR_INACTIVE_STYLE) {
+      Some("none") => 0,
+      Some("bar") => 1,
+      Some("block") => 2,
+      Some("underline") => 3,
+      _ => 4,
+    },
+    contrast: style
+      .get(Prop::TERMINAL_MINIMUM_CONTRAST)
+      .and_then(|ratio| ratio.parse().ok())
+      .unwrap_or(1.),
   }
 }
 
@@ -141,6 +182,55 @@ fn rgb(color: u32) -> Color {
   Color::hex(color << 8 | 0xff)
 }
 
+/// Moves a text color away from its background until they have a contrast ratio, in the steps of xterm.js.
+fn legible(fore: u32, back: u32, ratio: f32) -> u32 {
+  let luminance = |color: u32| {
+    let [_, r, g, b] = color.to_be_bytes().map(|part| {
+      let part = f32::from(part) / 255.;
+      if part <= 0.03928 {
+        part / 12.92
+      } else {
+        ((part + 0.055) / 1.055).powf(2.4)
+      }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+  };
+  let behind = luminance(back);
+  let contrast = |color: u32| {
+    let front = luminance(color);
+    (front.max(behind) + 0.05) / (front.min(behind) + 0.05)
+  };
+  if contrast(fore) >= ratio {
+    return fore;
+  }
+  let step = |lighter: bool| {
+    let mut color = fore;
+    let end = if lighter { 0xffffff } else { 0 };
+    while contrast(color) < ratio && color != end {
+      let [_, r, g, b] = color.to_be_bytes().map(|part| {
+        if lighter {
+          part + (255 - part).div_ceil(10)
+        } else {
+          part - part.div_ceil(10)
+        }
+      });
+      color = u32::from_be_bytes([0, r, g, b]);
+    }
+    color
+  };
+  let lighter = luminance(fore) >= behind;
+  let first = step(lighter);
+  if contrast(first) >= ratio {
+    return first;
+  }
+  let second = step(!lighter);
+  if contrast(first) > contrast(second) {
+    first
+  } else {
+    second
+  }
+}
+
 fn row(
   cells: &[Cell],
   extras: &mut &[u32],
@@ -150,7 +240,8 @@ fn row(
 ) -> Row {
   let mut row = Row::default();
   let text = cx.window.text_system().clone();
-  let [fore, back] = [colors[0], colors[1]].map(rgb);
+  // The last text color with its background and ratio, and the color that they gave.
+  let mut last = ((0, 0, 0.), 0);
   // A word: its text, the column of each character, its font variant and its end.
   let mut word = String::new();
   let mut starts: Vec<(u32, u16, Color)> = Vec::new();
@@ -162,7 +253,7 @@ fn row(
       }
       let mut font = look.font.clone();
       if variant & BOLD != 0 {
-        font.weight = 700.;
+        font.weight = look.bold;
       }
       if variant & ITALIC != 0 {
         font.style = renderer::FontStyle::Italic;
@@ -212,13 +303,24 @@ fn row(
   let mut selected = Vec::new();
   for (col, cell) in cells.iter().enumerate() {
     let col = col as u16;
-    let (mut ink, mut fill) = (
-      if cell.fg == 0 { fore } else { rgb(cell.fg) },
-      (cell.bg != 0).then(|| rgb(cell.bg)),
-    );
+    let mut text = if cell.fg == 0 { colors[0] } else { cell.fg };
+    let mut under = if cell.bg == 0 { colors[1] } else { cell.bg };
+    let mut fill = (cell.bg != 0).then(|| rgb(cell.bg));
     if cell.flags & INVERSE != 0 {
-      (ink, fill) = (fill.unwrap_or(back), Some(ink));
+      (text, under, fill) = (under, text, Some(rgb(text)));
     }
+    // Frames and blocks touch cells of the same color, so they keep it.
+    if look.contrast > 1. && !matches!(cell.ch, 0x2500..=0x259f | 0xe0a4..=0xe0d6) {
+      let ratio = look.contrast / if cell.flags & FAINT == 0 { 1. } else { 2. };
+      if last.0 != (text, under, ratio) {
+        last = (
+          (text, under, ratio),
+          legible(text & 0xffffff, under & 0xffffff, ratio),
+        );
+      }
+      text = last.1;
+    }
+    let mut ink = rgb(text);
     if cell.flags & FAINT != 0 {
       ink = ink.fade(0.5);
     }
@@ -226,7 +328,14 @@ fn row(
       span(&mut row.fills, col, fill);
     }
     if cell.flags & SELECTED != 0 {
-      span(&mut selected, col, look.selection.1);
+      let color = look.selection.1;
+      // As in xterm.js, an opaque selection leaves half of the cell's own background.
+      let mix = if fill.is_some() && color.a == 1. {
+        0.5
+      } else {
+        1.
+      };
+      span(&mut selected, col, color.fade(mix));
       ink = look.selection.0.unwrap_or(ink);
     }
     let more = &extras[..(cell.extra as usize).min(extras.len())];
@@ -287,9 +396,9 @@ impl Grid {
     let look = &*self.look;
     let [cell_w, cell_h] = look.cell;
     let [width, height] = [bounds.size.width, bounds.size.height].map(f32::from);
-    if width < cell_w || height < cell_h {
+    let Some((cells, _)) = Terminal::cells([width, height], look.cell) else {
       return;
-    }
+    };
     let mut terminals = self.terminals.borrow_mut();
     let mut drawings = self.view.terminals.borrow_mut();
     // Without a session, the element is an empty box.
@@ -304,7 +413,7 @@ impl Grid {
     }
     let scrolled = drawn.scroll;
     // The focus is read here, because it doesn't build the element again. An inactive window has no focus.
-    let focused = cx.window.is_active()
+    let focused = (cx.window.is_active() || crate::native::devtools::emulate_focus())
       && self.view.store.try_borrow().is_ok_and(|store| {
         store
           .pages
@@ -318,19 +427,17 @@ impl Grid {
       .as_ref()
       .is_none_or(|old| !Rc::ptr_eq(old, &self.look) && **old != *look)
     {
-      terminal.theme(&look.colors, look.dark);
+      look.apply(terminal);
     }
     drawn.look = Some(self.look.clone());
-    // Layout rounds the box to device pixels, so a box of `80ch` can be a little narrower than 80 cells.
-    let cells =
-      [width / cell_w, height / cell_h].map(|count| (count + 0.1).clamp(1., 2000.) as u16);
     let origin = [bounds.origin.x, bounds.origin.y].map(f32::from);
-    if terminal.fit(origin, cells, look.cell, scale) {
-      // The page reads the new size in its next task.
+    terminal.fit(origin, cells, look.cell, scale);
+    let cells = terminal.size();
+    terminal.focus(focused);
+    if terminal.pending() {
+      // The page gets the events in its next task.
       crate::jsc::Waker::current().wake();
     }
-    let cells = [0, 1].map(|i| cells[i].min(terminal.limit[i]));
-    terminal.focus(focused);
     let mut frame: Frame = unsafe { std::mem::zeroed() };
     if terminal.frame(&mut frame) {
       drawn.scroll = frame.scroll;
@@ -537,9 +644,23 @@ impl Grid {
     images(window, 2);
     let (kind, x, y, blinks) = drawn.cursor;
     let at = cell(x, y, 1 + u16::from(drawn.cursor_wide));
-    drawn.caret = [at.origin.x, at.origin.y, at.size.width, at.size.height].map(f32::from);
+    let compose = terminal.compose_at.map_or(at, |[x, y]| {
+      cell(x.min(cells[0] - 1), y.min(cells[1] - 1), 1)
+    });
+    drawn.caret = [
+      compose.origin.x,
+      compose.origin.y,
+      compose.size.width,
+      compose.size.height,
+    ]
+    .map(f32::from);
     let rate = renderer::caret_blink();
     let blinks = blinks && rate.is_some();
+    let kind = if focused || kind == 0 {
+      kind
+    } else {
+      look.inactive
+    };
     let shown = kind != 0
       && (!blinks || !focused || {
         let now = Instant::now();
@@ -576,8 +697,8 @@ impl Grid {
       };
       let (wide, tall) = (at.size.width, at.size.height);
       match kind {
-        // A terminal without the focus has a hollow cursor.
-        _ if !focused || kind == 4 => {
+        // The hollow cursor, also of a terminal without the focus.
+        4 => {
           let edge = px(1.);
           for side in [
             bar(px(0.), px(0.), wide, edge),
@@ -612,7 +733,7 @@ impl Grid {
         }
       }
     }
-    // The text of an input method is on top of the grid, at the cursor.
+    // The text of an input method is on top of the grid.
     let preedit = terminal.preedit();
     if !preedit.is_empty() {
       let run = TextRun {
@@ -625,20 +746,24 @@ impl Grid {
         .text_system()
         .shape_line(preedit, px(look.font_size), &run);
       let wide = line.line.width;
-      let start = at.origin.x.min(origin.x + px(width) - wide).max(origin.x);
+      let start = compose
+        .origin
+        .x
+        .min(origin.x + px(width) - wide)
+        .max(origin.x);
       window.draw_rect(
-        Rect::new(point(start, at.origin.y), size(wide, px(cell_h))),
+        Rect::new(point(start, compose.origin.y), size(wide, px(cell_h))),
         back,
       );
       line.paint(
-        point(start, at.origin.y),
+        point(start, compose.origin.y),
         px(cell_h),
         TextAlign::Left,
         None,
         window,
       );
       window.draw_line(
-        point(start, at.origin.y + baseline + stroke),
+        point(start, compose.origin.y + baseline + stroke),
         wide,
         stroke,
         fore,

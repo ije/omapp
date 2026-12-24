@@ -1,5 +1,5 @@
 pub(crate) mod effects;
-mod element;
+pub(crate) mod element;
 pub(crate) use element::margin::viewport_overflow;
 pub mod fonts;
 pub(crate) mod frame;
@@ -91,6 +91,14 @@ pub(crate) struct ViewState {
   pub(crate) frames: RefCell<HashMap<usize, Frame>>,
   // The iframes that got no web view, with their revision: a retry waits for a change of the node.
   pub(crate) failed_frames: RefCell<HashMap<usize, u64>>,
+  // The holes of the frames in paint order, with the number of their paint, and the last paint that placed views.
+  #[cfg(target_os = "macos")]
+  pub(crate) holes: RefCell<(u32, Vec<(usize, renderer::Hole)>)>,
+  #[cfg(target_os = "macos")]
+  placed: Cell<u32>,
+  // The shown frames from the back to the front.
+  #[cfg(target_os = "macos")]
+  stacked: RefCell<Vec<usize>>,
   controls: RefCell<native::Controls>,
   ids: RefCell<(u64, Rc<effects::Ids>)>,
   svgs: RefCell<rustc_hash::FxHashMap<usize, element::svg::Svg>>,
@@ -183,13 +191,18 @@ pub(crate) struct ViewState {
 }
 
 pub(crate) struct Frame {
-  pub(crate) browser: crate::webview::Browser,
+  // None for the view of a `<webview>`, which main owns.
+  pub(crate) browser: Option<crate::webview::Browser>,
   loaded: String,
-  pub(crate) bounds: [f64; 4],
-  // The scale that the bounds were set at. The same bounds are other pixels on a monitor with another scale.
-  pub(crate) scale: f32,
   revision: u64,
   pub(crate) shown: bool,
+  #[cfg(target_os = "macos")]
+  pub(crate) native: frame::iframes::Native,
+  #[cfg(not(target_os = "macos"))]
+  pub(crate) bounds: [f64; 4],
+  // The scale that the bounds were set at. The same bounds are other pixels on a monitor with another scale.
+  #[cfg(not(target_os = "macos"))]
+  pub(crate) scale: f32,
 }
 
 type Clips = Vec<(usize, [bool; 2])>;
@@ -420,6 +433,12 @@ impl ViewState {
       images: RefCell::default(),
       frames: RefCell::default(),
       failed_frames: RefCell::default(),
+      #[cfg(target_os = "macos")]
+      holes: RefCell::default(),
+      #[cfg(target_os = "macos")]
+      placed: Cell::default(),
+      #[cfg(target_os = "macos")]
+      stacked: RefCell::default(),
       controls: RefCell::default(),
       ids: RefCell::default(),
       svgs: RefCell::default(),

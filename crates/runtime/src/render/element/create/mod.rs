@@ -762,7 +762,13 @@ pub(super) fn create(
   if broken
     || matches!(
       node.tag.as_str(),
-      "canvas" | "terminal" | "img" | "video" | "::view-transition-old" | "::view-transition-new"
+      "canvas"
+        | "terminal"
+        | "img"
+        | "video"
+        | "iframe"
+        | "::view-transition-old"
+        | "::view-transition-new"
     )
   {
     el = replaced(
@@ -1095,7 +1101,12 @@ pub(super) fn create(
         own.padding.left,
       ]
       .iter()
-      .any(|side| matches!(side, renderer::Length::Calc(..)));
+      .any(|side| {
+        matches!(
+          side,
+          renderer::Length::Calc(..) | renderer::Length::Bound(_)
+        )
+      });
   }
   if hit.is_none() && !grid_parent && !flex_parent && !position.is_absolute() {
     grid::block_margins(&units, style, el.style());
@@ -2097,41 +2108,57 @@ pub(super) fn create(
     }
     el = el.child(image);
   }
-  if let Some(fit) = picture {
+  if let Some((fit, vector)) = picture {
     let inset = |side: usize| px(borders[side] + padding[side]);
     let corners = radius
       .to_pixels(size(px(basis()[0]), px(basis()[1])))
       .inset(inset(0), inset(1), inset(2), inset(3));
-    let cropped = matches!(fit, renderer::ObjectFit::Cover | renderer::ObjectFit::None);
-    let mut image = renderer::node()
-      .size_full()
-      .hooks(crate::render::paint::Picture {
-        id,
-        view: view.clone(),
-        source: crate::render::paint::Source::Element,
+    let position = style
+      .get(Prop::OBJECT_POSITION)
+      .filter(|value| !matches!(*value, "50% 50%" | "center" | "center center"))
+      .map(|value| (value.into(), units));
+    if vector {
+      let file = super::svg::Fit {
         fit,
-        cropped: cropped.then_some(corners),
-        position: style
-          .get(Prop::OBJECT_POSITION)
-          .filter(|value| !matches!(*value, "50% 50%" | "center" | "center center"))
-          .map(|value| (value.into(), units)),
-        pixelated: matches!(
-          style.get(Prop::IMAGE_RENDERING),
-          Some("pixelated" | "crisp-edges")
-        ),
-      });
-    image.style().aspect_ratio = natural_ratio;
-    if let Some(natural) = natural {
-      image = natural_measure(&cx, image, natural);
-    }
-    if !cropped {
-      image.style().corner_radii = renderer::Radii {
-        x: corners.x.map(renderer::Length::Px),
-        y: corners.y.map(renderer::Length::Px),
-        shape: corners.shape,
+        position,
+        corners,
       };
+      el = el.child(super::svg::svg_layer(
+        id,
+        Some(file),
+        false,
+        view.clone(),
+        padding,
+      ));
+    } else {
+      let cropped = matches!(fit, renderer::ObjectFit::Cover | renderer::ObjectFit::None);
+      let mut image = renderer::node()
+        .size_full()
+        .hooks(crate::render::paint::Picture {
+          id,
+          view: view.clone(),
+          source: crate::render::paint::Source::Element,
+          fit,
+          cropped: cropped.then_some(corners),
+          position,
+          pixelated: matches!(
+            style.get(Prop::IMAGE_RENDERING),
+            Some("pixelated" | "crisp-edges")
+          ),
+        });
+      image.style().aspect_ratio = natural_ratio;
+      if let Some(natural) = natural {
+        image = natural_measure(&cx, image, natural);
+      }
+      if !cropped {
+        image.style().corner_radii = renderer::Radii {
+          x: corners.x.map(renderer::Length::Px),
+          y: corners.y.map(renderer::Length::Px),
+          shape: corners.shape,
+        };
+      }
+      el = el.child(image);
     }
-    el = el.child(image);
   }
   // The cues of the showing text tracks, above the picture, placed as Chrome places WebVTT cues: lines of white
   // sans-serif text in 5% of the video height on 80% black, with `<b>`, `<i>` and `<u>`. `media.js` gives each cue

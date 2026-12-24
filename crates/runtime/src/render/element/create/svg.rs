@@ -308,42 +308,13 @@ pub(super) fn svg_box(
     .into_iter()
     .all(|axis| axis.is_none_or(|value| value == Overflow::Visible));
   let padding = units.edges(style, css::properties::PADDING, containing[0]);
-  content_layers.push(svg_layer(id, true, spill, view.clone(), padding));
+  content_layers.push(svg_layer(id, None, spill, view.clone(), padding));
   if fill {
     return el;
   }
   // The HTML of a `<foreignObject>` lays out as boxes over the drawing, which resvg can't draw. A 2D matrix
   // `[a, b, c, d, e, f]` places them, from user units to the content box in CSS pixels.
   let zoom = units.font.zoom;
-  // The matrix of the viewport of an `<svg>` of `size` and the size of its user space.
-  let viewport = |aspect: Option<&str>, view_box: Option<[f32; 4]>, [width, height]: [f32; 2]| {
-    let Some([vx, vy, vw, vh]) = view_box else {
-      return ([1., 0., 0., 1., 0., 0.], [width, height]);
-    };
-    let [mut a, mut d] = [width / vw, height / vh];
-    let mut origin = [0.; 2];
-    let aspect = aspect.map_or("", |v| v.trim());
-    if !aspect.starts_with("none") {
-      let scale = match aspect.ends_with("slice") {
-        true => a.max(d),
-        false => a.min(d),
-      };
-      let align = |min, max| match () {
-        _ if aspect.contains(min) => 0.,
-        _ if aspect.contains(max) => 1.,
-        _ => 0.5,
-      };
-      origin = [
-        (width - vw * scale) * align("xMin", "xMax"),
-        (height - vh * scale) * align("YMin", "YMax"),
-      ];
-      [a, d] = [scale; 2];
-    }
-    (
-      [a, 0., 0., d, origin[0] - vx * a, origin[1] - vy * d],
-      [vw, vh],
-    )
-  };
   // `m` after `n`.
   let then = |m: [f32; 6], n: [f32; 6]| {
     [
@@ -355,7 +326,7 @@ pub(super) fn svg_box(
       m[1] * n[4] + m[3] * n[5] + m[5],
     ]
   };
-  let root = viewport(
+  let root = crate::render::raster::svg::viewport(
     node.attrs.get("preserveAspectRatio").map(String::as_str),
     view_box
       .as_deref()
@@ -399,7 +370,7 @@ pub(super) fn svg_box(
         })
         .and_then(|parts| <[f32; 4]>::try_from(parts).ok())
         .filter(|parts| parts[2] > 0. && parts[3] > 0.);
-      let (inner, size) = viewport(
+      let (inner, size) = crate::render::raster::svg::viewport(
         attrs.get("preserveAspectRatio").map(String::as_str),
         view_box,
         [width.unwrap_or(vw), height.unwrap_or(vh)],

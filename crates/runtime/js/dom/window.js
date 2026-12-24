@@ -1075,7 +1075,8 @@ if (scriptsEnabled) {
     if (String(name).toLowerCase() === 'src') this._loadScript();
   };
 }
-// A stylesheet link loads a sheet of the build, a local file, or a remote sheet with the httpImport feature. With
+// A stylesheet link loads a sheet of the build, a local file, a sheet of a `protocol.handle()`
+// scheme, or a remote sheet with the httpImport feature. With
 // `keep`, a link that has a sheet keeps it.
 HTMLLinkElement.prototype._loadSheet = function (keep = false) {
   // A detached link loads nothing, but drops the sheet of its old `href`, so it loads the new one when it joins.
@@ -1097,7 +1098,7 @@ HTMLLinkElement.prototype._loadSheet = function (keep = false) {
     let done = call('dom.link', this._id, url, null, keep);
     if (done?.request !== undefined) done = await new Promise(resolve => decodes.set(done.request, resolve));
     else if (done === 'remote') {
-      const response = await fetch(url),
+      const response = await internal.__omappLoad(url, 'stylesheet'),
         text = response.ok && (await response.text());
       done = text !== false && current() && call('dom.link', this._id, url, text);
     }

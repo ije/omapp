@@ -270,6 +270,13 @@ impl renderer::Hooks for FieldText {
     let selected = selected.map(|[a, b]| {
       [a.min(b), a.max(b), b].map(|index| crate::dom::text::utf16_index(text, index))
     });
+    let strut = window.text_system().face(&self.run.font);
+    // Like Chrome, the selection of a field with one line has the normal line height, not the one of the style.
+    let height = self.single_line.then(|| {
+      let scale = window.scale_factor();
+      let metrics = window.text_system().line_metrics(strut, font_size * scale);
+      px(metrics.into_iter().map(f32::from).sum::<f32>() / scale)
+    });
     let highlights: Vec<_> = selected
       .filter(|[start, end, _]| start < end)
       .map(|[start, end, _]| super::text::TextHighlight {
@@ -278,11 +285,11 @@ impl renderer::Hooks for FieldText {
         background: renderer::Color::hex(self.selection.1),
         stroke: true,
         tight: false,
+        height,
         lines: Default::default(),
       })
       .into_iter()
       .collect();
-    let strut = window.text_system().face(&self.run.font);
     let mask = window.content_mask().bounds;
     let rows = (self.rows.borrow().as_ref()).map_or_else(Rc::default, |kept| kept.3.clone());
     let caret = |window: &mut Window| {

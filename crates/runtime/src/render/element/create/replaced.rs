@@ -1,6 +1,5 @@
 use super::super::Build;
 use super::super::query::insets;
-use super::super::svg::svg_layer;
 use super::cx::Cx;
 use crate::css;
 use crate::css::properties::Prop;
@@ -19,7 +18,7 @@ pub(super) fn replaced(
   natural_ratio: &mut Option<f32>,
   content_layers: &mut Vec<Child>,
   grid_bar: &mut Option<scrollbar::Scrollbar>,
-  picture: &mut Option<renderer::ObjectFit>,
+  picture: &mut Option<(renderer::ObjectFit, bool)>,
 ) -> renderer::Node {
   let Cx {
     reader,
@@ -72,6 +71,23 @@ pub(super) fn replaced(
       ));
     }
     content_layers.push(presented.into());
+  }
+  #[cfg(target_os = "macos")]
+  if node.tag == "iframe" {
+    content_layers.push(
+      renderer::node()
+        .size_full()
+        .hooks(crate::render::paint::Hole {
+          id,
+          view: view.clone(),
+          radii: crate::render::effects::clip::radii(style, &units, || containing),
+          edges: insets(doc, styles, id, containing[0]),
+          visible: style
+            .get(Prop::VISIBILITY)
+            .is_none_or(|value| value == "visible"),
+        })
+        .into(),
+    );
   }
   if node.tag == "terminal" {
     let store = view.store.borrow();
@@ -141,12 +157,7 @@ pub(super) fn replaced(
         Some("scale-down") => renderer::ObjectFit::ScaleDown,
         _ => renderer::ObjectFit::Fill,
       };
-      if raster {
-        *picture = Some(fit);
-      } else {
-        let padding = units.edges(style, css::properties::PADDING, containing[0]);
-        content_layers.push(svg_layer(id, false, false, view.clone(), padding));
-      }
+      *picture = Some((fit, !raster));
     }
     if !raster && natural_ratio.is_some() {
       let mut sized = renderer::node().size_full();
@@ -288,13 +299,27 @@ pub(super) fn natural_measure(
     true => 0.,
     false => width,
   };
+  // A flex image with a share as its maximum keeps its width as its flex basis, so its max-content width is that width.
+  let fixed = style
+    .get(Prop::WIDTH)
+    .filter(|value| least == 0. && !value.contains('%'))
+    .and_then(|value| cx.units.resolve(value, cx.containing[0]))
+    .map(|length| match style.get(Prop::BOX_SIZING) {
+      Some("border-box") => {
+        let [_, right, _, left] =
+          super::super::query::insets(cx.reader.doc, cx.reader.styles, cx.id, cx.containing[0]);
+        (length - right - left).max(0.)
+      }
+      _ => length,
+    });
   // The measure keeps the ratio: a ratio of the box would give a min-content width from a known height.
   node.style().aspect_ratio = None;
   node.measure(
-    [least, width, height],
-    |&[least, width, height], _, known, available, _| {
+    [least, width, height, fixed.unwrap_or(-1.)],
+    |&[least, width, height, fixed], _, known, available, _| {
       let min = available.width == renderer::AvailableSpace::MinContent;
       let side = known.width.unwrap_or_else(|| match known.height {
+        _ if fixed >= 0. && !min => px(fixed),
         Some(tall) if height > 0. && !(min && least == 0.) => px(f32::from(tall) * width / height),
         _ => match available.width {
           renderer::AvailableSpace::MinContent => px(least),

@@ -92,6 +92,9 @@ pub struct Scene {
   // The scroll of `under`, kept while frames don't move it, and the split of the last diff.
   under_scroll: Option<u64>,
   under_split: Option<[u32; 2]>,
+  // Where the holes of the window layer show the views below it.
+  #[cfg(target_os = "macos")]
+  pub(crate) holes: Vec<Rect<f32>>,
 }
 
 // Where the scene is in this frame.
@@ -360,6 +363,8 @@ impl Default for Scene {
       under: None,
       under_scroll: None,
       under_split: None,
+      #[cfg(target_os = "macos")]
+      holes: Vec::new(),
       carried: Vec::new(),
     }
   }
@@ -400,6 +405,8 @@ impl Scene {
 
   pub fn clear(&mut self) {
     self.unbake();
+    #[cfg(target_os = "macos")]
+    self.holes.clear();
     self.active.clear();
     self.keyed.clear();
     self.copying.clear();
@@ -845,6 +852,72 @@ impl Scene {
     let layer = &mut self.layers[index];
     layer.grow(reach);
     layer.instances.push(instance);
+  }
+
+  // Cuts a hole into the open layer and into the layers around it, before the open layer draws there. Moves
+  // `hole` to its place in the window, and tells whether it shows there: a layer can turn or hide it.
+  #[cfg(target_os = "macos")]
+  pub(crate) fn push_hole(&mut self, hole: &mut Instance) -> bool {
+    let mut shows = hole.color[3] > 0.;
+    if shows {
+      self.push(*hole);
+    }
+    self.cut_hole(self.active.last().copied().unwrap_or(0), hole);
+    for at in (0..self.active.len()).rev() {
+      let Some(effect) = self.layers[self.active[at]].effect.as_ref() else {
+        return false;
+      };
+      if let Some(matrix) = &effect.transform {
+        let m = matrix;
+        if [m[1], m[2], m[3], m[4], m[6], m[7], m[8], m[9], m[11]] != [0.; 9] || m[15] != 1. {
+          shows = false;
+          continue;
+        }
+        for area in [&mut hole.rect, &mut hole.clip, &mut hole.round] {
+          *area = transform_bounds(m, rect(*area)).to_array();
+        }
+        let (x, y) = (m[0].abs(), m[5].abs());
+        for radii in [&mut hole.radii, &mut hole.round_radii] {
+          radii[..4].iter_mut().for_each(|radius| *radius *= x);
+          radii[4..].iter_mut().for_each(|radius| *radius *= y);
+        }
+      }
+      let mut clips = [None, Some(effect.content_mask)];
+      clips[0] = (effect.clip).map(|(bounds, radii)| Clip {
+        bounds,
+        rounded: bounds,
+        radii,
+      });
+      for clip in clips.into_iter().flatten() {
+        hole.clip = rect(hole.clip).intersect(clip.bounds).to_array();
+        if hole.round_radii == [0.; 8] && clip.radii != Default::default() {
+          (hole.round, hole.round_radii) = (clip.rounded.to_array(), clip.radii.to_array());
+          [hole.shape[2], hole.shape[3]] = clip.radii.shape_array();
+        }
+      }
+      hole.color[3] *= effect.opacity;
+      shows &= hole.color[3] > 0.;
+      let parent = at.checked_sub(1).map_or(0, |at| self.active[at]);
+      if shows {
+        self.push_into(parent, *hole);
+      }
+      self.cut_hole(parent, hole);
+    }
+    let reach = hole.reach();
+    shows &= !reach.is_empty();
+    if shows {
+      self.holes.push(reach);
+    }
+    shows
+  }
+
+  // Clips a hole to the viewports of the open scrolls of a layer, as `bake` does later for its instances.
+  #[cfg(target_os = "macos")]
+  fn cut_hole(&self, layer: usize, hole: &mut Instance) {
+    let open = self.cutting.iter().filter_map(|&at| self.cuts.get(at));
+    for cut in open.filter(|cut| cut.layer as usize == layer && cut.instances[1] == u32::MAX) {
+      hole.clip = rect(hole.clip).intersect(cut.viewport.bounds).to_array();
+    }
   }
 
   pub(crate) fn depth(&self) -> usize {

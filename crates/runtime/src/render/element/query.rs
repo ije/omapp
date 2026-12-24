@@ -32,7 +32,7 @@ pub(crate) fn box_parent(doc: &Document, styles: &ComputedStyles, id: usize) -> 
   parent
 }
 
-pub(super) fn insets(doc: &Document, styles: &ComputedStyles, node: usize, width: f32) -> [f32; 4] {
+pub(crate) fn insets(doc: &Document, styles: &ComputedStyles, node: usize, width: f32) -> [f32; 4] {
   let (style, units) = (&styles.values[node], &styles.lengths[node]);
   let (padding, borders) = (
     units.edges(style, css::properties::PADDING, width),

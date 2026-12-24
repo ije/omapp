@@ -1,4 +1,4 @@
-globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) => {
+globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each, wire) => {
   const children = new Map();
   const key = {};
   let failureID = 0;
@@ -13,8 +13,8 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     return id;
   };
   const adopt = (target, id) => { const { port1, port2 } = new globalThis.__omapp.MessageChannelMain(); relay(target, port2, id); return port1; };
-  const channel = (target, id, name) => {
-    let parts = [];
+  const channel = (target, id, name, advanced) => {
+    let parts = [], buffered = 0;
     const disconnect = now => {
       if (!target.connected) return;
       target.connected = false; target.channel = null;
@@ -22,29 +22,41 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
       try { call('child.end', id, name); call('child.destroy', id, name); } catch {}
       if (now) target.emit('disconnect'); else process.nextTick(() => target.emit('disconnect'));
     };
+    const receive = message => {
+      if (!target.connected || typeof message?.cmd === 'string' && message.cmd.startsWith('NODE_')) return;
+      if (typeof message?.$omappPort === 'string') {
+        const [owner, port] = relays.get(message.$omappPort) ?? [];
+        if (owner !== target) return;
+        if (message.close) { relays.delete(message.$omappPort); port.close(); } else port.postMessage(message.data);
+        return;
+      }
+      const ports = Array.isArray(message?.$omappPorts) && target.parentPort ? message.$omappPorts.map(id => adopt(target, String(id))) : [], data = ports.length ? message.data : message;
+      // A listener that throws must not lose the other messages of this chunk.
+      try { target.emit('message', data); target.parentPort?.emit('message', { data, ports }); } catch (error) { fail(error); }
+    };
     const ipc = target.channel = {
       sent: [], destroyed: false, unreferenced: false,
       ref() { ipc.unreferenced = false; }, unref() { ipc.unreferenced = true; },
       push(data) {
         if (data === null) { ipc.destroyed = true; disconnect(true); return true; }
+        if (advanced) {
+          parts.push(data); buffered += data.length;
+          if (buffered < 4) return true;
+          // Joins the parts only when they hold a message, so a large message is copied once.
+          if (parts[0].length < 4) parts = [Buffer.concat(parts)];
+          if (buffered < 4 + parts[0].readUInt32BE(0)) return true;
+          const all = parts.length > 1 ? Buffer.concat(parts) : parts[0];
+          let at = 0;
+          for (let size; all.length - at >= 4 && all.length - at - 4 >= (size = all.readUInt32BE(at)); at += 4 + size) receive(wire().deserialize(all.subarray(at + 4, at + 4 + size), true));
+          parts = at < all.length ? [all.subarray(at)] : []; buffered = all.length - at;
+          return true;
+        }
         // Byte 10 is never inside a UTF-8 sequence, so the lines decode at once.
         const last = data.lastIndexOf(10);
         if (last === -1) { parts.push(data); return true; }
         const lines = (parts.length ? Buffer.concat([...parts, data.subarray(0, last)]) : data.subarray(0, last)).toString().split('\n');
         parts = last + 1 < data.length ? [data.subarray(last + 1)] : [];
-        for (const line of lines) {
-          const message = JSON.parse(line);
-          if (!target.connected || typeof message?.cmd === 'string' && message.cmd.startsWith('NODE_')) continue;
-          if (typeof message?.$omappPort === 'string') {
-            const [owner, port] = relays.get(message.$omappPort) ?? [];
-            if (owner !== target) continue;
-            if (message.close) { relays.delete(message.$omappPort); port.close(); } else port.postMessage(message.data);
-            continue;
-          }
-          const ports = Array.isArray(message?.$omappPorts) && target.parentPort ? message.$omappPorts.map(id => adopt(target, String(id))) : [], data = ports.length ? message.data : message;
-          // A listener that throws must not lose the other messages of this chunk.
-          try { target.emit('message', data); target.parentPort?.emit('message', { data, ports }); } catch (error) { fail(error); }
-        }
+        for (const line of lines) receive(JSON.parse(line));
         return true;
       },
       _childWritten() { ipc.sent.shift()?.(null); },
@@ -56,7 +68,12 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
       if (typeof handle === 'function') [handle, callback] = [undefined, handle]; else if (typeof options === 'function') callback = options;
       if (message === undefined) throw Object.assign(new TypeError('The "message" argument must be specified'), { code: 'ERR_MISSING_ARGS' });
       if (handle != null) throw Object.assign(new TypeError('Sending handles is not supported'), { code: 'ERR_INVALID_HANDLE_TYPE' });
-      const data = Buffer.from(JSON.stringify(message) + '\n');
+      let data;
+      if (advanced) {
+        const body = wire().serialize(message, true);
+        data = Buffer.allocUnsafe(4 + body.length);
+        data.writeUInt32BE(body.length); body.copy(data, 4);
+      } else data = Buffer.from(JSON.stringify(message) + '\n');
       if (target.connected) try { call('child.write', id, data, name); ipc.sent.push(callback); return true; } catch {}
       const error = Object.assign(new Error('Channel closed'), { code: 'ERR_IPC_CHANNEL_CLOSED' });
       process.nextTick(() => callback ? callback(error) : target.emit('error', error));
@@ -69,8 +86,9 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
   const input = id => {
     let done = null, finished = null;
     const writable = new stream.Writable({
-      write(data, _encoding, callback) { try { call('child.write', id, data); done = callback; } catch (error) { callback(error); } },
-      final(callback) { try { call('child.end', id); finished = callback; } catch (error) { callback(error); } },
+      // The child of a failed spawn has no ID. Only the child gets an 'error' event.
+      write(data, _encoding, callback) { if (id === undefined) return void callback(); try { call('child.write', id, data); done = callback; } catch (error) { callback(error); } },
+      final(callback) { if (id === undefined) return void callback(); try { call('child.end', id); finished = callback; } catch (error) { callback(error); } },
       destroy(error, callback) { if (!finished) try { call('child.end', id); } catch {} callback(error); },
     });
     return Object.assign(writable, { _childWritten() { const callback = done; done = null; callback?.(); }, _childEnded() { const callback = finished; finished = null; if (callback) callback(); else writable.destroy(); } });
@@ -96,7 +114,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
       for (let index = 3; index < options.stdio.length; index++) {
         const name = 'fd' + index, id = result.id;
         if (options.stdio[index] !== 'pipe' || id === undefined) { this.stdio[index] = null; continue; }
-        if (index === options.ipc) { this.stdio[index] = null; this[name] = channel(this, id, name); continue; }
+        if (index === options.ipc) { this.stdio[index] = null; this[name] = channel(this, id, name, options.advanced); continue; }
         const pipe = this.stdio[index] = this[name] = new stream.Duplex({
           read() { if (this._paused) { this._paused = false; call('child.pause', id, name, false); } },
           write(data, _encoding, callback) { try { call('child.write', id, data, name); this._done = callback; } catch (error) { callback(error); } },
@@ -125,6 +143,8 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     if (stdio === 'ipc') return index < 3 ? null : 'pipe';
     if (stdio === 'pipe' || stdio === 'ignore') return stdio;
     const fd = stdio === 'inherit' ? index : typeof stdio === 'number' ? stdio : typeof stdio?.fd === 'number' ? stdio.fd : -1;
+    // A `net.Socket`: the child gets a copy of its descriptor.
+    if (fd === -1 && stdio?._handle && stdio._socket !== undefined && process.platform !== 'win32') return { socket: stdio._socket };
     return Number.isInteger(fd) && fd >= 0 && (index < 3 || process.platform !== 'win32') ? fd : null;
   };
   const utilityFork = __platformAvailable('utilityProcess.fork') ? null : Symbol();
@@ -155,10 +175,12 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     const ipc = list.indexOf('ipc');
     if (ipc !== -1) {
       if (list.includes('ipc', ipc + 1)) throw Object.assign(new Error('Child process can have only one IPC pipe'), { code: 'ERR_IPC_ONE_PIPE' });
-      if ((options.serialization ?? 'json') !== 'json') throw Object.assign(new TypeError(`The property 'options.serialization' must be 'json'. Received ${String(options.serialization)}`), { code: 'ERR_INVALID_ARG_VALUE' });
+      const { serialization = 'json' } = options;
+      if (serialization !== 'json' && serialization !== 'advanced') throw Object.assign(new TypeError(`The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received ${String(serialization)}`), { code: 'ERR_INVALID_ARG_VALUE' });
       if (!__platformAvailable('utilityProcess.fork')) throw Object.assign(new Error(options[utilityFork] ? 'utilityProcess.fork' + __platformErrorSuffix : 'IPC channels are not supported on Windows'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
-      Object.assign(result.env ??= Object.create(null), { NODE_CHANNEL_FD: String(ipc), NODE_CHANNEL_SERIALIZATION_MODE: 'json' });
+      Object.assign(result.env ??= Object.create(null), { NODE_CHANNEL_FD: String(ipc), NODE_CHANNEL_SERIALIZATION_MODE: serialization });
       result.ipc = ipc;
+      result.advanced = serialization === 'advanced';
     }
     if (sync) Object.assign(result, { input: options.input, timeout: options.timeout, killSignal: options.killSignal ?? 'SIGTERM', maxBuffer: options.maxBuffer === Infinity ? Number.MAX_SAFE_INTEGER : options.maxBuffer });
     return result;
@@ -297,7 +319,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     if (!Array.isArray(args)) { options = args; args = []; }
     const { stdio = 'inherit', env = process.env, ...rest } = options ?? {}, [, stdout = 'inherit', stderr = 'inherit'] = typeof stdio === 'string' ? [, stdio, stdio] : stdio;
     if (!__platformAvailable('utilityProcess.fork')) rest[utilityFork] = true;
-    return new UtilityProcess(fork(modulePath, args, { ...rest, env: { ...env, OMAPP_PARENT_PORT: '1' }, stdio: ['ignore', stdout, stderr, 'ipc'] }));
+    return new UtilityProcess(fork(modulePath, args, { ...rest, serialization: 'advanced', env: { ...env, OMAPP_PARENT_PORT: '1' }, stdio: ['ignore', stdout, stderr, 'ipc'] }));
   } });
   // A thread of its own reads stdin from the first read on, so no thread of the shared pool waits for input. A
   // `tty.ReadStream` gives itself as the stream.
@@ -313,11 +335,11 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     return Object.assign(readable, { fd: 0, ref() { referenced = true; return this; }, unref() { referenced = false; return this; } });
   };
   let flush;
-  const connect = (fd, port) => {
+  const connect = (fd, port, advanced) => {
     const id = call('child.channel', fd);
     if (id == null) return;
     if (port) Object.assign(process, { type: 'utility', parentPort: Object.assign(new EventEmitter(), { postMessage: message => process.send(message) }) });
-    const ipc = channel(process, id, 'ipc'), live = name => process.listenerCount(name) || process.parentPort?.listenerCount(name);
+    const ipc = channel(process, id, 'ipc', advanced), live = name => process.listenerCount(name) || process.parentPort?.listenerCount(name);
     children.set(id, { child: { ipc, stdio: [], emit() {}, get _unreferenced() { return !ipc.sent.length && !(process.connected && !ipc.unreferenced && (live('message') || live('disconnect'))); } } });
     flush = () => { if (ipc.sent.length) call('child.flush', id, 'ipc'); };
   };

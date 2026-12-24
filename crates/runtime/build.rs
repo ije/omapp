@@ -46,6 +46,7 @@ const DOM_PARTS: &[&str] = &[
   "view-transition.js",
   "media-query.js",
   "embedded-views.js",
+  "webview.js",
   "observer-delivery.js",
   "editing.js",
   "text-input.js",

@@ -638,7 +638,13 @@ impl OmappWindow {
   }
 
   fn locate(&self) {
-    let display = self.screen().and_then(|screen| {
+    let hidden = super::PACE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed);
+    let screen = (self.screen()).or_else(|| {
+      NSScreen::screens(self.mtm())
+        .firstObject()
+        .filter(|_| hidden)
+    });
+    let display = screen.and_then(|screen| {
       // SAFETY: a screen's description holds its display number.
       unsafe {
         let about: Option<Retained<AnyObject>> = msg_send![&screen, deviceDescription];
@@ -649,7 +655,7 @@ impl OmappWindow {
       }
     });
     // AppKit can report no screen while displays change.
-    lock(&self.ivars().pacer).place(self.on_screen(), display);
+    lock(&self.ivars().pacer).place(self.on_screen() || hidden, display);
   }
 
   pub fn update_size(&self) {
@@ -980,6 +986,11 @@ pub(crate) struct Input {
   equivalent: RefCell<Option<Event>>,
   command: RefCell<Option<(Key, Modifiers)>>,
   command_taken: Cell<Option<bool>>,
+  // In device pixels from the top left.
+  holes: RefCell<Vec<crate::Rect<f32>>>,
+  // The last answer of the page about the pointer in a hole, and whether the pointer is over a view below.
+  passed: Cell<bool>,
+  over_hole: Cell<bool>,
 }
 
 define_class!(
@@ -995,14 +1006,27 @@ define_class!(
         fn key_equivalent(&self, event: &NSEvent) -> bool {
             // AppKit offers key equivalents to every view. Keys belong to a focused web view inside this one.
             let focus = self.window().and_then(|window| window.firstResponder());
-            let inner = focus
+            let other = focus
                 .as_deref()
                 .and_then(|focus| focus.downcast_ref::<NSView>())
-                .is_some_and(|view| !std::ptr::eq(view, &**self) && view.isDescendantOf(self));
-            match inner {
+                .filter(|view| !std::ptr::eq(*view, &**self));
+            match other {
                 // SAFETY: the NSView implementation.
-                true => unsafe { msg_send![super(self), performKeyEquivalent: event] },
-                false => self.key(event, true),
+                Some(view) if view.isDescendantOf(self) => unsafe { msg_send![super(self), performKeyEquivalent: event] },
+                // A focused web view below this view gets the key from the content view.
+                Some(_) => false,
+                None => self.key(event, true),
+            }
+        }
+
+        // The web views of the page are below this view, so the pointer goes through where they show.
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, at: CGPoint) -> *mut NSView {
+            // SAFETY: the NSView implementation.
+            let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: at] };
+            match std::ptr::eq(hit, &raw const **self) && self.passes(at) {
+                true => std::ptr::null_mut(),
+                false => hit,
             }
         }
 
@@ -1054,6 +1078,10 @@ define_class!(
         fn cursor_rects(&self) {
             // SAFETY: the NSView implementation.
             let () = unsafe { msg_send![super(self), resetCursorRects] };
+            // The view under a hole sets its own cursor.
+            if self.ivars().over_hole.get() {
+                return;
+            }
             let cursor = self.ivars().cursor.get();
             if let Some(cursor) = image_cursor(cursor) {
                 return self.addCursorRect_cursor(self.bounds(), &cursor);
@@ -1298,6 +1326,9 @@ impl OmappView {
       equivalent: RefCell::new(None),
       command: RefCell::new(None),
       command_taken: Cell::new(None),
+      holes: RefCell::default(),
+      passed: Cell::new(true),
+      over_hole: Cell::new(false),
     };
     // SAFETY: the designated initializer of NSView.
     unsafe { msg_send![super(Self::alloc(mtm).set_ivars(input)), initWithFrame: frame] }
@@ -1452,7 +1483,44 @@ impl OmappView {
     {
       return;
     }
+    let ivars = self.ivars();
+    let over = !ivars.holes.borrow().is_empty()
+      && event.r#type() == objc2_app_kit::NSEventType::MouseMoved
+      // SAFETY: the superview outlives this call.
+      && unsafe { self.superview() }.is_some_and(|parent| {
+        self.passes(parent.convertPoint_fromView(event.locationInWindow(), None))
+      });
+    if ivars.over_hole.replace(over) != over
+      && let Some(window) = self.window()
+    {
+      window.invalidateCursorRectsForView(self);
+    }
     self.pointer(event)
+  }
+
+  // Whether the view under a hole takes the pointer at a point of the superview.
+  fn passes(&self, at: CGPoint) -> bool {
+    let ivars = self.ivars();
+    if ivars.holes.borrow().is_empty() {
+      return false;
+    }
+    let frame = self.frame();
+    let at = point(
+      (at.x - frame.origin.x) as f32,
+      (frame.origin.y + frame.size.height - at.y) as f32,
+    );
+    let scale = ivars.layer.contentsScale() as f32;
+    if !(ivars.holes.borrow().iter()).any(|hole| hole.contains(point(at.x * scale, at.y * scale))) {
+      return false;
+    }
+    if let Some(passed) = events().passes(ivars.callbacks, at.map(px)) {
+      ivars.passed.set(passed);
+    }
+    ivars.passed.get()
+  }
+
+  pub fn set_holes(&self, holes: Vec<crate::Rect<f32>>) {
+    self.ivars().holes.replace(holes);
   }
 
   fn pointer(&self, event: &NSEvent) {

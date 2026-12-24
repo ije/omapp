@@ -3,6 +3,7 @@ use crate::css::sheet::FontFace;
 use crate::dom::Document;
 use crate::render::fonts::{Face, ranges, rules, sources};
 use crate::style;
+use crate::web::net::scheme;
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
@@ -199,7 +200,7 @@ impl PageState {
                 }
                 None => match (self.base.as_ref())
                   .and_then(|base| base.join(value).ok())
-                  .filter(|url| matches!(url.scheme(), "http" | "https"))
+                  .filter(|url| scheme::web(url.scheme()) || scheme::handled(url.scheme()))
                 {
                   // A remote file downloads on the network thread, and the face loads in the frame after it.
                   Some(url) => match self.fonts.fetched.remove(value) {

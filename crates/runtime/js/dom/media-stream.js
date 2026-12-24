@@ -147,12 +147,14 @@ class MediaDevices extends EventTarget {
     if (key !== streamKey) throw new TypeError('Illegal constructor');
     super();
   }
-  enumerateDevices() {
+  async enumerateDevices() {
+    // As in Chrome, a page without the permission gets no labels.
+    const named = await permitted('check', 'media', { mediaType: 'audio' });
     return new Promise(resolve => {
       const id = call('media.input.devices');
       inputs.set(id, (kind, list) => {
         inputs.delete(id);
-        resolve(list.map(([device, label]) => new MediaDeviceInfo(streamKey, device, label)));
+        resolve(list.map(([device, label]) => new MediaDeviceInfo(streamKey, named ? device : '', named ? label : '')));
       });
     });
   }
@@ -160,12 +162,13 @@ class MediaDevices extends EventTarget {
     return { deviceId: true, channelCount: true, sampleRate: true };
   }
   // There is no camera, so a request for video fails as on a computer without one.
-  getUserMedia(constraints) {
+  async getUserMedia(constraints) {
     const audio = constraints?.audio,
       video = constraints?.video;
-    if (!audio && !video)
-      return Promise.reject(new TypeError('At least one of audio and video must be requested'));
-    if (video) return Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));
+    if (!audio && !video) throw new TypeError('At least one of audio and video must be requested');
+    if (video) throw new DOMException('Requested device not found', 'NotFoundError');
+    if (!(await permitted('request', 'media', { mediaTypes: ['audio'] })))
+      throw new DOMException('Permission denied', 'NotAllowedError');
     const wanted = audio === true ? {} : audio,
       device = wanted.deviceId,
       channels = wanted.channelCount;

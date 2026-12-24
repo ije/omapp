@@ -314,6 +314,26 @@ mod process {
   }
 
   #[test]
+  fn apps_run_in_the_folder_of_their_package() {
+    let app = App::new();
+    fs::create_dir(app.root.join("src")).unwrap();
+    fs::write(app.root.join("package.json"), r#"{"main":"src/main.js"}"#).unwrap();
+    fs::write(app.root.join("src/main.js"), "console.log(1)").unwrap();
+    fs::write(
+      app.directory.path().join("runtime"),
+      "#!/bin/sh\nfd=${1#--bundle-fd=}\nhead -n 1 <&$fd > /dev/null\npwd -P > \"$OMAPP_RUN_LOG\"\n",
+    )
+    .unwrap();
+    let output = app.launch("run").output().unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(app.launches().trim(), app.root.to_str().unwrap());
+  }
+
+  #[test]
   fn scripts_run_as_node_keep_the_working_directory() {
     let app = App::new();
     let script = app.root.join("script.js");

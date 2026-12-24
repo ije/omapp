@@ -410,14 +410,19 @@ async fn run(
     sent
   };
   let io = |syscall| move |error| (error, syscall, json!({}));
-  if !events(json!({"kind":"connect","address":stream.address(),"attempted":extra}).into()).await {
-    return Ok(());
-  }
   // A tunnel has no socket of its own to set options on.
   let control = match stream.control() {
     Err(error) if error.kind() == std::io::ErrorKind::Unsupported => None,
     control => Some(control.map_err(io("connect"))?),
   };
+  #[cfg(unix)]
+  let _open = {
+    *unread.2.lock().unwrap() = control.as_ref().map(std::os::fd::AsRawFd::as_raw_fd);
+    Open(unread)
+  };
+  if !events(json!({"kind":"connect","address":stream.address(),"attempted":extra}).into()).await {
+    return Ok(());
+  }
   let options = |command: &Command| {
     let Some(control) = &control else { return };
     match *command {
@@ -709,7 +714,16 @@ type Accepted = Box<dyn Transport>;
 type Opening =
   std::pin::Pin<Box<dyn std::future::Future<Output = Result<(Accepted, Value), Failure>> + Send>>;
 // Bytes read but not yet taken by the reader in JavaScript. Reads stop at READ_AHEAD, so a paused socket stops reading.
-type Unread = (AtomicUsize, tokio::sync::Notify);
+// The last field is the descriptor of the socket while its task has it open.
+type Unread = (AtomicUsize, tokio::sync::Notify, Mutex<Option<i32>>);
+#[cfg(unix)]
+struct Open<'a>(&'a Unread);
+#[cfg(unix)]
+impl Drop for Open<'_> {
+  fn drop(&mut self) {
+    self.0.2.lock().unwrap().take();
+  }
+}
 const READ_AHEAD: usize = 256 << 10;
 struct Connection {
   unread: Arc<Unread>,
@@ -816,6 +830,19 @@ impl State {
       },
     );
     Ok(self.next_id)
+  }
+  /// A copy of the descriptor of a socket, for a child process.
+  #[cfg(unix)]
+  pub(crate) fn descriptor(&self, id: u64) -> std::io::Result<std::os::fd::OwnedFd> {
+    let fd = self
+      .connections
+      .get(&id)
+      .map(|socket| socket.unread.2.lock().unwrap());
+    match fd.as_deref() {
+      // The lock keeps the descriptor open.
+      Some(&Some(fd)) => unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }.try_clone_to_owned(),
+      _ => Err(crate::node::bad_file()),
+    }
   }
   /// Takes the stream of a socket after the writes before it. The socket closes there.
   pub(crate) fn take(

@@ -17,6 +17,10 @@ struct Session {
   input: mpsc::Sender<Vec<u8>>,
   events: mpsc::Receiver<Vec<u8>>,
   pending: Vec<u8>,
+  // Data events carry bytes, not text.
+  raw: bool,
+  // Output stays in the channel, which stops the reader thread and then the program.
+  paused: bool,
   eof: bool,
   exit: Exit,
 }
@@ -36,7 +40,10 @@ mod tests {
   fn exit_is_reported_before_output_eof() {
     let mut state = State::default();
     state
-      .call("spawn", &json!(["/bin/sh", ["-c", "exit 7"], {}]))
+      .call(
+        "spawn",
+        &json!(["/bin/sh", ["-c", "exit 7"], {"cols": 80, "rows": 24}]),
+      )
       .unwrap();
     let (_output, events) = mpsc::channel();
     state.sessions.values_mut().next().unwrap().events = events;
@@ -82,6 +89,48 @@ impl Drop for Session {
     }
   }
 }
+
+// Like node-pty, an exit has a code and a signal number, and one of them is 0.
+fn exit_status(child: &mut dyn portable_pty::Child) -> std::io::Result<Option<(u32, i32)>> {
+  #[cfg(unix)]
+  if let Some(child) = child.downcast_mut::<std::process::Child>() {
+    use std::os::unix::process::ExitStatusExt;
+    return Ok(child.try_wait()?.map(|status| {
+      (
+        status.code().unwrap_or(0) as u32,
+        status.signal().unwrap_or(0),
+      )
+    }));
+  }
+  Ok(child.try_wait()?.map(|status| (status.exit_code(), 0)))
+}
+
+#[cfg(target_os = "macos")]
+fn process_name(pid: libc::pid_t) -> Option<String> {
+  // `proc_bsdshortinfo`, which the system also gives for processes of other users, like `login`.
+  const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
+  let mut info = [0u8; 64];
+  let length = unsafe {
+    libc::proc_pidinfo(
+      pid,
+      PROC_PIDT_SHORTBSDINFO,
+      0,
+      info.as_mut_ptr().cast(),
+      info.len() as libc::c_int,
+    )
+  };
+  let name = info[16..32].split(|byte| *byte == 0).next()?;
+  (length == info.len() as libc::c_int && !name.is_empty())
+    .then(|| String::from_utf8_lossy(name).into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn process_name(pid: libc::pid_t) -> Option<String> {
+  let command = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+  let name = command.split(|byte| *byte == 0).next()?;
+  (!name.is_empty()).then(|| String::from_utf8_lossy(name).into())
+}
+
 #[derive(Default)]
 pub(crate) struct State {
   next: u64,
@@ -89,7 +138,9 @@ pub(crate) struct State {
 }
 impl State {
   pub(crate) fn call(&mut self, op: &str, args: &Value) -> Result<Value> {
-    let size = |cols: u64, rows: u64| -> Result<PtySize> {
+    let size = |cols: &Value, rows: &Value, width: &Value, height: &Value| -> Result<PtySize> {
+      let [cols, rows, width, height] =
+        [cols, rows, width, height].map(|value| value.as_f64().unwrap_or(0.) as u64);
       ensure!(
         (1..=65535).contains(&cols) && (1..=65535).contains(&rows),
         "Invalid PTY dimensions"
@@ -97,16 +148,18 @@ impl State {
       Ok(PtySize {
         cols: cols as u16,
         rows: rows as u16,
-        pixel_width: 0,
-        pixel_height: 0,
+        pixel_width: width.min(65535) as u16,
+        pixel_height: height.min(65535) as u16,
       })
     };
     match op {
       "spawn" => {
         let options = &args[2];
         let pair = portable_pty::native_pty_system().openpty(size(
-          options["cols"].as_u64().unwrap_or(80),
-          options["rows"].as_u64().unwrap_or(24),
+          &options["cols"],
+          &options["rows"],
+          &Value::Null,
+          &Value::Null,
         )?)?;
         let mut command = CommandBuilder::new(args[0].as_str().context("Expected shell")?);
         for arg in args[1].as_array().context("Expected arguments")? {
@@ -126,7 +179,6 @@ impl State {
             command.env_remove(token);
           }
         }
-        command.env("TERM", options["name"].as_str().unwrap_or("xterm-256color"));
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
         let pid = child.process_id();
@@ -175,6 +227,10 @@ impl State {
               }
             }
           })?;
+        #[cfg(unix)]
+        let (fd, pty) = (pair.master.as_raw_fd(), pair.master.tty_name());
+        #[cfg(not(unix))]
+        let (fd, pty) = (0, Option::<std::path::PathBuf>::None);
         self.next += 1;
         self.sessions.insert(
           self.next,
@@ -184,17 +240,19 @@ impl State {
             input,
             events,
             pending: Vec::new(),
+            raw: options["raw"] == true,
+            paused: false,
             eof: false,
             exit: Exit::Running,
           },
         );
-        Ok(json!({"id":self.next,"pid":pid}))
+        Ok(json!({"id":self.next,"pid":pid,"fd":fd,"pty":pty}))
       }
       "poll" => {
         let mut events = Vec::new();
         let mut closed = Vec::new();
         for (&id, session) in &mut self.sessions {
-          for _ in 0..64 {
+          for _ in 0..if session.paused { 0 } else { 64 } {
             match session.events.try_recv() {
               Ok(data) => session.pending.extend(data),
               Err(mpsc::TryRecvError::Empty) => break,
@@ -207,6 +265,7 @@ impl State {
           let data = &session.pending;
           let mut end = data.len();
           if !session.eof
+            && !session.raw
             && let Some(start) = (end.saturating_sub(3)..end)
               .rev()
               .find(|&index| data[index] & 0xC0 != 0x80)
@@ -215,16 +274,20 @@ impl State {
             end = start;
           }
           if end > 0 {
-            events
-              .push(json!({"id":id,"type":"data","data":String::from_utf8_lossy(&data[..end])}));
-            session.pending.drain(..end);
+            let rest = session.pending.split_off(end);
+            let data = std::mem::replace(&mut session.pending, rest);
+            let data = if session.raw {
+              crate::jsc::payload::write(data)
+            } else {
+              json!(String::from_utf8_lossy(&data))
+            };
+            events.push(json!({"id":id,"type":"data","data":data}));
           }
           if matches!(session.exit, Exit::Running)
             && let Some(child) = &mut session.child
-            && let Some(status) = child.try_wait()?
+            && let Some((code, signal)) = exit_status(child.as_mut())?
           {
-            let event =
-              json!({"id":id,"type":"exit","exitCode":status.exit_code(),"signal":status.signal()});
+            let event = json!({"id":id,"type":"exit","exitCode":code,"signal":signal});
             session.exit = Exit::Waiting(event, Instant::now() + EXIT_WAIT);
             if !session.eof {
               let waker = crate::jsc::Waker::current();
@@ -251,17 +314,30 @@ impl State {
         }
         Ok(json!(events))
       }
-      "write" | "resize" | "kill" => {
+      "write" | "resize" | "kill" | "pause" | "group" | "process" => {
         let session = self
           .sessions
           .get_mut(&args[0].as_u64().context("Expected PTY ID")?)
           .context("PTY is closed")?;
         match op {
           "write" => session.input.send(crate::node::bytes(&args[1])?.to_vec())?,
-          "resize" => session.master.resize(size(
-            args[1].as_u64().context("Expected columns")?,
-            args[2].as_u64().context("Expected rows")?,
-          )?)?,
+          "resize" => session
+            .master
+            .resize(size(&args[1], &args[2], &args[3], &args[4])?)?,
+          "pause" => {
+            session.paused = args[1] == true;
+            crate::jsc::Waker::current().wake();
+          }
+          #[cfg(unix)]
+          "group" => return Ok(json!(session.master.process_group_leader())),
+          #[cfg(unix)]
+          "process" => {
+            return Ok(json!(
+              session.master.process_group_leader().and_then(process_name)
+            ));
+          }
+          #[cfg(not(unix))]
+          "group" | "process" => {}
           _ => {
             // Never signal a reaped child; its PID may belong to another process.
             let Some(child) = session
@@ -273,17 +349,13 @@ impl State {
             };
             #[cfg(unix)]
             {
-              let signal = match args[1].as_str().unwrap_or("SIGHUP") {
-                "SIGINT" => libc::SIGINT,
-                "SIGTERM" => libc::SIGTERM,
-                "SIGKILL" => libc::SIGKILL,
-                "SIGHUP" => libc::SIGHUP,
-                _ => bail!("Unsupported signal"),
-              };
-              if let Some(pid) = child.process_id()
-                && unsafe { libc::kill(-(pid as i32), signal) } != 0
-              {
-                child.kill()?;
+              let name = args[1].as_str().context("Expected signal name")?;
+              let (_, signal) = super::SIGNALS
+                .iter()
+                .find(|(signal, _)| *signal == name)
+                .with_context(|| format!("Unknown signal: {name}"))?;
+              if let Some(pid) = child.process_id() {
+                unsafe { libc::kill(pid as i32, *signal) };
               }
             }
             #[cfg(not(unix))]

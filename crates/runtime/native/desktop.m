@@ -192,7 +192,9 @@ static NSData *OmappSecret(OSStatus *status) {
     dispatch_once(&once, ^{
         const char *home = getenv("HOME");
         struct passwd *user = getpwuid(getuid());
-        if (home && user && strcmp(home, user->pw_dir) != 0) result = errSecNoDefaultKeychain;
+        // Like Chromium, tests can run without the keychain. The key is fixed, so it protects nothing.
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--use-mock-keychain"]) secret = [NSMutableData dataWithLength:64];
+        else if (home && user && strcmp(home, user->pw_dir) != 0) result = errSecNoDefaultKeychain;
         else secret = OmappSecretLookup(&result);
     });
     *status = result;

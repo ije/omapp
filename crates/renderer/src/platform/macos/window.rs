@@ -154,6 +154,7 @@ pub(crate) struct Window {
   presents: Arc<Latest<Present>>,
   controls_sent: Vec<crate::NativeControl>,
   controls: Arc<Latest<Controls>>,
+  holes_sent: Vec<crate::Rect<f32>>,
   transparent: bool,
 }
 
@@ -203,6 +204,7 @@ impl Window {
       presents: Arc::default(),
       controls_sent: Vec::new(),
       controls: Arc::default(),
+      holes_sent: Vec::new(),
       transparent,
     })
   }
@@ -380,6 +382,18 @@ impl Window {
     self.controls.send((list, sink), move |latest| {
       show_controls(native, latest.clone())
     });
+  }
+
+  // Main asks the page about the pointer only in its holes.
+  pub fn set_holes(&mut self, holes: &[crate::Rect<f32>]) {
+    if self.holes_sent == holes {
+      return;
+    }
+    self.holes_sent = holes.to_vec();
+    let (native, holes) = (self.control.native.clone(), holes.to_vec());
+    native_post(Box::new(move || {
+      native.with(|window| window.view().set_holes(holes))
+    }));
   }
 
   pub fn change(&mut self, change: WindowChange) {

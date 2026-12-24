@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Webview Tag</title>
+    <style>
+      body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 13px system-ui; background: #f4f4f5 }
+      header { display: flex; gap: 8px; padding: 8px }
+      webview { flex: 1; margin: 0 8px; border-radius: 12px; overflow: hidden }
+      webview[hidden] { display: none }
+      menu { position: absolute; top: 28px; left: 8px; margin: 0; padding: 8px; list-style: none; background: rgb(255 255 255 / .9); border-radius: 8px; box-shadow: 0 8px 30px rgb(0 0 0 / .3) }
+      pre { height: 96px; margin: 8px; overflow: auto }
+    </style>
+  </head>
+  <body>
+    <header>
+      <button id="menu">Menu</button>
+      <button id="tab">Other tab</button>
+      <button id="back">Back</button>
+      <button id="ping">Ping</button>
+      <input id="find" placeholder="Find">
+    </header>
+    <menu hidden><li>This menu is above</li><li>the web view.</li></menu>
+    <webview id="one"></webview>
+    <webview id="two" partition="memory" hidden></webview>
+    <pre></pre>
+    <script type="module" src="./index.ts"></script>
+  </body>
+</html>

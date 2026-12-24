@@ -102,12 +102,14 @@ impl Download {
         let mut fatal = false;
         let result: Result<()> = async {
           use http_body_util::BodyExt;
-          let response = crate::web::media_request(&download.url, from).await?;
-          let status = response.status().as_u16();
+          let (parts, mut body) = crate::web::media_request(&download.url, from)
+            .await?
+            .into_parts();
+          let status = parts.status.as_u16();
           crate::native::devtools::update(record, |request| request.status = Some(status));
           let header = |name| {
-            response
-              .headers()
+            parts
+              .headers
               .get(name)
               .and_then(|value| value.to_str().ok())
               .unwrap_or("")
@@ -158,7 +160,6 @@ impl Download {
               return Ok(());
             }
           }
-          let mut body = response.into_body();
           while let Some(frame) = body.frame().await {
             let Ok(data) = frame?.into_data() else {
               continue;

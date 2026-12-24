@@ -337,7 +337,7 @@ fn ignored_web_preferences_warn_once() {
   );
   let warns = desktop.js().eval("JSON.stringify(warns)", "test").unwrap();
   let warns: Vec<String> = serde_json::from_str(&warns).unwrap();
-  assert_eq!(warns.len(), 7, "{warns:?}");
+  assert_eq!(warns.len(), 6, "{warns:?}");
   assert!(
     warns[0].contains("nodeIntegration: true is ignored"),
     "{warns:?}"
@@ -352,10 +352,9 @@ fn ignored_web_preferences_warn_once() {
   );
   assert_eq!(desktop.views[&4].script.as_deref(), Some("script-0.js"));
   assert!(
-    warns[3].contains("additionalArguments is not supported")
-      && warns[4].contains("defaultFontSize is not supported")
-      && warns[5].contains("option type is not supported")
-      && warns[6].contains("option simpleFullscreen is not supported"),
+    warns[3].contains("defaultFontSize is not supported")
+      && warns[4].contains("option type is not supported")
+      && warns[5].contains("option simpleFullscreen is not supported"),
     "{warns:?}"
   );
   assert_eq!(
@@ -2015,13 +2014,13 @@ fn touch_bar_and_store_exports_are_safe() {
     const button = new TouchBar.TouchBarButton({ label: 'Go' }), bar = new TouchBar({ items: [button] }), win = new BrowserWindow();
     win.setTouchBar(bar);
     let texture; try { sharedTexture.importSharedTexture({}); } catch (error) { texture = error.message; }
-    const unsupported = []; for (const name of ['BrowserView', 'webFrameMain']) try { __omapp[name]; } catch (error) { unsupported.push(error.message); }
+    const unsupported = []; for (const name of ['BrowserView', 'netLog']) try { __omapp[name]; } catch (error) { unsupported.push(error.message); }
     globalThis.result = JSON.stringify([TouchBar.TouchBarButton.name, button.label, bar.items.length, new ShareMenu({ texts: ['a'] }).sharingItem.texts, new ImageView() instanceof __omapp.View, inAppPurchase.canMakePayments(), await inAppPurchase.getProducts(['a']), await inAppPurchase.purchaseProduct('a'), await pushNotifications.registerForAPNSNotifications().catch(() => 'rejected'), texture, new ServiceWorkerMain().isDestroyed(), unsupported]);
   }).catch(error => globalThis.result = String(error))"#;
   let desktop = app(code, &[], std::path::PathBuf::new());
   desktop.js().tick().unwrap();
   assert_eq!(
     desktop.js().eval("result", "test").unwrap(),
-    r#"["TouchBarButton","Go",1,["a"],true,false,[],false,"rejected","sharedTexture is not supported",true,["electron.BrowserView is not supported","electron.webFrameMain is not supported"]]"#
+    r#"["TouchBarButton","Go",1,["a"],true,false,[],false,"rejected","sharedTexture is not supported",true,["electron.BrowserView is not supported","electron.netLog is not supported"]]"#
   );
 }

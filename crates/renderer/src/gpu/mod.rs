@@ -40,7 +40,7 @@ pub(crate) struct Instance {
   // repeat), the ramp length and the ramp width in texels.
   pub aux_radii: [f32; 8],
   // Kind, flags, then two values that depend on the kind:
-  // box: flags 0-7 border style, 8-11 sides to draw (0 draws all)
+  // box: flags 0-7 border style, 8-11 sides to draw (0 draws all), 1 for a hole
   // shadow: flag 1 inset, blur sigma
   // line: flags 1 wavy, 2 dashes, 4 round dots, thickness, aux the length and period of dashes
   // glyph: -, atlas page
@@ -90,6 +90,11 @@ impl Instance {
         GLYPH => true,
         _ => false,
       }
+  }
+
+  // Takes the pixels below it out of the target, so the view under the window layer shows.
+  pub fn hole(&self) -> bool {
+    self.kind() == BOX && self.info[2] == 1.
   }
 
   // Where the instance draws, before its clip.

@@ -115,7 +115,7 @@ impl Drop for WakeOnDrop {
 
 pub(crate) type Source = (&'static str, fn() -> &'static str);
 
-pub(crate) const NODE_SCRIPTS: [Source; 16] = [
+pub(crate) const NODE_SCRIPTS: [Source; 17] = [
   ("omapp:ffi", || js!("node/ffi.js")),
   ("omapp:sqlite", || js!("node/sqlite.js")),
   ("omapp:test", || js!("node/test.js")),
@@ -130,6 +130,7 @@ pub(crate) const NODE_SCRIPTS: [Source; 16] = [
   ("omapp:net", || js!("node/net.js")),
   ("omapp:pty", || js!("node/pty.js")),
   ("omapp:node-compat", || js!("node/compat.js")),
+  ("omapp:node-loader", || js!("node/loader.js")),
   ("omapp:browser", || js!("electron/browser.js")),
   ("omapp:electron", || js!("electron/index.js")),
 ];

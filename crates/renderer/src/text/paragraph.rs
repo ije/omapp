@@ -658,6 +658,18 @@ impl Paragraph {
     )
   }
 
+  /// Like `lines`, but text with an ellipsis gives its lines without it, where `row_point` finds the text.
+  pub fn whole_lines(&self) -> Rc<[TextLine]> {
+    let full = self
+      .0
+      .borrow()
+      .as_ref()
+      .and_then(|inner| inner.full.clone());
+    full
+      .filter(|full| !full.iter().any(|line| line.rtl()))
+      .unwrap_or_else(|| self.lines())
+  }
+
   pub fn bounds(&self) -> Rect<Pixels> {
     self
       .0

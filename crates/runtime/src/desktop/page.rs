@@ -178,6 +178,8 @@ impl Desktop {
         titles: Vec::new(),
         preload: None,
         script: options["preload"].as_str().map(str::to_owned),
+        arguments: options.get("arguments").cloned(),
+        webviews: cfg!(target_os = "macos") && options["webviewTag"] == true,
         renderer: None,
         fullscreen: super::HtmlFullscreen::Off,
         focused: true,
@@ -402,6 +404,12 @@ impl Desktop {
       .then(|| JsContext::new(self.api.clone(), self.host.clone(), Role::Preload(id)))
       .transpose()?
       .map(Rc::new);
+    if let (Some(preload), Some(arguments)) = (&preload, &view.arguments) {
+      preload.eval(
+        &format!("process.argv.push(...{arguments})"),
+        "omapp:arguments",
+      )?;
+    }
     let renderer = Rc::new(JsContext::new(
       self.api.clone(),
       self.host.clone(),
@@ -413,6 +421,9 @@ impl Desktop {
     self
       .link
       .event("committed", id, Some(event.clone()), "omapp:committed");
+    if view.webviews && trusted {
+      renderer.call("__omappWebviews", &[])?;
+    }
     if cx.is_none() {
       renderer.eval_page(
                     "(s=>addEventListener('error', event => queueMicrotask(() => { if (!event.defaultPrevented) s.__omappTrackModule(Promise.reject(event.error)); })))(this.__omappInternal)",
@@ -483,17 +494,6 @@ impl Desktop {
         return Err(error);
       }
       eprintln!("omapp: page script: {error:#}");
-    }
-    if let Some(preload) = &preload {
-      let ready = || {
-        preload.eval(
-          "dispatchEvent(new Event('DOMContentLoaded'))",
-          "omapp:ready",
-        )
-      };
-      if let Err(error) = scripted(cx.as_deref_mut(), ready) {
-        eprintln!("omapp: preload script: {error:#}");
-      }
     }
     view.preload = preload;
     view.loads.1 = None;

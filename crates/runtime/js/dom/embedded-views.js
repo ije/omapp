@@ -2,8 +2,8 @@
 const terminalMods = event =>
   (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
 const terminalMouse = (session, kind, button, data) =>
-  call(
-    'terminal.mouse',
+  terminalCall(
+    'mouse',
     session,
     kind,
     button,
@@ -33,6 +33,7 @@ class HTMLTerminalElement extends HTMLElement {
     terminalSessions.set(this, value);
   }
 }
+internal.__omappTerminalLayout = session => terminalOf(terminalViews.get(session)) && layout();
 globalThis.HTMLTerminalElement = HTMLTerminalElement;
 htmlTypes.set('terminal', HTMLTerminalElement);
 internal.__omappMediaChanged = () => {

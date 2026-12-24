@@ -395,7 +395,15 @@ impl JsContext {
       ctx,
       &[
         ("digest", crate::node::system::digest),
-        ("url", crate::web::url_parser::parts),
+        // The global `URL` of main is the one of Node.js, which knows no standard schemes.
+        (
+          "url",
+          if matches!(role, Role::Main) {
+            crate::web::url_parser::parts::<false>
+          } else {
+            crate::web::url_parser::parts::<true>
+          },
+        ),
       ],
     );
     let natives = [
@@ -1481,6 +1489,39 @@ mod tests {
       .unwrap();
     assert!(buffers[0].len() == 1 << 16 && buffers[0].iter().all(|&byte| byte == 7));
     drop(roots);
+  }
+
+  #[test]
+  fn preload_scripts_share_window_events_and_dom_interfaces() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = page_host(1, "<div id=box style='overflow-x: scroll'><input></div>");
+    let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
+    let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
+    let preload_script = "const seen = [], box = document.querySelector('#box'); \
+      addEventListener('ping', function(event) { seen.push([this === window, event.target === window, event.detail.n, event instanceof CustomEvent].join()); event.preventDefault(); }); \
+      const off = () => seen.push('off'); window.addEventListener('ping', off); window.removeEventListener('ping', off); \
+      window.addEventListener('click', event => { const path = event.composedPath(); seen.push([path[0] === box, path.at(-1) === window, path[0] instanceof HTMLElement, path[0] instanceof HTMLInputElement, event instanceof MouseEvent].join()); }, true); \
+      let failed = 0; addEventListener('error', () => failed++); dispatchEvent(new Event('error'));";
+    preload.eval(preload_script, "test").unwrap();
+    page.eval("globalThis.heard = []; addEventListener('error', () => heard.push('error')); addEventListener('pong', event => { heard.push([event instanceof CustomEvent, event.detail.list[1]].join()); event.preventDefault(); }); \
+      heard.push(dispatchEvent(new CustomEvent('ping', { cancelable: true, detail: { n: 4 } }))); document.querySelector('#box').click()", "test").unwrap();
+    assert_eq!(
+      preload
+        .eval("seen.push(failed); seen.join('|')", "test")
+        .unwrap(),
+      "true,true,4,false|true,true,true,false,true|1"
+    );
+    let sent = "const pong = new CustomEvent('pong', { cancelable: true, detail: { list: [1, 2] } }), pinged = window.dispatchEvent(pong); \
+      box.append(document.createElement('p')); box.dispatchEvent(new MouseEvent('click', { bubbles: true })); \
+      [pinged, pong.defaultPrevented, getComputedStyle(box).overflowX, box.lastChild.localName, WheelEvent.DOM_DELTA_LINE, {} instanceof Element, seen.length].join()";
+    assert_eq!(
+      preload.eval(sent, "test").unwrap(),
+      "false,true,scroll,p,1,false,4"
+    );
+    assert_eq!(
+      page.eval("heard.join('|')", "test").unwrap(),
+      "false|true,2"
+    );
   }
 
   #[test]

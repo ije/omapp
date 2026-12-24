@@ -612,6 +612,29 @@ fn web_view_scripts_need_no_eval() {
 }
 
 #[test]
+fn webview_preloads_become_guest_scripts() {
+  let dir = tempfile::tempdir().unwrap();
+  for name in ["a.js", "b.js", "c.js"] {
+    fs::write(
+      dir.path().join(name),
+      format!("const {{contextBridge, ipcRenderer}} = require('electron'); contextBridge.exposeInMainWorld('api', {{}}); ipcRenderer.send('{name}');"),
+    )
+    .unwrap();
+  }
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, "import path from 'node:path'; import c from './c.js?guest'; const b = path.join(__dirname, 'b.js'); export default c; contents.on('will-attach-webview', (event, preferences) => { preferences.preload = event.a ? path.join(__dirname, 'a.js') : b; });").unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
+  for name in ["a.js", "b.js", "c.js"] {
+    let scripts =
+      (files.values()).filter(|code| code.starts_with("/*omapp:preload*/") && code.contains(name));
+    assert_eq!(scripts.count(), 1, "{name}");
+  }
+  fs::write(&entry, "import path from 'node:path'; contents.on('will-attach-webview', (event, preferences) => { preferences.preload = path.join(__dirname, 'missing.js'); });").unwrap();
+  let error = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap_err();
+  assert!(error.to_string().contains("Cannot find the preload"));
+}
+
+#[test]
 fn missing_preloads_fail_the_build() {
   let dir = tempfile::tempdir().unwrap();
   let module = dir.path().join("node_modules/pkg");
@@ -1063,8 +1086,8 @@ fn unsupported_electron_exports_fail_at_build_time() {
       "electron.contentTracing is not supported",
     ),
     (
-      "import {webFrameMain} from 'omapp';",
-      "omapp.webFrameMain is not supported",
+      "import {netLog} from 'omapp';",
+      "omapp.netLog is not supported",
     ),
     (
       "export {app, contentTracing} from 'electron';",

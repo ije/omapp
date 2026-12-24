@@ -8,7 +8,7 @@ use std::{borrow::Cow, fmt::Write};
 // (the start of the path), the end of the path and the end of the query. Without a host, all the
 // authority offsets are at the start of the path, after a `/.` prefix if there is one.
 pub(crate) struct Url {
-  href: String,
+  pub(crate) href: String,
   at: [usize; 10],
 }
 
@@ -69,8 +69,10 @@ fn encode(out: &mut String, input: &str, set: &[bool; 128]) {
   }
 }
 
-fn special(scheme: &str) -> bool {
+// With `standard`, the schemes that main registered as standard parse like the special ones, as in Chrome.
+fn special(scheme: &str, standard: bool) -> bool {
   matches!(scheme, "http" | "https" | "ws" | "wss" | "ftp" | "file")
+    || standard && super::net::scheme::standard(scheme)
 }
 
 fn drive(segment: &[u8], normalized: bool) -> bool {
@@ -630,7 +632,7 @@ impl Parser {
   }
 }
 
-pub(crate) fn parse(input: &str, base: Option<&Url>) -> Option<Url> {
+pub(crate) fn parse(input: &str, base: Option<&Url>, standard: bool) -> Option<Url> {
   let input = without_tabs(input.trim_matches(|c: char| c <= ' '));
   let mut p = Parser {
     out: String::with_capacity(input.len() + 1),
@@ -655,7 +657,7 @@ pub(crate) fn parse(input: &str, base: Option<&Url>) -> Option<Url> {
     }
     p.out.push_str(&base.href[..base.at[0] + 1]);
     p.at[0] = base.at[0];
-    p.special = special(base.scheme());
+    p.special = special(base.scheme(), standard);
     return if base.scheme() == "file" {
       p.file(&input, Some(base))
     } else {
@@ -666,7 +668,7 @@ pub(crate) fn parse(input: &str, base: Option<&Url>) -> Option<Url> {
     .extend(input[..n].chars().map(|c| c.to_ascii_lowercase()));
   p.out.push(':');
   p.at[0] = n;
-  p.special = special(&p.out[..n]);
+  p.special = special(&p.out[..n], standard);
   let rest = &input[n + 1..];
   if &p.out[..n] == "file" {
     return p.file(rest, base.filter(|base| base.scheme() == "file"));
@@ -697,9 +699,9 @@ pub(crate) fn parse(input: &str, base: Option<&Url>) -> Option<Url> {
 }
 
 // The `URL` setters. It returns the new href, or `None` when the URL does not change.
-fn set(url: &Url, key: &str, value: &str) -> Option<String> {
+fn set(url: &Url, key: &str, value: &str, standard: bool) -> Option<String> {
   let (href, at) = (&url.href, &url.at);
-  let special = special(url.scheme());
+  let special = special(url.scheme(), standard);
   let credentials = at[2] > at[1] || at[4] > at[3];
   let port = at[7] > at[6];
   let no_userinfo = !url.has_host() || at[5] == at[6] || url.scheme() == "file";
@@ -716,7 +718,7 @@ fn set(url: &Url, key: &str, value: &str) -> Option<String> {
         return None;
       }
       let scheme = value[..n].to_ascii_lowercase();
-      if self::special(&scheme) != special
+      if self::special(&scheme, standard) != special
         || (scheme == "file" && (credentials || port))
         || (url.scheme() == "file" && at[5] == at[6])
       {
@@ -871,7 +873,7 @@ fn set(url: &Url, key: &str, value: &str) -> Option<String> {
 
 // `codec.url(input, base, key, value)` returns the href and the offsets of its parts. With a key, it
 // parses `input` and then sets the part.
-pub(crate) unsafe extern "C" fn parts(
+pub(crate) unsafe extern "C" fn parts<const STANDARD: bool>(
   ctx: crate::jsc::Ptr,
   _: crate::jsc::Ptr,
   _: crate::jsc::Ptr,
@@ -887,16 +889,16 @@ pub(crate) unsafe extern "C" fn parts(
     };
     let input = text(0).context("Expected URL")?;
     let base = match text(1) {
-      Some(base) => Some(parse(&base, None).context("Invalid URL")?),
+      Some(base) => Some(parse(&base, None, STANDARD).context("Invalid URL")?),
       None => None,
     };
-    let mut url = parse(&input, base.as_ref()).context("Invalid URL")?;
+    let mut url = parse(&input, base.as_ref(), STANDARD).context("Invalid URL")?;
     if let (Some(key), Some(value)) = (text(2), text(3)) {
       url = if key == "href" {
-        parse(&value, None).context("Invalid URL")?
+        parse(&value, None, STANDARD).context("Invalid URL")?
       } else {
-        set(&url, &key, &value)
-          .and_then(|href| parse(&href, None))
+        set(&url, &key, &value, STANDARD)
+          .and_then(|href| parse(&href, None, STANDARD))
           .unwrap_or(url)
       };
     }

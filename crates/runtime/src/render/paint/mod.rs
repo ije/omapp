@@ -227,6 +227,38 @@ pub(crate) enum Source {
   Drawn,
 }
 
+// The content of an `<iframe>`: a hole that shows the web view below the page.
+#[cfg(target_os = "macos")]
+pub(crate) struct Hole {
+  pub(crate) id: usize,
+  pub(crate) view: Rc<super::ViewState>,
+  pub(crate) radii: renderer::Radii<renderer::Length>,
+  // The borders and the paddings around the content: top, right, bottom and left.
+  pub(crate) edges: [f32; 4],
+  pub(crate) visible: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl Hooks for Hole {
+  fn volatile(&self) -> bool {
+    true
+  }
+
+  fn paint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
+    let [top, right, bottom, left] = self.edges.map(px);
+    let outer = cx.bounds.size + renderer::size(left + right, top + bottom);
+    let radii = (self.radii.resolve(outer)).inset(top, right, bottom, left);
+    let hole = cx.window.draw_hole(cx.bounds, radii, self.visible);
+    let mut holes = self.view.holes.borrow_mut();
+    if holes.0 != cx.window.paints() {
+      *holes = (cx.window.paints(), Vec::new());
+    }
+    holes.1.push((self.id, hole));
+    drop(holes);
+    inner(cx.window);
+  }
+}
+
 pub(crate) struct Picture {
   pub(crate) id: usize,
   pub(crate) view: Rc<super::ViewState>,
@@ -303,7 +335,9 @@ impl Hooks for Picture {
       && image.size().height > 0
     {
       let bounds = cx.bounds;
-      let mut fitted = self.fit.place(bounds, image.size());
+      let mut fitted = self
+        .fit
+        .place(bounds, image.size().map(|side| px(side as f32)));
       if let Some((position, units)) = &self.position {
         let free = bounds.size - fitted.size;
         let [x, y] = super::effects::gradient::place(
@@ -1504,6 +1538,8 @@ impl Hooks for DomBox {
         }
         flags
       };
+      // On macOS the paint places the view.
+      #[cfg(not(target_os = "macos"))]
       let moved = view
         .frames
         .borrow_mut()
@@ -1524,8 +1560,12 @@ impl Hooks for DomBox {
           }
         });
       // The web view can run its event loop while it moves, so only a shared borrow is held.
-      if moved && let Some(frame) = view.frames.borrow().get(&self.id) {
-        let _ = frame.browser.set_bounds(frame.bounds);
+      #[cfg(not(target_os = "macos"))]
+      if moved
+        && let Some(frame) = view.frames.borrow().get(&self.id)
+        && let Some(browser) = &frame.browser
+      {
+        let _ = browser.set_bounds(frame.bounds);
       }
       // The boxes in it that paint in another stacking context are hidden too.
       let clip = (self.hidden.get()).then(|| Rect::default().into());

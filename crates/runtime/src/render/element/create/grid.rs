@@ -179,9 +179,24 @@ pub(super) fn area_edges(
       let pad = if outer { 0. } else { extra[side] };
       let length = match super::cx::percentage(value) {
         Some(percent) => renderer::Length::Calc(percent / 100., px(pad)),
-        None => match super::super::margin::percent_calc(units, value) {
+        // Padding is never negative.
+        None => match super::super::margin::percent_calc(units, value)
+          .filter(|&(share, offset)| outer || share >= 0. && offset >= 0.)
+        {
           Some((share, offset)) => renderer::Length::Calc(share, px(offset + pad)),
-          None => continue,
+          None => {
+            let bound = match outer {
+              true => super::super::margin::percent_bound(units, value, 0., own),
+              false => {
+                let value = format!("max(0px, {value})");
+                super::super::margin::percent_bound(units, &value, pad, own)
+              }
+            };
+            let Some(length) = bound else {
+              continue;
+            };
+            length
+          }
         },
       };
       let edges = if outer {

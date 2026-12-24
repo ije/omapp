@@ -381,14 +381,14 @@ pub(crate) fn layered_after(
   false
 }
 
-// Whether `node` or a box in it paints in a layer of its own.
+// Whether `node` or a box in it paints in a layer of its own. Out-of-flow boxes are beside the paragraph, in tree order.
 fn layered(doc: &Document, styles: &ComputedStyles, node: usize) -> bool {
   let mut pending = vec![node];
   while let Some(node) = pending.pop() {
     let style = &styles.values[node];
     if doc.nodes[node].tag.starts_with('#')
       || style.display() == Some(Display::None)
-      || placed_out_of_flow(style)
+      || style.position().is_some_and(Position::is_absolute)
     {
       continue;
     }

@@ -517,4 +517,20 @@ impl WindowEvents for Events {
     .flatten()
     .flatten()
   }
+
+  #[cfg(target_os = "macos")]
+  fn passes(&self, at: Callbacks, point: Point<Pixels>) -> Option<bool> {
+    // The pointer must not wait for a busy page.
+    platform::ask_within(at.thread, Duration::from_millis(8), move || {
+      try_update(|app| {
+        app.update_window(at.id, |window, app| {
+          let point = point / window.zoom();
+          window.with_view(app, |view, window, app| view.passes(point, window, app))
+        })
+      })
+    })
+    .flatten()
+    .flatten()
+    .flatten()
+  }
 }

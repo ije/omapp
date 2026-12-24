@@ -79,6 +79,11 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
     unsafe { CStr::from_ptr(error) }.to_string_lossy()
   );
   crate::jsc::set_pause_handler(paused);
+  #[cfg(target_os = "macos")]
+  renderer::PACE_HIDDEN.store(
+    std::env::var_os("OMAPP_DRAW_HIDDEN").is_some_and(|s| s == "1"),
+    std::sync::atomic::Ordering::Relaxed,
+  );
   let _ = LIBRARY.set(functions);
   Ok(())
 }

@@ -12,7 +12,7 @@ Start `oma dev` in the app folder. `omapp dev` works too. The CLI prints `omapp:
 - `oma dev` watches files automatically. Main code changes restart the app with the same MCP URL. Page changes reload the affected pages.
 - Add `--perf-hub` to show FPS, frame times and resource use in each window.
 - Add `--devtools-mcp-port <port>` to choose a port. The default is a free port.
-- For tests that need hidden pages to act focused and visible, set `OMAPP_EMULATE_FOCUS=1` before starting the app.
+- For tests that need hidden pages to act focused and visible, set `OMAPP_EMULATE_FOCUS=1` before starting the app. On macOS, `OMAPP_DRAW_HIDDEN=1` also gives hidden windows animation frames, as visible windows have them.
 
 `oma run` runs from source with production settings. It skips MCP, watch mode and hot reload.
 

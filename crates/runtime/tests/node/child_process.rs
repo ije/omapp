@@ -27,6 +27,89 @@ fn run(source: &str) {
 }
 
 #[test]
+fn modules_on_disk_load_with_hooks() {
+  let dir = tempfile::tempdir().unwrap();
+  for (name, source) in [
+    (
+      "a.mjs",
+      r#"#!/usr/bin/env node
+import fs, { readFileSync as read } from 'fs'; import esm, { b } from "esm"; import cjs, { q } from 'cjs'
+import data from './data.json' with { type: 'json' }; import { typed } from './typed'
+export * as "the data" from './b.mjs'
+const text = `${/['"`]import {/.test("x") ? 1 : `import('y')`}`, ratio = 4 / 2 / 1
+export default [typeof read, fs.readFileSync === read, esm, b, cjs.r, q, data.z, typed, text, ratio, import.meta.filename.endsWith('a.mjs'), import.meta.resolve('esm').endsWith('i.js')]
+export const later = name => import(name)
+const table = { import(x) { return x } }, called = table.import(3)
+export { called }"#,
+    ),
+    ("b.mjs", "export const s = 's'; await 0"),
+    ("data.json", r#"{"z":9}"#),
+    ("typed.ts", "export const typed: number = 7"),
+    ("bad.tsx", ""),
+    (
+      "node_modules/esm/package.json",
+      r##"{"type":"module","imports":{"#two":"./two.js"},"exports":{".":{"require":"./no.js","import":"./i.js"},"./s/*":"./s/*.js"}}"##,
+    ),
+    (
+      "node_modules/esm/i.js",
+      "import { two } from '#two'; export default 1; export const b = two",
+    ),
+    ("node_modules/esm/two.js", "export const two = 2"),
+    ("node_modules/cjs/package.json", r#"{"main":"m"}"#),
+    (
+      "node_modules/cjs/m.js",
+      "exports.q = 5; exports.r = require('./n').z",
+    ),
+    ("node_modules/cjs/n.json", r#"{"z":8}"#),
+  ] {
+    let file = dir.path().join(name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, source).unwrap();
+  }
+  run(&format!(
+    r#"const {{assert,fs,module:nodeModule,url:{{pathToFileURL,fileURLToPath}}}}=__omapp,base=pathToFileURL({base}).href+'/',seen=[];
+        const hooks=nodeModule.registerHooks({{
+          resolve(specifier,context,next){{
+            seen.push(specifier);
+            try{{return next(specifier,context);}}catch(error){{if(error.code!=='ERR_MODULE_NOT_FOUND'||specifier!=='./typed')throw error;return {{url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true}};}}
+          }},
+          load:(url,context,next)=>url.endsWith('.ts')?{{format:'module',source:fs.readFileSync(fileURLToPath(url),'utf8').replace(': number',''),shortCircuit:true}}:next(url,context),
+        }});
+        const a=await import(base+'a.mjs');
+        assert.deepStrictEqual(a.default,['function',true,1,2,8,5,9,7,"import('y')",2,true,true]);
+        assert.strictEqual(a.called,3);assert.strictEqual(a['the data'].s,'s');
+        assert.strictEqual((await a.later('./b.mjs')).s,'s');
+        assert.ok(['fs','esm','cjs','./data.json','./typed','#two','./n','./b.mjs'].every(name=>seen.includes(name)),seen.join());
+        for(const [name,code] of [['./none.mjs','ERR_MODULE_NOT_FOUND'],['./node_modules','ERR_UNSUPPORTED_DIR_IMPORT'],['nopkg','ERR_MODULE_NOT_FOUND'],['esm/zz','ERR_PACKAGE_PATH_NOT_EXPORTED'],['./bad.tsx','ERR_UNKNOWN_FILE_EXTENSION']])
+          await assert.rejects(a.later(name),{{code}});
+        hooks.deregister();const count=seen.length;
+        const require=nodeModule.createRequire(base+'a.mjs');
+        assert.strictEqual(require('cjs'),(await a.later('cjs')).default);assert.strictEqual(seen.length,count);
+        assert.throws(()=>require('./b.mjs'),{{code:'ERR_REQUIRE_ESM'}});assert.throws(()=>require('./none'),{{code:'MODULE_NOT_FOUND'}});"#,
+    base = serde_json::json!(dir.path().canonicalize().unwrap()),
+  ));
+}
+
+#[cfg(unix)]
+#[test]
+fn sockets_are_child_stdio() {
+  let dir = tempfile::tempdir().unwrap();
+  run(&format!(
+    r#"const {{assert,child_process:{{spawn}},events:{{once}}}}=__omapp,net=__omapp.module.createRequire()('net'),path={path},accepted=[];
+        const server=net.createServer({{allowHalfOpen:true}},socket=>accepted.push(socket)).listen(path);await once(server,'listening');
+        const open=async()=>{{const socket=net.connect({{path,allowHalfOpen:true}});await once(socket,'connect');while(!accepted.length)await new Promise(resolve=>setTimeout(resolve,1));return [socket,accepted.pop()];}};
+        const [input,far]=await open(),[extra,report]=await open();
+        const child=spawn('/bin/sh',['-c','read a; echo "got $a" >&3; exit 4'],{{stdio:[input,'pipe','inherit',extra]}});
+        input.destroy();extra.destroy();let text='';report.on('data',data=>text+=data);
+        far.write('line\n');const ended=once(report,'end');
+        assert.deepStrictEqual(await once(child,'exit'),[4,null]);await ended;assert.strictEqual(text,'got line\n');
+        assert.throws(()=>spawn('/bin/sh',[],{{stdio:[input]}}),{{code:'ERR_INVALID_ARG_VALUE'}});
+        far.destroy();report.destroy();server.close();"#,
+    path = serde_json::json!(dir.path().join("s")),
+  ));
+}
+
+#[test]
 fn events_once_resolves_rejects_and_cleans_up() {
   run(
     r#"
@@ -422,6 +505,68 @@ fn terminals_start_in_the_current_directory_with_the_current_environment() {
         let output = '';
         await new Promise(resolve => terminal.onData(data => { output += data; if (output.includes(']')) resolve(); }));
         if (!output.includes(process.cwd() + '\r\n[set later]')) throw Error('Terminal started with ' + JSON.stringify(output));
+    "#,
+  );
+}
+
+#[test]
+fn v8_serialization_matches_node() {
+  run(
+    r#"
+        const { v8, assert } = __omapp;
+        const shared = { a: 1 }, error = new TypeError('bad', { cause: 7 }); error.stack = 'S';
+        const value = { text: 'é', wide: '✓', list: [1, , -2, 1.5], map: new Map([[shared, new Set([1n, -(2n ** 70n)])]]), shared, date: new Date(5), re: /a/gi, buffer: Buffer.from('hi'), floats: new Float32Array([1]), raw: new Uint8Array([1, 2]).buffer, none: undefined, nil: null, error, neg: -0, boxed: [Object('s'), Object(1), Object(true), Object(2n)] };
+        // The bytes of Node.js 24.
+        const bytes = Buffer.from('/w9vIgR0ZXh0IgHpIgR3aWRlYwITJyIEbGlzdGEESQBJAkkESQNJBk4AAAAAAAD4P0ADBCIDbWFwO28iAWFJAnsBJ1oQAQAAAAAAAABaIQAAAAAAAAAAQAAAAAAAAAAsAjoCIgZzaGFyZWReAyIEZGF0ZUQAAAAAAAAUQCICcmVSIgFhAyIGYnVmZmVyXAoCaGkiBmZsb2F0c1wHBAAAgD8iA3Jhd0ICAQIiBG5vbmVfIgNuaWwwIgVlcnJvcnJUbSIDYmFkcyIBU2NJDi4iA25lZ04AAAAAAAAAgCIFYm94ZWRBBHMiAXNuAAAAAAAA8D95ehACAAAAAAAAACQABHsP', 'base64');
+        assert.strictEqual(v8.serialize(value).toString('base64'), bytes.toString('base64'));
+        const copy = v8.deserialize(bytes);
+        assert.deepStrictEqual(copy, value);
+        assert.ok([...copy.map.keys()][0] === copy.shared && !(1 in copy.list) && copy.error instanceof TypeError && copy.error.stack === 'S' && Object.is(copy.neg, -0) && Buffer.isBuffer(copy.buffer));
+        const sparse = []; sparse[9] = 1; sparse.x = 2;
+        assert.strictEqual(v8.serialize(sparse).toString('base64'), '/w9hCkkSSQIiAXhJBEACCg==');
+        assert.deepStrictEqual(v8.deserialize(v8.serialize(sparse)), sparse);
+        const loop = {}; loop.self = loop; const looped = v8.deserialize(v8.serialize(loop)); assert.ok(looped.self === looped);
+        assert.throws(() => v8.serialize({ fn() {} }), { name: 'DataCloneError' });
+        assert.throws(() => v8.deserialize(bytes.subarray(0, 40)), /Unable to deserialize/);
+    "#,
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminals_follow_node_pty() {
+  run(
+    r#"
+        const { pty, assert } = __omapp, exited = terminal => new Promise(resolve => terminal.onExit(resolve));
+        const until = async test => { while (!test()) await new Promise(resolve => setTimeout(resolve, 5)); };
+        const shell = pty.spawn('/bin/sh', [], { name: 'xterm-test', cols: 90, rows: 20, env: { PATH: process.env.PATH, PS1: '$ ', SKIP: undefined } });
+        let text = ''; const reader = shell.onData(data => text += data);
+        assert.match(shell.ptsName, /^\/dev\//); assert.ok(shell.fd > 2);
+        shell.write('echo "<$TERM $PWD>"\n'); await until(() => text.includes(`<xterm-test ${process.cwd()}>`));
+        assert.strictEqual(shell.getForegroundProcessGroup(), shell.pid);
+        assert.match(shell.process, /sh$/);
+        shell.write(Buffer.from('sleep 30\n')); await until(() => /sleep$/.test(shell.process));
+        assert.notStrictEqual(shell.getForegroundProcessGroup(), shell.pid);
+        shell.write('\x03'); await until(() => /sh$/.test(shell.process));
+        shell.resize(70, 30, { width: 700, height: 600 }); assert.strictEqual(shell.cols, 70);
+        text = ''; shell.write('stty size\n'); await until(() => text.includes('30 70'));
+        assert.throws(() => shell.resize(0, 5), /positive cols and rows/);
+        shell.pause(); text = ''; shell.write('echo pau""sed\n'); await new Promise(resolve => setTimeout(resolve, 100)); assert.strictEqual(text, '');
+        shell.resume(); await until(() => text.includes('paused'));
+        reader.dispose(); const order = []; shell.on('close', () => order.push('close')); shell.on('exit', () => order.push('exit'));
+        shell.write('exit 3\n'); assert.deepStrictEqual(await exited(shell), { exitCode: 3, signal: 0 });
+        assert.deepStrictEqual([shell.fd, shell.getForegroundProcessGroup(), shell.process, order.join()], [-1, null, '/bin/sh', 'close,exit']);
+        shell.write('late'); shell.resize(10, 10); shell.kill(); assert.strictEqual(shell.cols, 70);
+
+        const killed = pty.spawn('/bin/sh', ['-c', 'exec sleep 30']); killed.kill('SIGTERM');
+        assert.deepStrictEqual(await exited(killed), { exitCode: 0, signal: 15 });
+        const destroyed = pty.spawn('/bin/sh', ['-c', 'while :; do echo x; done']); destroyed.pause(); destroyed.destroy();
+        assert.strictEqual((await exited(destroyed)).signal, 1);
+        const raw = pty.spawn('/bin/sh', ['-c', 'printf "\\377\\001"'], { encoding: null }), chunks = []; raw.onData(data => chunks.push(data)); await exited(raw);
+        assert.ok(Buffer.concat(chunks).equals(Buffer.from([255, 1])));
+        const flow = pty.spawn('/bin/cat', [], { handleFlowControl: true }); let echoed = ''; flow.onData(data => echoed += data);
+        flow.write('\x13'); flow.write('held\n'); await new Promise(resolve => setTimeout(resolve, 100)); assert.strictEqual(echoed, '');
+        flow.write('\x11'); await until(() => echoed.includes('held')); flow.kill('SIGKILL'); await exited(flow);
     "#,
   );
 }

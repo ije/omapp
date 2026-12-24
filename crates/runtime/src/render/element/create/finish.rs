@@ -114,13 +114,32 @@ pub(super) fn finish(
           )
           .first()
           .is_none_or(|&target| {
-            std::iter::successors(Some(target), |&node| page.doc.nodes[node].parent).find_map(
-              |node| {
-                computed.values[node]
-                  .get(Prop::APP_REGION)
-                  .filter(|value| *value != "none")
-              },
-            ) == Some("drag")
+            let region = |node: usize| {
+              (computed.values[node].get(Prop::APP_REGION)).filter(|value| *value != "none")
+            };
+            let Some(area) =
+              std::iter::successors(Some(target), |&node| page.doc.nodes[node].parent)
+                .find(|&node| region(node).is_some())
+                .filter(|&node| region(node) == Some("drag"))
+            else {
+              return false;
+            };
+            // Like Chrome, a no-drag box in the area counts by its place, also when the pointer goes through it.
+            let mut nodes = vec![area];
+            while let Some(node) = nodes.pop() {
+              if region(node) == Some("no-drag")
+                && computed.values[node]
+                  .get(Prop::VISIBILITY)
+                  .is_none_or(|value| value == "visible")
+                && (state.geometry.mirror.get(&node)).is_some_and(|&[x, y, width, height]| {
+                  (x..x + width).contains(&at[0]) && (y..y + height).contains(&at[1])
+                })
+              {
+                return false;
+              }
+              nodes.extend_from_slice(computed.flat_children(&page.doc, node));
+            }
+            true
           })
         });
         if !dragged {

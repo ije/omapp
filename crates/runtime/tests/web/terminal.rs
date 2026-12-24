@@ -109,11 +109,9 @@ fn pages_show_the_sessions_of_their_preload_script() {
   assert_eq!(preload("made[0].text"), "hello world\nbytes");
   assert_eq!(
     value("JSON.stringify(term.cursor)"),
-    r#"{"x":5,"y":1,"visible":true}"#
+    r#"{"x":5,"y":1,"visible":true,"style":"block"}"#
   );
-  // Events arrive in the next task.
-  assert_eq!(value("events.length"), "0");
-  contexts.tick();
+  // Without a program, the events come before the call returns.
   assert_eq!(
     value("JSON.stringify([events.splice(0), term.title, term.cwd])"),
     r#"[[["titlechange",null],["cwdchange",null],["bell",null]],"my title","/tmp/a b"]"#
@@ -141,7 +139,7 @@ fn pages_show_the_sessions_of_their_preload_script() {
   assert_eq!(
     value("JSON.stringify([events.splice(0), term.programStatus])"),
     concat!(
-      r#"[[["statuschange",null]],[{"id":"","state":"blocked","kind":"permission","progress":40,"app":"terraform","title":"","message":"Apply?"},"#,
+      r#"[[["statuschange",null],["statuschange",null]],[{"id":"","state":"blocked","kind":"permission","progress":40,"app":"terraform","title":"","message":"Apply?"},"#,
       r#"{"id":"plan","state":"working","kind":null,"progress":null,"app":"terraform","title":"Plan","message":""}]]"#
     )
   );
@@ -341,6 +339,12 @@ fn sessions_find_text_jump_to_prompts_and_report_links() {
     found("term.find('本 f.o', { regex: true })"),
     r#"{"start":{"x":2,"y":2},"end":{"x":7,"y":2},"index":0,"count":1}|本 foo"#
   );
+  assert_eq!(
+    found(
+      "term.findAll('foo', { caseSensitive: true }).map(match => [match.start.x, match.end.y])"
+    ),
+    "[[0,1],[5,2]]|本 foo"
+  );
   assert_eq!(found("term.find('f.o')"), "null|");
   // A search after new output sees it.
   assert_eq!(value("term.output('foo'); term.find('foo').count"), "4");
@@ -374,10 +378,163 @@ fn session_getters_see_each_change_of_the_session() {
     value(
       "const x = term.cursor.x; term.output('ab\\x1b]2;new title\\x07'); [x, term.cursor.x, term.cols, term.title].join()"
     ),
-    "0,2,80,"
+    "0,2,80,new title"
   );
   contexts.tick();
   assert_eq!(value("term.title"), "new title");
   value("term.programStatus.push(1)");
   assert_eq!(value("term.programStatus.length"), "0");
+}
+
+#[test]
+fn manual_sessions_give_events_before_a_call_returns() {
+  let contexts = contexts(r#"["terminal"]"#);
+  let value = |code: &str| contexts.page.eval(code, "terminal-test").unwrap();
+  let preload = |code: &str| contexts.preload.eval(code, "terminal-test").unwrap();
+  value(SETUP);
+  value(
+    "globalThis.term = create({ manual: true, deviceAttributes: [1, 2], scrollbackLines: 1000 }); term.resize(20, 4);
+     globalThis.log = []; globalThis.take = () => JSON.stringify(log.splice(0));
+     for (const type of ['data', 'titlechange', 'bell', 'copy', 'resize', 'scroll', 'screenchange', 'selectionchange'])
+       term.addEventListener(type, event => log.push(event.data === undefined ? type : [event.data, event.reply]))",
+  );
+  assert_eq!(
+    value("term.output('\\x1b[c\\x1b[6n\\x07'); term.input('x'); take()"),
+    r#"[["\u001b[?1;2c",true],["\u001b[1;1R",true],"bell",["x",false]]"#
+  );
+  // The other context gets them in its next task, in the same order.
+  assert_eq!(preload("seen.length"), "0");
+  contexts.tick();
+  assert_eq!(
+    preload("JSON.stringify(seen.splice(0))"),
+    r#"[["data","\u001b[?1;2c"],["data","\u001b[1;1R"],["data","x"]]"#
+  );
+  // Events that a listener causes come after the events of the call.
+  assert_eq!(
+    value(
+      "term.addEventListener('bell', () => { term.input('nested'); log.push('end'); }, { once: true });
+       term.output('\\x07\\x1b[6n'); take()"
+    ),
+    r#"[["\u001b[1;1R",true],"bell","end",["nested",false]]"#
+  );
+  // Old output has no effects.
+  assert_eq!(
+    value(
+      "term.output('\\x1b[c\\x07\\x1b]52;c;aGk=\\x07\\x1b]2;a\\x07\\x1b]2;b\\x07', { replay: true }); take() + term.title"
+    ),
+    r#"["titlechange"]b"#
+  );
+  assert_eq!(
+    value(
+      "term.output('1\\r\\n2\\r\\n3\\r\\n4\\r\\n5'); term.scrollToTop(); term.selectAll(); term.clearSelection(); term.output('\\x1b[?1049h'); take()"
+    ),
+    r#"["scroll","scroll","selectionchange","selectionchange","screenchange"]"#
+  );
+  // An option can change later.
+  assert_eq!(
+    value(
+      "term.deviceAttributes = [62, 4]; term.output('\\x1b[c'); term.deviceAttributes = null; term.output('\\x1b[c');
+       JSON.stringify([log.splice(0), term.deviceAttributes, term.scrollbackLines, term.scrollOnInput, term.wordSeparators])"
+    ),
+    r#"[[["\u001b[?62;4c",true],["\u001b[?62;22c",true]],null,1000,true,null]"#
+  );
+  for code in [
+    "term.scrollbackLines = -1",
+    "term.deviceAttributes = ['a']",
+    "term.resize(0, 5)",
+  ] {
+    assert!(contexts.page.eval(code, "terminal-test").is_err(), "{code}");
+  }
+  // The colors come from the style of the element, also before a frame.
+  assert_eq!(
+    value(
+      "el.style.color = '#010203'; el.session = term; term.output('\\x1b]10;?\\x07'); el.session = null; take()"
+    ),
+    r#"[["\u001b]10;rgb:0101/0202/0303\u0007",true]]"#
+  );
+}
+
+#[test]
+fn sessions_give_their_rows_modes_and_state() {
+  omapp_runtime::host::context::expose_hooks();
+  let contexts = contexts(r#"["terminal"]"#);
+  let value = |code: &str| contexts.page.eval(code, "terminal-test").unwrap();
+  let json = |code: &str| value(&format!("JSON.stringify({code})"));
+  value(SETUP);
+  value(
+    "globalThis.term = create({ manual: true }); term.resize(6, 3);
+     term.output('abcdefgh\\r\\n日x\\r\\n\\x1b[1;38;2;1;2;3mB\\x1b[0m\\r\\n\\x1b]8;;https://a.test/\\x07link')",
+  );
+  assert_eq!(
+    value("[term.cols, term.rows, term.totalRows, term.scrollRow].join()"),
+    "6,3,5,2"
+  );
+  assert_eq!(
+    json("term.readRows(0, 3)"),
+    concat!(
+      r#"[{"text":"abcdef","length":6,"wrapped":false,"columns":null},{"text":"gh","length":2,"wrapped":true,"columns":null},"#,
+      r#"{"text":"日x","length":3,"wrapped":false,"columns":[0,2]}]"#
+    )
+  );
+  assert_eq!(
+    json("term.readRows(-2, -1, { styles: true })[0].styles"),
+    concat!(
+      r#"[{"start":0,"end":1,"bold":true,"italic":false,"dim":false,"blink":false,"inverse":false,"invisible":false,"#,
+      r#""strikethrough":false,"overline":false,"underline":"none","foreground":66051,"background":null,"underlineColor":null}]"#
+    )
+  );
+  assert_eq!(
+    json("[term.linkAt(2, 4), term.linkAt(0, 0), term.linkAt(-1, 0)]"),
+    r#"[{"url":"https://a.test/","start":{"x":0,"y":4},"end":{"x":3,"y":4}},null,null]"#
+  );
+  // The modes of the program.
+  assert_eq!(
+    json("term.modes"),
+    concat!(
+      r#"{"applicationCursor":false,"applicationKeypad":false,"bracketedPaste":false,"focusReporting":false,"insert":false,"origin":false,"#,
+      r#""wraparound":true,"reverseWraparound":false,"synchronizedOutput":false,"alternateScroll":true,"colorSchemeReporting":false,"#,
+      r#""mouseTracking":"none","mouseEncoding":"default","cursorVisible":true,"kittyKeyboard":0}"#
+    )
+  );
+  assert_eq!(
+    json(
+      "(term.output('\\x1b[?1h\\x1b=\\x1b[?2004h\\x1b[?1004h\\x1b[?1002h\\x1b[?1006h\\x1b[?2026h\\x1b[?25l\\x1b[>5u'), Object.entries(term.modes).filter(([, on]) => on).join(' '))"
+    ),
+    r#""applicationCursor,true applicationKeypad,true bracketedPaste,true focusReporting,true wraparound,true synchronizedOutput,true alternateScroll,true mouseTracking,drag mouseEncoding,sgr kittyKeyboard,5""#
+  );
+  // A row that the app follows, and a mark.
+  value(
+    "globalThis.row = term.track(2); globalThis.mark = term.decorate([{ start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, background: 'red', underline: true }])",
+  );
+  assert_eq!(json("[row.row, term.track(99)]"), "[2,null]");
+  value(
+    "mark.update([{ start: { x: 0, y: 1 }, end: { x: 1, y: 1 }, color: '#123456' }]); mark.dispose(); row.dispose()",
+  );
+  assert_eq!(json("row.row"), "null");
+  assert!(
+    contexts
+      .page
+      .eval(
+        "term.decorate([{ start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, color: 'no' }])",
+        "terminal-test"
+      )
+      .is_err()
+  );
+  // The state goes to a new session, also with the normal screen behind the alternate one.
+  value(
+    "term.output('\\x1b[?2026l\\x1b[?1049hTUI'); globalThis.copy = create({ manual: true }); copy.resize(6, 3); copy.output(term.serialize(), { replay: true });
+     globalThis.state = session => JSON.stringify([session.readRows(0, Infinity, { styles: true }), session.readRows(0, Infinity, { screen: 'normal' }), session.modes, session.cursor, session.alternateScreen])",
+  );
+  assert_eq!(value("state(copy)"), value("state(term)"));
+  assert_eq!(
+    json("copy.readRows(0, 1, { screen: 'normal' })[0].text"),
+    r#""abcdef""#
+  );
+  // The wheel goes to a program that tracks the mouse, in whole rows.
+  assert_eq!(
+    json(
+      "(events.length = 0, term.addEventListener('data', event => events.push(event.data)), term.wheel(0.5), term.wheel(-2.5, { clientX: 9, clientY: 1 }), events)"
+    ),
+    r#"["\u001b[<64;2;1M\u001b[<64;2;1M"]"#
+  );
 }

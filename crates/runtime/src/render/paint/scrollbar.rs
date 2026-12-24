@@ -12,8 +12,12 @@ use std::{
 
 const HOLD: Duration = Duration::from_millis(1000);
 const FADE: Duration = Duration::from_millis(300);
-const OVERLAY: [[f32; 3]; 2] = [[17., 6., 11.], [15., 4., 9.]];
-const INSET: f32 = 3.;
+// The thickness of an overlay bar, then the start and the width of its idle and its hovered thumb across it, like
+// Chrome on macOS, for `scrollbar-width: auto` and `thin`.
+const OVERLAY: [(f32, [f32; 2], [f32; 2]); 2] =
+  [(16., [7., 7.], [3., 11.]), (14., [6.5, 6.], [3., 9.])];
+// The space at both ends of an overlay thumb, which counts for its shortest length.
+const INSET: f32 = 2.;
 const SHORTEST: f32 = 26.;
 
 #[derive(Clone, Copy)]
@@ -552,7 +556,7 @@ impl Scrollbar {
     ];
     let thickness = [0, 1].map(|axis| match &look.custom {
       Some((size, _)) => size[axis],
-      None => OVERLAY[usize::from(look.thin)][0],
+      None => OVERLAY[usize::from(look.thin)].0,
     });
     let (max, high, offset, stretch) = (
       [max.x, max.y].map(f32::from),
@@ -560,7 +564,6 @@ impl Scrollbar {
       [offset.x, offset.y].map(f32::from),
       [stretch.x, stretch.y].map(f32::from),
     );
-    let inset = if look.custom.is_some() { 0. } else { INSET };
     let bars = [0, 1].map(|axis| {
       if !shown[axis] {
         return None;
@@ -577,7 +580,7 @@ impl Scrollbar {
         point(px(origin[0]), px(origin[1])),
         size(px(extent[0]), px(extent[1])),
       );
-      let track = [origin[axis] + inset, (extent[axis] - 2. * inset).max(0.)];
+      let track = [origin[axis], extent[axis].max(0.)];
       let view = inner[axis + 2] - inner[axis] - space[cross];
       let mut thumb = [track[0], 0.];
       if max[axis] > 0. {
@@ -638,12 +641,12 @@ impl Scrollbar {
     if look.custom.is_some() || alpha > 0. {
       window.paint_volatile();
     }
-    let [bar_width, idle, wide] = OVERLAY[usize::from(look.thin)];
+    let (bar_width, idle, wide) = OVERLAY[usize::from(look.thin)];
     let hairline = px(1. / window.scale_factor());
-    let (knob, knob_edge, track, track_edge) = if look.dark {
-      (0xffffff80, 0x00000033, 0xc9c9c926, 0xe6e6e633)
+    let (knob, knob_edge, track, track_edges) = if look.dark {
+      (0xffffff80, 0x00000033, 0xc9c9c926, [0xe6e6e633, 0xe6e6e625])
     } else {
-      (0x00000080, 0xffffff26, 0xfafafabf, 0xdcdcdcc7)
+      (0x00000080, 0xffffff26, 0xfafafabf, [0xdcdcdcdd, 0xdcdcdc78])
     };
     for (axis, bar) in bars.iter().enumerate() {
       let Some(bar) = bar else { continue };
@@ -679,8 +682,7 @@ impl Scrollbar {
       if alpha <= 0. {
         continue;
       }
-      let width = if active { wide } else { idle };
-      let cross = [bar_width - INSET - width, width];
+      let cross = if active { wide } else { idle };
       let (thumb_color, track_color) = look
         .colors
         .map_or((Color::hex(knob), Color::hex(track)), |[thumb, track]| {
@@ -694,21 +696,25 @@ impl Scrollbar {
         }
       };
       if active {
-        window.draw_box(
-          span(bar.track[0], bar.track[1], cross),
-          Corners::all(px(width / 2.)),
-          track_color.fade(alpha),
-          renderer::Border {
-            widths: Edges::all(hairline),
-            color: edge(track_edge),
-            style: Default::default(),
-            sides: 0,
-          },
-        );
+        let mut fill = |cross, color| {
+          window.draw_box(
+            span(bar.track[0], bar.track[1], cross),
+            Corners::all(px(0.)),
+            color,
+            renderer::Border::default(),
+          );
+        };
+        fill([0., bar_width], track_color.fade(alpha));
+        fill([0., 1.], edge(track_edges[0]));
+        fill([bar_width - 1., 1.], edge(track_edges[1]));
       }
       window.draw_box(
-        span(bar.thumb[0], bar.thumb[1], cross),
-        Corners::all(px(width / 2.)),
+        span(
+          bar.thumb[0] + INSET,
+          (bar.thumb[1] - 2. * INSET).max(0.),
+          cross,
+        ),
+        Corners::all(px(cross[1] / 2.)),
         thumb_color.fade(alpha),
         renderer::Border {
           widths: Edges::all(hairline),

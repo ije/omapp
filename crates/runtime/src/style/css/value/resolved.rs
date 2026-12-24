@@ -1168,7 +1168,7 @@ pub(crate) fn resolved(
     }
     .to_owned(),
     _ if name.ends_with("color")
-      || name.starts_with("-terminal-")
+      || crate::css::properties::terminal_color(name)
       || matches!(name, "fill" | "stroke") =>
     {
       if value == "auto" {

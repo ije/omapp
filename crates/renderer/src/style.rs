@@ -270,8 +270,7 @@ impl Cursor {
 }
 
 impl ObjectFit {
-  pub fn place(self, bounds: Rect, image: Size<i32>) -> Rect {
-    let image = image.map(|value| px(value as f32));
+  pub fn place(self, bounds: Rect, image: Size<Pixels>) -> Rect {
     let area = bounds.size;
     let wider = area.width / area.height > image.width / image.height;
     let full_height = size(image.width * (area.height / image.height), area.height);
@@ -1306,7 +1305,8 @@ mod tests {
   fn object_fit_places_images() {
     let bounds = crate::rect(px(0.), px(0.), px(100.), px(50.));
     let image = Size::new(20, 20);
-    let place = |fit: ObjectFit, image| fit.place(bounds, image);
+    let place =
+      |fit: ObjectFit, image: Size<i32>| fit.place(bounds, image.map(|side| px(side as f32)));
     assert_eq!(place(ObjectFit::Fill, image), bounds);
     assert_eq!(
       place(ObjectFit::Contain, image),

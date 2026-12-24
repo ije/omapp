@@ -835,10 +835,10 @@ where
     true
   }
 
-  // The exact bounds of a box inside the box that a scroll moved are those of its last prepaint, so a watching
-  // canvas moves its own place.
+  // The exact bounds of a box inside the box that a scroll moved are those of its last prepaint, so a canvas moves
+  // its own place.
   fn shift(&self, by: Point<Pixels>, _: Rect, window: &mut Window) {
-    if self.watches {
+    if !self.silent {
       let placed = self.placed.get();
       let moved = Rect::new(placed.origin + by, placed.size);
       self.placed.set(moved);
@@ -848,6 +848,14 @@ where
 
   fn shifts(&self) -> bool {
     true
+  }
+
+  // The shift of the box around it already moved a watching canvas.
+  fn lag(&self, by: Point<Pixels>) {
+    if !self.watches {
+      let placed = self.placed.get();
+      self.placed.set(Rect::new(placed.origin + by, placed.size));
+    }
   }
 
   // A kept canvas prepares its paint again, at its kept place.

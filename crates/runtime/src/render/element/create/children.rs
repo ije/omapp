@@ -1080,7 +1080,24 @@ pub(super) fn children(
               0.
             },
           ));
-        placeholder.style().align_self = Some(renderer::AlignItems::FlexStart);
+        // Without a line around it, an inline box is where the text of an empty line starts.
+        let opens = |&&other: &&usize| {
+          cx.inline_level(other)
+            && !crate::render::inline::makes_no_line(doc, styles, other)
+            && !cx.floated(other)
+        };
+        let lone = !block
+          && line.is_none()
+          && !(children[index + 1..].iter())
+            .find(|&&other| in_flow(doc, info, other))
+            .is_some_and(|other| opens(&other));
+        placeholder.style().align_self = Some(match line_justify.filter(|_| lone) {
+          Some(renderer::AlignContent::Center) => renderer::AlignItems::Center,
+          Some(renderer::AlignContent::End | renderer::AlignContent::FlexEnd) => {
+            renderer::AlignItems::FlexEnd
+          }
+          _ => renderer::AlignItems::FlexStart,
+        });
         match line.take() {
           Some(open) => line = Some(open.child(placeholder)),
           None => place!(placeholder, None),

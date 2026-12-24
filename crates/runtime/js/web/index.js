@@ -524,7 +524,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (special.has(protocol)) return `${protocol}//${parts.host(at)}`;
       // Chrome gives `file://` for file URLs, where the standard and Node.js give `null`.
       if (protocol === 'file:' && !node) return 'file://';
-      if (protocol !== 'blob:') return 'null';
+      if (protocol !== 'blob:') return call('web.standard', protocol.slice(0, -1)) ? `${protocol}//${parts.host(at)}` : 'null';
       try { const inner = new URL(parts.pathname(at)), scheme = inner.protocol; return scheme === 'http:' || scheme === 'https:' || scheme === 'file:' ? inner.origin : 'null'; } catch { return 'null'; }
     }
     get searchParams() {
@@ -1264,6 +1264,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   // `initiator` names the API of a request for the devtools `network` tool.
   const uploadProgress = Symbol(), initiator = Symbol();
   const appTypes = { __proto__: null, wasm: 'application/wasm', json: 'application/json', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', html: 'text/html', htm: 'text/html', txt: 'text/plain', xml: 'text/xml', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', glb: 'model/gltf-binary', pdf: 'application/pdf' };
+  if (globalThis.__omappBytes) globalThis.__omappBytes.types = appTypes;
   const timed = ({ url, start, ...fields }) => internal.__omappTiming('resource', url, start, { ...fields, responseEnd: performance.now() });
   const fetch = (input, init = undefined) => new Promise((resolve, reject) => {
     let request;
@@ -1330,7 +1331,6 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         list['content-length'] = String(blob.size);
         local(blob, list, 'OK', status); return;
       }
-      if (!['http:', 'https:'].includes(protocol)) throw new TypeError('Fetch supports HTTP, HTTPS, Blob, and data URLs');
     }
     catch (error) { reject(error); return; }
     const signal = request.signal;
@@ -1354,6 +1354,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     else if (request.body) consume(request, signal, false).then(start, error => { signal.removeEventListener('abort', state.onAbort); reject(error); });
     else start(new Uint8Array());
   });
+  // The loads of elements. Unlike `fetch()`, they reach the handlers of `protocol.handle()` without `supportFetchAPI`.
+  if (!node) internal.__omappLoad = (url, kind) => fetch(url, { [initiator]: kind });
   let beaconBytes = 0;
   globalThis.navigator ??= {};
   for (const [name, get] of Object.entries({ language: () => new Intl.DateTimeFormat().resolvedOptions().locale, languages: () => [navigator.language], onLine: () => true, cookieEnabled: () => true, maxTouchPoints: () => 0, vendor: () => '', appName: () => 'Netscape', appCodeName: () => 'Mozilla', appVersion: () => navigator.userAgent.replace(/^Mozilla\//, ''), product: () => 'Gecko', webdriver: () => false, pdfViewerEnabled: () => false, hardwareConcurrency: () => call('web.cpus') })) if (!(name in navigator)) Object.defineProperty(navigator, name, { get, configurable: true, enumerable: true });

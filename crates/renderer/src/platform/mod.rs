@@ -3,7 +3,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::*;
 #[cfg(target_os = "macos")]
-pub use macos::{WindowControl, control_size};
+pub use macos::{PACE_HIDDEN, WindowControl, control_size};
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -23,6 +23,8 @@ pub use linux::{
 
 pub mod native;
 mod threads;
+#[cfg(target_os = "macos")]
+pub(crate) use threads::ask_within;
 pub(crate) use threads::{
   AppThread, app_thread, ask, end_thread, native_sync, park_render, post, run_after, spawn_render,
   waiting,
@@ -182,6 +184,10 @@ pub(crate) trait WindowEvents: Sync {
   fn rect_of(&self, at: Callbacks, range: std::ops::Range<usize>) -> Option<Rect>;
   #[cfg(target_os = "macos")]
   fn index_at(&self, at: Callbacks, point: Point<Pixels>) -> Option<usize>;
+  /// Whether the pointer at a point in a hole goes to the native view below the page, or `None` without an
+  /// answer in time.
+  #[cfg(target_os = "macos")]
+  fn passes(&self, at: Callbacks, point: Point<Pixels>) -> Option<bool>;
 }
 
 static EVENTS: std::sync::OnceLock<&'static dyn WindowEvents> = std::sync::OnceLock::new();

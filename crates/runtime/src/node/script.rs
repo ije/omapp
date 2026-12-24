@@ -6,24 +6,35 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   let script = argv
     .get(1)
     .context("Usage: ELECTRON_RUN_AS_NODE=1 <app> <script> [arguments]")?;
-  let name = script.strip_prefix("app:///").unwrap_or(script);
+  // A fragment names the script in the command line, like `app:///script-1.js#daemon`.
+  let name = script
+    .strip_prefix("app:///")
+    .map_or(script.as_str(), |name| {
+      name.split_once('#').map_or(name, |(name, _)| name)
+    });
+  let package =
+    crate::bundle::Package::parse(bundle.files.get("package.json").map(String::as_str))?;
   let source = match bundle.scripts.remove(name) {
     Some(source) => source,
     // `omapp run` gives the main module of the app.
     None if name == "app.js" => crate::jsc::script_source(&bundle.files, true).into(),
-    None => bundle
-      .files
-      .remove(name)
-      .with_context(|| format!("Cannot find the script {script}"))?
-      .into(),
+    None => match bundle.files.remove(name) {
+      Some(source) => source.into(),
+      // A script on disk, as the executable of Electron runs it.
+      None
+        if package.features.has(crate::bundle::Feature::JsExecute)
+          && std::path::Path::new(script).is_file() =>
+      {
+        "globalThis.__omapp.module.runMain()".to_owned().into()
+      }
+      None => anyhow::bail!("Cannot find the script {script}"),
+    },
   };
   drop(bundle.files.remove("app.js"));
   let (wake, wakes) = mpsc::channel();
   crate::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
-  let package =
-    crate::bundle::Package::parse(bundle.files.get("package.json").map(String::as_str))?;
   let host = Rc::new(RefCell::new(Host {
     argv: Some(argv),
     ..Host::new(crate::bundle::AppInfo::new(&mut bundle, &package, false)?)

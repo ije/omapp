@@ -305,13 +305,22 @@ fn redraw_when_made(slot: Raster) -> impl FnOnce(&mut renderer::Window, &mut ren
 pub(crate) type Svg = (Vec<Rc<css::properties::Style>>, ([f32; 2], u64));
 
 /// `padding` places the drawing in the content box, as the layer is absolute in the padding box.
+/// How an SVG file shows in the content box of its `<img>`.
+pub(super) struct Fit {
+  pub(super) fit: renderer::ObjectFit,
+  /// `object-position` when it isn't centered.
+  pub(super) position: Option<(Rc<str>, css::value::units::Lengths)>,
+  pub(super) corners: renderer::Radii<renderer::Pixels>,
+}
+
 pub(super) fn svg_layer(
   id: usize,
-  inline: bool,
+  file: Option<Fit>,
   spill: bool,
   view: Rc<super::super::ViewState>,
   padding: [f32; 4],
 ) -> Child {
+  let inline = file.is_none();
   let geometry = view.clone();
   let prepaint = move |bounds: Rect<renderer::Pixels>, window: &mut renderer::Window| {
     let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
@@ -411,14 +420,30 @@ pub(super) fn svg_layer(
     }
   };
   let paint = move |bounds: Rect<renderer::Pixels>, _: &(), window: &mut renderer::Window| {
-    let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-    if width <= 0. || height <= 0. {
-      return;
-    }
     let scale = window.scale_factor();
     let view = &*view;
     let mut store = view.store.borrow_mut();
     let state = store.state(view.id);
+    let (content, mut bounds) = (bounds, bounds);
+    if let Some(Fit { fit, position, .. }) = &file
+      && let Some((_, natural)) = state.media.svg_images.get(&id)
+      && *fit != renderer::ObjectFit::Fill
+    {
+      bounds = fit.place(content, size(px(natural[0]), px(natural[1])));
+      if let Some((position, units)) = position {
+        let free = content.size - bounds.size;
+        let [x, y] = super::super::effects::gradient::place(
+          position,
+          [f32::from(free.width), f32::from(free.height)],
+          units,
+        );
+        bounds.origin = content.origin + point(px(x), px(y));
+      }
+    }
+    let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+    if width <= 0. || height <= 0. {
+      return;
+    }
     // The painted area in the box, in CSS pixels on device pixel edges. A long spill or a large box
     // paints only near the content mask, in steps, so it keeps the device scale.
     let mask = window.content_mask().bounds;
@@ -680,15 +705,11 @@ pub(super) fn svg_layer(
         let job = job.unwrap_or_else(|| {
           let slot = Raster::default();
           let (text, done, faces) = (source.to_string(), slot.clone(), faces.clone());
-          let fit = moved.then(|| {
-            let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
-            (
-              [width * kx, height * ky],
-              [1., 0., 0., 1., -area[0] * kx, -area[1] * ky],
-            )
-          });
           super::super::raster::image::decode_later(Box::new(move || {
             let image = super::super::raster::svg::svg_tree(&text, &faces).and_then(|tree| {
+              let image = (!inline).then_some(&*text);
+              let fit =
+                super::super::raster::svg::placement(&tree, image, [width, height], area, raster);
               super::super::raster::svg::render_svg_at(
                 &tree, raster[0], raster[1], fit, tiles, origin,
               )
@@ -719,15 +740,18 @@ pub(super) fn svg_layer(
             false => Ok(()),
           }
           .and_then(|()| {
-            let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
+            let tree = &trees[&id].1;
             super::super::raster::svg::render_svg_at(
-              &trees[&id].1,
+              tree,
               raster[0],
               raster[1],
-              moved.then_some((
-                [width * kx, height * ky],
-                [1., 0., 0., 1., -area[0] * kx, -area[1] * ky],
-              )),
+              super::super::raster::svg::placement(
+                tree,
+                (!inline).then_some(&*source),
+                [width, height],
+                area,
+                raster,
+              ),
               tiles,
               origin,
             )
@@ -769,8 +793,15 @@ pub(super) fn svg_layer(
       .map(|(_, image, _)| image.clone());
     drop(store);
     if let Some(image) = image {
-      let draw = |window: &mut renderer::Window| {
-        window.draw_image(target, target, renderer::Corners::default(), image, false);
+      let draw = |window: &mut renderer::Window| match &file {
+        None => window.draw_image(target, target, renderer::Corners::default(), image, false),
+        Some(Fit { fit, corners, .. }) => {
+          let clip = match fit {
+            renderer::ObjectFit::Cover | renderer::ObjectFit::None => content,
+            _ => bounds,
+          };
+          window.draw_image(clip, target, *corners, image, false);
+        }
       };
       match natural {
         Some(_) => window.with_content(natural, draw),

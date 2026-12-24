@@ -125,10 +125,10 @@ globalThis.browserTestsDone = false;
   seen.length = 0;
   const realConsole = console, warnings = [];
   globalThis.console = { ...console, warn: text => warnings.push(text) };
-  for (let i = 0; i < 2; i++) { api.session.defaultSession.setPermissionRequestHandler(() => true); api.session.defaultSession.setDownloadPath('/tmp'); }
-  api.session.defaultSession.setPermissionCheckHandler(null);
+  for (let i = 0; i < 2; i++) { api.session.defaultSession.setCertificateVerifyProc(() => {}); api.session.defaultSession.setDownloadPath('/tmp'); }
+  api.session.defaultSession.setCertificateVerifyProc(null);
   globalThis.console = realConsole;
-  assert(warnings.join('|') === 'omapp: session.setPermissionRequestHandler() has no effect|omapp: session.setDownloadPath() has no effect', 'Session handlers that do nothing warn once: ' + warnings);
+  assert(warnings.join('|') === 'omapp: session.setCertificateVerifyProc() has no effect|omapp: session.setDownloadPath() has no effect', 'Session handlers that do nothing warn once: ' + warnings);
   const creates = () => calls.filter(args => args[0] === 'browser.create').length, before = new Set(api.all());
   calls.length = 0;
   for (const url of ['file:///etc/hosts', 'data:text/html,x', ...Array(10).fill('https://many.test/')]) events.push({ view: contents.id, event: { type: 'window-open', url } });

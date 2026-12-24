@@ -27,6 +27,8 @@ pub(crate) use gpu::scene::Scene;
 pub use gpu::scene::{Backdrop, BlendMode, ColorMatrix, Glass, PaintEffect, Space};
 pub use gpu::scene::{Planes, RenderImage, Stream, Surface};
 pub use input::*;
+#[cfg(target_os = "macos")]
+pub use platform::PACE_HIDDEN;
 pub use platform::{
   CARET_BLINK, Timer, WindowChange, WindowControl, WindowId, WindowOptions, WindowState, activate,
   before_exit, caret_blink, control_size, native, post_main, post_main_after, prewarm, quit,

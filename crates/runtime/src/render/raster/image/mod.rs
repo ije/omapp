@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "macos"))]
 pub mod avif;
 
+use crate::web::net::scheme;
 use anyhow::Context;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -658,9 +659,17 @@ pub fn decode_at(
   }
   let (image, frames) = decode_frames(bytes)?;
   let natural = [image.size().width as u32, image.size().height as u32];
-  let Some([width, height]) = smaller(natural, want).filter(|_| frames.is_none()) else {
-    return Ok((image, natural, frames));
-  };
+  Ok(match smaller(natural, want).filter(|_| frames.is_none()) {
+    Some(size) => (shrink(&image, size), natural, None),
+    None => (image, natural, frames),
+  })
+}
+
+pub(crate) fn shrink(
+  image: &renderer::RenderImage,
+  [width, height]: [u32; 2],
+) -> renderer::RenderImage {
+  let natural = [image.size().width as u32, image.size().height as u32];
   // Each pixel is the mean of the pixels it covers, weighted by alpha.
   let [from_width, from_height] = natural.map(|side| side as usize);
   let (source, [width, height]) = (image.bytes(), [width as usize, height as usize]);
@@ -696,8 +705,7 @@ pub fn decode_at(
     }
     (y, ty) = (end, ty + 1);
   }
-  let image = renderer::RenderImage::new(width as u32, height as u32, out);
-  Ok((image, natural, None))
+  renderer::RenderImage::new(width as u32, height as u32, out)
 }
 
 #[cfg(target_os = "macos")]
@@ -928,7 +936,7 @@ pub(crate) fn url_file(
     let base = base?;
     let url = base.join(source).ok()?;
     match url.scheme() {
-      "http" | "https" => Some(String::from(url).into()),
+      name if scheme::web(name) || scheme::handled(name) => Some(String::from(url).into()),
       _ => crate::bundle::local_path(assets, base, &url),
     }
   })
@@ -945,9 +953,11 @@ static REMOTE: Mutex<Option<Remote>> = Mutex::new(None);
 
 // The URL of a path that `url_file()` made for a remote file.
 pub(crate) fn remote(path: &std::path::Path) -> Option<&str> {
-  path
-    .to_str()
-    .filter(|path| path.starts_with("http://") || path.starts_with("https://"))
+  path.to_str().filter(|path| {
+    path
+      .split_once("://")
+      .is_some_and(|(name, _)| scheme::web(name) || scheme::handled(name))
+  })
 }
 
 // Runs `job` on an image thread when `read()` has the file of `path`: at once, or after the download of a remote file.

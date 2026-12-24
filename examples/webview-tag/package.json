@@ -1,0 +1,10 @@
+{
+  "name": "webview-tag",
+  "productName": "Webview Tag",
+  "private": true,
+  "main": "main.ts",
+  "scripts": {
+    "dev": "omapp dev",
+    "build": "omapp build"
+  }
+}

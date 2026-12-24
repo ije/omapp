@@ -1,6 +1,7 @@
 use super::context::{Binding, CLIPBOARD, NATIVE, REFLOW, UNPAINTED, binding};
 use super::{Host, WORKER_PAGE, link::Target, window};
 use crate::jsc::{self, Ptr, Role, encoding, payload};
+use crate::web::net::scheme;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Write, path::PathBuf};
@@ -18,7 +19,7 @@ pub(super) fn access(role: Role, op: &str) -> Result<()> {
     None => match op {
       "log" => ALL,
       "info" | "cwd" | "chdir" => NODE,
-      "window" | "quit" | "focus" | "webRequest" => MAIN,
+      "window" | "quit" | "focus" | "webRequest" | "protocol" => MAIN,
       _ => 0,
     },
     Some((service, rest)) => match service {
@@ -462,6 +463,8 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
   }))
 }
 
+// Whether the default session has a permission handler.
+static PERMISSIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(test)]
 thread_local! { pub(crate) static HOST_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
@@ -500,6 +503,14 @@ pub(super) fn dispatch(
       },
     );
   }
+  // The file of an asset of the build. In development it is the source file.
+  if op == "web.assetPath" {
+    let host = host.try_borrow().context("Host is busy")?;
+    let path = values[0]
+      .as_str()
+      .and_then(|name| host.app.assets.get(name));
+    return Ok(path.map_or(Value::Null, |path| path.to_string_lossy().into()));
+  }
   if op == "node.flushCompileCache" {
     if let Some(cache) = binding.cache.get() {
       cache.flush(&binding.api);
@@ -514,6 +525,15 @@ pub(super) fn dispatch(
     let mut host = host.try_borrow_mut().context("Host is busy")?;
     let host = &mut *host;
     if op == "create" {
+      let arguments = args[0]["arguments"].take();
+      // The names of the two ends of the bridge between the preload and the page.
+      let mut secret = [0; 16];
+      getrandom::fill(&mut secret)?;
+      let secret = u128::from_ne_bytes(secret);
+      let bridge = format!(
+        "globalThis.__omappNames=['omapp-{secret:x}-a','omapp-{secret:x}-b'];\n{}\n",
+        include_str!("../../js/electron/guest-bridge.js")
+      );
       for key in ["preload", "pageScript"] {
         let Some(value) = args[0].get_mut(key) else {
           continue;
@@ -537,10 +557,22 @@ pub(super) fn dispatch(
           "Wrong web view script type"
         );
         *value = if key == "preload" {
-          format!("{}\n{source}", include_str!("../../js/electron/guest.js")).into()
+          format!(
+            "{bridge}globalThis.__omappArguments={};\n{}\n__omappStart(()=>{{{source}\n}})",
+            if arguments.is_array() {
+              &arguments
+            } else {
+              &serde_json::Value::Null
+            },
+            include_str!("../../js/electron/guest.js")
+          )
+          .into()
         } else {
           source.into()
         };
+      }
+      if args[0]["preload"].is_string() {
+        args[0]["bridge"] = (bridge + include_str!("../../js/electron/guest-page.js")).into();
       }
     }
     return host
@@ -557,12 +589,27 @@ pub(super) fn dispatch(
       "pty" => node.pty.call(op, values),
       "child" => {
         // Descriptors of `fs` are handles of this context. The child gets the files behind them.
+        #[cfg(unix)]
+        let mut copies = Vec::new();
         if matches!(op, "spawn" | "sync")
           && let Some(stdio) = args[2]["stdio"].as_array_mut()
         {
-          for fd in stdio {
+          for (index, fd) in stdio.iter_mut().enumerate() {
             if let Some(id) = fd.as_u64() {
               *fd = node.files.raw(id).into();
+            }
+            #[cfg(not(unix))]
+            let _ = index;
+            #[cfg(unix)]
+            if let Some(id) = fd["socket"].as_u64() {
+              use std::os::fd::AsRawFd;
+              let copy = web.borrow().tcp.descriptor(id)?;
+              // As in Node.js, the standard streams of the child block.
+              if index < 3 {
+                socket2::SockRef::from(&copy).set_nonblocking(false)?;
+              }
+              *fd = copy.as_raw_fd().into();
+              copies.push(copy);
             }
           }
         }
@@ -949,6 +996,43 @@ pub(super) fn dispatch(
         .ask(|answer| crate::host::link::ToMain::Open(id, args.clone(), answer))?
         .into_value(),
     )
+  } else if let (Role::Renderer(id), "dom.webviewSend" | "dom.webviewAsk") = (role, op) {
+    // A call of a `<webview>` element: its key, the method, the arguments and the id of an answer that comes later.
+    anyhow::ensure!(
+      values[0].is_u64() && values[1].is_string() && values[2].is_array(),
+      "Invalid web view request"
+    );
+    let link = host.try_borrow().context("Host is busy")?.link.clone();
+    let link = link.context("The main process is unavailable")?;
+    if op == "dom.webviewSend" {
+      link.event("webview", id, Some(args), "omapp:webview");
+      return Ok(serde_json::Value::Null);
+    }
+    let args = json!(["webview", args]);
+    Ok(
+      link
+        .ask(|answer| crate::host::link::ToMain::Open(id, args, answer))?
+        .into_value(),
+    )
+  } else if (role, op) == (Role::Main, "app.permissions") {
+    PERMISSIONS.store(values[0] == true, std::sync::atomic::Ordering::Relaxed);
+    Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.permission") = (role, op) {
+    // Whether the page must wait for an answer of the permission handlers of the default session.
+    if !PERMISSIONS.load(std::sync::atomic::Ordering::Relaxed) {
+      return Ok(false.into());
+    }
+    anyhow::ensure!(
+      values[0].is_u64()
+        && matches!(values[1].as_str(), Some("request" | "check"))
+        && values[2].is_string()
+        && values[3].is_object(),
+      "Invalid permission request"
+    );
+    let link = host.try_borrow().context("Host is busy")?.link.clone();
+    let link = link.context("The main process is unavailable")?;
+    link.event("permission", id, Some(args), "omapp:permission");
+    Ok(true.into())
   } else if let (Role::Renderer(_), "dom.primary") = (role, op) {
     // The primary selection of Linux: a text sets it, and null reads it.
     #[cfg(target_os = "linux")]
@@ -1133,7 +1217,8 @@ impl Host {
             ffmpeg,
           )?;
         } else if let Some(url) = args[1].as_str() {
-          if url.starts_with("http:") || url.starts_with("https:") {
+          let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+          if scheme::web(scheme) || scheme::handled(scheme) {
             media.open(node, Source::Url(url), video, ffmpeg)?;
           } else {
             let path = crate::bundle::local_file(&self.app.assets, state.base.as_ref(), url)?
@@ -1390,15 +1475,20 @@ impl Host {
         let http = self.app.features.has(crate::bundle::Feature::HttpImport);
         let parse = |text: &str| std::rc::Rc::new(crate::css::sheet::Stylesheet::parse(text));
         let sheet = match (args[1].as_str(), args[2].as_str()) {
-          (_, Some(text)) => http.then(|| parse(text)),
+          (Some(url), Some(text)) => {
+            let custom = url
+              .split_once(':')
+              .is_some_and(|(name, _)| scheme::handled(name));
+            (http || custom).then(|| parse(text))
+          }
           (None, _) => None,
           (Some(url), _) => {
             let base = state.base.as_ref().context("Missing page URL")?;
             let url = base.join(url)?;
             if let Some(sheet) = state.linked.get(url.as_str()) {
               Some(sheet.clone())
-            } else if matches!(url.scheme(), "http" | "https") {
-              if http {
+            } else if scheme::web(url.scheme()) || scheme::handled(url.scheme()) {
+              if http || !scheme::web(url.scheme()) {
                 return Ok(json!("remote"));
               }
               None
@@ -1717,6 +1807,13 @@ impl Host {
           )?,
         }
         Ok(Value::Null)
+      }
+      "protocol" => {
+        ensure!(
+          matches!(role, Role::Main) && !crate::web::worker::in_worker(),
+          "Only main can handle protocols"
+        );
+        scheme::call(self.link.as_ref(), args)
       }
       "window" | "quit" | "focus" => {
         ensure!(

@@ -55,6 +55,8 @@ props! {
     MACOS_GLASS_TINT_COLOR "-macos-glass-tint-color" "<color>",
     TERMINAL_BLACK "-terminal-black" inherited "auto|<color>",
     TERMINAL_BLUE "-terminal-blue" inherited "auto|<color>",
+    TERMINAL_BOLD_BRIGHT "-terminal-bold-bright" inherited "auto|true|false",
+    TERMINAL_BOLD_WEIGHT "-terminal-bold-weight" inherited "auto|normal|bold|<number>",
     TERMINAL_BRIGHT_BLACK "-terminal-bright-black" inherited "auto|<color>",
     TERMINAL_BRIGHT_BLUE "-terminal-bright-blue" inherited "auto|<color>",
     TERMINAL_BRIGHT_CYAN "-terminal-bright-cyan" inherited "auto|<color>",
@@ -63,9 +65,13 @@ props! {
     TERMINAL_BRIGHT_RED "-terminal-bright-red" inherited "auto|<color>",
     TERMINAL_BRIGHT_WHITE "-terminal-bright-white" inherited "auto|<color>",
     TERMINAL_BRIGHT_YELLOW "-terminal-bright-yellow" inherited "auto|<color>",
+    TERMINAL_CURSOR_BLINK "-terminal-cursor-blink" inherited "auto|on|off",
+    TERMINAL_CURSOR_INACTIVE_STYLE "-terminal-cursor-inactive-style" inherited "auto|outline|block|bar|underline|none",
+    TERMINAL_CURSOR_STYLE "-terminal-cursor-style" inherited "auto|block|bar|underline",
     TERMINAL_CYAN "-terminal-cyan" inherited "auto|<color>",
     TERMINAL_GREEN "-terminal-green" inherited "auto|<color>",
     TERMINAL_MAGENTA "-terminal-magenta" inherited "auto|<color>",
+    TERMINAL_MINIMUM_CONTRAST "-terminal-minimum-contrast" inherited "auto|<number>",
     TERMINAL_RED "-terminal-red" inherited "auto|<color>",
     TERMINAL_WHITE "-terminal-white" inherited "auto|<color>",
     TERMINAL_YELLOW "-terminal-yellow" inherited "auto|<color>",
@@ -1499,6 +1505,15 @@ pub(crate) const LOGICAL: [(Prop, Prop, Prop); 46] = [
     Prop::BORDER_BOTTOM_LEFT_RADIUS,
   ),
 ];
+
+/// Whether a property sets a color of `<terminal>`.
+pub(crate) fn terminal_color(name: &str) -> bool {
+  name.strip_prefix("-terminal-").is_some_and(|rest| {
+    !["bold-", "cursor-", "minimum-"]
+      .iter()
+      .any(|other| rest.starts_with(other))
+  })
+}
 
 #[cfg(test)]
 mod tests {

@@ -48,7 +48,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   const event=source=>{
     if(role!=='main')return{sender:emitter,senderId:0,ports:[]};
     const id=+source.slice(source.indexOf(':')+1),sender=hooks.contents?.(id)??null,processId=globalThis.process?.pid??0;
-    return{type:'frame',sender,senderFrame:sender?.mainFrame??{url:'',processId,routingId:1,send(){}},processId,frameId:1,ports:[],reply:(channel,...args)=>send(source,'event',0,channel,encode(args,source)),returnValue:undefined};
+    return{type:'frame',sender,senderFrame:sender?.mainFrame??{url:'',processId,routingId:1,send(){}},processId,frameId:sender?.mainFrame.routingId??1,ports:[],reply:(channel,...args)=>send(source,'event',0,channel,encode(args,source)),returnValue:undefined};
   };
   // As in Electron, a message goes to the `ipc` of its web contents first, then to `ipcMain`.
   // As in Electron, the web contents gets `ipc-message` or `ipc-message-sync` before them.
@@ -113,12 +113,13 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     return['pending'];
   };
   let lastRef=0;
-  const domListeners=new Map();
+  const domListeners=new Map(),pageObject=ref=>ref===-1?globalThis:ref?refs.get(ref):globalThis.document;
+  const input=value=>value!==null&&typeof value==='object'&&'$ref'in value?pageObject(value.$ref):value;
   const out=value=>{
     if(typeof value==='function')return{$method:1};
     if(Array.isArray(value))return value.map(out);
     if(value===null||typeof value!=='object'||Object.getPrototypeOf(value)===Object.prototype||hooks.session?.(value)!==undefined)return value;
-    let ref=refIds.get(value);
+    let ref=value===globalThis?-1:value===globalThis.document?0:refIds.get(value);
     if(ref===undefined){ref=++lastRef;refs.set(ref,value);refIds.set(value,ref);}
     return{$ref:ref};
   };
@@ -143,7 +144,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       if(typeof role!=='object'||!('renderer'in role)||sender!=='preload:'+role.renderer)throw new Error('DOM access is only available to the preload');
       const [op,ref,key,data]=value();
       if(op==='listen'||op==='unlisten'){
-        const object=ref?refs.get(ref):globalThis.document;
+        const object=pageObject(ref);
         const {listener,capture,once,passive}=data;
         const id=JSON.stringify([ref,key,listener,capture]);
         const previous=domListeners.get(id);
@@ -160,7 +161,22 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
         }
         return ['value',...encode(undefined,sender)];
       }
-      try{const object=ref?refs.get(ref):globalThis.document;if(op==='release'){for(const id of data){refIds.delete(refs.get(id));refs.delete(id);}return['value',...encode(undefined,sender)];}if(!object)throw new Error('Unknown DOM object');return['value',...encode(op==='set'?void(object[key]=data):out(op==='call'?object[key](...data):object[key]),sender)];}
+      try{
+        const object=pageObject(ref),result=()=>{
+          if(op==='release'){for(const id of data){refIds.delete(refs.get(id));refs.delete(id);}return;}
+          if(!object)throw new Error('Unknown DOM object');
+          if(op==='get')return out(object[key]);
+          if(op==='set'){object[key]=input(data);return;}
+          if(op==='call')return out(object[key](...data.map(input)));
+          if(op==='is')return object instanceof globalThis[key];
+          if(op==='static')return out(globalThis[key][data]);
+          if(op==='new')return out(new globalThis[key](...data.map(input)));
+          // An event of the preload realm: the page gets its own event of the same interface.
+          const {name,type,init}=data,Type=globalThis[name];
+          return object.dispatchEvent(new(Type?.prototype instanceof Event?Type:Event)(type,init));
+        };
+        return['value',...encode(result(),sender)];
+      }
       catch(error){return['thrown',...encode(error,sender)];}
     }
     if(kind==='call'){
@@ -209,6 +225,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     Object.assign(ipcRenderer,{postMessage:(channel,message,transfer=[])=>{send('main','post',0,channel,packet('main',message,transfer));},invoke:(channel,...args)=>{const result=new Promise(resolve=>resolve(rpc('main','invoke',channel,encode(args,'main'))));return queue.length?new Promise(resolve=>enqueue(()=>resolve(result))):result;},send:(channel,...args)=>send('main','event',0,channel,encode(args,'main')),sendSync:(channel,...args)=>answer(send('main','sync',0,channel,encode(args,'main')),'main')});
     // Page objects never enter the preload realm: the preload `document` is a proxy, and the page answers with clones and object handles.
     const remote=(...args)=>answer(send(page,'dom',0,null,encode(args,page)),page);
+    const refOf=new WeakMap(),pack=value=>value===globalThis?{$ref:-1}:refOf.has(value)?{$ref:refOf.get(value)}:value;
     const read=value=>Array.isArray(value)?value.map(read):value&&typeof value==='object'&&'$ref'in value?facade(value.$ref):value;
     // A facade with listeners stays alive, so the page keeps its ref.
     const listeners=new WeakMap(),held=new Map();
@@ -237,9 +254,57 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     };
     const released=new Set(),flush=()=>{if(!released.size)return;const ids=[...released];released.clear();try{remote('release',0,null,ids);}catch{}};
     const handles=new FinalizationRegistry(ref=>{if(facades.get(ref)?.deref())return;facades.delete(ref);if(released.add(ref).size===1)queueMicrotask(flush);});
-    const facade=ref=>{let proxy=facades.get(ref)?.deref();if(!proxy){proxy=new Proxy({},{get:(_,key)=>{if(typeof key!=='string'||key==='then')return undefined;if(key==='addEventListener'||key==='removeEventListener')return listen(ref,key==='removeEventListener');const value=remote('get',ref,key);return value?.$method?(...args)=>read(remote('call',ref,key,args)):read(value);},set:(_,key,value)=>{if(typeof key!=='string')return false;remote('set',ref,key,value);return true;}});facades.set(ref,new WeakRef(proxy));handles.register(proxy,ref);released.delete(ref);}return proxy;};
+    const invokeOn=(ref,key)=>(...args)=>read(remote('call',ref,key,args.map(pack)));
+    const dispatch=ref=>event=>{
+      if(refOf.has(event))return remote('call',ref,'dispatchEvent',[pack(event)]);
+      if(!(event instanceof Event))throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+      const init={bubbles:event.bubbles,cancelable:event.cancelable,composed:event.composed};
+      for(let type=Object.getPrototypeOf(event);type!==Event.prototype;type=Object.getPrototypeOf(type))for(const[key,{get}]of Object.entries(Object.getOwnPropertyDescriptors(type)))if(get)init[key]=event[key];
+      const allowed=remote('dispatch',ref,null,{name:event.constructor.name,type:event.type,init});
+      if(!allowed)event.preventDefault();
+      return allowed;
+    };
+    const facade=ref=>{
+      if(ref===-1)return globalThis;
+      let proxy=facades.get(ref)?.deref();
+      if(!proxy){
+        proxy=new Proxy({},{
+          get:(_,key)=>{
+            if(typeof key!=='string'||key==='then')return undefined;
+            if(key==='addEventListener'||key==='removeEventListener')return listen(ref,key==='removeEventListener');
+            if(key==='dispatchEvent')return dispatch(ref);
+            const value=remote('get',ref,key);
+            return value?.$method?invokeOn(ref,key):read(value);
+          },
+          set:(_,key,value)=>{if(typeof key!=='string')return false;remote('set',ref,key,pack(value));return true;},
+        });
+        refOf.set(proxy,ref);facades.set(ref,new WeakRef(proxy));handles.register(proxy,ref);released.delete(ref);
+      }
+      return proxy;
+    };
     globalThis.window??=globalThis;
+    // A preload runs only in the main frame.
+    globalThis.top=globalThis.parent=globalThis.frames=globalThis;
     Object.defineProperty(globalThis,'document',{get:()=>facade(0),configurable:true});
+    // As in Electron, the preload shares the window events and the DOM interfaces with the page. The errors of the preload realm stay in it.
+    const own=type=>/^(error|unhandledrejection|rejectionhandled)$/.test(type);
+    for(const name of['addEventListener','removeEventListener']){
+      const local=globalThis[name].bind(globalThis),shared=listen(-1,name==='removeEventListener');
+      globalThis[name]=(type,...rest)=>own(type)?local(type,...rest):shared(type,...rest);
+    }
+    const local=globalThis.dispatchEvent.bind(globalThis),shared=dispatch(-1);
+    globalThis.dispatchEvent=event=>own(event?.type)?local(event):shared(event);
+    for(const name of['getComputedStyle','getSelection','matchMedia','postMessage','scroll','scrollBy','scrollTo'])globalThis[name]=invokeOn(-1,name);
+    for(const name of['devicePixelRatio','innerHeight','innerWidth','outerHeight','outerWidth','pageXOffset','pageYOffset','screenX','screenY','scrollX','scrollY','visualViewport'])Object.defineProperty(globalThis,name,{get:()=>read(remote('get',-1,name)),configurable:true});
+    const html='Anchor Area Audio Body Button Canvas Details Dialog Div Embed FieldSet Form Head Heading HR Html IFrame Image Input Label Legend LI Link Media Meta OList Object OptGroup Option Output Paragraph Picture Pre Progress Quote Script Select Slot Source Span Style Table TableCell TableRow TableSection Template TextArea Title Track UList Video'.replace(/\w+/g,'HTML$&Element');
+    for(const name of`Node Element Document DocumentFragment ShadowRoot CharacterData Text Comment Attr Range Selection SVGElement SVGSVGElement UIEvent MouseEvent PointerEvent WheelEvent KeyboardEvent InputEvent FocusEvent TouchEvent DragEvent ClipboardEvent CompositionEvent TransitionEvent AnimationEvent HTMLElement ${html}`.split(' ')){
+      if(name in globalThis)continue;
+      const set=value=>{Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});return value;};
+      Object.defineProperty(globalThis,name,{configurable:true,set,get:()=>set(new Proxy(function(){},{
+        get:(_,key)=>key===Symbol.hasInstance?value=>refOf.has(value)&&remote('is',refOf.get(value),name):typeof key==='string'&&key!=='prototype'?read(remote('static',0,name,key)):undefined,
+        construct:(_,args)=>read(remote('new',0,name,args.map(pack))),
+      }))});
+    }
   }
   const webUtils=Object.freeze({getPathForFile(file){if(!(file instanceof File))throw new TypeError('Expected a File');const index=files.get(file);return index===undefined?'':call('bridge.file',index);}});
   const poll=internal.__omappBridgeDrain=()=>{if(queue.length)drain();};poll.pending=()=>pending.size>0||queue.length>0;poll.queued=()=>queue.length>0;

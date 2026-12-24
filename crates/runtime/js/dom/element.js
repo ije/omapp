@@ -659,10 +659,11 @@ class Element extends Node {
     if (this._shadow) throw new DOMException('Shadow root already exists', 'NotSupportedError');
     if (!['open', 'closed'].includes(options.mode)) throw new TypeError('Invalid shadow mode');
     if (
-      this.namespaceURI !== XHTML ||
-      !/^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span|[a-z][a-z0-9._]*-[a-z0-9._-]*)$/.test(
-        this.localName
-      )
+      (this.namespaceURI !== XHTML ||
+        !/^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span|[a-z][a-z0-9._]*-[a-z0-9._-]*)$/.test(
+          this.localName
+        )) &&
+      !(this instanceof HTMLWebViewElement)
     )
       throw new DOMException(`<${this.localName}> cannot have a shadow root`, 'NotSupportedError');
     const root = docView.createDocumentFragment();

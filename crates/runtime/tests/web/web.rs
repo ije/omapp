@@ -20,6 +20,9 @@ fn web_apis_in_every_context() {
         ..Default::default()
       },
     );
+    // A preload shares the window events of its page.
+    let _page = matches!(role, Role::Preload(_))
+      .then(|| JsContext::new(api.clone(), host.clone(), Role::Renderer(1)).unwrap());
     let engine = JsContext::new(api.clone(), host, role).unwrap();
     for script in [
       include_str!("web.js"),
@@ -504,14 +507,11 @@ fn runtime_imports_follow_features() {
     "42"
   );
   assert!(run(defaults, Role::Main, &http).contains("httpImport"));
-  assert!(
-    run(
-      omapp_runtime::bundle::Features::default(),
-      Role::Main,
-      "import('file:///x.js')"
-    )
-    .contains("Cannot import")
-  );
+  // Main loads files from disk only with `jsExecute`.
+  let file = "import('file:///x.js')";
+  let missing = run(omapp_runtime::bundle::Features::default(), Role::Main, file);
+  assert!(missing.contains("Cannot find module"), "{missing}");
+  assert!(run(defaults, Role::Main, file).contains("Cannot import"));
 }
 
 #[test]

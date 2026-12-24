@@ -550,6 +550,7 @@ impl Builder {
       followed: false,
       dead: false,
       views: Vec::new(),
+      guests: Vec::new(),
       resolved: serde_json::Map::new(),
       dynamic_require: false,
       error: None,
@@ -1342,6 +1343,8 @@ struct Linker<'a, 'b> {
   // Inside a branch that the build mode turns off, like `if (process.env.NODE_ENV === 'development')`.
   dead: bool,
   views: Vec<oxc_span::Span>,
+  // The `webPreferences` of the `will-attach-webview` listeners.
+  guests: Vec<oxc_semantic::SymbolId>,
   error: Option<anyhow::Error>,
   // Whether app code names a system web view. In packages only a JSX call that makes an `<iframe>` counts,
   // because React DOM and others name all HTML tags.
@@ -1900,6 +1903,17 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
     {
       self.requires.push(local.symbol_id());
     }
+    if let [Argument::StringLiteral(event), listener] = call.arguments.as_slice()
+      && event.value == "will-attach-webview"
+      && let Some(preferences) = match listener {
+        Argument::ArrowFunctionExpression(listener) => listener.params.items.get(1),
+        Argument::FunctionExpression(listener) => listener.params.items.get(1),
+        _ => None,
+      }
+      && let BindingPattern::BindingIdentifier(name) = &preferences.pattern
+    {
+      self.guests.push(name.symbol_id());
+    }
     let callee = match &call.callee {
       Expression::Identifier(name) => Some(name.name.as_str()),
       Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
@@ -2239,6 +2253,42 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           }
         }
       }
+      if self.builder.realm == Realm::Main
+        && let Expression::AssignmentExpression(assignment) = &mut *expression
+        && let AssignmentTarget::StaticMemberExpression(member) = &assignment.left
+        && member.property.name == "preload"
+        && let Expression::Identifier(object) = &member.object
+        && self
+          .scoping
+          .get_reference(object.reference_id())
+          .symbol_id()
+          .is_some_and(|symbol| self.guests.contains(&symbol))
+      {
+        let mut values = vec![&mut assignment.right];
+        while let Some(value) = values.pop() {
+          if let Expression::ConditionalExpression(choice) = value {
+            let ConditionalExpression {
+              consequent,
+              alternate,
+              ..
+            } = &mut **choice;
+            values.extend([consequent, alternate]);
+          } else if let Some(path) = self.local_path(value) {
+            let path = resolve_file(
+              &path,
+              entry_fields(false, false),
+              Some(&self.builder.shared),
+            )
+            .with_context(|| format!("Cannot find the preload {}", path.display()))?;
+            self.cacheable = false;
+            let index = self.builder.shared.chunk(path, Realm::Guest)?;
+            let name = self
+              .allocator
+              .alloc_str(&format!("app:///script-{index}.js"));
+            *value = Expression::new_string_literal(value.span(), name, None, &self.ast);
+          }
+        }
+      }
       if let Expression::NewExpression(url) = expression
         && url.callee.is_specific_id("URL")
         && let [
@@ -2258,6 +2308,16 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let value = self.allocator.alloc_str(&asset);
         url.arguments[0] =
           Expression::new_string_literal(specifier.span, value, None, &self.ast).into();
+      }
+      // Pages have no Node.js globals, as with esbuild and Vite, so packages take their browser code.
+      if matches!(self.builder.realm, Realm::Renderer | Realm::GuestPage)
+        && let Expression::UnaryExpression(unary) = &*expression
+        && unary.operator == UnaryOperator::Typeof
+        && let Expression::Identifier(name) = &unary.argument
+        && matches!(name.name.as_str(), "__dirname" | "__filename")
+        && self.global(name)
+      {
+        *expression = Expression::new_string_literal(span, "undefined", None, &self.ast);
       }
       if !self.commonjs
         && let Expression::Identifier(name) = expression
@@ -2780,7 +2840,9 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let dep = match self.builder.locate(base, specifier, require) {
           Ok((path, inline)) => self.builder.visit((path, inline, None))?,
           Err(error)
-            if !in_packages(self.path) || error.is::<super::resolve::MissingPrebuild>() =>
+            // An addon that is not built for this platform, like one of a workspace package, fails when the code runs.
+            if !in_packages(self.path) && !(require && specifier.ends_with(".node"))
+              || error.is::<super::resolve::MissingPrebuild>() =>
           {
             return Err(error.context(format!(
               "Cannot resolve {specifier:?} imported in {}",

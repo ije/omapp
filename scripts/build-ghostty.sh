@@ -64,7 +64,8 @@ fi
 # Zig reads no MSYS paths.
 native() { if [[ $system == windows ]]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
-# The snapshot, search and glyph parts are not used by the terminal element. The other features only add
+# The search and glyph parts are not used by the terminal element. The snapshot part reads the normal screen
+# behind the alternate screen. The other features only add
 # exports, which the linker drops. ReleaseSmall would save 0.5 MB, but it reads output 16% to 39% slower.
 options=(
   --prefix "$(native "$output")"
@@ -74,7 +75,7 @@ options=(
   -Doptimize=ReleaseFast
   -Dstrip=true
   -Dcpu=baseline
-  -Dvt-features=-snapshot,-search,-glyph-protocol
+  -Dvt-features=-search,-glyph-protocol
 )
 [[ $system == macos ]] && options+=("-Dtarget=$arch-macos.13.0")
 # Rust links with the MSVC linker.

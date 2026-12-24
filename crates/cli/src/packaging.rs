@@ -205,53 +205,133 @@ pub fn package_app(
             })
           {
             if included {
-              copies.push((source.clone(), relative));
+              copies.push((source.clone(), relative, false));
             }
             directories.push((source, path));
           }
         } else if included || strict.contains(&path) {
-          copies.push((source, relative));
+          copies.push((source, relative, false));
         }
       }
     }
   }
-  // Resources can include a separate dependency tree for a helper process.
-  if let Some(resources) = package.get("extraResources") {
-    let mut pending = Vec::new();
-    for item in resources
-      .as_array()
-      .context("extraResources must be an array")?
-    {
-      let name = item.as_str().context("extraResources must be paths")?;
-      let path = base.join(name);
-      let source = path
-        .canonicalize()
-        .with_context(|| format!("Missing resource {name}"))?;
-      ensure!(
-        source.starts_with(&root)
-          && source != root
-          && !source.starts_with(&output)
-          && !output.starts_with(&source)
-          && !path.is_symlink(),
-        "Invalid resource path: {name}"
-      );
-      pending.push(source);
-    }
-    while let Some(source) = pending.pop() {
-      let relative = source.strip_prefix(&root)?.to_owned();
-      if relative.components().any(|part| part.as_os_str() == ".git") {
+  // Resources can include a separate dependency tree for a helper process. An item is a path, which keeps its place,
+  // or `{ from, to, filter }` of electron-builder. `extraFiles` go beside the resources: into `Contents` on macOS.
+  let base = base.canonicalize()?;
+  let (platform_key, node_platform) = match target.platform {
+    "macos" => ("mac", "darwin"),
+    "windows" => ("win", "win32"),
+    platform => (platform, platform),
+  };
+  for (key, beside) in [("extraResources", false), ("extraFiles", true)] {
+    for resources in [&package[key], &package[platform_key][key]] {
+      if resources.is_null() {
         continue;
       }
-      if fs::symlink_metadata(&source)?.is_dir() {
-        for entry in fs::read_dir(&source)? {
-          pending.push(entry?.path());
+      for item in resources
+        .as_array()
+        .with_context(|| format!("{key} must be an array"))?
+      {
+        let expand = |text: &str| {
+          text
+            .replace("${arch}", target.arch)
+            .replace("${platform}", node_platform)
+        };
+        let from = item.as_str().or(item["from"].as_str()).map(expand);
+        let from = from.with_context(|| format!("{key} must be paths or objects with `from`"))?;
+        let path = base.join(&from);
+        let source = path
+          .canonicalize()
+          .with_context(|| format!("Missing resource {from}"))?;
+        // A `from` can go through a link of a package manager, as `node_modules/pkg` of pnpm.
+        let inside = match item.is_object() {
+          true => Path::new(&from).components().all(|part| {
+            matches!(
+              part,
+              std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+          }),
+          false => source.starts_with(&base) && !path.is_symlink(),
+        };
+        ensure!(
+          inside && source != base && !source.starts_with(&output) && !output.starts_with(&source),
+          "Invalid resource path: {from}"
+        );
+        let to: std::path::PathBuf = match item.get("to") {
+          Some(to) => expand(
+            to.as_str()
+              .with_context(|| format!("{key} `to` must be a path"))?,
+          )
+          .into(),
+          None if item.is_object() => from.clone().into(),
+          None => source
+            .strip_prefix(&root)
+            .with_context(|| format!("Invalid resource path: {from}"))?
+            .to_owned(),
+        };
+        // `./` and `.` name the folder itself.
+        let to: std::path::PathBuf = to
+          .components()
+          .filter(|part| *part != std::path::Component::CurDir)
+          .collect();
+        ensure!(
+          to.components()
+            .all(|part| matches!(part, std::path::Component::Normal(_))),
+          "{key} `to` must stay inside the app: {}",
+          to.display()
+        );
+        let filter = list_of(&item["filter"]);
+        let filter = filter
+          .iter()
+          .map(|rule| {
+            let rule = rule
+              .as_str()
+              .with_context(|| format!("{key} `filter` must be globs"))?;
+            Ok(match rule.strip_prefix('!') {
+              Some(rule) => (rule, false),
+              None => (rule, true),
+            })
+          })
+          .collect::<Result<Vec<_>>>()?;
+        // A filter that starts with an exclusion takes all other files.
+        let rest = filter.first().is_none_or(|(_, include)| !include);
+        let mut pending = vec![(source, to, String::new())];
+        while let Some((source, to, path)) = pending.pop() {
+          if to.components().any(|part| part.as_os_str() == ".git") {
+            continue;
+          }
+          if fs::symlink_metadata(&source)?.is_dir() {
+            for entry in fs::read_dir(&source)? {
+              let entry = entry?;
+              let name = entry.file_name();
+              let path = match path.as_str() {
+                "" => name.to_string_lossy().into_owned(),
+                path => format!("{path}/{}", name.to_string_lossy()),
+              };
+              pending.push((entry.path(), to.join(name), path));
+            }
+            if !filter.is_empty() || to.as_os_str().is_empty() {
+              continue;
+            }
+          } else if !path.is_empty()
+            && !filter
+              .iter()
+              .rev()
+              .find(|(rule, _)| {
+                crate::bundler::glob(rule.as_bytes(), path.as_bytes())
+                  || crate::bundler::glob(format!("{rule}/**").as_bytes(), path.as_bytes())
+              })
+              .map_or(rest, |(_, include)| *include)
+          {
+            continue;
+          }
+          copies.push((source, to, beside));
         }
       }
-      copies.push((source, relative));
     }
-    copies.sort_unstable();
-    copies.dedup();
   }
+  copies.sort_unstable();
+  copies.dedup();
   let stage = tempfile::Builder::new()
     .prefix(".omapp-build-")
     .tempdir_in(out.parent().unwrap())?;
@@ -562,8 +642,13 @@ pub fn package_app(
     ensure!(!destination.exists(), "{name} conflicts with a build file");
     bytes += fs::copy(source, destination)? as usize;
   }
-  for (source, relative) in copies {
-    let destination = assets.join(&relative);
+  let beside_assets = if target.platform == "macos" {
+    app_directory.join("Contents")
+  } else {
+    assets.clone()
+  };
+  for (source, relative, beside) in copies {
+    let destination = if beside { &beside_assets } else { &assets }.join(&relative);
     let kind = fs::symlink_metadata(&source)?.file_type();
     ensure!(
       kind.is_file() || kind.is_dir(),
@@ -738,10 +823,15 @@ pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> R
     run(command.arg(path))
   };
   // Nested code must be signed before the code that contains it, so the deepest files go first.
+  // The signature of the app is the one of its executable, which the link in the output folder names.
+  let main = fs::read_dir(out)?
+    .flatten()
+    .find_map(|entry| Some(out.join(fs::read_link(entry.path()).ok()?)));
   let mut nested = Vec::new();
   let mut folders = vec![
     app.join("Contents/Frameworks"),
     app.join("Contents/Resources"),
+    app.join("Contents/MacOS"),
   ];
   while let Some(folder) = folders.pop() {
     for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -749,7 +839,7 @@ pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> R
       let kind = entry.file_type()?;
       if kind.is_dir() {
         folders.push(path);
-      } else if kind.is_file() {
+      } else if kind.is_file() && Some(&path) != main.as_ref() {
         let mut magic = [0; 4];
         if std::io::Read::read_exact(&mut fs::File::open(&path)?, &mut magic).is_ok()
           && matches!(
@@ -1172,6 +1262,74 @@ mod tests {
       "{}",
       icon.len()
     );
+  }
+
+  #[test]
+  fn resources_can_move_and_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("dist");
+    let runtime = std::env::current_exe().unwrap();
+    let target = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap();
+    for file in [
+      format!("tools/{}/helper", target.arch),
+      "tools/skip.map".into(),
+      "tools/docs/a.md".into(),
+      "tools/docs/b.txt".into(),
+    ] {
+      let file = dir.path().join(file);
+      fs::create_dir_all(file.parent().unwrap()).unwrap();
+      fs::write(file, "x").unwrap();
+    }
+    let store = tempfile::tempdir().unwrap();
+    fs::write(store.path().join("linked"), "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(store.path(), dir.path().join("package")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(store.path(), dir.path().join("package")).unwrap();
+    let build = |package: &str| {
+      fs::write(dir.path().join("package.json"), package).unwrap();
+      let files = BBTreeMap::from([("app.js".into(), String::new())]);
+      package_app(&out, &files, &runtime, dir.path(), target, None, None)
+    };
+    build(
+      r#"{
+        "extraResources": [
+          "tools/docs/b.txt",
+          {"from": "package", "to": "."},
+          {"from": "tools/${arch}", "to": "bin", "filter": ["helper"]},
+          {"from": "tools", "to": "all", "filter": ["!*.map", "!docs/*.txt"]}
+        ],
+        "extraFiles": [{"from": "tools/${arch}/helper", "to": "MacOS/helper-tool"}]
+      }"#,
+    )
+    .unwrap();
+    let (resources, beside) = if cfg!(target_os = "macos") {
+      (
+        out.join("App.app/Contents/Resources"),
+        out.join("App.app/Contents"),
+      )
+    } else {
+      (out.clone(), out.clone())
+    };
+    let helper = format!("all/{}/helper", target.arch);
+    for (file, exists) in [
+      ("tools/docs/b.txt", true),
+      ("bin/helper", true),
+      ("linked", true),
+      (helper.as_str(), true),
+      ("all/docs/a.md", true),
+      ("all/docs/b.txt", false),
+      ("all/skip.map", false),
+    ] {
+      assert_eq!(resources.join(file).is_file(), exists, "{file}");
+    }
+    assert!(beside.join("MacOS/helper-tool").is_file());
+    let error = build(r#"{"extraResources": [{"from": "tools", "to": "../out"}]}"#).unwrap_err();
+    assert!(error.to_string().contains("inside the app"), "{error}");
+    for from in [r#""package""#, r#"{"from": "../"}"#] {
+      let error = build(&format!(r#"{{"extraResources": [{from}]}}"#)).unwrap_err();
+      assert!(error.to_string().contains("Invalid resource"), "{error}");
+    }
   }
 
   #[test]

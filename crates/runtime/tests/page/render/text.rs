@@ -2221,3 +2221,27 @@ fn pre_line_drops_spaces_around_breaks_across_nodes_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn ranges_measure_the_text_under_an_ellipsis() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const widths = await run(`[...document.querySelectorAll('div')].map(div => {
+          const range = new Range();
+          range.selectNodeContents(div);
+          const part = new Range();
+          part.setStart(div.firstChild, 2);
+          part.setEnd(div.firstChild, 12);
+          return [range, part].map(range => range.getBoundingClientRect().width.toFixed(1)).join();
+        })`);
+        // Like Chrome, the ellipsis doesn't change the places of the text.
+        if (widths[0] !== widths[1]) fail('widths: ' + widths.join(' '));
+        "#,
+    &[(
+      "page.html",
+      "<style>div{font:16px sans-serif;white-space:nowrap;width:60px}#a{overflow:hidden;text-overflow:ellipsis}</style><div id=a>Browse your issues</div><div>Browse your issues</div>",
+    )],
+  );
+}

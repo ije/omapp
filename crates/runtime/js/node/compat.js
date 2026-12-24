@@ -131,8 +131,159 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
     Dispatcher, Agent, Client, Pool, Headers, Request, Response, FormData, WebSocket: globalThis.WebSocket, EventSource, fetch: (...args) => fetch(...args), getGlobalDispatcher: () => global, setGlobalDispatcher: value => { global = value; },
     request: (url, options = {}) => { const target = new URL(url); return (options.dispatcher ?? global).request({ ...options, origin: target.origin, path: options.path ?? target.pathname + target.search }); },
   };
+  // The V8 serialization format, version 15, which Node.js uses for `v8.serialize()` and `serialization: 'advanced'`.
+  // Views are host objects, as in Node.js. `ipc` adds the tag that Node.js puts before them in IPC messages.
+  const viewTypes = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, DataView, Buffer, BigInt64Array, BigUint64Array, globalThis.Float16Array];
+  const errorTypes = { E: EvalError, R: RangeError, F: ReferenceError, S: SyntaxError, T: TypeError, U: URIError };
+  const serialize = (root, ipc = false) => {
+    let out = Buffer.allocUnsafeSlow(256), at = 0;
+    const ids = new Map();
+    const grow = size => { if (at + size > out.length) { const next = Buffer.allocUnsafeSlow(Math.max(out.length * 2, at + size)); out.copy(next, 0, 0, at); out = next; } };
+    const tag = text => { grow(1); out[at++] = text.charCodeAt(0); };
+    const varint = value => { grow(5); while (value > 127) { out[at++] = value & 127 | 128; value >>>= 7; } out[at++] = value; };
+    const double = value => { grow(8); at = out.writeDoubleLE(value, at); };
+    const string = text => {
+      if (!/[^\x00-\xff]/.test(text)) { tag('"'); varint(text.length); grow(text.length); at += out.latin1Write(text, at); return; }
+      const size = text.length * 2;
+      let width = 1; for (let rest = size; rest > 127; rest >>>= 7) width++;
+      if (at + 1 + width & 1) tag('\0');
+      tag('c'); varint(size); grow(size); at += out.ucs2Write(text, at);
+    };
+    const bigint = value => {
+      const digits = []; for (let rest = value < 0n ? -value : value; rest; rest >>= 64n) digits.push(rest & 0xffffffffffffffffn);
+      varint(digits.length * 16 | (value < 0n ? 1 : 0)); grow(digits.length * 8);
+      for (const digit of digits) at = out.writeBigUInt64LE(digit, at);
+    };
+    const properties = (object, keys) => { let count = 0; for (const key of keys) if (Object.hasOwn(object, key)) { const first = key.charCodeAt(0); if (first > 47 && first < 58 && String(key >>> 0) === key) write(key >>> 0); else string(key); write(object[key]); count++; } return count; };
+    const uncloneable = value => { throw new DOMException(`${typeof value === 'symbol' ? String(value) : typeof value === 'function' ? value : Object.prototype.toString.call(value).replace('[object ', '#<').replace(']', '>')} could not be cloned.`, 'DataCloneError'); };
+    const write = value => {
+      if (value === undefined) return tag('_');
+      if (value === null) return tag('0');
+      if (value === true) return tag('T');
+      if (value === false) return tag('F');
+      if (typeof value === 'number') { if ((value | 0) === value && !Object.is(value, -0)) { tag('I'); varint((value << 1 ^ value >> 31) >>> 0); } else { tag('N'); double(value); } return; }
+      if (typeof value === 'string') return string(value);
+      if (typeof value === 'bigint') { tag('Z'); return bigint(value); }
+      if (typeof value !== 'object') uncloneable(value);
+      const id = ids.get(value);
+      if (id !== undefined) { tag('^'); return varint(id); }
+      ids.set(value, ids.size);
+      if (ArrayBuffer.isView(value)) {
+        const index = value.constructor === Buffer ? 10 : viewTypes.findIndex(type => type && value instanceof type);
+        tag('\\'); if (ipc) varint(0); varint(index); varint(value.byteLength); grow(value.byteLength);
+        out.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength), at); at += value.byteLength;
+      } else if (Array.isArray(value)) {
+        const length = value.length, keys = Object.keys(value), sparse = length > 0 && keys[length - 1] !== String(length - 1);
+        tag(sparse ? 'a' : 'A'); varint(length);
+        if (!sparse) for (let index = 0; index < length; index++) if (index in value) write(value[index]); else tag('-');
+        const count = properties(value, sparse || keys.length > length || keys.length && String(keys.length - 1) !== keys.at(-1) ? sparse ? keys : keys.filter(key => !(key >>> 0 < length && String(key >>> 0) === key)) : []);
+        tag(sparse ? '@' : '$'); varint(count); varint(length);
+      } else if (value instanceof Date) { tag('D'); double(value.getTime()); }
+      else if (value instanceof Map) { const entries = [...value]; tag(';'); for (const [key, item] of entries) { write(key); write(item); } tag(':'); varint(entries.length * 2); }
+      else if (value instanceof Set) { const entries = [...value]; tag('\''); for (const item of entries) write(item); tag(','); varint(entries.length); }
+      else if (value instanceof RegExp) { tag('R'); string(value.source); varint([...'gimyusdv'].reduce((flags, flag, index) => value.flags.includes(flag) ? flags | 1 << index : flags, 0)); }
+      else if (value instanceof ArrayBuffer) {
+        if (value.detached) throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError');
+        tag(value.resizable ? '~' : 'B'); varint(value.byteLength); if (value.resizable) varint(value.maxByteLength); grow(value.byteLength); out.set(new Uint8Array(value), at); at += value.byteLength;
+      } else if (value instanceof Error) {
+        tag('r');
+        const type = Object.keys(errorTypes).find(key => errorTypes[key].name === value.name), message = Object.getOwnPropertyDescriptor(value, 'message'), cause = Object.getOwnPropertyDescriptor(value, 'cause');
+        if (type) tag(type);
+        if (message && 'value' in message) { tag('m'); string(String(message.value)); }
+        if (typeof value.stack === 'string') { tag('s'); string(value.stack); }
+        if (cause && 'value' in cause) { tag('c'); write(cause.value); }
+        tag('.');
+      } else if (value instanceof Boolean) tag(value.valueOf() ? 'y' : 'x');
+      else if (value instanceof Number) { tag('n'); double(value.valueOf()); }
+      else if (value instanceof BigInt) { tag('z'); bigint(value.valueOf()); }
+      else if (value instanceof String) { tag('s'); string(value.valueOf()); }
+      else if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet || value instanceof WeakRef || value instanceof Symbol || value instanceof SharedArrayBuffer) uncloneable(value);
+      else { tag('o'); const count = properties(value, Object.keys(value)); tag('{'); varint(count); }
+    };
+    grow(2); out[at++] = 255; out[at++] = 15;
+    write(root);
+    return out.subarray(0, at);
+  };
+  const deserialize = (input, ipc = false) => {
+    const bytes = Buffer.from(input.buffer ?? input, input.byteOffset ?? 0, input.byteLength), objects = [], end = Symbol();
+    let at = 0;
+    const invalid = () => { throw new Error('Unable to deserialize cloned data.'); };
+    const varint = () => { let value = 0, shift = 0, byte; do { if (at >= bytes.length) invalid(); byte = bytes[at++]; if (shift < 32) value |= (byte & 127) << shift; shift += 7; } while (byte > 127); return value >>> 0; };
+    const take = size => { if (size > bytes.length - at) invalid(); at += size; return at - size; };
+    const next = () => { let byte; do { if (at >= bytes.length) invalid(); byte = bytes[at++]; } while (byte === 0); return String.fromCharCode(byte); };
+    const keep = value => { objects.push(value); return value; };
+    const bigint = () => { const field = varint(); let value = 0n; const size = field >>> 1, start = take(size); if (size % 8) invalid(); for (let index = size - 8; index >= 0; index -= 8) value = value << 64n | bytes.readBigUInt64LE(start + index); return field & 1 ? -value : value; };
+    const text = (kind = next()) => {
+      const size = varint(), start = take(size);
+      return kind === '"' ? bytes.latin1Slice(start, start + size) : kind === 'c' ? bytes.ucs2Slice(start, start + size) : kind === 'S' ? bytes.utf8Slice(start, start + size) : invalid();
+    };
+    const properties = (object, stop) => { for (let key; (key = read(stop)) !== end;) { if (typeof key !== 'string' && typeof key !== 'number') invalid(); const value = read(); if (key === '__proto__') Object.defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true }); else object[key] = value; } varint(); return object; };
+    const copy = (start, size) => bytes.buffer.slice(bytes.byteOffset + start, bytes.byteOffset + start + size);
+    const read = stop => {
+      const kind = next();
+      if (kind === stop) return end;
+      switch (kind) {
+        case '_': return undefined;
+        case '0': return null;
+        case 'T': return true;
+        case 'F': return false;
+        case 'I': { const value = varint(); return value >>> 1 ^ -(value & 1); }
+        case 'U': return varint();
+        case 'N': return bytes.readDoubleLE(take(8));
+        case 'Z': return bigint();
+        case '"': case 'c': case 'S': return text(kind);
+        case '^': { const id = varint(); return id < objects.length ? objects[id] : invalid(); }
+        case 'o': return properties(keep({}), '{');
+        case 'A': {
+          const length = varint();
+          if (length > bytes.length - at) invalid();
+          const array = keep(new Array(length));
+          for (let index = 0; index < length; index++) { const value = read('-'); if (value !== end) array[index] = value; }
+          properties(array, '$'); varint(); return array;
+        }
+        case 'a': { const array = keep([]); array.length = varint(); properties(array, '@'); varint(); return array; }
+        case 'D': return keep(new Date(bytes.readDoubleLE(take(8))));
+        case 'y': case 'x': return keep(Object(kind === 'y'));
+        case 'n': return keep(Object(bytes.readDoubleLE(take(8))));
+        case 'z': return keep(Object(bigint()));
+        case 's': return keep(Object(text()));
+        case 'R': { const source = text(), flags = varint(); return keep(new RegExp(source, [...'gimyusdv'].filter((_, index) => flags & 1 << index).join(''))); }
+        case ';': { const map = keep(new Map()); for (let key; (key = read(':')) !== end;) map.set(key, read()); varint(); return map; }
+        case '\'': { const set = keep(new Set()); for (let item; (item = read(',')) !== end;) set.add(item); varint(); return set; }
+        case 'B': case '~': {
+          const size = varint(), maxByteLength = kind === '~' ? varint() : undefined, start = take(size);
+          let buffer = copy(start, size);
+          if (kind === '~') { const fixed = buffer; buffer = new ArrayBuffer(size, { maxByteLength }); new Uint8Array(buffer).set(new Uint8Array(fixed)); }
+          keep(buffer);
+          if (bytes[at] !== 86) return buffer;
+          at++;
+          const type = { b: Int8Array, B: Uint8Array, C: Uint8ClampedArray, w: Int16Array, W: Uint16Array, d: Int32Array, D: Uint32Array, h: globalThis.Float16Array, f: Float32Array, F: Float64Array, q: BigInt64Array, Q: BigUint64Array, '?': DataView }[next()] ?? invalid(), offset = varint(), length = varint();
+          varint();
+          return keep(new type(buffer, offset, length / (type.BYTES_PER_ELEMENT ?? 1)));
+        }
+        case 'r': {
+          const slot = objects.push(undefined) - 1;
+          let type = Error, message, stack, cause = end;
+          for (let part; (part = next()) !== '.';) if (part === 'm') message = text(); else if (part === 's') stack = text(); else if (part === 'c') cause = read(); else type = errorTypes[part] ?? invalid();
+          const error = objects[slot] = new type(message, cause === end ? undefined : { cause });
+          Object.defineProperty(error, 'stack', { value: stack, writable: true, configurable: true });
+          return error;
+        }
+        case '\\': {
+          if (ipc && varint() !== 0) { const slot = objects.push(undefined) - 1; return objects[slot] = read(); }
+          const type = viewTypes[varint()] ?? invalid(), size = varint(), start = take(size);
+          return keep(type === Buffer ? Buffer.from(copy(start, size)) : new type(copy(start, size)));
+        }
+        default: return invalid();
+      }
+    };
+    if (bytes[at] === 255) { at++; if (varint() > 15) invalid(); }
+    return read();
+  };
   const v8 = {
     getHeapStatistics() { const rss = process.memoryUsage.rss(); return { total_heap_size: rss, total_heap_size_executable: 0, total_physical_size: rss, total_available_size: 0, used_heap_size: rss, heap_size_limit: 0, malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0, number_of_native_contexts: 1, number_of_detached_contexts: 0, total_global_handles_size: 0, used_global_handles_size: 0, external_memory: 0 }; },
+    // JavaScriptCore has one heap, without the spaces of V8.
+    getHeapSpaceStatistics() { const { heapTotal, heapUsed } = process.memoryUsage(); return [{ space_name: 'old_space', space_size: heapTotal, space_used_size: heapUsed, space_available_size: Math.max(heapTotal - heapUsed, 0), physical_space_size: heapTotal }]; },
     getHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },
     writeHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },
     setFlagsFromString() {},
@@ -141,8 +292,8 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
     isStringOneByteRepresentation(text) { if (typeof text !== 'string') throw Object.assign(new TypeError(`The "content" argument must be of type string. Received type ${typeof text} (${String(text)})`), { code: 'ERR_INVALID_ARG_TYPE' }); return !/[^\x00-\xff]/.test(text); },
     // As in Node.js without NODE_V8_COVERAGE, they do nothing.
     takeCoverage() {}, stopCoverage() {},
-    serialize: value => Buffer.from(JSON.stringify(value)),
-    deserialize: bytes => JSON.parse(Buffer.from(bytes).toString()),
+    serialize: value => serialize(value),
+    deserialize: bytes => { if (!ArrayBuffer.isView(bytes) && !(bytes instanceof ArrayBuffer)) throw Object.assign(new TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView'), { code: 'ERR_INVALID_ARG_TYPE' }); return deserialize(bytes); },
   };
   // These modules exist so that imports build. Their calls that need a feature of Node.js that omapp lacks throw.
   const unsupported = (name, code = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', message = `${name}() is not supported`) => function() { throw Object.assign(new Error(message), { code }); };
@@ -162,8 +313,10 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
   const notAvailable = unsupported('', 'ERR_INSPECTOR_NOT_AVAILABLE', 'Inspector is not available');
   const inspector = { open: notAvailable, close() {}, url: () => undefined, waitForDebugger: unsupported('', 'ERR_INSPECTOR_NOT_ACTIVE', 'Inspector is not active'), console,
     Session: class Session extends EventEmitter { connect() { notAvailable(); } connectToMainThread() { notAvailable(); } post() { notAvailable(); } disconnect() {} } };
+  // Its Session has a post() that gives a Promise.
+  const inspectorPromises = { ...inspector, Session: class Session extends inspector.Session { async post() { notAvailable(); } } };
   // This process is always the primary. It can't fork workers.
   const cluster = Object.assign(new EventEmitter(), { isWorker: false, isPrimary: true, workers: {}, settings: {}, SCHED_NONE: 1, SCHED_RR: 2, schedulingPolicy: 2,
     setupPrimary(settings) { Object.assign(this.settings, settings); }, fork: unsupported('cluster.fork'), disconnect(callback) { if (callback) queueMicrotask(callback); } });
-  return { async_hooks, cluster, dgram, diagnostics_channel, http2, inspector, sea, undici, v8, EventEmitterAsyncResource };
+  return { async_hooks, cluster, dgram, diagnostics_channel, http2, inspector, inspectorPromises, sea, undici, v8, EventEmitterAsyncResource, wire: { serialize, deserialize } };
 };

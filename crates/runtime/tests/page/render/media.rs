@@ -1057,3 +1057,47 @@ fn image_changes_draw_and_frames_without_them_hash_no_images() {
     );
   }
 }
+
+// The colors come from Chrome.
+#[test]
+#[ignore = "requires the macOS window server"]
+fn svg_files_in_images_follow_object_fit_and_the_radius() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const shot = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
+        const [red, blue, white] = ['255,0,0', '0,0,255', '255,255,255'];
+        await appears(() => shot(50, 50), color => color === red || color === blue, 'the image');
+        for (const [what, x, y, want] of [
+          // 40x20, red on the left half, in boxes of 80x80.
+          ['fill', 5, 5, red], ['fill', 75, 75, blue],
+          ['contain', 105, 10, white], ['contain', 105, 40, red], ['contain', 175, 40, blue],
+          ['cover', 235, 5, red], ['cover', 245, 75, blue],
+          ['none', 310, 40, white], ['none', 325, 35, red], ['none', 355, 45, blue],
+          ['position', 5, 105, red], ['position', 5, 150, white],
+          ['radius', 101, 101, white], ['radius', 130, 140, red], ['radius', 179, 179, white],
+        ]) {
+          const got = await shot(x, y);
+          if (got !== want) fail(what + ' at ' + x + ',' + y + ': ' + got);
+        }
+        "#,
+    &[(
+      "page.html",
+      &format!(
+        "<!doctype html><body style='margin:0;background:#fff'><style>img{{position:absolute;width:80px;height:80px}}</style>{}</body>",
+        [
+          "left:0;top:0",
+          "left:100px;top:0;object-fit:contain",
+          "left:200px;top:0;object-fit:cover",
+          "left:300px;top:0;object-fit:none",
+          "left:0;top:100px;object-fit:contain;object-position:0 0",
+          "left:100px;top:100px;border-radius:40px",
+        ]
+        .map(|style| format!(
+          "<img style='{style}' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='20' viewBox='0 0 40 20' preserveAspectRatio='none'%3E%3Cpath fill='red' d='M0 0h20v20H0z'/%3E%3Cpath fill='blue' d='M20 0h20v20H20z'/%3E%3C/svg%3E\">"
+        ))
+        .concat()
+      ),
+    )],
+  );
+}

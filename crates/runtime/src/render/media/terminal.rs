@@ -15,7 +15,61 @@ static HOST: Host = Host {
   wake,
   drop_waker,
   decode_png,
+  decode_image,
 };
+
+// Reads an image file of OSC 1337. The threads of a terminal call it too.
+extern "C" fn decode_image(
+  data: *const u8,
+  length: usize,
+  size: *mut u32,
+  output: *mut c_void,
+  alloc: Alloc,
+) -> bool {
+  use crate::render::raster::image;
+  let bytes = unsafe { std::slice::from_raw_parts(data, length) };
+  let of = |image: &renderer::RenderImage| [image.size().width as u32, image.size().height as u32];
+  if output.is_null() {
+    let natural = match bytes {
+      [b'G', b'I', b'F', b'8', _, _, a, b, c, d, ..] => {
+        let side = [[*a, *b], [*c, *d]].map(|side| u32::from(u16::from_le_bytes(side)));
+        image::fits(side[0] as usize, side[1] as usize).then_some(side)
+      }
+      // The header of the other images does not say enough.
+      _ => image::probe(bytes).or_else(|| Some(of(&image::decode_frames(bytes.into()).ok()?.0))),
+    };
+    let Some(natural) = natural else {
+      return false;
+    };
+    unsafe { size.copy_from(natural.as_ptr(), 2) };
+    return true;
+  }
+  let want = unsafe { [*size, *size.add(1)] };
+  let Ok((mut picture, natural, _)) = image::decode_at(bytes.into(), want) else {
+    return false;
+  };
+  // An animation keeps its size.
+  if of(&picture) == natural
+    && let Some(size) = image::smaller(natural, want)
+  {
+    picture = image::shrink(&picture, size);
+  }
+  let target = alloc(output, picture.bytes().len());
+  if target.is_null() {
+    return false;
+  }
+  let target = unsafe { std::slice::from_raw_parts_mut(target, picture.bytes().len()) };
+  for (to, &[b, g, r, a]) in target
+    .as_chunks_mut::<4>()
+    .0
+    .iter_mut()
+    .zip(picture.bytes().as_chunks::<4>().0)
+  {
+    *to = [r, g, b, a];
+  }
+  unsafe { size.copy_from(of(&picture).as_ptr(), 2) };
+  true
+}
 
 // Decodes a PNG image of the Kitty graphics protocol. The terminal keeps RGBA pixels, and its memory has
 // a limit, so `alloc` can return null.
@@ -108,7 +162,7 @@ struct Library {
   wheel: unsafe extern "C" fn(Raw, i32, u32, f64, f64),
   control: unsafe extern "C" fn(Raw, u32, f64),
   resize: unsafe extern "C" fn(Raw, u16, u16, u32, u32),
-  theme: unsafe extern "C" fn(Raw, *const u32, bool),
+  theme: unsafe extern "C" fn(Raw, *const u32, bool, u32, bool),
   poll: unsafe extern "C" fn(Raw, *mut c_void, Alloc) -> bool,
   woken: unsafe extern "C" fn(Raw) -> bool,
   version: unsafe extern "C" fn(Raw) -> u64,
@@ -116,8 +170,16 @@ struct Library {
   text: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc) -> bool,
   rows: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
   select: unsafe extern "C" fn(Raw, *const u32),
+  read: unsafe extern "C" fn(Raw, bool, f64, f64, bool, *mut c_void, Alloc) -> bool,
+  serialize: unsafe extern "C" fn(Raw, usize, *mut c_void, Alloc) -> bool,
+  link: unsafe extern "C" fn(Raw, u32, u32, *mut c_void, Alloc) -> bool,
+  track: unsafe extern "C" fn(Raw, u32) -> u32,
+  tracked: unsafe extern "C" fn(Raw, u32, bool) -> i64,
+  mark: unsafe extern "C" fn(Raw, u32, *const u32, usize),
+  list: unsafe extern "C" fn(Raw, u32, *const u32, usize),
   frame: unsafe extern "C" fn(Raw, *mut Frame) -> bool,
   image: unsafe extern "C" fn(Raw, u32, u64, *mut u32, *mut c_void, Alloc) -> bool,
+  file: unsafe extern "C" fn(Raw, u32, u32, *const u8, usize),
 }
 
 pub fn library_name(platform: &str) -> &'static str {
@@ -156,8 +218,16 @@ fn load() -> Result<Library> {
       text: *library.get(b"omapp_terminal_text\0")?,
       rows: *library.get(b"omapp_terminal_rows\0")?,
       select: *library.get(b"omapp_terminal_select\0")?,
+      read: *library.get(b"omapp_terminal_read\0")?,
+      serialize: *library.get(b"omapp_terminal_serialize\0")?,
+      link: *library.get(b"omapp_terminal_link\0")?,
+      track: *library.get(b"omapp_terminal_track\0")?,
+      tracked: *library.get(b"omapp_terminal_tracked\0")?,
+      mark: *library.get(b"omapp_terminal_mark\0")?,
+      list: *library.get(b"omapp_terminal_list\0")?,
       frame: *library.get(b"omapp_terminal_frame\0")?,
       image: *library.get(b"omapp_terminal_image\0")?,
+      file: *library.get(b"omapp_terminal_file\0")?,
     })
   }
 }
@@ -165,7 +235,23 @@ fn load() -> Result<Library> {
 pub(crate) const FOCUS: u32 = 0;
 pub(crate) const SCROLL_ROW: u32 = 8;
 pub(crate) const KILL: u32 = 7;
-pub(crate) const SCROLLBACK: u32 = 9;
+const SCROLLBACK: u32 = 9;
+const SCROLLBACK_LINES: u32 = 11;
+const FOLLOW: u32 = 12;
+const IMAGES: u32 = 13;
+const FILES: u32 = 14;
+const SCALE: u32 = 15;
+const ATTRIBUTES: u32 = 0;
+const SEPARATORS: u32 = 1;
+
+/// The options that a page can change, and their first values.
+const OPTIONS: [(&str, Value); 5] = [
+  ("scrollbackLines", Value::Null),
+  ("scrollOnInput", Value::Bool(true)),
+  ("deviceAttributes", Value::Null),
+  ("wordSeparators", Value::Null),
+  ("inlineImages", Value::Bool(true)),
+];
 
 pub(crate) struct Terminal {
   raw: NonNull<c_void>,
@@ -174,6 +260,8 @@ pub(crate) struct Terminal {
   size: [u16; 2],
   available: [u16; 2],
   pub(crate) limit: [u16; 2],
+  /// The size that the app gave, which the box of the element doesn't change.
+  pub(crate) held: Option<[u16; 2]>,
   /// The size of a cell in CSS pixels, and in the pixels that the program sees.
   cell: [f32; 2],
   cell_pixels: [u32; 2],
@@ -184,15 +272,26 @@ pub(crate) struct Terminal {
   focused: bool,
   /// The text that an input method composes.
   preedit: String,
+  /// The cell where an input method composes, in place of the cursor.
+  pub(crate) compose_at: Option<[u16; 2]>,
   /// Events from this side for the scripts.
   events: Vec<Value>,
   /// The contexts that have an object for the session: bit 0 is the page, and bit 1 is its preload script.
   worlds: u8,
+  /// The context that answers for image files.
+  reader: Option<usize>,
   title: Value,
   status: Value,
   wheel: f32,
   /// A call of the app can have made events since the last poll.
   touched: bool,
+  /// The session had a program. Its events come in a later task, and the ones of other sessions with the call that
+  /// causes them.
+  spawned: bool,
+  options: [Value; OPTIONS.len()],
+  last_mark: u32,
+  /// The last arguments of `theme`.
+  theme: Option<([u32; 19], bool, u32, bool)>,
   /// Counts the changes of what `info` gives from this side: the size, the title and the status.
   changes: u64,
 }
@@ -218,18 +317,25 @@ impl Terminal {
       size: [80, 24],
       available: [80, 24],
       limit: [u16::MAX; 2],
+      held: None,
       cell: [8., 16.],
       cell_pixels: [8, 16],
       scale: 0.,
       origin: [0.; 2],
       focused: false,
       preedit: String::new(),
+      compose_at: None,
       events: Vec::new(),
       worlds: 0,
+      reader: None,
       title: json!(""),
       status: json!([]),
       wheel: 0.,
       touched: false,
+      spawned: false,
+      options: OPTIONS.map(|option| option.1),
+      last_mark: 0,
+      theme: None,
       changes: 0,
     })
   }
@@ -246,7 +352,7 @@ impl Terminal {
       bytes
     };
     let (argv, env) = (list(argv), list(env));
-    self.touched = true;
+    (self.touched, self.spawned) = (true, true);
     let mut output = Output::default();
     let pid = unsafe {
       (self.library.spawn)(
@@ -270,7 +376,7 @@ impl Terminal {
     Ok(pid as u32)
   }
 
-  /// `kind` is 0 for typed input, 1 for a paste, and 2 for output of the program.
+  /// `kind` is 0 for typed input, 1 for a paste, 2 for output of the program, and 3 for old output.
   pub fn write(&mut self, kind: u32, bytes: &[u8]) {
     self.touched = true;
     unsafe { (self.library.write)(self.raw.as_ptr(), kind, bytes.as_ptr(), bytes.len()) };
@@ -285,8 +391,13 @@ impl Terminal {
   /// pixels at a scale. Returns whether the grid has a new size.
   pub fn fit(&mut self, origin: [f32; 2], available: [u16; 2], cell: [f32; 2], scale: f32) -> bool {
     self.origin = origin;
-    let size = [0, 1].map(|i| available[i].min(self.limit[i]));
+    let size = self
+      .held
+      .unwrap_or_else(|| [0, 1].map(|i| available[i].min(self.limit[i])));
     let resize = size != self.size || cell != self.cell || scale != self.scale;
+    if scale != self.scale {
+      self.control(SCALE, f64::from(scale));
+    }
     if !resize && available == self.available {
       return false;
     }
@@ -306,11 +417,118 @@ impl Terminal {
     true
   }
 
+  /// The cells of a size that have room in a box, or `None` when not one has.
+  pub(crate) fn cells(size: [f32; 2], cell: [f32; 2]) -> Option<([u16; 2], [f32; 2])> {
+    // Layout rounds the box to device pixels, so a box of `80ch` can be a little narrower than 80 cells.
+    (size[0] >= cell[0] && size[1] >= cell[1]).then(|| {
+      let cells = [0, 1].map(|axis| (size[axis] / cell[axis] + 0.1).clamp(1., 2000.) as u16);
+      (cells, cell)
+    })
+  }
+
+  /// Fits the grid outside a frame, to the cells that have room and their size, or else as in the last frame.
+  pub(crate) fn refit(&mut self, room: Option<([u16; 2], [f32; 2])>, ratio: f32) {
+    let (available, cell) = room.unwrap_or((self.available, self.cell));
+    let scale = if self.scale > 0. { self.scale } else { ratio };
+    self.fit(self.origin, available, cell, scale);
+  }
+
+  pub(crate) fn size(&self) -> [u16; 2] {
+    self.size
+  }
+
+  /// The cells that have room, and the size of a cell, as of the last frame.
+  pub(crate) fn room(&self) -> ([u16; 2], [f32; 2]) {
+    (self.available, self.cell)
+  }
+
+  /// There can be events for the scripts.
+  pub(crate) fn pending(&self) -> bool {
+    self.touched || !self.events.is_empty()
+  }
+
+  /// Reads an option, or sets it to `value`.
+  pub(crate) fn option(&mut self, name: &str, value: Option<&Value>) -> Result<Value> {
+    let index = OPTIONS
+      .iter()
+      .position(|option| option.0 == name)
+      .with_context(|| format!("Unknown terminal option: {name}"))?;
+    let Some(value) = value else {
+      return Ok(self.options[index].clone());
+    };
+    let value = if value.is_null() {
+      OPTIONS[index].1.clone()
+    } else {
+      value.clone()
+    };
+    match name {
+      "scrollbackLines" => {
+        let lines = match &value {
+          Value::Null => -1.,
+          value => value
+            .as_f64()
+            .filter(|lines| *lines >= 0.)
+            .context("scrollbackLines must be a row count")?,
+        };
+        self.control(SCROLLBACK_LINES, lines);
+      }
+      "scrollOnInput" => self.control(FOLLOW, f64::from(u8::from(value == true))),
+      "inlineImages" => self.control(IMAGES, f64::from(u8::from(value == true))),
+      _ => {
+        let (kind, list): (u32, Vec<u32>) = if name == "wordSeparators" {
+          let text = value.as_str().unwrap_or("");
+          // An empty cell always ends a word.
+          let end = (!value.is_null()).then_some(0);
+          (
+            SEPARATORS,
+            end.into_iter().chain(text.chars().map(u32::from)).collect(),
+          )
+        } else {
+          let codes = value.as_array().into_iter().flatten().map(|code| {
+            code
+              .as_u64()
+              .filter(|code| *code <= u16::MAX.into())
+              .map(|code| code as u32)
+          });
+          (
+            ATTRIBUTES,
+            codes
+              .collect::<Option<_>>()
+              .context("deviceAttributes must be numbers")?,
+          )
+        };
+        unsafe { (self.library.list)(self.raw.as_ptr(), kind, list.as_ptr(), list.len()) };
+      }
+    }
+    self.options[index] = value;
+    Ok(Value::Null)
+  }
+
+  /// Sets the context that answers for the image files that the program names, or none.
+  pub(crate) fn read_files(&mut self, reader: Option<usize>) {
+    self.reader = reader;
+    self.control(FILES, f64::from(u8::from(reader.is_some())));
+  }
+
+  /// Answers for an image file: `kind` is 0 to refuse it, 1 to read it here, and 2 for its bytes.
+  pub(crate) fn file(&mut self, id: u32, kind: u32, bytes: &[u8]) {
+    self.touched = true;
+    unsafe { (self.library.file)(self.raw.as_ptr(), id, kind, bytes.as_ptr(), bytes.len()) };
+  }
+
+  pub(crate) fn scrollback(&mut self, bytes: f64) {
+    self.control(SCROLLBACK, bytes);
+  }
+
   pub fn focus(&mut self, focused: bool) {
     if focused != self.focused {
       self.focused = focused;
       self.control(FOCUS, f64::from(u8::from(focused)));
     }
+  }
+
+  pub(crate) fn themed(&self) -> bool {
+    self.theme.is_some()
   }
 
   pub fn preedit(&self) -> &str {
@@ -400,6 +618,58 @@ impl Terminal {
     unsafe { (self.library.select)(self.raw.as_ptr(), cells.as_ptr()) };
   }
 
+  /// The JSON of the rows `start..end`. `None` when the normal screen can't be read.
+  pub(crate) fn read(
+    &mut self,
+    normal: bool,
+    start: f64,
+    end: f64,
+    styles: bool,
+  ) -> Option<String> {
+    let (found, json) = self.json(|library, raw, output| unsafe {
+      (library.read)(raw, normal, start, end, styles, output, alloc)
+    });
+    found.then(|| String::from_utf8_lossy(&json).into_owned())
+  }
+
+  /// VT text that restores the terminal.
+  pub(crate) fn serialize(&mut self, scrollback: usize) -> Option<String> {
+    let (done, text) = self
+      .json(|library, raw, output| unsafe { (library.serialize)(raw, scrollback, output, alloc) });
+    done.then(|| String::from_utf8_lossy(&text).into_owned())
+  }
+
+  /// The link of a cell: its URL, and the column and the row of its first and of its last cell.
+  pub(crate) fn link(&mut self, x: u32, y: u32) -> Result<Value> {
+    let (found, json) =
+      self.json(|library, raw, output| unsafe { (library.link)(raw, x, y, output, alloc) });
+    Ok(match found {
+      true => serde_json::from_slice(&json)?,
+      false => Value::Null,
+    })
+  }
+
+  /// Follows a row. Returns 0 when it is not there.
+  pub(crate) fn track(&mut self, row: u32) -> u32 {
+    unsafe { (self.library.track)(self.raw.as_ptr(), row) }
+  }
+
+  pub(crate) fn tracked(&mut self, id: u32, end: bool) -> i64 {
+    unsafe { (self.library.tracked)(self.raw.as_ptr(), id, end) }
+  }
+
+  /// Marks cells in place of the marks of `set`, or as a new set with 0. Returns the set.
+  pub(crate) fn mark(&mut self, set: u32, marks: &[[u32; 7]]) -> u32 {
+    let set = if set == 0 {
+      self.last_mark += 1;
+      self.last_mark
+    } else {
+      set
+    };
+    unsafe { (self.library.mark)(self.raw.as_ptr(), set, marks.as_ptr().cast(), marks.len()) };
+    set
+  }
+
   /// Events for the scripts, from this side and from the library. Returns whether the screen changed.
   fn poll(&mut self) -> (bool, Vec<Value>) {
     if !std::mem::take(&mut self.touched)
@@ -430,9 +700,23 @@ impl Terminal {
   }
 
   /// Sets the default colors: foreground, background, cursor and the 16 palette colors.
-  pub fn theme(&mut self, colors: &[u32; 19], dark: bool) {
+  /// `cursor` is 1 for a bar, 2 for a block and 3 for an underline, and 4 more when it blinks.
+  pub fn theme(&mut self, colors: &[u32; 19], dark: bool, cursor: u32, bold_bright: bool) {
+    let theme = Some((*colors, dark, cursor, bold_bright));
+    if self.theme == theme {
+      return;
+    }
+    self.theme = theme;
     self.touched = true;
-    unsafe { (self.library.theme)(self.raw.as_ptr(), colors.as_ptr(), dark) };
+    unsafe {
+      (self.library.theme)(
+        self.raw.as_ptr(),
+        colors.as_ptr(),
+        dark,
+        cursor,
+        bold_bright,
+      )
+    };
   }
 
   pub fn frame(&mut self, frame: &mut Frame) -> bool {
@@ -465,7 +749,11 @@ impl Terminal {
 
   /// Scrolls by a distance in CSS pixels, down when it is positive.
   pub fn wheel(&mut self, delta: f32, mods: u32, x: f32, y: f32) {
-    self.wheel += delta / self.cell[1];
+    self.wheel_rows(delta / self.cell[1], mods, x, y);
+  }
+
+  pub(crate) fn wheel_rows(&mut self, rows: f32, mods: u32, x: f32, y: f32) {
+    self.wheel += rows;
     let rows = self.wheel.trunc();
     if rows == 0. {
       return;
@@ -504,6 +792,15 @@ impl Terminals {
   /// The terminal that an element shows.
   pub fn shown(&mut self, node: usize) -> Option<&mut Terminal> {
     self.sessions.get_mut(self.views.get(&node)?)
+  }
+
+  /// The element that shows a session.
+  pub(crate) fn node(&self, session: u32) -> Option<usize> {
+    self
+      .views
+      .iter()
+      .find(|view| *view.1 == session)
+      .map(|view| *view.0)
   }
 
   /// The session that an element shows, with its terminal and the bar of the element. Without a session, the
@@ -563,20 +860,40 @@ impl Terminals {
   pub(crate) fn poll(&mut self, world: usize) -> (bool, Vec<Value>) {
     let mut dirty = false;
     for (session, terminal) in &mut self.sessions {
-      let (changed, events) = terminal.poll();
-      dirty |= changed;
-      for mut event in events {
-        if let Some(event) = event.as_array_mut() {
-          event.insert(0, json!(session));
-        }
-        for (world, events) in self.events.iter_mut().enumerate() {
-          if terminal.opened_in(world) {
-            events.push(event.clone());
-          }
+      dirty |= Self::collect(*session, terminal, &mut self.events);
+    }
+    (dirty, std::mem::take(&mut self.events[world]))
+  }
+
+  /// The events of a session without a program for the world that called it. The other world gets them in its next
+  /// task.
+  pub(crate) fn caused(&mut self, session: u32, world: usize) -> Vec<Value> {
+    let Some(terminal) = self.sessions.get_mut(&session).filter(|it| !it.spawned) else {
+      return Vec::new();
+    };
+    Self::collect(session, terminal, &mut self.events);
+    if !self.events[1 - world].is_empty() {
+      crate::jsc::Waker::current().wake();
+    }
+    self.events[world]
+      .extract_if(.., |event| event[0] == session)
+      .collect()
+  }
+
+  fn collect(session: u32, terminal: &mut Terminal, worlds: &mut [Vec<Value>; 2]) -> bool {
+    let (changed, events) = terminal.poll();
+    for mut event in events {
+      if let Some(event) = event.as_array_mut() {
+        event.insert(0, json!(session));
+      }
+      for (world, events) in worlds.iter_mut().enumerate() {
+        let asked = event[1] == "file" && terminal.reader != Some(world);
+        if terminal.opened_in(world) && !asked {
+          events.push(event.clone());
         }
       }
     }
-    (dirty, std::mem::take(&mut self.events[world]))
+    changed
   }
 
   /// Forgets an element that is gone. Its session stays.

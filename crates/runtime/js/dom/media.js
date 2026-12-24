@@ -69,11 +69,16 @@ const pickImage = image => {
   return [resolved(url), density];
 };
 class HTMLImageElement extends HTMLElement {
+  // Like Chrome, the fractional size of an SVG rounds.
+  _natural(axis) {
+    const side = this._dimensions?.[axis] ?? 0;
+    return Math[Number.isInteger(side) ? 'floor' : 'round'](side / this._density);
+  }
   get naturalWidth() {
-    return Math.floor((this._dimensions?.[0] ?? 0) / this._density);
+    return this._natural(0);
   }
   get naturalHeight() {
-    return Math.floor((this._dimensions?.[1] ?? 0) / this._density);
+    return this._natural(1);
   }
   // Without a box, Chrome gives the integer at the start of the attribute, else the natural size.
   get width() {
@@ -184,7 +189,7 @@ const resource = async (source, kind) => {
       return Uint8Array.fromBase64(source.slice(comma + 1));
   }
   if (/^(app|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
-  const response = await fetch(source);
+  const response = await internal.__omappLoad(source, 'image');
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
 };
@@ -686,10 +691,10 @@ class HTMLMediaElement extends HTMLElement {
       this._fire('suspend');
       return;
     }
-    // Remote files download while they play, with range requests. A `blob:` URL gives the bytes of its Blob, or the
+    // Files of the web and of `protocol.handle()` schemes download while they play, with range requests. A `blob:` URL gives the bytes of its Blob, or the
     // file that the user picked.
     const blob = this._source.startsWith('blob:') && blobs.objectURL(this._source);
-    this._stream = /^https?:/.test(this._source);
+    this._stream = !/^(data|blob|app|file):/.test(this._source);
     (this._stream
       ? Promise.resolve(this._source)
       : blob
@@ -1124,7 +1129,7 @@ class HTMLTrackElement extends HTMLElement {
     for (const cue of [...track._cues]) track._remove(cue);
     (/^(app|file):/.test(source)
       ? Promise.resolve().then(() => call('media.track', media?._id ?? this._id, source))
-      : fetch(source).then(response => {
+      : internal.__omappLoad(source, 'media').then(response => {
           if (!response.ok) throw new Error(`Track request failed: ${response.status}`);
           return response.text();
         })

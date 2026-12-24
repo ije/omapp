@@ -32,7 +32,7 @@ globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
   const empty = () => new NativeImage(Buffer.alloc(0), 0, 0);
   const result = value => new NativeImage(bytes(value), value.width, value.height);
   const decode = data => { try { return result(image({ op: 'decode' }, data)); } catch { return empty(); } };
-  const nativeImage = Object.freeze({
+  const nativeImage = {
     createEmpty: empty,
     createFromBuffer: buffer => buffer?.length ? decode(buffer) : empty(),
     createFromPath(path) {
@@ -49,7 +49,7 @@ globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
       const scale = Math.min(width / size.width, height / size.height, 1);
       return image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) });
     },
-  });
+  };
 
   const handlers = new Map(), standard = [];
   const key = scheme => String(scheme).toLowerCase();
@@ -76,25 +76,57 @@ globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
       return true;
     } catch { return false; }
   };
+  const drop = scheme => { call('protocol', 'unhandle', key(scheme)); return handlers.delete(key(scheme)); };
   const builtin = scheme => /^(https?|wss?|file|data|blob|about)$/.test(key(scheme));
-  const legacyProtocol = { isProtocolRegistered: scheme => handlers.has(key(scheme)) && !builtin(scheme), isProtocolIntercepted: scheme => handlers.has(key(scheme)) && builtin(scheme), unregisterProtocol: scheme => handlers.delete(key(scheme)), uninterceptProtocol: scheme => handlers.delete(key(scheme)) };
+  const legacyProtocol = { isProtocolRegistered: scheme => handlers.has(key(scheme)) && !builtin(scheme), isProtocolIntercepted: scheme => handlers.has(key(scheme)) && builtin(scheme), unregisterProtocol: drop, uninterceptProtocol: drop };
   for (const kind of ['', 'File', 'Buffer', 'String', 'Http', 'Stream']) legacyProtocol[`register${kind}Protocol`] = legacyProtocol[`intercept${kind}Protocol`] = (scheme, handler) => legacy(kind.toLowerCase() || 'free', scheme, handler);
-  const protocol = Object.freeze({
-    registerSchemesAsPrivileged(schemes) { if (ready()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready'); for (const { scheme, privileges } of schemes) { if (typeof scheme !== 'string') throw new TypeError('Expected a scheme'); if (privileges?.standard) standard.push(scheme); } },
+  const protocol = {
+    registerSchemesAsPrivileged(schemes) { if (ready()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready'); for (const { scheme, privileges } of schemes) { if (typeof scheme !== 'string') throw new TypeError('Expected a scheme'); if (privileges?.standard) standard.push(scheme); } call('protocol', 'privileges', schemes); },
     getStandardSchemes: () => [...standard],
-    handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); scheme = key(scheme); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); },
-    unhandle(scheme) { if (!handlers.delete(key(scheme))) throw new Error(`Failed to unregister protocol: ${scheme}`); },
+    handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); scheme = key(scheme); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); call('protocol', 'handle', scheme); },
+    unhandle(scheme) { if (!drop(scheme)) throw new Error(`Failed to unregister protocol: ${scheme}`); },
     isProtocolHandled: scheme => handlers.has(key(scheme)),
     ...legacyProtocol,
-  });
+  };
   const handled = input => { const url = typeof input === 'string' ? input : input?.url ?? String(input), scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase(); return scheme ? handlers.get(scheme) : undefined; };
+
+  // Answers the page requests that `web/net/scheme.rs` posts. `pull` goes on after the page took the chunks so far.
+  const serving = new Map();
+  const serve = async (id, { url, method, headers, body, cancel, pull }) => {
+    const open = serving.get(id);
+    if (pull) return open?.pull?.();
+    if (cancel) { serving.delete(id); open?.abort.abort(); open?.reader?.cancel().catch(() => {}); return open?.pull?.(); }
+    const state = { abort: new AbortController(), reader: null, pull: null };
+    serving.set(id, state);
+    try {
+      const handler = handled(url);
+      if (!handler) throw new Error('net::ERR_UNKNOWN_URL_SCHEME');
+      const response = await handler(new Request(url, { method, headers, body: body ? call('protocol', 'body', id) : undefined, signal: state.abort.signal }));
+      if (response === null || typeof response !== 'object') throw new TypeError(`The handler of ${url} gave no Response`);
+      if (response.type === 'error') throw new Error('net::ERR_FAILED');
+      if (!serving.has(id)) { response.body?.cancel().catch(() => {}); return; }
+      call('protocol', 'head', id, response.status, [...response.headers]);
+      if (response.body) for (const reader = state.reader = response.body.getReader();;) {
+        const { value, done } = await reader.read();
+        if (done || !serving.has(id)) break;
+        if (value.byteLength && !call('protocol', 'chunk', id, value)) await new Promise(resolve => state.pull = resolve);
+      }
+      call('protocol', 'end', id);
+    } catch (error) {
+      if (!serving.has(id)) return;
+      // The page gets only network errors, not the messages of main.
+      const known = /^net::ERR_/.test(error?.message);
+      if (!known) console.error('omapp: protocol.handle():', error);
+      call('protocol', 'fail', id, known ? error.message : 'net::ERR_UNEXPECTED');
+    } finally { serving.delete(id); }
+  };
 
   const autoUpdater = Object.assign(new EventEmitter(), {
     getFeedURL: () => '', setFeedURL() {}, quitAndInstall() {},
     checkForUpdates() { queueMicrotask(() => autoUpdater.emit('error', new Error('Could not get code signature for running application'))); },
   });
 
-  const desktopCapturer = Object.freeze({
+  const desktopCapturer = {
     async getSources({ types, thumbnailSize = { width: 150, height: 150 }, fetchWindowIcons = false }) {
       if (!Array.isArray(types) || !types.length || types.some(type => type !== 'screen' && type !== 'window'))
         throw new TypeError('Expected screen or window source types');
@@ -111,7 +143,7 @@ globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
       })));
     },
     isDisplayMediaSystemPickerAvailable: () => false
-  });
+  };
   // Crash reports are not collected.
   const crashReporter = Object.freeze({ start() {}, getLastCrashReport: () => null, getUploadedReports: () => [], getUploadToServer: () => false, setUploadToServer() {}, addExtraParameter() {}, removeExtraParameter() {}, getParameters: () => ({}) });
   class ClipboardItem {
@@ -159,5 +191,5 @@ globalThis.__omappElectron = (call, EventEmitter, ready, later) => {
   }
   const unsupportedTexture = () => { throw new Error('sharedTexture is not supported'); };
   const sharedTexture = Object.freeze({ importSharedTexture: unsupportedTexture, sendSharedTexture: async () => unsupportedTexture(), subtle: Object.freeze({ importSharedTexture: unsupportedTexture, sendSharedTexture: async () => unsupportedTexture() }) });
-  return { nativeImage, protocol, handled, autoUpdater, desktopCapturer, crashReporter, ClipboardItem, fileIcon, TouchBar, ShareMenu, pushNotifications, inAppPurchase, ServiceWorkerMain, sharedTexture };
+  return { nativeImage, protocol, handled, serve, autoUpdater, desktopCapturer, crashReporter, ClipboardItem, fileIcon, TouchBar, ShareMenu, pushNotifications, inAppPurchase, ServiceWorkerMain, sharedTexture };
 };

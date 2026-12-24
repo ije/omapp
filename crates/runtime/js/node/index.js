@@ -624,6 +624,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     return result ?? undefined;
   };
   const handles = new FinalizationRegistry(fd => { try { sync('close', fd); } catch {} });
+  // `fs.promises` also writes the chunks of a stream or another iterable.
+  const chunked = data => typeof data !== 'string' && !ArrayBuffer.isView(data) && (typeof data?.[Symbol.asyncIterator] === 'function' || typeof data?.[Symbol.iterator] === 'function');
   class FileHandle {
     #fd;
     constructor(fd) { this.#fd = fd; handles.register(this, fd, this); }
@@ -647,7 +649,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     async readv(buffers, position) { const list = vectors(buffers); return { bytesRead: scatter(list, bytes(await this.#call('read', list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)))), buffers }; }
     async writev(buffers, position) { return { bytesWritten: await this.#call('write', Buffer.concat(vectors(buffers)), offsetOrNull(position)), buffers }; }
     async readFile(o) { const { encoding, signal } = options(o); aborted(signal); const b = bytes(await this.#call('readFile', {})); aborted(signal); return encoding && encoding !== 'buffer' ? b.toString(encoding) : b; }
-    async writeFile(data, o) { const { encoding, signal } = options(o), bytes = view(data, encoding); let at = 0; do { aborted(signal); at += await this.#call('write', bytes.subarray(at, at + 1048576), null); } while (at < bytes.length); }
+    async writeFile(data, o) { if (chunked(data)) { for await (const part of data) await this.writeFile(part, o); aborted(options(o).signal); return; } const { encoding, signal } = options(o), bytes = view(data, encoding); let at = 0; do { aborted(signal); at += await this.#call('write', bytes.subarray(at, at + 1048576), null); } while (at < bytes.length); }
     async appendFile(data, o) { await this.writeFile(data, o); }
     async stat(options) { const result = await this.#call('fstat'); return options?.bigint ? new BigIntStats(result) : new Stats(result); }
     async sync() { await this.#call('fsync'); }
@@ -699,7 +701,14 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       try { const result = finish(name, await asyncCall(name, ...name === 'readFile' ? [args[0], { ...args[1], encoding: undefined }] : args), args); aborted(signal); return result; } catch (error) { throw failure(error, name, args); }
     };
     if (name === 'open') files.promises.open = async (...args) => new FileHandle(await task(...args));
-    else if (name.endsWith('File') && name !== 'copyFile') files.promises[name] = (file, ...args) => file instanceof FileHandle ? file[name](...args) : task(file, ...args);
+    else if (name.endsWith('File') && name !== 'copyFile') files.promises[name] = async (file, ...args) => {
+      if (file instanceof FileHandle) return file[name](...args);
+      if (name === 'readFile' || !chunked(args[0])) return task(file, ...args);
+      const o = options(args[1]);
+      aborted(o.signal);
+      const handle = await files.promises.open(file, o.flag ?? (name === 'writeFile' ? 'w' : 'a'), o.mode);
+      try { await handle.writeFile(args[0], o); } finally { await handle.close(); }
+    };
     else if (name[0] !== 'f' && name !== 'close') files.promises[name] = task;
     files[name] = (...args) => { const callback = name === 'close' && args.length < 2 ? () => {} : typeof args.at(-1) === 'function' ? args.pop() : undefined; prepare(name, args); if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); task(...args).then(result => result === undefined ? process.nextTick(callback, null) : process.nextTick(callback, null, result), error => process.nextTick(callback, error)); };
   }
@@ -1376,7 +1385,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     fileURLToPath(value, options) {
       if (typeof value !== 'string' && !(value instanceof URL)) throw typeError('path', 'of type string or an instance of URL', value);
       const url = typeof value === 'string' ? new URL(value) : value, win = options?.windows ?? windows;
-      if (url.protocol === 'app:') return path.join(info.appPath, decodeURIComponent(url.pathname));
+      if (url.protocol === 'app:') { const name = decodeURIComponent(url.pathname); return (!info.isPackaged && call('web.assetPath', name.slice(1))) || path.join(info.appPath, name); }
       if (url.protocol !== 'file:') throw error(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file');
       if (/%2f/i.test(url.pathname) || (win && /%5c/i.test(url.pathname))) throw Object.assign(error(TypeError, 'ERR_INVALID_FILE_URL_PATH', `File URL path must not include encoded ${win ? '\\ or /' : '/'} characters`), { input: url });
       if (!win) { if (url.hostname && url.hostname !== 'localhost') throw error(TypeError, 'ERR_INVALID_FILE_URL_HOST', `File URL host must be "localhost" or empty on ${info.platform}`); return decodeURIComponent(url.pathname); }

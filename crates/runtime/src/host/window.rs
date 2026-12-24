@@ -32,11 +32,16 @@ fn validate(args: &Value) -> Result<()> {
           "x" | "y" => position(value),
           "useContentSize" | "center" | "resizable" | "movable" | "minimizable" | "maximizable"
           | "closable" | "alwaysOnTop" | "fullscreen" | "show" | "frame" | "transparent"
-          | "hasShadow" | "focusable" | "modal" | "skipTaskbar" => value.is_boolean(),
+          | "hasShadow" | "focusable" | "modal" | "skipTaskbar" | "webviewTag" => {
+            value.is_boolean()
+          }
           "title" => value.is_string(),
           "preload" => value
             .as_str()
             .is_some_and(|name| name.starts_with("script-")),
+          "arguments" => value
+            .as_array()
+            .is_some_and(|values| values.iter().all(Value::is_string)),
           "opacity" => number(value, 0., 1.),
           "parent" => value.is_u64(),
           "vibrancy" => number(value, 0., 22.),
@@ -150,7 +155,10 @@ fn validate(args: &Value) -> Result<()> {
     ),
     "input" | "willChange" | "willNavigate" => ensure!(args[2].is_boolean(), "Expected a boolean"),
     "deliver" => ensure!(
-      matches!(args[2].as_str(), Some("filesPicked" | "selectPicked")) && args[3].is_array(),
+      matches!(
+        args[2].as_str(),
+        Some("filesPicked" | "selectPicked" | "webview" | "permission")
+      ) && args[3].is_array(),
       "Invalid page delivery"
     ),
     action @ ("executed" | "navigate") => bail!("Unsupported window action: {action}"),
