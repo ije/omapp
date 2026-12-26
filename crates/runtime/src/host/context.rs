@@ -1470,6 +1470,21 @@ mod tests {
   }
 
   #[test]
+  fn replaced_rows_with_wrappers_free_while_the_page_runs() {
+    let api = LightJs::load().unwrap();
+    let host = page_host(1, "<body><div id=list></div></body>");
+    let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
+    for _ in 0..100 {
+      page.eval("document.getElementById('list').innerHTML = '<p><b>a</b></p>'.repeat(200); document.querySelectorAll('p, b').forEach(node => node.firstChild); 1", "test").unwrap();
+      page.call("__omappDomSweep", &[]).unwrap();
+    }
+    let host = host.borrow().store.clone();
+    let host = host.borrow();
+    let used = host.pages[&1].doc.nodes.len() - host.pages[&1].state.tree.free_count();
+    assert!(used < 30_000, "{used}");
+  }
+
+  #[test]
   fn resize_observers_see_style_changes_after_the_next_layout() {
     let api = LightJs::load().unwrap();
     let host = page_host(

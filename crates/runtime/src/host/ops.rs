@@ -170,7 +170,10 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
     let result = run(buffers, &mut || {
       dispatch(&binding, op, args.take().unwrap_or_default())
     });
-    if let Role::Renderer(id) = binding.role {
+    // The sweep has just read all WeakRefs, so a GC in its release would free nothing. The next call reports.
+    if let Role::Renderer(id) = binding.role
+      && op != "dom.release"
+    {
       report_nodes(&binding, id);
     }
     return result;
