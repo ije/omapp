@@ -80,8 +80,13 @@ fn native_addons_values_callbacks_and_contexts() {
       "0:napi",
       "A transferred external buffer was freed"
     );
-    engine.eval("moved=null", "test").unwrap();
-    engine.collect_garbage();
+    // The GC of LightJS is conservative: a stale word can keep the last decoded buffer until the next decode.
+    engine
+      .eval(
+        "moved=null;new TextDecoder().decode(new Uint8Array(1))",
+        "test",
+      )
+      .unwrap();
     assert!(collect("addon.externalCount()-externals===1"));
     let wait = |done: &str| {
       (0..1000).any(|_| {
