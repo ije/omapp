@@ -808,13 +808,13 @@ impl LightJs {
   }
 
   // Runs FinalizationRegistry callbacks, async Wasm results and `Atomics.waitAsync()` results that are due.
-  // Returns true while work is still to come, which keeps a script or worker alive.
+  // Returns true if more work is due now. As in Node.js, a wait that is not over keeps no script alive.
   pub(crate) fn run_deferred(&self) -> bool {
     let mark = self.arena.mark();
     self.timed(|| self.pump());
     self.unwind(mark);
     self.release_memory();
-    self.next_event().is_finite()
+    self.next_event() == 0.
   }
 
   pub(crate) fn drain(&self) {

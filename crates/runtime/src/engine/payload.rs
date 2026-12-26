@@ -184,6 +184,9 @@ impl Payload {
 fn own(bytes: &mut Bytes) -> Bytes {
   if bytes.is_unique() {
     std::mem::take(bytes)
+  } else if shared(bytes).is_some() {
+    // The address stands for the shared object.
+    bytes.clone()
   } else {
     Bytes::copy_from_slice(bytes)
   }

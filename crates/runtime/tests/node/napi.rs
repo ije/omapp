@@ -81,6 +81,7 @@ fn native_addons_values_callbacks_and_contexts() {
       "A transferred external buffer was freed"
     );
     engine.eval("moved=null", "test").unwrap();
+    engine.collect_garbage();
     assert!(collect("addon.externalCount()-externals===1"));
     let wait = |done: &str| {
       (0..1000).any(|_| {

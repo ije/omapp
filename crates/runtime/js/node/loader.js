@@ -167,13 +167,13 @@ globalThis.__omappNodeLoader = ({ Module, fs, path, url: { fileURLToPath, pathTo
     return { module, edits: edits.sort((a, b) => a.start - b.start) };
   };
 
-  const helpers = Symbol.for('omapp.module');
+  const helpers = Symbol.for('omapp.module'), onDisk = url => /^(?:file|node):/.test(url);
   Object.defineProperty(Module, helpers, { value: {
     meta(meta) {
       const parent = meta.url;
       if (/^file:/.test(parent)) { meta.filename = fileURLToPath(parent); meta.dirname = path.dirname(meta.filename); }
       meta.resolve = specifier => resolve(String(specifier), parent);
-      return async (specifier, options) => { const url = resolve(`${specifier}`, parent, options?.with); return options === undefined ? import(url) : import(url, options); };
+      return async (specifier, options) => { const url = resolve(`${specifier}`, parent, options?.with); return options === undefined || onDisk(url) ? import(url) : import(url, options); };
     },
     value: url => values.get(url),
   } });
@@ -187,8 +187,11 @@ globalThis.__omappNodeLoader = ({ Module, fs, path, url: { fileURLToPath, pathTo
       let output = `const $omappImport=process.getBuiltinModule("node:module")[Symbol.for("omapp.module")].meta(import.meta);`, position = 0;
       const text = code.replace(/^#!/, '//');
       for (const { start, end, specifier, attributes } of scan(code).edits) {
-        output += text.slice(position, start) + (specifier === undefined ? '$omappImport' : JSON.stringify(resolve((0, eval)(specifier), url, attributes ? { type: attributes } : {})));
+        const target = specifier && resolve((0, eval)(specifier), url, attributes ? { type: attributes } : {});
+        output += text.slice(position, start) + (target ? JSON.stringify(target) : '$omappImport');
         position = end;
+        // This loader makes a script of each file, so the engine must not parse it as JSON.
+        if (attributes && onDisk(target)) position += /^\s*with\s*\{[^}]*\}/.exec(text.slice(end))[0].length;
       }
       return output + text.slice(position);
     }

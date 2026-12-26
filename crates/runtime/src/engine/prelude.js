@@ -77,7 +77,7 @@
     (message, code) => { const error = new Error(message); if (code !== undefined) error.code = code; return new Box(error); },
     value => new Box(open(value), true),
     () => new Box(create(null)),
-    buffer => new Box(new Bytes(buffer)),
+    value => { value = open(value); return new Box(value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Bytes(value) : value); },
     // The buffers of a payload go to the places of their `$omappBytes` markers. Views of one buffer share it.
     (text, buffers) => {
       open(buffers);
