@@ -83,7 +83,7 @@
       deep(buffers);
       const view = index => { const value = buffers[index]; return value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Bytes(value) : isView(value) ? new Bytes(value.buffer, value.byteOffset, value.byteLength) : value; };
       const fill = value => {
-        for (const key in value) {
+        for (const key of Object.keys(value)) {
           const item = value[key];
           if (typeof item !== 'object' || item === null) continue;
           if (item.$omappBytes !== undefined) value[key] = view(item.$omappBytes);

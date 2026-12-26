@@ -566,6 +566,25 @@ fn page_workers_load_files_of_the_app() {
   );
 }
 
+// The tags of the clone format are own keys, so names that a page adds to `Object.prototype` do not change a clone.
+#[test]
+fn clones_ignore_names_of_the_object_prototype() {
+  let (.., result) = offscreen_page(
+    r#"
+        const value = [{ x: 1 }, new Map([[1, new Date(5)]]), [, 2], undefined, -0, 7n, new Uint8Array([3])];
+        value.push(value[0]);
+        for (const key of 'abdhnprtu') {
+          let copy;
+          Object.prototype[key] = { b: 1 };
+          try { copy = structuredClone(value); } finally { delete Object.prototype[key]; }
+          same([copy[0].x, copy[1].get(1).getTime(), 0 in copy[2], copy[2][1], copy[3], Object.is(copy[4], -0), copy[5], copy[6][0], copy[7] === copy[0]].join(), '1,5,false,2,,true,7,3,true', key);
+        }
+        same(Object.getOwnPropertyDescriptor(globalThis, 'console').enumerable, false, 'console');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}
+
 // Resizable and growable buffers used to abort the process when a message brought them to another thread.
 #[test]
 fn resizable_buffers_cross_to_workers_and_back() {

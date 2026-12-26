@@ -1289,6 +1289,22 @@ mod tests {
       }
     }
     assert_eq!(page.eval("seen", "test").unwrap(), "window");
+    // The variables of a strict script are global, also if it uses `this`.
+    page
+      .eval_page(
+        "'use strict'; var one = this === globalThis; let two = 2; function three() {}",
+        "test",
+      )
+      .unwrap();
+    assert_eq!(
+      page
+        .eval_page(
+          "[one, two, typeof three, 'one' in globalThis].join()",
+          "test"
+        )
+        .unwrap(),
+      "true,2,function,true"
+    );
     assert_eq!(
       main.eval("String(globalThis.seen)", "test").unwrap(),
       "Timeout"

@@ -124,10 +124,11 @@
   // As in Node.js and Chrome, apps and loggers can replace the methods.
   // As in Chrome and Node.js, the console has an empty object as prototype and the tag `console`. Only Node.js has
   // `Console`. A context console has no `context()` and `createTask()`, as in Chrome.
-  globalThis.console = Object.defineProperty(Object.assign(Object.create({}), makeConsole(logLine, clearConsole), profiler, {
+  const contextConsole = Object.defineProperty(Object.assign(Object.create({}), makeConsole(logLine, clearConsole), profiler, {
     context(name) { return Object.assign(makeConsole(logLine, clearConsole), profiler); },
     createTask(name) { if (typeof name !== 'string' || !name) throw new Error('First argument must be a non-empty string.'); return { run: fn => fn() }; },
   }, nodeRole ? { Console } : {}), Symbol.toStringTag, { value: 'console', configurable: true });
+  Object.defineProperty(globalThis, 'console', { value: contextConsole, writable: true, configurable: true });
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as

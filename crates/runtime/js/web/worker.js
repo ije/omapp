@@ -227,7 +227,10 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     const portOf = item => typeof item === 'number' ? (received ??= buffers())[item]._moved() : MessagePort._remote(item);
     const visit = value => {
       if (value === null || typeof value !== 'object') return value;
-      if (value.d !== undefined) {
+      // An object has one own tag. A page can add other names to `Object.prototype`.
+      let tag;
+      for (tag in value) break;
+      if (tag === 'd') {
         const data = value.d;
         if (!Array.isArray(data)) throw cloneError();
         let pos = 0;
@@ -242,7 +245,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
             const result = new Array(tag);
             records.push(result);
             for (let i = 0; i < tag; i++) {
-              if (data[pos] !== null && typeof data[pos] === 'object' && data[pos].h) { pos++; continue; }
+              if (data[pos] !== null && typeof data[pos] === 'object' && Object.hasOwn(data[pos], 'h')) { pos++; continue; }
               const child = read();
               if (i in result) put(result, i, child); else result[i] = child;
             }
@@ -258,13 +261,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
         if (pos !== data.length) throw cloneError();
         return result;
       }
-      if (value.t !== undefined) {
+      if (tag === 't') {
         if (!Number.isInteger(value.t) || !Object.hasOwn(records, value.t)) throw cloneError();
         return records[value.t];
       }
-      if (value.u) return undefined;
-      if (value.b !== undefined) return BigInt(value.b);
-      if (value.n !== undefined) return value.n === '-0' ? -0 : Number(value.n);
+      if (tag === 'u') return undefined;
+      if (tag === 'b') return BigInt(value.b);
+      if (tag === 'n') return value.n === '-0' ? -0 : Number(value.n);
       const id = value.r;
       if (created.has(id)) return created.get(id);
       const node = wire.nodes[id]; let result;
@@ -310,7 +313,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       }
       if (node[0] === 'map') for (const [k, v] of node[1]) result.set(visit(k), visit(v));
       if (node[0] === 'set') for (const v of node[1]) result.add(visit(v));
-      if (node[0] === 'array') for (const v of node[1]) if (v !== null && typeof v === 'object' && v.h) result.length++; else result.push(visit(v));
+      if (node[0] === 'array') for (const v of node[1]) if (v !== null && typeof v === 'object' && Object.hasOwn(v, 'h')) result.length++; else result.push(visit(v));
       if (node[0] === 'object') for (const [k, v] of node[1]) put(result, k, visit(v));
       if (node[0] === 'error' && node.length > 4) Object.defineProperty(result, 'cause', { value: visit(node[4]), writable: true, configurable: true });
       return result;

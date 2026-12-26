@@ -160,7 +160,8 @@ impl Context {
       .timed(|| self.api.run(self.ctx, source(), url, false))
   }
 
-  // Runs a script of the app, with the scope as `this` if `scoped`.
+  // Runs a script of the app. If `scoped`, bundles and scripts of the runtime get the scope as `this`. The strict
+  // scripts of a page must run without the function of `scoped`, to keep their variables.
   pub(crate) fn evaluate(&self, source: &str, url: &str, scoped: bool) -> Result<Ptr, Ptr> {
     let (api, ctx) = (&self.api, self.ctx);
     let this = if scoped && !self.scope.is_null() {
@@ -173,7 +174,7 @@ impl Context {
         let function = api.run(ctx, source, url, true)?;
         return api.helper(ctx, Helper::Call, &[function, this]);
       }
-      if this != UNDEFINED && source.contains("this") {
+      if this != UNDEFINED && source.contains("this.__omapp") {
         let source = api.add(ctx, Data::Text(source.into()));
         return api.helper(ctx, Helper::Call, &[self.scoped, this, source]);
       }
