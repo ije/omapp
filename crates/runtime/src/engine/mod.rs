@@ -231,6 +231,14 @@ const HELPERS: usize = Helper::Number as usize + 1;
 struct Realm {
   ctx: Ptr,
   helpers: [ljs::ljs_ref; HELPERS],
+  modules: Box<Modules>,
+}
+
+// The modules that `import()` downloaded for a realm, by URL, and those that the loader did not find.
+#[derive(Default)]
+struct Modules {
+  found: RefCell<rustc_hash::FxHashMap<String, Box<Module>>>,
+  missing: RefCell<Vec<String>>,
 }
 
 struct Module {
@@ -250,9 +258,6 @@ pub struct LightJs {
   script: RefCell<Option<CString>>,
   // The owners of the memory that buffers of scripts use, by its address.
   external: RefCell<rustc_hash::FxHashMap<usize, Vec<(value::Release, Ptr)>>>,
-  // The modules that `import()` downloaded, by URL, and the last one that the loader did not find.
-  modules: RefCell<rustc_hash::FxHashMap<String, Box<Module>>>,
-  missing: RefCell<Option<String>>,
   // The realms that a context made.
   nested: RefCell<Vec<(Ptr, context::Context)>>,
   watch: Arc<Watch>,
@@ -388,9 +393,9 @@ fn watch(watch: &Arc<Watch>) {
 unsafe extern "C" fn load_module(
   referrer: *const c_char,
   specifier: *const c_char,
-  engine: *mut c_void,
+  modules: *mut c_void,
 ) -> *const ljs::ljs_module {
-  let engine = unsafe { &*engine.cast::<LightJs>() };
+  let modules = unsafe { &*modules.cast::<Modules>() };
   let text = |text: *const c_char| match text.is_null() {
     true => String::new(),
     false => value::utf8(unsafe { CStr::from_ptr(text) }.to_bytes()).into_owned(),
@@ -402,10 +407,10 @@ unsafe extern "C" fn load_module(
       .and_then(|url| url.join(&specifier))
       .map_or(specifier, String::from),
   };
-  if let Some(module) = engine.modules.borrow().get(&url) {
+  if let Some(module) = modules.found.borrow().get(&url) {
     return &module.record;
   }
-  engine.missing.replace(Some(url));
+  modules.missing.borrow_mut().push(url);
   std::ptr::null()
 }
 
@@ -433,8 +438,8 @@ impl LightJs {
         status = ljs::ljs_compile_script(
           &mut root,
           &main,
-          Some(load_module),
-          this.as_ptr().cast_mut().cast(),
+          None,
+          std::ptr::null_mut(),
           std::ptr::null_mut(),
         );
         if status == ljs::OK {
@@ -457,8 +462,6 @@ impl LightJs {
         thrown: Cell::new(std::ptr::null_mut()),
         script: Default::default(),
         external: Default::default(),
-        modules: Default::default(),
-        missing: Default::default(),
         nested: Default::default(),
         watch: Arc::new(Watch {
           root: Mutex::new(root as usize),
@@ -513,11 +516,18 @@ impl LightJs {
       unsafe { ljs::ljs_free(realm) };
       bail!("Cannot prepare a JavaScript context: status {status}");
     }
+    let modules = Box::<Modules>::default();
+    let context = (&raw const *modules).cast_mut().cast();
+    unsafe { ljs::ljs_set_loader(realm, Some(load_module), context) };
     let ctx = realm.cast();
     self
       .realms
       .borrow_mut()
-      .push(Rc::new(Realm { ctx, helpers }));
+      .push(Rc::new(Realm {
+        ctx,
+        helpers,
+        modules,
+      }));
     Ok(ctx)
   }
 
@@ -872,27 +882,20 @@ impl LightJs {
       .store((seconds / PAGE_TICK).round() as u32, Relaxed);
   }
 
-  pub(crate) fn terminator(&self) -> Terminator {
+  // Lets scripts block in `Atomics.wait()`, as in Node.js. Pages can't.
+  pub(crate) fn allow_wait(&self) {
     unsafe { ljs::ljs_allow_wait(self.root, 1) };
+  }
+
+  pub(crate) fn terminator(&self) -> Terminator {
     Terminator(self.watch.clone())
   }
 
   // Lets the loader find a module that was downloaded.
-  fn add_module(&self, url: String, source: String) {
-    let name = CString::new(url.as_str()).unwrap_or_default();
-    let source = CString::new(source.replace('\0', "\\0")).unwrap();
-    let record = ljs::ljs_module {
-      name: name.as_ptr(),
-      source: source.as_ptr(),
-      byte_length: source.as_bytes().len(),
-    };
-    self.modules.borrow_mut().entry(url).or_insert_with(|| {
-      Box::new(Module {
-        _name: name,
-        _source: source,
-        record,
-      })
-    });
+  fn with_modules<T>(&self, ctx: Ptr, work: impl FnOnce(&Modules) -> T) -> Result<T> {
+    let realms = self.realms.borrow();
+    let realm = realms.iter().find(|realm| realm.ctx == ctx);
+    Ok(work(&realm.context("The JavaScript context is closed")?.modules))
   }
 
   pub(crate) fn heap_bytes(&self) -> usize {

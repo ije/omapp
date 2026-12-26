@@ -15,7 +15,12 @@
     #value; #thrown;
     constructor(value, thrown) { this.#value = value; this.#thrown = thrown; }
     static open(value) {
-      if (typeof value !== 'object' || value === null || !(#value in value)) return value;
+      if (typeof value !== 'object' || value === null) return value;
+      if (!(#value in value)) {
+        // An array that Rust made can hold handles.
+        if (isArray(value)) for (let i = 0; i < value.length; i++) if (typeof value[i] === 'object') value[i] = open(value[i]);
+        return value;
+      }
       if (value.#thrown) throw value.#value;
       return value.#value;
     }
@@ -75,6 +80,7 @@
     buffer => new Box(new Bytes(buffer)),
     // The buffers of a payload go to the places of their `$omappBytes` markers. Views of one buffer share it.
     (text, buffers) => {
+      open(buffers);
       const view = index => { const value = buffers[index]; return value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Bytes(value) : isView(value) ? new Bytes(value.buffer, value.byteOffset, value.byteLength) : value; };
       const fill = value => {
         for (const key in value) {

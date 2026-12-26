@@ -112,11 +112,17 @@ unsafe extern "C" {
     context: *mut c_void,
     error_offset: *mut usize,
   ) -> c_int;
+  pub fn ljs_set_loader(
+    script: *mut ljs_script,
+    load: Option<ljs_loader>,
+    context: *mut c_void,
+  ) -> c_int;
   pub fn ljs_set_realm_host(script: *mut ljs_script, setup: *const c_char);
   pub fn ljs_poll(script: *mut ljs_script, result: *mut *const c_char) -> c_int;
   pub fn ljs_free(script: *mut ljs_script);
   pub fn ljs_share(script: *mut ljs_script, value: *const ljs_value) -> *mut ljs_shared;
   pub fn ljs_unshare(shared: *mut ljs_shared);
+  pub fn ljs_fix_prototype(script: *mut ljs_script);
   pub fn ljs_allow_wait(script: *mut ljs_script, on: c_int);
   pub fn ljs_set_host(script: *mut ljs_script, name: *const c_char);
   pub fn ljs_host_args(script: *mut ljs_script, args: *mut *const ljs_value) -> usize;

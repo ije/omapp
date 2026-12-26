@@ -9,9 +9,16 @@
     if (!response.ok || !['default', 'basic', 'cors'].includes(response.type)) throw new TypeError('Invalid WebAssembly response');
     return response.arrayBuffer();
   };
-  // JSC has no streaming APIs without a host, so these read the whole response first.
+  // These read the whole response first.
   Object.assign(WebAssembly, {
+    // The engine reads the imports at once. The standard reads them after the module is compiled.
+    async instantiate(source, imports = undefined, options = undefined) {
+      if (imports !== undefined && Object(imports) !== imports) throw new TypeError('WebAssembly.instantiate(): Argument 1 must be an object');
+      const compiled = source instanceof WebAssembly.Module, module = compiled ? source : await compile(source, options);
+      const instance = await Promise.resolve().then(() => instantiate(module, imports));
+      return compiled ? instance : { module, instance };
+    },
     async compileStreaming(source, options = undefined) { return compile(await responseBytes(source), options); },
-    async instantiateStreaming(source, imports = undefined, options = undefined) { return instantiate(await responseBytes(source), imports, options); },
+    async instantiateStreaming(source, imports = undefined, options = undefined) { return WebAssembly.instantiate(await responseBytes(source), imports, options); },
   });
 })();

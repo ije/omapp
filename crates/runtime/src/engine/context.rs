@@ -1,10 +1,11 @@
 use super::{
+  Module,
   BUNDLE, Callback, Helper, LightJs, Ptr, Source,
   value::{self, Data, NULL, UNDEFINED},
   well_formed,
 };
 use anyhow::{Context as _, Result};
-use std::rc::Rc;
+use std::{ffi::CString, rc::Rc};
 
 // A JavaScript context of an engine: its global object, and an optional scope object that is `this` of the
 // scripts that the app runs in it. Dropping it releases the context.
@@ -47,6 +48,7 @@ impl Context {
     self
       .api
       .set(self.ctx, self.internal, "windowNames", handler);
+    unsafe { lightjs::ljs_fix_prototype(self.ctx.cast()) };
     self.api.unprotect(handler);
     Ok(())
   }
@@ -195,39 +197,71 @@ impl Drop for Context {
 }
 
 // The engine asks these two functions of the global object. Pages can see them, but not change them. `import()` of a
-// module that the loader lacks downloads it, and then each static import that is still missing.
+// module that the loader lacks downloads it, and then the static imports that are still missing.
 const HOOKS: &str = "(() => {
   const reject = globalThis.__omappRejection, load = globalThis.__omappModuleLoader, define = Object.defineProperty;
   return (missing, add) => {
     if (reject) define(globalThis, '__ljsUnhandledRejection', { value: (reason, promise) => reject(promise, reason, false) });
-    if (load) define(globalThis, '__ljsImport', { value: async (specifier, referrer, type) => {
-      let url = missing() ?? specifier;
-      const main = url, tried = new Set();
+    if (!load) return;
+    const loading = new Map();
+    let added = 0;
+    const start = url => {
+      if (!loading.has(url)) loading.set(url, new Promise((resolve, reject) => load(url, resolve, reject)).then(source => { add(url, source); added++; }).finally(() => loading.delete(url)));
+      return loading.get(url);
+    };
+    define(globalThis, '__ljsImport', { value: async (specifier, referrer, type) => {
+      // The other modules are of imports that run at the same time.
+      const others = missing(), main = others.pop() ?? specifier;
+      for (const url of others) if (!add(url)) start(url).catch(() => {});
+      if (!add(main)) await start(main);
       for (;;) {
-        if (tried.has(url)) throw new TypeError('Cannot import ' + url);
-        tried.add(url);
-        add(url, await new Promise((resolve, reject) => load(url, resolve, reject)));
-        missing();
+        const last = added;
         try { return await (type === undefined ? import(main) : import(main, { with: { type } })); }
-        catch (error) { url = missing(); if (url === undefined) throw error; }
+        catch (error) {
+          await Promise.all(missing().map(url => add(url) || start(url)));
+          // Another import can load the modules that this one needs.
+          if (added === last && loading.size) await Promise.allSettled(loading.values());
+          if (added === last) throw error;
+        }
       }
     } });
   };
 })()";
 
+// Takes the list of the modules that the loader did not find.
 fn missing_module(api: &Rc<LightJs>, ctx: Ptr, _: &[Ptr]) -> Result<Ptr> {
-  Ok(match api.missing.take() {
-    Some(url) => api.add(ctx, Data::Text(url)),
-    None => UNDEFINED,
-  })
+  let missing = api.with_modules(ctx, |modules| modules.missing.take())?;
+  let urls: Vec<_> = (missing.into_iter())
+    .map(|url| api.add(ctx, Data::Text(url)))
+    .collect();
+  Ok(api.array(ctx, &urls))
 }
 
+// Adds the source of a module. Without a source, returns whether the realm has the module.
 fn add_module(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
-  let [url, source] = *args else {
-    return Ok(UNDEFINED);
-  };
-  api.add_module(api.text(ctx, url), api.text(ctx, source));
-  Ok(UNDEFINED)
+  let url = api.text(ctx, *args.first().context("Expected a URL")?);
+  let source = args.get(1).map(|&source| api.text(ctx, source));
+  api.with_modules(ctx, |modules| {
+    let mut found = modules.found.borrow_mut();
+    let Some(source) = source else {
+      return value::boolean(found.contains_key(&url));
+    };
+    let name = CString::new(url.as_str()).unwrap_or_default();
+    let source = CString::new(source.replace('\0', "\\0")).unwrap();
+    let record = lightjs::ljs_module {
+      name: name.as_ptr(),
+      source: source.as_ptr(),
+      byte_length: source.as_bytes().len(),
+    };
+    found.entry(url).or_insert_with(|| {
+      Box::new(Module {
+        _name: name,
+        _source: source,
+        record,
+      })
+    });
+    UNDEFINED
+  })
 }
 
 // The engine operations for callbacks and contexts that are known only by their pointer.
@@ -386,7 +420,7 @@ impl LightJs {
     self.set_global(realm.ptr(), "__omappModuleLoader", loader);
     realm.take_hooks()?;
     let evaluate = realm
-      .keep("delete globalThis.__omappModuleLoader; (eval => source => eval(source))(eval)")?;
+      .keep("delete globalThis.__omappModuleLoader; (run => source => run(source))(eval)")?;
     let evaluate = adopt(ctx, evaluate).context("Cannot make a realm")?;
     // The realm lives as long as the context that made it.
     self.nested.borrow_mut().push((ctx, realm));

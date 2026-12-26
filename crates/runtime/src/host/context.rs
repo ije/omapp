@@ -204,6 +204,9 @@ impl JsContext {
     if matches!(role, Role::Renderer(_)) && !worker {
       engine.add_window_names()?;
     }
+    if worker || matches!(role, Role::Main) {
+      api.allow_wait();
+    }
     let ctx = engine.ptr();
     let binding = Binding {
       api: api.clone(),
