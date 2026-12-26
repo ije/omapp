@@ -33,13 +33,6 @@ pub fn run() -> Result<i32> {
     Err(error) => report(Some(false), "runtime", format!("{error:#}")),
   }
   let runtime = runtime.canonicalize().unwrap_or(runtime);
-  match omapp_runtime::engine::library_path(&runtime, os) {
-    Ok(path) => match load(&path) {
-      Ok(()) => report(Some(true), "JavaScriptCore", path.display().to_string()),
-      Err(error) => report(Some(false), "JavaScriptCore", error.to_string()),
-    },
-    Err(error) => report(Some(false), "JavaScriptCore", format!("{error:#}")),
-  }
 
   if os == "macos" {
     let version = std::process::Command::new("sw_vers")
@@ -52,7 +45,7 @@ pub fn run() -> Result<i32> {
       .next()
       .and_then(|major| major.parse().ok())
       .unwrap_or(0);
-    // JavaScriptCore and FFmpeg are built for macOS 13.
+    // The runtime and FFmpeg are built for macOS 13.
     if major >= 13 {
       report(Some(true), "macOS", version);
     } else {
@@ -82,7 +75,6 @@ pub fn run() -> Result<i32> {
       .nth(2)
       .and_then(|build| build.parse().ok())
       .unwrap_or(0);
-    // JavaScriptCore links the ICU of Windows, and the one of Windows 10 is too old.
     if build >= 22000 {
       report(Some(true), "Windows", version.into());
     } else {

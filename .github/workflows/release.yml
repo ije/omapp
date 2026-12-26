@@ -17,8 +17,9 @@ jobs:
           - { target: darwin-x64, os: macos-15-intel }
           - { target: linux-x64, os: ubuntu-24.04 }
           - { target: linux-arm64, os: ubuntu-24.04-arm }
-          - { target: win32-x64, os: windows-2025 }
-          - { target: win32-arm64, os: windows-11-arm }
+          # LightJS has no Windows support yet. Add win32 to the publish job again with these.
+          # - { target: win32-x64, os: windows-2025 }
+          # - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -35,6 +36,8 @@ jobs:
       - if: runner.os == 'macOS'
         run: xcrun -sdk macosx metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal --version; }
       - uses: ./.github/actions/native
+        with:
+          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: bash scripts/build-npm.sh "${GITHUB_REF_NAME#v}"
       # A broken package must not reach npm: the packed CLI must start and build an app from the packed files.
       - run: |
@@ -85,7 +88,7 @@ jobs:
       - run: |
           tag=
           [[ $GITHUB_REF_NAME == *-* ]] && tag=--tag=next
-          for file in ./npm/omapp-{darwin,linux,win32}-*.tgz ./npm/omapp-[0-9]*.tgz ./npm/create-omapp-*.tgz; do
+          for file in ./npm/omapp-{darwin,linux}-*.tgz ./npm/omapp-[0-9]*.tgz ./npm/create-omapp-*.tgz; do
             spec=$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
             if npm view "$spec" version >/dev/null 2>&1; then echo "$spec is already published"; continue; fi
             npm publish "$file" --access public --provenance $tag

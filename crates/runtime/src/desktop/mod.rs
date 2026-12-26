@@ -292,8 +292,6 @@ impl Desktop {
     } = bundle;
     let files = &files;
     let windows = !pages.is_empty() || files.keys().any(|name| name.ends_with(".html"));
-    // Warning: load before other threads start. It sets the JSC options in the environment, and a thread that reads
-    // the environment at the same time is a data race.
     let api = LightJs::load()?;
     renderer::trace("engine loaded");
     // Preload Metal, the window server and CoreText here, while the main script starts, to avoid delays at launch

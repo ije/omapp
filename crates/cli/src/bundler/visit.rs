@@ -1101,7 +1101,7 @@ pub(super) fn prepare<'a>(
     return Err(report(parsed.diagnostics, path, source));
   }
   let mut program = parsed.program;
-  // JavaScriptCore can't run standard decorators and oxc doesn't lower them.
+  // oxc doesn't lower standard decorators.
   if !transform.legacy_decorators && source.contains('@') {
     struct First(Option<u32>);
     impl<'a> Visit<'a> for First {

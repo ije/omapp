@@ -13,7 +13,6 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # A change of a JSC patch builds JSC again, which takes about 46 minutes.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -29,6 +28,8 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
+        with:
+          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       # Each step runs alone, so one red step does not hide the others. scripts/check.sh runs the same steps.
       - run: cargo fmt --all --check
       - if: ${{ !cancelled() }}

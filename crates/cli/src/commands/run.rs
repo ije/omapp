@@ -60,7 +60,6 @@ pub fn run(
   let runtime = runtime.canonicalize().context(
     "Cannot find the runtime. Build the workspace or set OMAPP_RUNTIME to an executable",
   )?;
-  let library = omapp_runtime::engine::library_path(&runtime, std::env::consts::OS)?;
   let mut files = Rc::new(RefCell::new(BTreeSet::new()));
   let mut cache = bundler::Cache::persistent();
   if watch {
@@ -306,7 +305,7 @@ pub fn run(
           let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
           cmd.env("OMAPP_DEVTOOLS_START_US", start.as_micros().to_string());
         }
-        let app = App::spawn(cmd.args(args).env("OMAPP_JSC_LIBRARY", &library))?;
+        let app = App::spawn(cmd.args(args))?;
         app.on_exit(tx.clone());
         child = Some(app);
         drop(reader);

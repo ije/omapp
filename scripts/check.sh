@@ -3,7 +3,7 @@
 # Every step runs, and the exit code is the one of the first step that failed.
 # With the argument "webview" or "window" it runs only the web view tests or only the window tests.
 # Use --interactive to include tests that need the current desktop.
-# Needs the native libraries of .github/actions/native in target/.
+# Needs the native libraries of .github/actions/native in target/, and LightJS in ../lightjs or OMAPP_LIGHTJS_DIR.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

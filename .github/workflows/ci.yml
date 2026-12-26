@@ -15,8 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux runs in linux.yml. The same Windows image as release.yml, so both workflows share the native library caches.
-        os: [macos-15, windows-2025]
+        # Linux runs in linux.yml. LightJS has no Windows support yet. Then add windows-2025, the image of release.yml, so
+        # both workflows share the native library caches.
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -34,6 +35,8 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
+        with:
+          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: node scripts/test.mjs --interactive
         env:
           OMAPP_TEST_TIME_SCALE: 3

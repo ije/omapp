@@ -19,7 +19,6 @@ pub fn package_app(
     features,
     webview,
   } = omapp_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?;
-  let library_name = omapp_runtime::engine::library_name(target.platform)?;
   let enabled = |feature| features.has(feature);
   let webgpu = omapp_runtime::gpu::library_name(target.platform)
     .filter(|_| enabled(omapp_runtime::bundle::Feature::WebGpu));
@@ -340,7 +339,6 @@ pub fn package_app(
     stage.path().to_owned()
   };
   fs::create_dir_all(&assets)?;
-  let jsc = omapp_runtime::engine::library_path(runtime, target.platform)?;
   let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files)?;
   fs::write(stage.path().join(".omapp-build"), b"1")?;
   let executable = if target.platform == "macos" {
@@ -582,9 +580,6 @@ pub fn package_app(
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
   }
-  target
-    .validate_binary(&jsc)
-    .context("JavaScriptCore does not match the build target")?;
   let libraries = if target.platform == "macos" {
     app_directory.join("Contents/Frameworks")
   } else {
@@ -592,11 +587,7 @@ pub fn package_app(
   };
   fs::create_dir_all(&libraries)?;
   let folder = runtime.canonicalize()?;
-  let license = jsc.with_file_name("JavaScriptCore.LICENSE");
-  let mut shipped = vec![(jsc, library_name, None)];
-  if license.is_file() {
-    shipped.push((license, "JavaScriptCore.LICENSE", None));
-  }
+  let mut shipped = Vec::new();
   // Web views can come from packages that the bundler doesn't check, so the library ships when it exists.
   if let Some(name) = omapp_runtime::native::webview_library(target.platform)
     && (webview || folder.with_file_name(name).is_file())
@@ -650,10 +641,9 @@ pub fn package_app(
       !files.contains_key(relative.to_string_lossy().replace('\\', "/").as_str())
         && !(target.platform == "windows"
           && relative.to_str().is_some_and(|name| {
-            name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
-              || shipped
-                .iter()
-                .any(|(_, library, _)| name.eq_ignore_ascii_case(library))
+            shipped
+              .iter()
+              .any(|(_, library, _)| name.eq_ignore_ascii_case(library))
           }))
         && relative != Path::new(&executable_name)
         && !matches!(
@@ -736,7 +726,13 @@ pub fn package_app(
 // identity also gets the hardened runtime, unless `mac.hardenedRuntime` is false, and a secure timestamp. With
 // `notarize`, a keychain profile of `notarytool store-credentials`, Apple notarizes the app and `stapler` staples the
 // ticket to it. With `dmg`, the build also writes `<productName>.dmg` with `hdiutil`.
-pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> Result<()> {
+pub fn sign_mac(
+  out: &Path,
+  root: &Path,
+  target: BuildTarget,
+  dmg: bool,
+  notarize: Option<&str>,
+) -> Result<()> {
   let app = fs::read_dir(out)?
     .flatten()
     .map(|entry| entry.path())
@@ -831,8 +827,8 @@ pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> R
     for path in &nested {
       sign(path, None)?;
     }
-    // JavaScriptCore needs the JIT entitlement in the hardened runtime. Addons from the bundle load from a file
-    // that the app writes, so they need no library validation.
+    // LightJS needs an entitlement for its JIT in the hardened runtime. It maps code with `MAP_JIT` on arm64 and with
+    // `mprotect` on x64. Addons from the bundle load from a file that the app writes, so they need no library validation.
     let entitlements = match mac.get("entitlements") {
       Some(path) => Some(
         manifest
@@ -852,10 +848,14 @@ pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> R
           true => "",
           false => "<key>com.apple.security.device.audio-input</key><true/>",
         };
+        let jit = match target.arch {
+          "x64" => "allow-unsigned-executable-memory",
+          _ => "allow-jit",
+        };
         fs::write(
           &path,
           format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.disable-library-validation</key><true/>{microphone}</dict></plist>"#
+            r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.{jit}</key><true/><key>com.apple.security.cs.disable-library-validation</key><true/>{microphone}</dict></plist>"#
           ),
         )?;
         Some(path)
@@ -1082,8 +1082,6 @@ mod tests {
     }
   }
 
-  // The build needs the JavaScriptCore of the target.
-  #[cfg(target_os = "linux")]
   #[test]
   fn linux_builds_write_a_desktop_entry() {
     let dir = tempfile::tempdir().unwrap();

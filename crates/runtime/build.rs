@@ -58,6 +58,7 @@ fn main() {
   let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
   napi_exports::export_symbols(&root.join("src/node/napi"));
   let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
+  let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
   // Debug layout uses about 500 KB of stack per DOM level. The default 8 MB main stack is too small.
   match (target.as_str(), env::var("CARGO_CFG_TARGET_ENV").as_deref()) {
     ("macos", _) => {
@@ -78,9 +79,11 @@ fn main() {
         root.join("build/app.manifest").display()
       );
     }
-    // Packed relative relocations (glibc 2.36) save about 850 KB.
     ("linux", Ok("gnu")) => {
-      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-z,pack-relative-relocs");
+      // Packed relative relocations (glibc 2.36) save about 850 KB. The arm64 executable has none, see below.
+      if arch != "aarch64" {
+        println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-z,pack-relative-relocs");
+      }
       // The release profile aborts on a panic, so its unwind tables (1.6 MB) only serve backtraces. The bitcode of
       // std keeps them for all functions, so the linker drops them. A build with debug info keeps them for profilers.
       if env::var("PROFILE").as_deref() == Ok("release")
@@ -93,6 +96,10 @@ fn main() {
       }
     }
     _ => {}
+  }
+  // Values of LightJS hold 47-bit addresses. Linux loads position-independent code above them on arm64.
+  if target == "linux" && arch == "aarch64" {
+    println!("cargo:rustc-link-arg=-no-pie");
   }
   let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
   // Zopfli is slow without optimization, so debug builds use miniz.

@@ -499,7 +499,7 @@ impl State {
       !matches!(role, Role::Renderer(_)),
       "SQLite is unavailable in page scripts"
     );
-    // Handles belong to this JSC context. Statements must be finalized before their database closes.
+    // Handles belong to this context. Statements must be finalized before their database closes.
     unsafe {
       if op == "sqlite.open" {
         let path = CString::new(args[0].as_str().context("Expected database path")?)?;
