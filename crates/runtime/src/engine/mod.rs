@@ -284,7 +284,7 @@ pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String
   let modules = js!("modules.js");
   let mut source = String::with_capacity(modules.len() + app.len() + 64);
   source.push_str(BUNDLE);
-  source.push_str("(()=>{");
+  source.push_str("return (()=>{");
   source.push_str(modules);
   source.push_str("})()(($omappDefine)=>{\n");
   source.push_str(app);
