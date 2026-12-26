@@ -119,7 +119,7 @@ Values of LightJS hold 47-bit addresses. Linux loads position-independent execut
 - **Values**: in Rust, a value is a number, a small constant or the address of a cell in the arena of the engine. The cells go when the call that made them ends, unless Rust protects them. Rust copies text before the engine runs again. The engine passes the content of an array or buffer, not the object, so the prelude puts it in a `Box` when Rust needs the object itself.
 - **Buffers**: a result of up to 16 KB is copied into the heap. A larger one becomes an `ArrayBuffer` over the memory of Rust. The engine gives the memory back after a collection.
 - **Time limit**: the thread `omapp-watchdog` checks all engines with a limit every 100 ms while one of them runs a script. It stops a page script after 10 seconds, and any script whose window or worker closes. Time in native functions does not count.
-- **Errors**: the engine keeps only the name of the innermost function of an error. The prelude gives `error.stack` the form of V8 in all contexts, with `Error.captureStackTrace()`, `stackTraceLimit` and `prepareStackTrace`.
+- **Errors**: the engine records the frames of an error and gives them to the prelude as `[function, file, line, column, flags]`. A `//# sourceURL=` line names a script. The prelude gives `error.stack` the form of V8 in all contexts, with `Error.captureStackTrace()`, `stackTraceLimit` and `prepareStackTrace`.
 
 LightJS compiles source at run time, each function at its first call. There is no bytecode cache. The runtime supplies timers, task queues and native operations.
 
@@ -466,7 +466,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/node/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with the message channel of Node.js. `ELECTRON_RUN_AS_NODE=1 omapp run script.js` runs the bundled script in this mode, as `electron script.js` does.
 - `oma dev` prints a local MCP URL with a random token. Clients send JSON-RPC requests to that URL. The server listens on a free loopback port by default. Use `--devtools-mcp-port` for a fixed port. The URL stays the same across watch restarts. See the [devtools skill](../skills/omapp-devtools/SKILL.md) for profiling, debugging and inspection.
 - With MCP on, or with `OMAPP_DEBUG_JS=1`, scripts have debug code: LightJS can stop at each statement, but does not use its JIT. [inspector.rs](../crates/runtime/src/engine/inspector.rs) answers the part of the Web Inspector protocol that the devtools library sends.
-- `OMAPP_TRACE_THROWS=1` prints each JavaScript exception with the functions, scripts, lines and columns of its place, also when a script catches it. The error stacks of LightJS have only names.
+- `OMAPP_TRACE_THROWS=1` prints each JavaScript exception with the functions, scripts, lines and columns of its place, also when a script catches it.
 - `oma dev --perf-hub` shows FPS, frame times and resource use in each window.
 
 The runtime loads the devtools library for MCP and the optional display. Production packages omit the library.

@@ -448,6 +448,7 @@ pub(crate) fn install(api: &LightJs, ctx: Ptr, services: &[(&str, Callback)]) {
     ("asyncContext", super::Helper::AsyncContext),
     ("setAsyncContext", super::Helper::AsyncContext),
     ("isProxy", super::Helper::IsProxy),
+    ("errorPlace", super::Helper::Place),
   ] {
     api.set(ctx, object, name, api.helper_function(ctx, helper));
   }

@@ -289,7 +289,7 @@ fn development_maps_runtime_locations_to_original_sources() {
       .get_source_content(token.get_source_id().unwrap())
       .unwrap();
     let original = content.lines().nth(original_line as usize).unwrap();
-    let prefix = original.split("Error").next().unwrap();
+    let prefix = original.split("new Error").next().unwrap();
     assert_eq!(
       token.get_src_col(),
       prefix.encode_utf16().count() as u32,

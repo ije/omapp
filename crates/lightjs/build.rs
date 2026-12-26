@@ -40,10 +40,10 @@ fn main() {
     "engine.S",
     "wasm_engine.S",
     "host.c",
-    "analyze.c",
     "embed.c",
     "debug.c",
     "inspect.c",
+    "stack.c",
     "threads.c",
   ];
   build

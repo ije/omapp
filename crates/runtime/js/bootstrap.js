@@ -660,6 +660,7 @@
     globalThis.__omappScripts = !disabled.has('jsExecute');
     globalThis.__omappRemoteScripts = !disabled.has('httpImport');
     globalThis.__omappEventState = pollWeb.eventState;
+    globalThis.__omappErrorPlace = codec.errorPlace;
     globalThis.__omappFiles = workers.codec.files;
     globalThis.__omappBlobs = pollWeb.blobs;
     globalThis.__omappDrain = codec.drain;
@@ -956,7 +957,7 @@
   globalThis.reportError = role === 'main' ? hooks.report : { reportError(error) {
     if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
     let message; try { message = 'Uncaught ' + error; } catch { message = 'Uncaught exception'; }
-    const event = new ErrorEvent('error', { cancelable: true, error, message });
+    const [filename, lineno, colno] = codec.errorPlace(error, reportError), event = new ErrorEvent('error', { cancelable: true, error, message, filename, lineno, colno });
     pollWeb.eventState(event).trust = true;
     dispatchEvent(event);
     if (!event.defaultPrevented) hooks.report(error);

@@ -443,7 +443,8 @@ pub(crate) fn connect(ctx: usize) -> Result<()> {
   let _scope = api.scope();
   let error = |error| anyhow::anyhow!("{}", api.text(context, error));
   let make = include_str!("inspector.js").trim_end();
-  let make = (api.script(context, &format!("({make}\n)"), true)).map_err(error)?;
+  let make =
+    (api.script(context, &format!("({make}\n)"), "omapp:inspector", true)).map_err(error)?;
   let reply = api.function(context, "reply", reply, false);
   let tools = (api.invoke_boxed(context, make, value::UNDEFINED, &[reply])).map_err(error)?;
   api.protect(tools);
@@ -563,7 +564,7 @@ fn answer(
   let empty = || Ok(Some("{}".to_owned()));
   match method {
     "Runtime.evaluate" => {
-      let (value, thrown) = match api.script(ctx, string("expression"), true) {
+      let (value, thrown) = match api.script(ctx, string("expression"), "", true) {
         Ok(value) => (value, false),
         Err(error) => (error, true),
       };
@@ -578,7 +579,7 @@ fn answer(
     }
     "Runtime.callFunctionOn" => {
       let function = format!("({}\n)", string("functionDeclaration"));
-      let function = (api.script(ctx, &function, true))
+      let function = (api.script(ctx, &function, "", true))
         .map_err(|error| anyhow::anyhow!("{}", api.text(ctx, error)))?;
       let id = value::number(id.as_f64().context("Expected an id")?);
       let object = api.make_text(ctx, string("objectId"));

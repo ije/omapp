@@ -226,8 +226,9 @@ pub(crate) enum Helper {
   IsProxy,
   Plain,
   Number,
+  Place,
 }
-const HELPERS: usize = Helper::Number as usize + 1;
+const HELPERS: usize = Helper::Place as usize + 1;
 
 struct Realm {
   ctx: Ptr,
@@ -742,7 +743,7 @@ impl LightJs {
   // Runs a classic script. Its exception is a handle of the thrown value.
   pub(crate) fn run(&self, ctx: Ptr, source: &str, url: &str, boxed: bool) -> Result<Ptr, Ptr> {
     if !self.debug {
-      return self.script(ctx, source, boxed);
+      return self.script(ctx, source, url, boxed);
     }
     // The debugger and profiles need the name of the script, which only `ljs_eval` takes.
     let name = CString::new(url).unwrap_or_default();
@@ -766,19 +767,19 @@ impl LightJs {
           && self.text(ctx, error).starts_with("SyntaxError") =>
       {
         let function = format!("(function() {{{source}\n}})");
-        self.script(ctx, &function, true).and(Err(error))
+        self.script(ctx, &function, url, true).and(Err(error))
       }
       result => result,
     }
   }
 
-  // Runs a classic script without a name.
-  fn script(&self, ctx: Ptr, source: &str, boxed: bool) -> Result<Ptr, Ptr> {
-    let text = match CString::new(source) {
-      Ok(text) => text,
+  // Runs a classic script from inside a script, which gives exceptions as values.
+  fn script(&self, ctx: Ptr, source: &str, url: &str, boxed: bool) -> Result<Ptr, Ptr> {
+    let text = format!("{source}\n//# sourceURL={url}");
+    let text = CString::new(text).unwrap_or_else(|error| {
       // The engine takes NUL as C0 80, but only in values.
-      Err(_) => CString::new(source.replace('\0', "\\0")).unwrap(),
-    };
+      CString::new(String::from_utf8_lossy(&error.into_vec()).replace('\0', "\\0")).unwrap()
+    });
     let before = self.script.replace(Some(text));
     let result = self.helper(
       ctx,

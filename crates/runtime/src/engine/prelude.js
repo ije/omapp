@@ -1,9 +1,9 @@
 // The glue of a realm between the engine and Rust. `host(id, ...values)` suspends the script and runs a native function.
 // A `Box` gives Rust a handle of a value that the engine would copy, like an array or a buffer, or carries an exception.
 (() => {
-  const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy;
+  const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy, stack = globalThis.__ljsStack;
   // omapp has its own forms of the web APIs of the engine.
-  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
+  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', '__ljsStack', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
   // Errors of the callbacks go to `reportError()`. The engine would only give their text to Rust.
   const Registry = globalThis.FinalizationRegistry, callbacks = new Proxy(Registry, { construct: (target, [callback], type) => Reflect.construct(target, [typeof callback !== 'function' ? callback : value => {
     try { callback(value); } catch (error) { if (!globalThis.reportError) throw error; globalThis.reportError(error); }
@@ -28,35 +28,33 @@
     for (let i = 0; i < value.length; i++) { const item = value[i], opened = deep(item); if (opened !== item) value[i] = opened; }
     return value;
   };
-  // The stack of V8: the message, `Error.captureStackTrace`, `stackTraceLimit` and `prepareStackTrace`. The engine has
-  // only the names of functions, with no places.
-  const { get: frames, set } = Object.getOwnPropertyDescriptor(Error.prototype, 'stack'), lines = error => apply(frames, error, []).split('\n').slice(1);
-  const site = line => {
-    const name = line.slice(7), known = name[0] !== '<', none = () => undefined, nil = () => null, no = () => false;
-    return { getThis: none, getTypeName: nil, getFunction: none, getFunctionName: () => known ? name : null, getMethodName: nil, getFileName: none, getScriptNameOrSourceURL: none, getLineNumber: nil, getColumnNumber: nil, getEvalOrigin: none, isToplevel: () => !known, isEval: no, isNative: no, isConstructor: no, isAsync: no, isPromiseAll: no, getPromiseIndex: nil, toString: () => name };
+  // The stack of V8, with `Error.captureStackTrace`, `stackTraceLimit` and `prepareStackTrace`. The engine gives frames of
+  // [function, file, line, column, flags]: 1 is a constructor, 4 the top level, 8 eval code and 16 the place of a syntax
+  // error, which V8 leaves out.
+  const text = ([name, file, line, column, flags]) => {
+    const place = line ? `${file}:${line}:${column}` : file;
+    return name || flags & 1 ? `${flags & 1 ? 'new ' : ''}${name || '<anonymous>'} (${place})` : place;
   };
-  const stackOf = (error, lines) => {
-    const { stackTraceLimit: limit, prepareStackTrace: prepare } = Error;
-    if (typeof limit === 'number') lines = lines.slice(0, limit);
-    if (typeof prepare === 'function') return prepare(error, lines.map(site));
+  const site = frame => {
+    const [name, file, line, column, flags] = frame, none = () => undefined, nil = () => null, no = () => false, script = () => file === '<anonymous>' ? undefined : file;
+    return { getThis: none, getTypeName: nil, getFunction: none, getFunctionName: () => name || null, getMethodName: nil, getFileName: script, getScriptNameOrSourceURL: script, getLineNumber: () => line || null, getColumnNumber: () => column || null, getEvalOrigin: none, isToplevel: () => !!(flags & 4), isEval: () => !!(flags & 8), isNative: no, isConstructor: () => !!(flags & 1), isAsync: no, isPromiseAll: no, getPromiseIndex: nil, toString: () => text(frame) };
+  };
+  const limit = () => { const { stackTraceLimit } = Error; return typeof stackTraceLimit === 'number' ? stackTraceLimit : 0; };
+  const stackOf = (error, frames) => {
+    frames = frames.filter(frame => !(frame[4] & 16) && frame[1] !== 'omapp:prelude').slice(0, limit());
+    const { prepareStackTrace: prepare } = Error;
+    if (typeof prepare === 'function') return prepare(error, frames.map(site));
     let head;
     try { head = apply(Error.prototype.toString, error, []); } catch { head = 'Error'; }
-    return [head, ...lines].join('\n');
+    return [head, ...frames.map(frame => `    at ${text(frame)}`)].join('\n');
   };
-  const stacks = new WeakMap(), isError = Error.isError;
-  define(Error.prototype, 'stack', { configurable: true, set, get: { get stack() {
-    if (!isError(this)) return undefined;
-    // `prepareStackTrace` can read the stack of the same error.
-    if (!stacks.has(this)) { const all = lines(this); stacks.set(this, undefined); stacks.set(this, stackOf(this, all)); }
-    return stacks.get(this);
-  } }.__lookupGetter__('stack') });
+  stack(null);
+  stack(stackOf);
   define(Error, 'stackTraceLimit', { value: 10, writable: true, enumerable: true, configurable: true });
-  define(Error, 'captureStackTrace', { writable: true, configurable: true, value: { captureStackTrace(target, above) {
-    let all = lines(new Error()).slice(1);
-    const at = typeof above === 'function' ? all.findIndex(line => line.slice(7) === (above.name || '<anonymous>')) : -1;
-    if (at >= 0) all = all.slice(at + 1);
-    define(target, 'stack', { value: stackOf(target, all), writable: true, configurable: true });
-  } }.captureStackTrace });
+  const { captureStackTrace } = { captureStackTrace(target, above) {
+    define(target, 'stack', { value: stackOf(target, stack(undefined, limit() + 8, typeof above === 'function' ? above : captureStackTrace)), writable: true, configurable: true });
+  } };
+  define(Error, 'captureStackTrace', { writable: true, configurable: true, value: captureStackTrace });
   const box = value => typeof value === 'object' && value !== null ? new Box(value) : value;
   const caught = error => { host(0, new Box(error)); };
   const opened = values => { for (let i = 0; i < values.length; i++) values[i] = deep(values[i]); return values; };
@@ -99,5 +97,8 @@
     value => proxy(value),
     value => { value = open(value); return isArray(value) || isView(value) || value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? value : undefined; },
     value => +open(value),
+    // The file, line and column of an error for its `error` event. As in Chrome, a value without a place takes the one of
+    // the caller of `above`.
+    (error, above) => (stack(error, 1) ?? (above ? stack(undefined, 1, above) : undefined))?.[0]?.slice(1, 4) ?? [],
   ];
 })()
