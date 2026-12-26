@@ -1,0 +1,11 @@
+[package]
+name = "omapp-lightjs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bindings to the host API of LightJS"
+repository = "https://github.com/ije/omapp"
+links = "lightjs"
+
+[build-dependencies]
+cc = { workspace = true }

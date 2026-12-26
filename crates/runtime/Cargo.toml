@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 accesskit.workspace = true
+lightjs = { package = "omapp-lightjs", path = "../lightjs" }
 omapp-abi = { path = "../abi" }
 anyhow.workspace = true
 base64.workspace = true

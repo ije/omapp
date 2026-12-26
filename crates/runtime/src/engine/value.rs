@@ -1,0 +1,394 @@
+use super::{LightJs, Ptr};
+use lightjs::{self as ljs, ljs_ref, ljs_script, ljs_value};
+use std::{
+  borrow::Cow,
+  cell::{Cell, RefCell},
+  ffi::c_char,
+};
+
+// A value of a script is a `Ptr`: a number with an offset, a small constant, or the address of a `Slot`. Null is no
+// value. A slot lives until the call from Rust or from a script that made it ends, or while it is protected.
+const OFFSET: u64 = 1 << 49;
+pub(crate) const UNDEFINED: Ptr = 2 as Ptr;
+pub(crate) const NULL: Ptr = 4 as Ptr;
+const FALSE: Ptr = 6 as Ptr;
+const TRUE: Ptr = 8 as Ptr;
+
+pub(crate) type Release = unsafe extern "C" fn(Ptr, Ptr);
+
+pub(crate) enum Data {
+  // Text of the engine: WTF-8 with NUL as C0 80. It is borrowed until the engine runs again.
+  Borrowed(*const u8, usize),
+  Wtf(Vec<u8>),
+  // Text of Rust: UTF-8.
+  Text(String),
+  Json(String),
+  // The memory of a buffer or a view of a script, and the value itself while it is an argument or a new result.
+  View(ljs_value),
+  Bytes(Vec<u8>),
+  External(Ptr, usize, Release, Ptr),
+  Array(Vec<Ptr>),
+  // A value that the realm keeps. `boxed` ones are in a `Box` of the prelude.
+  Held { id: ljs_ref, boxed: bool, kind: Cell<u8> },
+  // A function of prelude.js, which the realm owns.
+  Helper(ljs_ref),
+  Shared(*mut ljs::ljs_shared),
+}
+
+pub(crate) struct Slot {
+  refs: Cell<u32>,
+  pub(crate) realm: *mut ljs_script,
+  pub(crate) data: RefCell<Data>,
+}
+
+pub(crate) fn number(value: f64) -> Ptr {
+  let bits = if value.is_nan() { f64::NAN } else { value }.to_bits();
+  (bits + OFFSET) as Ptr
+}
+
+pub(crate) fn boolean(value: bool) -> Ptr {
+  if value { TRUE } else { FALSE }
+}
+
+pub(crate) fn as_number(value: Ptr) -> Option<f64> {
+  let bits = value as u64;
+  (bits >= OFFSET).then(|| f64::from_bits(bits - OFFSET))
+}
+
+pub(crate) fn as_boolean(value: Ptr) -> Option<bool> {
+  match value {
+    TRUE => Some(true),
+    FALSE => Some(false),
+    _ => None,
+  }
+}
+
+pub(crate) fn slot<'a>(value: Ptr) -> Option<&'a Slot> {
+  // SAFETY: the other values are not addresses, and callers keep to the lifetime of a slot.
+  (value as u64 > TRUE as u64 && (value as u64) < OFFSET)
+    .then(|| unsafe { &*value.cast::<Slot>() })
+}
+
+// The slots of a thread's engine, in the order they were made.
+#[derive(Default)]
+pub(crate) struct Arena {
+  slots: RefCell<Vec<Ptr>>,
+  borrowed: RefCell<Vec<Ptr>>,
+}
+
+impl Arena {
+  pub(crate) fn mark(&self) -> usize {
+    self.slots.borrow().len()
+  }
+
+  pub(crate) fn add(&self, realm: *mut ljs_script, data: Data) -> Ptr {
+    let borrowed = matches!(data, Data::Borrowed(..));
+    let value = Box::into_raw(Box::new(Slot {
+      refs: Cell::new(1),
+      realm,
+      data: RefCell::new(data),
+    }))
+    .cast();
+    self.slots.borrow_mut().push(value);
+    if borrowed {
+      self.borrowed.borrow_mut().push(value);
+    }
+    value
+  }
+
+  // The engine is about to run, so borrowed text is copied.
+  pub(crate) fn settle(&self) {
+    for value in self.borrowed.borrow_mut().drain(..) {
+      let mut data = slot(value).unwrap().data.borrow_mut();
+      if let Data::Borrowed(text, length) = *data {
+        *data = Data::Wtf(unsafe { std::slice::from_raw_parts(text, length) }.to_vec());
+      }
+    }
+  }
+}
+
+impl LightJs {
+  // Drops the slots after `mark` that nothing protects.
+  pub(crate) fn unwind(&self, mark: usize) {
+    if self.arena.mark() <= mark {
+      return;
+    }
+    let slots = self.arena.slots.borrow_mut().split_off(mark);
+    self
+      .arena
+      .borrowed
+      .borrow_mut()
+      .retain(|value| !slots.contains(value));
+    for value in slots {
+      self.unprotect(value);
+    }
+  }
+
+  pub(crate) fn protect(&self, value: Ptr) {
+    if let Some(slot) = slot(value) {
+      slot.refs.set(slot.refs.get() + 1);
+    }
+  }
+
+  pub(crate) fn unprotect(&self, value: Ptr) {
+    let Some(item) = slot(value) else { return };
+    if item.refs.get() > 1 {
+      return item.refs.set(item.refs.get() - 1);
+    }
+    let item = unsafe { Box::from_raw(value.cast::<Slot>()) };
+    match item.data.into_inner() {
+      Data::Held { id, .. } if self.live(item.realm) => unsafe { ljs::ljs_drop(item.realm, id) },
+      Data::External(bytes, _, release, owner) => unsafe { release(bytes, owner) },
+      Data::Array(items) => items.into_iter().for_each(|item| self.unprotect(item)),
+      _ => {}
+    }
+  }
+
+  pub(crate) fn add(&self, realm: Ptr, data: Data) -> Ptr {
+    self.arena.add(realm.cast(), data)
+  }
+
+  // Reads a value that the engine passed or returned.
+  pub(crate) fn lift(&self, realm: *mut ljs_script, value: &ljs_value) -> Ptr {
+    match value.kind {
+      ljs::UNDEFINED => UNDEFINED,
+      ljs::NULL => NULL,
+      ljs::BOOLEAN => boolean(value.number != 0.),
+      ljs::NUMBER => number(value.number),
+      ljs::STRING => self
+        .arena
+        .add(realm, Data::Borrowed(value.data.cast(), value.length)),
+      ljs::BYTES => self.arena.add(realm, Data::View(*value)),
+      ljs::ARRAY => {
+        let items = match value.length {
+          0 => &[][..],
+          length => unsafe { std::slice::from_raw_parts(value.data.cast::<ljs_value>(), length) },
+        };
+        let items = items
+          .iter()
+          .map(|item| {
+            let item = self.lift(realm, item);
+            self.protect(item);
+            item
+          })
+          .collect();
+        self.arena.add(realm, Data::Array(items))
+      }
+      _ => {
+        let id = unsafe { ljs::ljs_hold(realm, value) };
+        self.arena.add(
+          realm,
+          Data::Held {
+            id,
+            boxed: false,
+            kind: Cell::new(0),
+          },
+        )
+      }
+    }
+  }
+
+  // A value for the engine. `kept` holds the arrays and texts of it until the engine took them.
+  pub(crate) fn lower(&self, realm: Ptr, value: Ptr, kept: &mut Vec<Kept>) -> ljs_value {
+    if let Some(number) = as_number(value) {
+      return ljs_value {
+        number,
+        ..ljs_value::new(ljs::NUMBER)
+      };
+    }
+    let bytes = |kind, bytes: &[u8]| ljs_value {
+      data: bytes.as_ptr().cast(),
+      length: bytes.len(),
+      ..ljs_value::new(kind)
+    };
+    let Some(slot) = slot(value) else {
+      return match value {
+        NULL => ljs_value::new(ljs::NULL),
+        TRUE | FALSE => ljs_value {
+          number: f64::from(value == TRUE),
+          ..ljs_value::new(ljs::BOOLEAN)
+        },
+        _ => ljs_value::new(ljs::UNDEFINED),
+      };
+    };
+    if let Data::External(address, length, release, owner) = *slot.data.borrow() {
+      // The realm takes the memory, so the slot becomes a handle of the buffer.
+      if length > 0 {
+        self
+          .external
+          .borrow_mut()
+          .entry(address as usize)
+          .or_default()
+          .push((release, owner));
+      }
+      let raw = ljs_value {
+        data: address.cast::<c_char>(),
+        length,
+        ..ljs_value::new(ljs::EXTERNAL)
+      };
+      return raw;
+    }
+    match &*slot.data.borrow() {
+      Data::Borrowed(text, length) => {
+        self.wtf(unsafe { std::slice::from_raw_parts(*text, *length) }, kept)
+      }
+      Data::Wtf(text) => self.wtf(text, kept),
+      Data::Text(text) => bytes(ljs::STRING, text.as_bytes()),
+      Data::Json(text) => bytes(ljs::JSON, text.as_bytes()),
+      Data::Helper(id) => ljs_value {
+        length: *id as usize,
+        ..ljs_value::new(ljs::REF)
+      },
+      Data::View(view) => ljs_value {
+        kind: ljs::BYTES,
+        ..*view
+      },
+      Data::Bytes(data) => bytes(ljs::BYTES, data),
+      Data::Array(items) => {
+        let items: Vec<_> = items
+          .iter()
+          .map(|&item| self.lower(realm, item, kept))
+          .collect();
+        let value = ljs_value {
+          data: items.as_ptr().cast(),
+          length: items.len(),
+          ..ljs_value::new(ljs::ARRAY)
+        };
+        kept.push(Kept::Items(items));
+        value
+      }
+      Data::Held { id, .. } => {
+        // A reference belongs to its realm.
+        debug_assert!(slot.realm == realm.cast(), "A value crossed realms");
+        ljs_value {
+          length: *id as usize,
+          ..ljs_value::new(ljs::REF)
+        }
+      }
+      Data::Shared(shared) => ljs_value {
+        data: shared.cast_const().cast(),
+        ..ljs_value::new(ljs::SHARED)
+      },
+      Data::External(..) => unreachable!(),
+    }
+  }
+
+  // Text from a script goes back as UTF-8. Lone surrogates need JSON escapes.
+  fn wtf(&self, text: &[u8], kept: &mut Vec<Kept>) -> ljs_value {
+    let (kind, text) = match plain(text) {
+      Ok(Cow::Borrowed(text)) => {
+        return ljs_value {
+          data: text.as_ptr().cast(),
+          length: text.len(),
+          ..ljs_value::new(ljs::STRING)
+        };
+      }
+      Ok(Cow::Owned(text)) => (ljs::STRING, text),
+      Err(json) => (ljs::JSON, json),
+    };
+    let value = ljs_value {
+      data: text.as_ptr().cast(),
+      length: text.len(),
+      ..ljs_value::new(kind)
+    };
+    kept.push(Kept::Text(text));
+    value
+  }
+}
+
+pub(crate) enum Kept {
+  #[allow(dead_code)]
+  Items(Vec<ljs_value>),
+  #[allow(dead_code)]
+  Text(String),
+}
+
+// The UTF-8 of engine text, or its JSON when it has lone surrogates.
+fn plain(text: &[u8]) -> Result<Cow<'_, str>, String> {
+  if let Ok(text) = std::str::from_utf8(text) {
+    return Ok(Cow::Borrowed(text));
+  }
+  let units: Vec<u16> = units(text).collect();
+  String::from_utf16(&units).map(Cow::Owned).map_err(|_| json_units(&units))
+}
+
+pub(crate) fn json_units(units: &[u16]) -> String {
+  use std::fmt::Write;
+  let mut out = String::with_capacity(units.len() + 2);
+  out.push('"');
+  for item in char::decode_utf16(units.iter().copied()) {
+    match item {
+      Ok(char @ ('"' | '\\')) => out.extend(['\\', char]),
+      Ok(char) if char >= ' ' => out.push(char),
+      Ok(char) => write!(out, "\\u{:04x}", char as u32).unwrap(),
+      Err(lone) => write!(out, "\\u{:04x}", lone.unpaired_surrogate()).unwrap(),
+    }
+  }
+  out.push('"');
+  out
+}
+
+// The UTF-16 units of engine text.
+pub(crate) fn units(text: &[u8]) -> impl Iterator<Item = u16> + '_ {
+  let (mut at, mut low) = (0, None);
+  std::iter::from_fn(move || {
+    if let Some(unit) = low.take() {
+      return Some(unit);
+    }
+    let first = u32::from(*text.get(at)?);
+    let next = |index: usize| u32::from(text.get(at + index).copied().unwrap_or(0) & 0x3F);
+    let (code, size) = match first {
+      0..0x80 => (first, 1),
+      0x80..0xE0 => ((first & 0x1F) << 6 | next(1), 2),
+      0xE0..0xF0 => ((first & 0x0F) << 12 | next(1) << 6 | next(2), 3),
+      _ => (
+        (first & 0x07) << 18 | next(1) << 12 | next(2) << 6 | next(3),
+        4,
+      ),
+    };
+    at += size;
+    if code < 0x10000 {
+      return Some(code as u16);
+    }
+    let code = code - 0x10000;
+    low = Some(0xDC00 | (code & 0x3FF) as u16);
+    Some(0xD800 | (code >> 10) as u16)
+  })
+}
+
+// Engine text as UTF-8, with U+FFFD for lone surrogates.
+pub(crate) fn utf8(text: &[u8]) -> Cow<'_, str> {
+  match std::str::from_utf8(text) {
+    Ok(text) => Cow::Borrowed(text),
+    Err(_) => {
+      let units: Vec<u16> = units(text).collect();
+      Cow::Owned(String::from_utf16_lossy(&units))
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn numbers_and_constants_are_no_addresses() {
+    for value in [0., -0., 1.5, f64::MAX, f64::INFINITY, f64::NEG_INFINITY] {
+      let packed = number(value);
+      assert_eq!(as_number(packed).map(f64::to_bits), Some(value.to_bits()));
+      assert!(slot(packed).is_none());
+    }
+    assert!(as_number(number(-f64::NAN)).is_some_and(f64::is_nan));
+    for value in [UNDEFINED, NULL, boolean(true), boolean(false)] {
+      assert!(slot(value).is_none() && as_number(value).is_none());
+    }
+  }
+
+  #[test]
+  fn engine_text_becomes_utf8() {
+    assert_eq!(utf8(b"a\xC0\x80b"), "a\0b");
+    assert_eq!(utf8(b"a\xED\xA0\x80"), "a\u{FFFD}");
+    assert_eq!(plain(b"\"\xED\xA0\x80\n").unwrap_err(), r#""\"\ud800\u000a""#);
+    assert_eq!(units("a😀é".as_bytes()).collect::<Vec<_>>(), "a😀é".encode_utf16().collect::<Vec<_>>());
+  }
+}
