@@ -1065,10 +1065,6 @@ pub(crate) fn forget(ctx: Ptr) -> Option<Rc<dyn std::any::Any>> {
   CONTEXTS.with_borrow_mut(|contexts| contexts.remove(&(ctx as usize)).map(|(_, data)| data))
 }
 
-pub(crate) fn engine(ctx: Ptr) -> Option<Rc<LightJs>> {
-  CONTEXTS.with_borrow(|contexts| contexts.get(&(ctx as usize)).map(|(api, _)| api.clone()))
-}
-
 pub(crate) fn data<T: 'static>(ctx: Ptr) -> Option<Rc<T>> {
   let data = CONTEXTS.with(|contexts| {
     let contexts = contexts.try_borrow().ok()?;

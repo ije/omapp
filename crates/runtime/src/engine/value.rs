@@ -135,6 +135,14 @@ impl LightJs {
     }
   }
 
+  // Keeps a value until the current scope ends.
+  pub(crate) fn retain(&self, value: Ptr) {
+    if slot(value).is_some() {
+      self.protect(value);
+      self.arena.slots.borrow_mut().push(value);
+    }
+  }
+
   pub(crate) fn unprotect(&self, value: Ptr) {
     let Some(item) = slot(value) else { return };
     if item.refs.get() > 1 {
@@ -320,7 +328,7 @@ fn plain(text: &[u8]) -> Result<Cow<'_, str>, String> {
     .map_err(|_| json_units(&units))
 }
 
-pub(crate) fn json_units(units: &[u16]) -> String {
+fn json_units(units: &[u16]) -> String {
   use std::fmt::Write;
   let mut out = String::with_capacity(units.len() + 2);
   out.push('"');
@@ -333,6 +341,25 @@ pub(crate) fn json_units(units: &[u16]) -> String {
     }
   }
   out.push('"');
+  out
+}
+
+// Engine text of UTF-16 units, which can have lone surrogates.
+pub(crate) fn wtf(units: &[u16]) -> Vec<u8> {
+  let mut out = Vec::with_capacity(units.len());
+  for item in char::decode_utf16(units.iter().copied()) {
+    match item {
+      Ok(char) => out.extend_from_slice(char.encode_utf8(&mut [0; 4]).as_bytes()),
+      Err(lone) => {
+        let unit = lone.unpaired_surrogate();
+        out.extend([
+          0xED,
+          0x80 | (unit >> 6 & 0x3F) as u8,
+          0x80 | (unit & 0x3F) as u8,
+        ]);
+      }
+    }
+  }
   out
 }
 

@@ -4,8 +4,8 @@
   wrap: (() => { const ids = new WeakMap(); return (object, id) => { const previous = ids.get(object) || 0; if (id !== undefined) { if (id) ids.set(object, id); else ids.delete(object); } return previous; }; })(),
   external: (() => { const ids = new WeakMap(); return (object, id) => { if (id !== undefined) ids.set(object, id); return ids.get(object) || 0; }; })(),
   array: length => new Array(length),
-  function: (native, name) => {
-    const fn = function(...args) { return native(this, new.target, ...args); };
+  function: (native, id, name) => {
+    const fn = function(...args) { return native(id, this, new.target, ...args); };
     Object.defineProperty(fn, 'name', { value: name, configurable: true });
     return fn;
   },
@@ -63,6 +63,11 @@
   seal: Object.seal,
   buffer: (buffer, offset, length) => globalThis.Buffer ? Buffer.from(buffer, offset, length) : new Uint8Array(buffer, offset, length),
   typed: (type, buffer, offset, length) => new ([Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array][type])(buffer, offset, length),
+  // The napi_typedarray_type, 11 for an ArrayBuffer, or -1.
+  view: (() => {
+    const tag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), Symbol.toStringTag).get, types = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
+    return value => { const type = types.indexOf(Reflect.apply(tag, value, [])); return type < 0 && Object.prototype.toString.call(value) === '[object ArrayBuffer]' ? 11 : type; };
+  })(),
   dataview: (buffer, offset, length) => new DataView(buffer, offset, length),
   date: value => new Date(value),
   is_date: value => value instanceof Date,

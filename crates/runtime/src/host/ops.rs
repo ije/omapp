@@ -164,14 +164,14 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
       .transpose()?
       .unwrap_or_default();
     if let (Role::Renderer(id), Some(op)) = (binding.role, op.strip_prefix("gpu.")) {
-      return run(buffers, &mut || gpu(&binding, ctx, id, op, json.as_bytes()));
+      return run(buffers, &mut || gpu(&binding, id, op, json.as_bytes()));
     }
     let mut args = Some(serde_json::from_str(&json)?);
     let result = run(buffers, &mut || {
       dispatch(&binding, ctx, op, args.take().unwrap_or_default())
     });
     if let Role::Renderer(id) = binding.role {
-      report_nodes(&binding, ctx, id);
+      report_nodes(&binding, id);
     }
     return result;
   }
@@ -240,7 +240,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
       .try_borrow_mut()
       .context("Host is busy")?
       .batch(id, codes, &text)?;
-    report_nodes(&binding, ctx, id);
+    report_nodes(&binding, id);
     return Ok(payload::result(api, ctx, errors.into()));
   }
   if let Role::Renderer(id) = role
@@ -318,7 +318,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
     dispatch(&binding, ctx, op, args.take().unwrap_or_default())
   });
   if let Role::Renderer(id) = role {
-    report_nodes(&binding, ctx, id);
+    report_nodes(&binding, id);
   }
   result
 }
@@ -747,7 +747,7 @@ pub(super) fn dispatch(
       .context("SQLite is busy")?
       .call(role, op, &args)
   } else if let (Role::Renderer(id), Some(op)) = (role, op.strip_prefix("gpu.")) {
-    gpu(binding, ctx, id, op, &serde_json::to_vec(&args)?)
+    gpu(binding, id, op, &serde_json::to_vec(&args)?)
   } else if let (Role::Renderer(id), Some(op)) = (role, op.strip_prefix("media.")) {
     host
       .try_borrow_mut()
@@ -980,7 +980,7 @@ pub(super) fn dispatch(
 }
 
 // Account for native DOM memory so removed wrappers trigger GC before row churn exhausts memory.
-fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
+fn report_nodes(binding: &Binding, id: u64) {
   let created = binding.host.try_borrow().ok().and_then(|host| {
     Some(
       host
@@ -997,7 +997,7 @@ fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
   }
 }
 
-fn gpu(binding: &Binding, ctx: Ptr, id: u64, op: &str, args: &[u8]) -> Result<serde_json::Value> {
+fn gpu(binding: &Binding, id: u64, op: &str, args: &[u8]) -> Result<serde_json::Value> {
   let mut host = binding.host.try_borrow_mut().context("Host is busy")?;
   let result = host.gpu(id, op, args);
   // The engine cannot see GPU memory, so wrappers that own it would wait for an unrelated GC.

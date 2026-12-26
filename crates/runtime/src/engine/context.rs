@@ -343,10 +343,28 @@ impl LightJs {
     let _ = self.helper(ctx, Helper::Set, &[object, key, value]);
   }
 
-  pub(crate) fn set_global(&self, ctx: Ptr, name: &str, value: Ptr) {
-    if let Ok(global) = self.run(ctx, "globalThis", "omapp:global", true) {
-      self.set(ctx, global, name, value);
+  // Gets a property by a key that is any value, or sets it to `value`.
+  pub(crate) fn access(
+    &self,
+    ctx: Ptr,
+    object: Ptr,
+    key: Ptr,
+    value: Option<Ptr>,
+  ) -> Result<Ptr, Ptr> {
+    match value {
+      Some(value) => self.helper(ctx, Helper::Set, &[object, key, value]),
+      None => self.helper(ctx, Helper::Get, &[object, key]),
     }
+  }
+
+  pub(crate) fn global(&self, ctx: Ptr) -> Ptr {
+    self
+      .run(ctx, "globalThis", "omapp:global", true)
+      .unwrap_or(UNDEFINED)
+  }
+
+  pub(crate) fn set_global(&self, ctx: Ptr, name: &str, value: Ptr) {
+    self.set(ctx, self.global(ctx), name, value);
   }
 
   // A function that evaluates scripts in a new realm, for a script of another one. The realms share one heap, so

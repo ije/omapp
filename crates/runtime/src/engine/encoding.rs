@@ -61,7 +61,7 @@ impl LightJs {
       ctx,
       match String::from_utf16(units) {
         Ok(text) => Data::Text(text),
-        Err(_) => Data::Json(value::json_units(units)),
+        Err(_) => Data::Wtf(value::wtf(units)),
       },
     )
   }
@@ -383,7 +383,7 @@ fn fill(out: &mut [u8]) -> Result<()> {
 }
 
 // A version 4 UUID as text.
-fn uuid(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
+fn uuid(api: &Rc<LightJs>, ctx: Ptr, _: &[Ptr]) -> Result<Ptr> {
   let mut bytes = [0; 16];
   fill(&mut bytes)?;
   bytes[6] = (bytes[6] & 15) | 64;
