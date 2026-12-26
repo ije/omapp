@@ -9,6 +9,12 @@ fn main() {
   let out = std::env::var_os("OUT_DIR").unwrap();
   std::fs::write(Path::new(&out).join("napi.txt"), source).unwrap();
 
+  // The bundler and `omapp dev` run LightJS too, see `crates/runtime/build.rs`.
+  let target = |name| std::env::var(name).unwrap();
+  if target("CARGO_CFG_TARGET_OS") == "linux" && target("CARGO_CFG_TARGET_ARCH") == "aarch64" {
+    println!("cargo:rustc-link-arg=-no-pie");
+  }
+
   // `omapp init` copies these examples. Build output, packages and lock files stay out.
   let mut templates = String::from("&[");
   for name in [

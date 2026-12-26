@@ -463,7 +463,7 @@ impl Desktop {
     if let Err(error) = renderer.call_logged("__omappImages", &[], "omapp:images") {
       eprintln!("omapp: {error}");
     }
-    // Run one page script per __omappNext call so JSC drains microtasks between scripts.
+    // Run one page script per __omappNext call so the engine drains microtasks between scripts.
     use crate::host::context::NEXT;
     for (mut source, url) in scripts
       .iter()

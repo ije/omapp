@@ -61,12 +61,10 @@ Options:
   -h, --help                  Show this help.
 
 Environment:
-  OMAPP_RUNTIME      A runtime executable to use.
-  OMAPP_JSC_LIBRARY  A JavaScriptCore library to use.",
+  OMAPP_RUNTIME  A runtime executable to use.",
     "build" => "Usage: omapp build [entry] [options]
 
 Build the app for distribution. The entry is found as for omapp run.
-Bun JavaScriptCore is bundled with every app.
 
 Options:
   --out-dir <directory>             Output directory. Default dist, or dist/<platform>-<arch> for an explicit target.
@@ -84,7 +82,6 @@ Options:
 Environment:
   OMAPP_RUNTIME      A runtime executable for the target, in place of the npm package of the target.
   OMAPP_NPM_REGISTRY The npm registry of the runtime packages. Default npm_config_registry, else npmjs.org.
-  OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.
   OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.
   CSC_NAME           The identity that signs a macOS app, when package.json has no mac.identity. Default -, an
                      ad-hoc signature.",
@@ -99,7 +96,7 @@ Options:
   -h, --help             Show this help.",
     "doctor" => "Usage: omapp doctor
 
-Check the runtime, LightJs, the libraries of the optional features, the OS version and,
+Check the runtime, the libraries of the optional features, the OS version and,
 on Linux, the system libraries. Prints one line for each. Exits with 1 when a required part fails.",
     "skill" => "Usage: omapp skill
 
@@ -341,7 +338,7 @@ The npm package also installs this command as oma.",
         analyze,
       )?;
       if target.platform == "macos" {
-        packaging::sign_mac(&out, root, dmg, notarize.as_deref())?;
+        packaging::sign_mac(&out, root, target, dmg, notarize.as_deref())?;
       }
       Ok(0)
     }

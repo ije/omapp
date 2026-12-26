@@ -1,8 +1,23 @@
 name: Native libraries
-description: Restores JavaScriptCore, FFmpeg and libghostty-vt from the cache, or builds them.
+description: Checks out LightJS, and restores FFmpeg and libghostty-vt from the cache, or builds them.
+inputs:
+  token:
+    description: A token that can read ije/lightjs, which is private.
+    required: true
 runs:
   using: composite
   steps:
+    # Cargo builds LightJS from this checkout with Clang.
+    - uses: actions/checkout@v7
+      with:
+        repository: ije/lightjs
+        ref: 63a8884eae9fa339dc2edebee24ae1e8dd3302da
+        path: target/lightjs
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - shell: bash
+      run: echo "OMAPP_LIGHTJS_DIR=$PWD/target/lightjs" >> "$GITHUB_ENV"
+
     # The Ubuntu mirrors can be slow, so the packages stay in a cache. The build tools install only when a library must be built.
     - if: runner.os == 'Linux'
       uses: actions/cache/restore@v6
@@ -15,7 +30,7 @@ runs:
       run: |
         mkdir -p ~/apt/partial
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true libicu-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev libudev-dev libglib2.0-dev libwebkit2gtk-4.1-dev libvulkan-dev libva-dev mesa-vulkan-drivers xvfb xauth
+        sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev libudev-dev libglib2.0-dev libwebkit2gtk-4.1-dev libvulkan-dev libva-dev mesa-vulkan-drivers xvfb xauth
     - if: runner.os == 'Linux' && steps.apt.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
@@ -34,7 +49,6 @@ runs:
 
     # Each cache is saved right after its build, so a later failure of the job doesn't lose it.
     # The caches hold only the build results. The source and build folders stay out.
-    # libghostty-vt comes first: it is fast, so a long JavaScriptCore build cannot hide its errors.
     # libghostty-vt builds with Zig.
     - uses: actions/cache/restore@v6
       id: ghostty
@@ -55,53 +69,6 @@ runs:
       with:
         path: target/ghostty/*-*
         key: ${{ steps.ghostty.outputs.cache-primary-key }}
-
-    - uses: actions/cache/restore@v6
-      id: jsc
-      with:
-        path: target/bun-jsc/*-*/*.*
-        key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
-    - if: steps.jsc.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        case $RUNNER_OS in
-          Linux)
-            sudo apt-get install -y --no-install-recommends clang-19 ninja-build ruby
-            options='-DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19'
-            ;;
-          Windows)
-            # The C++ library of MSVC 14.52 needs Clang 22. The image has Clang 20.
-            case $RUNNER_ARCH in
-              ARM64) llvm=woa64 sha256=76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396 ;;
-              *) llvm=win64 sha256=16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c ;;
-            esac
-            temp=$(cygpath -m "$RUNNER_TEMP")
-            curl -fsSL --retry 5 -o "$temp/llvm.exe" "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-$llvm.exe"
-            echo "$sha256 *$temp/llvm.exe" | sha256sum -c
-            7z x -y -bso0 -bsp0 "-o$temp/llvm" "$temp/llvm.exe"
-            clang=$temp/llvm/bin/clang-cl.exe
-            "$clang" --version
-            options="-DCMAKE_C_COMPILER=$clang -DCMAKE_CXX_COMPILER=$clang"
-            ;;
-        esac
-        # WebKit runs its generators with Bun in both builds. Match Bun's scripts/build/ci-images/spec.ts.
-        case $RUNNER_OS-$RUNNER_ARCH in
-          macOS-ARM64) bun_pkg=@oven/bun-darwin-aarch64 ;;
-          macOS-X64) bun_pkg=@oven/bun-darwin-x64 ;;
-          Linux-X64) bun_pkg=@oven/bun-linux-x64 ;;
-          Linux-ARM64) bun_pkg=@oven/bun-linux-aarch64 ;;
-          Windows-X64) bun_pkg=@oven/bun-windows-x64 ;;
-          Windows-ARM64) bun_pkg=@oven/bun-windows-aarch64 ;;
-          *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
-        esac
-        npm install --prefix target/bun "$bun_pkg@1.4.4"
-        export PATH="$PWD/target/bun/node_modules/$bun_pkg/bin:$PATH"
-        bash scripts/build-jsc.sh -- ${options-}
-    - if: steps.jsc.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: target/bun-jsc/*-*/*.*
-        key: ${{ steps.jsc.outputs.cache-primary-key }}
 
     - uses: actions/cache/restore@v6
       id: ffmpeg

@@ -77,10 +77,7 @@ fn doctor_reports_each_part_on_one_line() {
     text.lines().next().unwrap().starts_with("fail  runtime: "),
     "{text}"
   );
-  assert!(
-    text.lines().any(|line| line.contains("JavaScriptCore: ")),
-    "{text}"
-  );
+  assert!(text.contains("missing, needed for omapp dev"), "{text}");
   assert!(
     text.lines().all(|line| ["ok  ", "fail", "--  "]
       .iter()

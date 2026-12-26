@@ -144,6 +144,8 @@ pub fn build(root: &Path, entry: &Path, release: bool) -> Result<PathBuf> {
         flags.extend(["/SUBSYSTEM:WINDOWS".into(), "/ENTRY:mainCRTStartup".into()]);
       }
     }
+    // LightJS needs code below 47 bits, see `crates/runtime/build.rs`.
+    "linux" if cfg!(target_arch = "aarch64") => flags.push("-no-pie".into()),
     _ => {}
   }
   let output = cmd

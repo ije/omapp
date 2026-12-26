@@ -1,6 +1,6 @@
 # Architecture
 
-`omapp` is a Rust desktop runtime with Electron-compatible APIs. It ships JavaScriptCore and implements its own DOM, CSS, layout, and GPU renderer. Rust and JavaScript modules provide the Web and Node APIs.
+`omapp` is a Rust desktop runtime with Electron-compatible APIs. It runs JavaScript on LightJS and implements its own DOM, CSS, layout, and GPU renderer. Rust and JavaScript modules provide the Web and Node APIs.
 
 `BrowserWindow` uses this custom renderer. `WebContentsView` and `<iframe>` use the system web view. These are separate paths with different capabilities. The compatibility files describe the supported APIs and their limits: [DOM](COMPATIBILITY_DOM.md), [CSS](COMPATIBILITY_CSS.md), [Electron](COMPATIBILITY_ELECTRON.md), [Node.js](COMPATIBILITY_NODEJS.md), [Windows](COMPATIBILITY_WINDOWS.md), and [Linux](COMPATIBILITY_LINUX.md).
 
@@ -10,16 +10,17 @@
 |---|---|
 | [src](../src) | The public `omapp` crate for Rust apps |
 | [crates/cli](../crates/cli) | The `omapp` command, module bundler, development loop, and app packages |
-| [crates/runtime](../crates/runtime) | App lifecycle, JavaScriptCore, Electron and Node APIs, DOM, CSS, and page rendering |
+| [crates/runtime](../crates/runtime) | App lifecycle, the JavaScript engine, Electron and Node APIs, DOM, CSS, and page rendering |
 | [crates/renderer](../crates/renderer) | Native windows, input, retained box trees, layout, text, atlases, and GPU backends |
 | [crates/webview](../crates/webview) | System web views and their native bridge |
 | [crates/webgpu](../crates/webgpu) | The optional WebGPU API through wgpu |
 | [crates/media](../crates/media) | The optional FFmpeg decoder for video and audio |
 | [crates/terminal](../crates/terminal) | The optional terminal for `<terminal>`: libghostty-vt and the PTY of the program |
 | [crates/devtools](../crates/devtools) | The local MCP server and the optional performance display |
+| [crates/lightjs](../crates/lightjs) | The build of LightJS and the bindings to its host API |
 | [crates/abi](../crates/abi) | The C ABI types and version constants that the runtime and the native plugins share |
 | [packages](../packages) | npm launcher, TypeScript declarations, and packages for each platform and architecture |
-| [scripts](../scripts) | JavaScriptCore, FFmpeg, libghostty-vt, and npm package builds |
+| [scripts](../scripts) | FFmpeg, libghostty-vt, and npm package builds, and test tools |
 
 The runtime separates JavaScript API objects from native state.
 
@@ -27,7 +28,7 @@ The runtime separates JavaScript API objects from native state.
 - [js](../crates/runtime/js) contains the event loop and scripts for DOM, Electron, Node, and Web APIs.
 - [src/style](../crates/runtime/src/style) computes styles. Its [css](../crates/runtime/src/style/css) module parses CSS.
 - [src/web](../crates/runtime/src/web) implements Web APIs, including [networking](../crates/runtime/src/web/net) and [storage](../crates/runtime/src/web/storage).
-- [src/jsc](../crates/runtime/src/jsc) binds JavaScriptCore.
+- [src/engine](../crates/runtime/src/engine) runs JavaScript on LightJS.
 - [src/host](../crates/runtime/src/host) connects contexts to Rust and checks access by context role. It owns page documents, native resources, and commands.
 - [bundle.rs](../crates/runtime/src/bundle.rs) describes the app package.
 
@@ -101,19 +102,26 @@ The linker follows literal `require()` calls inside TypeScript UMD factories tha
 - Files: main code, script chunks, style sheets for `<link>` elements, package metadata, asset maps, and native addons.
 - Pages: one packed block for each page, with its parsed HTML document, stylesheets, and inline style declarations.
 
-Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. JavaScriptCore reads ASCII sources in place, so the app makes no copy of them. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
+Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. The runtime copies a script when it runs it, because LightJS needs text that ends with NUL. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
 
 On macOS, the package uses `Contents/MacOS`, `Contents/Resources`, and `Contents/Frameworks`. Windows and Linux packages keep the executable, bundle, and libraries in the output directory. [packaging.rs](../crates/cli/src/packaging.rs) selects the libraries from the app features.
 
-### JavaScriptCore
+### LightJS
 
-The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-jsc.sh](../scripts/build-jsc.sh) builds it with the patches in [jsc-patches](../scripts/jsc-patches) and the generic event loop. The [patch guide](../scripts/jsc-patch.md) lists the purpose of each hunk. [bump-jsc.sh](../scripts/bump-jsc.sh) moves the pins and lists the hunks that no longer apply. The runtime supplies timers, task queues, native operations, and microtask checkpoints.
+[LightJS](https://github.com/ije/lightjs) is a small JavaScript and WebAssembly engine in assembly and C, with a JIT for arm64 and x64. It has its own `Intl` data. [crates/lightjs](../crates/lightjs) builds it with Clang from a checkout, `OMAPP_LIGHTJS_DIR` or `../lightjs` next to this repository, and links it into the executable. No engine library ships with an app. It supports macOS and Linux.
 
-JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs.
+Values of LightJS hold 47-bit addresses. Linux loads position-independent executables above them on arm64, so the build scripts of the runtime and the CLI link with `-no-pie` there.
 
-Packaged apps cache bytecode for runtime scripts and bundled ASCII scripts in `omapp/bytecode` in the system cache folder. In development, or when the disk cache is unavailable, two workers prepare runtime scripts while AppKit starts on macOS. Each VM runs a script as soon as it needs it, compiling from source if the bytecode is still pending. Headless checks skip AppKit.
+[src/engine](../crates/runtime/src/engine) is the only code that knows the engine:
 
-In Node contexts, `module.enableCompileCache()` selects a separate directory for subsequent script chunks. Both caches use the script URL and source as the key. A change of engine or runtime scripts selects another cache directory. On a miss JavaScriptCore records the program and functions it compiles until the next flush. The packaged app flushes its cache at heap cleanup and VM teardown. The runtime publishes each file by rename. A warm load checks the file and keeps the mapped bytecode alive with its VM. `NODE_DISABLE_COMPILE_CACHE=1` disables both disk caches.
+- **Engine and realms**: each thread that runs JavaScript has one engine with its own heap. Each context is a realm of it: the page and its preload script, or the main script. The realms of a thread share its heap and microtask queue.
+- **Host calls**: [prelude.js](../crates/runtime/src/engine/prelude.js) runs first in each realm and removes the engine's globals from it. A native function is a JavaScript function that calls `host(id, ...values)`. The call suspends the script and returns to Rust, which runs the function and resumes the script with the result. Rust can enter the engine again while a host call waits.
+- **Values**: in Rust, a value is a number, a small constant or the address of a cell in the arena of the engine. The cells go when the call that made them ends, unless Rust protects them. Rust copies text before the engine runs again. The engine passes the content of an array or buffer, not the object, so the prelude puts it in a `Box` when Rust needs the object itself.
+- **Buffers**: a result of up to 16 KB is copied into the heap. A larger one becomes an `ArrayBuffer` over the memory of Rust. The engine gives the memory back after a collection.
+- **Time limit**: the thread `omapp-watchdog` checks all engines with a limit every 100 ms while one of them runs a script. It stops a page script after 10 seconds, and any script whose window or worker closes. Time in native functions does not count.
+- **Errors**: the engine keeps only the name of the innermost function of an error. The prelude gives `error.stack` the form of V8 in all contexts, with `Error.captureStackTrace()`, `stackTraceLimit` and `prepareStackTrace`.
+
+LightJS compiles source at run time, each function at its first call. There is no bytecode cache. The runtime supplies timers, task queues and native operations.
 
 ## Threads and ownership
 
@@ -122,17 +130,17 @@ The runtime uses threads in one process, so a native crash can end the whole app
 | Thread | Work |
 |---|---|
 | Main | Main script or Rust setup callback, menus, system web views, and native windows on macOS and Windows |
-| Per-window render | Page and preload contexts, their JavaScriptCore VM, timers, DOM, layout, and GPU frames |
+| Per-window render | Page and preload contexts, their LightJS engine, timers, DOM, layout, and GPU frames |
 | Rust handler pool | `ipcRenderer.invoke()` and `sendSync()` handlers registered with `App::handle()`. It adds a thread when all are busy, up to 64, and a thread exits after 10 s without a job |
 | Shared blocking pool | Async file work, glob scans, DNS lookup, crypto, zlib, and Node-API work, on up to four threads or `UV_THREADPOOL_SIZE` |
 | Network | A shared Tokio runtime for HTTP, WebSocket, TCP, and server I/O |
-| JavaScript workers | One thread and JavaScriptCore VM per worker. A shared worker is one thread for all pages that connect to it |
+| JavaScript workers | One thread and LightJS engine per worker. A shared worker is one thread for all pages that connect to it |
 | Child processes | The network thread reads the output pipes and sees the exits on macOS and Linux. Windows uses one thread per pipe and per exit |
 | Terminal programs | Three threads per program: output, input, and exit |
 
 `Glob.scan()` starts on the blocking pool. `Glob.scanSync()` starts on the caller. When four or more directories are waiting, up to three pool threads can help. The caller keeps walking and waits only for jobs that have started, so a full pool can still finish every scan.
 
-A page and its preload have separate globals but share a VM and a host. That VM belongs to their render thread. Main and render threads exchange commands and payloads through [host/link.rs](../crates/runtime/src/host/link.rs). JavaScript objects do not cross these queues. The preload reads the zoom factor and level of its window from shared state, so a resize callback can read them while the main thread waits for a frame. Zoom changes and CSS operations use the synchronous link to main, which checks the method and applies it to the sending window.
+A page and its preload have separate globals but share an engine and a host. That engine belongs to their render thread. Main and render threads exchange commands and payloads through [host/link.rs](../crates/runtime/src/host/link.rs). JavaScript objects do not cross these queues. The preload reads the zoom factor and level of its window from shared state, so a resize callback can read them while the main thread waits for a frame. Zoom changes and CSS operations use the synchronous link to main, which checks the method and applies it to the sending window.
 
 Each platform has its own owner of native windows and frame pacing:
 
@@ -142,7 +150,7 @@ Each platform has its own owner of native windows and frame pacing:
 
 ### Event loop and frames
 
-[bootstrap.js](../crates/runtime/js/bootstrap.js) manages timers and task phases. Native completion events wake the thread that owns the context. JavaScriptCore has no run loop here, so a patch function tells the runtime when deferred work is due, like `FinalizationRegistry` callbacks and async WebAssembly results.
+[bootstrap.js](../crates/runtime/js/bootstrap.js) manages timers and task phases. Native completion events wake the thread that owns the context. LightJS does not wake the thread for its own work, like `FinalizationRegistry` callbacks, async WebAssembly results and `Atomics.waitAsync()`. While some of it is pending, the loop polls the engine every 4 ms.
 
 Each task has a microtask checkpoint. A tick runs due tasks for at most 8 ms. On a render thread, a tick returns when a frame, input, or a command waits. The loop arms the next timer and requests a frame only when the page needs one, so an idle app does not wake.
 
@@ -167,12 +175,10 @@ A frame does its work in this order, as in Chrome:
 
 IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone, in [worker.js](../crates/runtime/js/web/worker.js).
 
-- Rust carries the JSON envelope and buffers between JavaScript contexts without parsing them. A page and its preload share a thread and a VM, so they pass the same immutable text and copies of the buffers directly.
-- [JSC](../scripts/jsc-patches/20-plain-json.patch) first tries to write plain data directly as JSON. Both native encoders read data slots without calling getters or `toJSON`. Only the JavaScript encoder calls getters, once per field.
-- For live messages and local clones, [JSC's binary serializer](../scripts/jsc-patches/21-graph-clone.patch) looks for a Map, a Set or eight repeated object references in the first 1 KiB of output. It counts references as it writes. A binary message uses the JSON number `1` and one buffer. All other envelopes are objects.
-- The JavaScript codec handles other graphs, unsupported types, explicit transfers and contexts that have marked uncloneable objects. It writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
-- A local `structuredClone()` parses plain JSON, decodes the JSC bytes in place or reads the lists and nodes directly. History and IndexedDB keep the JSON formats so saved values remain readable across JSC versions. The decoder also reads older graph formats in IndexedDB.
-- Binary buffers travel beside the text. A transferred `ArrayBuffer` moves to a worker without a copy, and a `SharedArrayBuffer` shares its memory.
+- Rust carries the JSON envelope and buffers between JavaScript contexts without parsing them. A page and its preload share a thread and an engine, so they pass the same immutable text and copies of the buffers directly.
+- The codec is JavaScript. It calls each getter once and never calls `toJSON`. It writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
+- A local `structuredClone()` reads the lists and nodes directly. History and IndexedDB save the JSON. The decoder also reads older graph formats in IndexedDB.
+- Binary buffers travel beside the text. A transferred `ArrayBuffer` is copied once and detached, and a `SharedArrayBuffer` shares its memory.
 
 A `BroadcastChannel` and the `storage` event use subscriber lists for the whole process. A change sets a flag on each other subscriber and wakes its thread. Contexts without a subscription do not wake.
 
@@ -192,7 +198,7 @@ Main and pages wait for each other in few places:
 
 ## Context roles and feature flags
 
-The runtime defines three [roles](../crates/runtime/src/jsc/mod.rs): main, preload, and renderer. Rust derives Node API access and web TLS trust from the role. The bundler checks module access, and the native bridge checks each operation again.
+The runtime defines three [roles](../crates/runtime/src/engine/mod.rs): main, preload, and renderer. Rust derives Node API access and web TLS trust from the role. The bundler checks module access, and the native bridge checks each operation again.
 
 - Main code can use desktop APIs and the supported Node APIs.
 - Preloads can use the supported Node APIs and a limited Electron API. Their `document` proxy, the event methods of their `window` and their DOM interfaces access the page through the context bridge.
@@ -353,7 +359,7 @@ On macOS, the views of `<iframe>` and `<webview>` elements sit in one NSView bel
 
 A `<webview>` is a class with a closed shadow root around an `<iframe>` ([webview.js](../crates/runtime/js/dom/webview.js)). Main owns its web view, as for a `WebContentsView`, and the page tells the frame which one to show. On macOS, an NSView scales the page's logical viewport to its display frame. When a WebContentsView has edge anchors, AppKit resolves them against the current content size on each resize and whenever new bounds arrive. On macOS 13 and later, an app can pass the rectangles of overlapping controls to a `WebContentsView`. The native layer mask and pointer hit testing share the same path.
 
-On macOS, WKWebView installs the guest preload in a private `WKContentWorld` and the page script in the page world. Only the main frame of the private world has the view's IPC message handler. Neither script shares the app's JavaScriptCore VM. Both see the same document. `contextBridge` sends DOM events with secret names between them ([guest-bridge.js](../crates/runtime/js/electron/guest-bridge.js)). The view's [recorder](../crates/webview/src/platform/recording.h) requests one WebKit snapshot at a time. A background queue fits the snapshot and overlay to the fixed output size. AVFoundation encodes the resulting pixel buffers.
+On macOS, WKWebView installs the guest preload in a private `WKContentWorld` and the page script in the page world. Only the main frame of the private world has the view's IPC message handler. WebKit runs both scripts, not the engine of the app. Both see the same document. `contextBridge` sends DOM events with secret names between them ([guest-bridge.js](../crates/runtime/js/electron/guest-bridge.js)). The view's [recorder](../crates/webview/src/platform/recording.h) requests one WebKit snapshot at a time. A background queue fits the snapshot and overlay to the fixed output size. AVFoundation encodes the resulting pixel buffers.
 
 On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. GTK may be used from one thread only, so the library has one GTK thread (`omapp-gtk`) that runs the GLib main loop and every call of the runtime; the runtime calls from its main thread and from the render threads, and reads the events of a view on its own thread. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 
@@ -391,12 +397,10 @@ A `<terminal>` element shows a terminal session: a terminal and the program that
 
 The runtime uses data again across frames and releases temporary resources when activity stops.
 
-- The bytecode worker and the VM that starts the app share runtime scripts. The first thread to use a script decompresses it once.
-- A window records startup activity during animation and writes the bundle bytecode cache at the first quiet sample. Cache writes do not have to wait for heap cleanup.
+- All engines share the text of the runtime scripts. The first thread to use a script decompresses it once.
 - The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup. Nodes that the runtime makes for the page, like the text of `textContent =`, get a wrapper only when a script reads them, so the old text goes at the next cleanup.
-- A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the GC, so a full GC comes before they fill the arena. JSC collects on helper threads, so a busy machine can make that GC late: after each 512 MB of native memory that a thread reports (wrappers, removed nodes, canvas pixels, GPU memory), the report waits for a synchronous full GC. When the free end is more than half of the arena, the release cuts it at once.
-- Each VM schedules heap cleanup after quiet periods, with one timer per thread. After a burst it checks after five quiet seconds, otherwise after 30. Between full cleanups it compares heap capacity with the capacity just after the last trim. Tasks that reuse heap space keep their compiled code. The growth threshold is one quarter of the last live heap size, bounded between 2 and 16 MiB. The first cleanup and cleanups due after five minutes skip this threshold. Set `OMAPP_TRACE_GC=1` to log the heap counters at each decision.
-- At full cleanup JavaScriptCore keeps recently used code linked in the window VM. Main and worker VMs release linked code. All three return unused recoverable bytecode to the cache and keep bytecode that would need parsing again.
+- A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the engine, so a GC comes before they fill the arena. After each 128 MB of native memory that a thread reports, like removed nodes and GPU memory, the engine collects at once. When the free end is more than half of the arena, the release cuts it at once.
+- Each engine schedules heap cleanup after quiet periods, with one timer per thread. After a burst it checks after five quiet seconds, otherwise after 30. Between full cleanups it compares the size of the heap with the size just after the last cleanup. The growth threshold is one quarter of the last live heap size, bounded between 2 and 16 MiB. The first cleanup and cleanups due after five minutes skip this threshold. Set `OMAPP_TRACE_GC=1` to log the heap counters at each decision.
 - macOS startup sets `MallocSpaceEfficient=1`. A global allocator caches small blocks per thread and returns them during idle cleanup. Linux uses mimalloc.
 - After about one second without frames, a window releases spare GPU resources. Its last frame stays visible.
 - An SVG far outside the window drops its raster. A large raster for a box outside the window is made on the image thread.
@@ -405,7 +409,7 @@ The runtime uses data again across frames and releases temporary resources when 
 - A CSS background gradient has no raster. Its stops become a ramp of texels in the atlas, and the shader mixes them.
 - A box takes about 1 KB in the box tree.
 
-The allocator belongs to `omapp-runtime`, so a Rust app cannot define another global allocator. Memory policy is in [malloc.rs](../crates/runtime/src/native/malloc.rs), [jsc/mod.rs](../crates/runtime/src/jsc/mod.rs), and the platform renderer.
+The allocator belongs to `omapp-runtime`, so a Rust app cannot define another global allocator. Memory policy is in [malloc.rs](../crates/runtime/src/native/malloc.rs), [engine/mod.rs](../crates/runtime/src/engine/mod.rs), and the platform renderer.
 
 ## Development and distribution
 
@@ -440,7 +444,7 @@ The npm package also installs the command as `oma`. Both commands send the bundl
 
 `omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.
 
-On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in `Contents/Frameworks`, `Contents/Resources` and `Contents/MacOS`, like the libraries and the `.node` and `.dylib` files of native addons, then the app. The identity is `mac.identity`, else the `CSC_NAME` variable, else `-`, an ad-hoc signature, which Apple silicon needs to run the app. A real identity also gets a secure timestamp and the hardened runtime, with the JIT entitlement that JavaScriptCore needs and no library validation, unless `mac.entitlements` names another file. When `mac.extendInfo` has `NSMicrophoneUsageDescription`, they also have the audio input entitlement, which the hardened runtime needs for the microphone. If an ad-hoc signature fails, the build warns and keeps the signatures of the linker. On other systems, the build can't sign the app and warns. `Contents/Frameworks` of a signed app holds only code, so the library licenses are in `Contents/Resources`.
+On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in `Contents/Frameworks`, `Contents/Resources` and `Contents/MacOS`, like the libraries and the `.node` and `.dylib` files of native addons, then the app. The identity is `mac.identity`, else the `CSC_NAME` variable, else `-`, an ad-hoc signature, which Apple silicon needs to run the app. A real identity also gets a secure timestamp and the hardened runtime, with the entitlement that the JIT of LightJS needs (`allow-jit` on arm64, `allow-unsigned-executable-memory` on x64) and no library validation, unless `mac.entitlements` names another file. When `mac.extendInfo` has `NSMicrophoneUsageDescription`, they also have the audio input entitlement, which the hardened runtime needs for the microphone. If an ad-hoc signature fails, the build warns and keeps the signatures of the linker. On other systems, the build can't sign the app and warns. `Contents/Frameworks` of a signed app holds only code, so the library licenses are in `Contents/Resources`.
 
 - `--dmg` also writes `<productName>.dmg` with `hdiutil`, with the app and a link to `/Applications`. A real identity signs it too.
 - `--notarize <profile>` sends the signed app to Apple with `xcrun notarytool submit --keychain-profile <profile> --wait`, and staples the ticket to the app with `xcrun stapler staple`. The profile comes from `xcrun notarytool store-credentials`. It needs a real identity.
@@ -452,7 +456,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - `omapp dev` keeps module source maps in a private temporary file. The bundle names byte ranges that devtools reads on demand. The CLI appends new maps on reload so existing scripts keep their offsets. Each module maps its own factory, including the line the loader adds before the code. Webview guest scripts, classic scripts and files loaded by `importScripts()` carry their maps directly. Inline scripts map to their line and column in the HTML file.
 - `omapp build --sourcemap` writes a source map for each script beside the app package.
 - `omapp init [directory]` creates an app in a new or empty directory. It defaults to the current directory. Use ↑ and ↓ to select a framework and Enter to confirm, or skip the prompt with `--template vanilla`, `react`, `preact`, `vue`, `svelte` or `solid`. The CLI embeds these examples without `node_modules`, `dist` or lock files. Preact uses `@preact/signals` and the Preact JSX runtime. Vue and Svelte use component loaders. The Solid 2 loader compiles JSX and TSX with `@solidjs/compiler`. Native addons used only by loaders run on the build host and stay out of the app. With the [Rust SDK](RUST_APPS.md), `--template rust` is also available.
-- `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
+- `omapp doctor` checks the runtime, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
 - `omapp build --analyze` prints the bytes of each module, script, page and asset of the bundle, largest first. The source maps give the bytes of each module in a script.
 - `OMAPP_TRACE_BUILD=1 omapp build` prints the time of each bundler phase: resolve, parse and transform, CSS and HTML, link, minify and emit, and write. Work on other threads adds to its phase, so the phases can add up to more than the build time.
 - The MCP tool `paint` reports startup time and the first and largest contentful paints of the current page. The CLI timestamps each app launch before it starts the process. The renderer records paint times after GPU submission. Only MCP tracks the largest visible text block or image, until the first click, key press or scroll.

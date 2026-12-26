@@ -60,8 +60,7 @@ fn omapp(entry: &Path, runtime: &Path) -> Command {
   command
     .arg("build")
     .arg(entry)
-    .env("OMAPP_RUNTIME", runtime)
-    .env("OMAPP_JSC_LIBRARY", runtime);
+    .env("OMAPP_RUNTIME", runtime);
   command
 }
 
@@ -84,8 +83,7 @@ fn resolves_default_entries_with_build_options() {
     ])
     .arg(&out)
     .current_dir(dir.path())
-    .env("OMAPP_RUNTIME", &runtime)
-    .env("OMAPP_JSC_LIBRARY", &runtime);
+    .env("OMAPP_RUNTIME", &runtime);
   for (entry, source) in [
     (
       "index.ts",
@@ -118,7 +116,6 @@ fn a_main_in_a_folder_builds_next_to_package_json() {
     .args(["build", "--target", "windows-x64"])
     .current_dir(dir.path())
     .env("OMAPP_RUNTIME", &runtime)
-    .env("OMAPP_JSC_LIBRARY", &runtime)
     .output()
     .unwrap();
   assert!(
@@ -183,22 +180,24 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
 }
 
 #[test]
-fn packages_every_platform_and_arch_with_matching_jsc() {
+fn packages_every_platform_and_arch_with_matching_libraries() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.ts");
   let runtime = dir.path().join("runtime");
   fs::write(&entry, "const answer: number = 42; console.log(answer);").unwrap();
   fs::write(
     dir.path().join("package.json"),
-    r#"{"name":"Tea","productName":"Tea App","files":["asset.txt"]}"#,
+    r#"{"name":"Tea","productName":"Tea App","files":["asset.txt"],"features":["terminal"]}"#,
   )
   .unwrap();
   fs::write(dir.path().join("asset.txt"), "asset").unwrap();
-  fs::write(dir.path().join("JavaScriptCore.LICENSE"), "engine license").unwrap();
+  fs::write(dir.path().join("Ghostty.LICENSE"), "library license").unwrap();
   for platform in ["macos", "linux", "windows"] {
     for arch in ["x64", "arm64"] {
       let native = binary(platform, arch);
+      let library = omapp_runtime::terminal::library_name(platform);
       fs::write(&runtime, &native).unwrap();
+      fs::write(dir.path().join(library), &native).unwrap();
       let result = omapp(&entry, &runtime)
         .args(["--platform", platform, "--arch", arch])
         .output()
@@ -231,20 +230,18 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
       } else {
         assert_eq!(built, native);
       }
-      let library = match platform {
-        "macos" => "Tea App.app/Contents/Frameworks/libJavaScriptCore.dylib",
-        "windows" => "JavaScriptCore.dll",
-        _ => "libJavaScriptCore.so",
+      let libraries = if platform == "macos" {
+        "Tea App.app/Contents/Frameworks/"
+      } else {
+        ""
       };
-      assert_eq!(fs::read(out.join(library)).unwrap(), native);
       assert_eq!(
-        fs::read(if platform == "macos" {
-          out.join("Tea App.app/Contents/Resources/JavaScriptCore.LICENSE")
-        } else {
-          out.join(library).with_file_name("JavaScriptCore.LICENSE")
-        })
-        .unwrap(),
-        b"engine license"
+        fs::read(out.join(format!("{libraries}{library}"))).unwrap(),
+        native
+      );
+      assert_eq!(
+        fs::read(out.join(format!("{resources}Ghostty.LICENSE"))).unwrap(),
+        b"library license"
       );
       assert_eq!(
         fs::read(out.join(format!("{resources}asset.txt"))).unwrap(),
@@ -281,7 +278,9 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
 fn rejects_wrong_runtime_addon_and_windows_names_without_replacing_output() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.js");
-  let runtime = dir.path().join("runtime");
+  // Not beside the entry: the library and the app file with its name would be one file on macOS and Windows.
+  fs::create_dir(dir.path().join("bin")).unwrap();
+  let runtime = dir.path().join("bin/runtime");
   let out = dir.path().join("output");
   fs::write(&entry, "console.log('hello');").unwrap();
   fs::write(&runtime, binary("windows", "x64")).unwrap();
@@ -318,10 +317,14 @@ fn rejects_wrong_runtime_addon_and_windows_names_without_replacing_output() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("Invalid Windows filename"));
   }
-  fs::write(dir.path().join("JAVASCRIPTCORE.DLL"), "conflict").unwrap();
+  let library = omapp_runtime::terminal::library_name("windows");
+  fs::write(runtime.with_file_name(library), binary("windows", "x64")).unwrap();
+  fs::write(runtime.with_file_name("Ghostty.LICENSE"), "library license").unwrap();
+  let conflict = library.to_ascii_uppercase();
+  fs::write(dir.path().join(&conflict), "conflict").unwrap();
   fs::write(
     dir.path().join("package.json"),
-    r#"{"files":["JAVASCRIPTCORE.DLL"]}"#,
+    format!(r#"{{"files":["{conflict}"],"features":["terminal"]}}"#),
   )
   .unwrap();
   let result = command.output().unwrap();
@@ -331,37 +334,45 @@ fn rejects_wrong_runtime_addon_and_windows_names_without_replacing_output() {
 }
 
 #[test]
-fn requires_matching_jsc_without_replacing_output() {
+fn requires_matching_libraries_without_replacing_output() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.js");
   let runtime = dir.path().join("runtime");
-  let jsc = dir.path().join("JavaScriptCore");
-  fs::write(&entry, "console.log('hello');").unwrap();
-  fs::write(&runtime, binary("macos", "arm64")).unwrap();
+  let name = omapp_runtime::terminal::library_name("macos");
+  let library = dir.path().join(name);
   let native = binary("macos", "arm64");
-  fs::write(&jsc, &native).unwrap();
+  fs::write(&entry, "console.log('hello');").unwrap();
+  fs::write(
+    dir.path().join("package.json"),
+    r#"{"features":["terminal"]}"#,
+  )
+  .unwrap();
+  fs::write(&runtime, &native).unwrap();
+  fs::write(&library, &native).unwrap();
+  fs::write(dir.path().join("Ghostty.LICENSE"), "library license").unwrap();
   let mut command = omapp(&entry, &runtime);
-  command
-    .args(["--platform", "macos", "--arch", "arm64"])
-    .env("OMAPP_JSC_LIBRARY", &jsc);
+  command.args(["--platform", "macos", "--arch", "arm64"]);
   let result = command.output().unwrap();
   assert!(
     result.status.success(),
     "{}",
     String::from_utf8_lossy(&result.stderr)
   );
-  let out = dir.path().join("dist/macos-arm64");
-  let library = "App.app/Contents/Frameworks/libJavaScriptCore.dylib";
-  assert_eq!(fs::read(out.join(library)).unwrap(), native);
-  fs::write(&jsc, binary("macos", "x64")).unwrap();
+  let shipped = dir
+    .path()
+    .join("dist/macos-arm64/App.app/Contents/Frameworks")
+    .join(name);
+  assert_eq!(fs::read(&shipped).unwrap(), native);
+  fs::write(&library, binary("macos", "x64")).unwrap();
   let result = command.output().unwrap();
   assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("JavaScriptCore does not match"));
-  assert_eq!(fs::read(out.join(library)).unwrap(), native);
-  fs::remove_file(&jsc).unwrap();
+  assert!(String::from_utf8_lossy(&result.stderr).contains("needs the terminal library"));
+  assert_eq!(fs::read(&shipped).unwrap(), native);
+  fs::remove_file(&library).unwrap();
   let result = command.output().unwrap();
   assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("standalone library file"));
+  assert!(String::from_utf8_lossy(&result.stderr).contains("needs the terminal library"));
+  assert_eq!(fs::read(&shipped).unwrap(), native);
 }
 
 #[test]
@@ -425,26 +436,19 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
   let root = dir.path().canonicalize().unwrap();
   let entry = root.join("app.js");
   fs::write(&entry, "console.log(1);").unwrap();
-  fs::write(root.join("package.json"), r#"{"name":"tea"}"#).unwrap();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"tea","features":["terminal"]}"#,
+  )
+  .unwrap();
   let registry = root.join("registry");
   // Warning: the build fetches the runtime only for a platform that is not the one of this machine.
-  let (platform, os, runtime, library, app) = if cfg!(target_os = "linux") {
-    (
-      "windows",
-      "win32",
-      "omapp-runtime.exe",
-      "JavaScriptCore.dll",
-      "tea.exe",
-    )
+  let (platform, os, runtime, app) = if cfg!(target_os = "linux") {
+    ("windows", "win32", "omapp-runtime.exe", "tea.exe")
   } else {
-    (
-      "linux",
-      "linux",
-      "omapp-runtime",
-      "libJavaScriptCore.so",
-      "tea",
-    )
+    ("linux", "linux", "omapp-runtime", "tea")
   };
+  let library = omapp_runtime::terminal::library_name(platform);
   for (arch, valid) in [("x64", true), ("arm64", false)] {
     let package = root.join(format!("pack-{arch}/package"));
     fs::create_dir_all(package.join("bin")).unwrap();
@@ -456,7 +460,7 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
     for name in [runtime, library] {
       fs::write(package.join("bin").join(name), binary(platform, arch)).unwrap();
     }
-    fs::write(package.join("bin/JavaScriptCore.LICENSE"), "engine license").unwrap();
+    fs::write(package.join("bin/Ghostty.LICENSE"), "library license").unwrap();
     let tarball = root.join(format!("{os}-{arch}.tgz"));
     assert!(
       Command::new("tar")
@@ -495,7 +499,6 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
         &format!("{platform}-{arch}"),
       ])
       .env_remove("OMAPP_RUNTIME")
-      .env_remove("OMAPP_JSC_LIBRARY")
       .env(
         "OMAPP_NPM_REGISTRY",
         url::Url::from_directory_path(&registry).unwrap().as_str(),
@@ -531,24 +534,6 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
   // The next build takes the package from the cache.
   fs::remove_dir_all(&registry).unwrap();
   assert!(build("x64").status.success());
-}
-
-#[test]
-fn invalid_jsc_override_does_not_use_system_engine() {
-  let dir = tempfile::tempdir().unwrap();
-  let entry = dir.path().join("app.js");
-  fs::write(&entry, "console.log('unexpected engine');").unwrap();
-  let result = Command::new(env!("CARGO_BIN_EXE_omapp"))
-    .arg("run")
-    .arg(entry)
-    // Any file works: `cargo test -p omapp-cli` doesn't build omapp-runtime.
-    .env("OMAPP_RUNTIME", env!("CARGO_BIN_EXE_omapp"))
-    .env("OMAPP_JSC_LIBRARY", dir.path().join("missing-jsc"))
-    .output()
-    .unwrap();
-  assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("OMAPP_JSC_LIBRARY"));
-  assert!(!String::from_utf8_lossy(&result.stdout).contains("unexpected engine"));
 }
 
 #[test]
@@ -750,14 +735,16 @@ fn signs_mac_apps_ad_hoc_with_nested_code_and_writes_a_dmg() {
   fs::write(&entry, "console.log(1);").unwrap();
   fs::write(
     dir.path().join("package.json"),
-    r#"{"name":"tea","productName":"Tea","files":["helper"]}"#,
+    r#"{"name":"tea","productName":"Tea","files":["helper"],"features":["terminal"]}"#,
   )
   .unwrap();
   // Real Mach-O files, which codesign can sign.
   let runtime = dir.path().join("runtime");
   fs::copy("/usr/bin/true", &runtime).unwrap();
   fs::copy("/usr/bin/true", dir.path().join("helper")).unwrap();
-  fs::write(dir.path().join("JavaScriptCore.LICENSE"), "engine license").unwrap();
+  let library = omapp_runtime::terminal::library_name("macos");
+  fs::copy("/usr/bin/true", dir.path().join(library)).unwrap();
+  fs::write(dir.path().join("Ghostty.LICENSE"), "library license").unwrap();
   let result = omapp(&entry, &runtime).arg("--dmg").output().unwrap();
   assert!(
     result.status.success(),
@@ -779,7 +766,7 @@ fn signs_mac_apps_ad_hoc_with_nested_code_and_writes_a_dmg() {
   for path in [
     app.clone(),
     app.join("Contents/Resources/helper"),
-    app.join("Contents/Frameworks/libJavaScriptCore.dylib"),
+    app.join("Contents/Frameworks").join(library),
   ] {
     let details = Command::new("codesign")
       .arg("-dv")

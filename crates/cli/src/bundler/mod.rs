@@ -1407,7 +1407,7 @@ fn report(diagnostics: oxc_diagnostics::Diagnostics, name: &Path, source: &str) 
   anyhow::anyhow!("{}", text.trim_end())
 }
 
-// JSC keeps a whole script as UTF-16 when it has one non-ASCII character.
+// JSON for a script of the bundle, which stays ASCII.
 fn ascii_json(value: &Value) -> String {
   let json = value.to_string();
   let mut result = String::with_capacity(json.len());

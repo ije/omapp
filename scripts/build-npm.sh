@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the npm package of this platform and sets the version of all npm packages.
 #
-#   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh && bash scripts/build-jsc.sh
+#   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh
+#   git clone https://github.com/ije/lightjs ../lightjs
 #   bash scripts/build-npm.sh 0.1.0
 #   npm publish packages/omapp-darwin-arm64 --access public
 #
@@ -15,16 +16,12 @@ cd "$(dirname "$0")/.."
 # npm picks the package by Node's platform and arch, which uname can't tell under emulation.
 read -r os cpu < <(node -p 'process.platform + " " + process.arch')
 case $os in
-  darwin) system=macos lib=lib ext=.dylib exe= ;;
-  linux) system=linux lib=lib ext=.so exe= ;;
-  win32) system=windows lib= ext=.dll exe=.exe ;;
+  darwin) lib=lib ext=.dylib exe= ;;
+  linux) lib=lib ext=.so exe= ;;
+  win32) lib= ext=.dll exe=.exe ;;
   *) echo "Unsupported platform: $os" >&2; exit 1 ;;
 esac
-case $cpu in
-  arm64) arch=aarch64 ;;
-  x64) arch=x86_64 ;;
-  *) echo "Unsupported architecture: $cpu" >&2; exit 1 ;;
-esac
+[[ $cpu == arm64 || $cpu == x64 ]] || { echo "Unsupported architecture: $cpu" >&2; exit 1; }
 
 node -e '
 const fs = require("fs"), version = process.argv[1]
@@ -44,7 +41,7 @@ for (const pattern of [/(\[workspace\.package\]\nversion = )"[^"]*"/, /(omapp-ru
 }
 fs.writeFileSync("Cargo.toml", cargo)' "$version"
 
-# The static C runtime, so an app ships no Visual C++ runtime DLLs. build-jsc.sh does the same.
+# The static C runtime, so an app ships no Visual C++ runtime DLLs.
 [[ $os == win32 ]] && export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
 
 # Panic messages keep source paths. Make the paths of dependencies and std relative to save about 36 KB.
@@ -61,14 +58,12 @@ for (const { source, manifest_path } of meta.packages) {
 }
 for (const root of roots) flags.push(`--remap-path-prefix=${root}=`)
 process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
-# JavaScriptCore and FFmpeg need macOS 13, so the runtime says so too.
+# FFmpeg needs macOS 13, so the runtime says so too.
 [[ $os == darwin ]] && export MACOSX_DEPLOYMENT_TARGET=13.0
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace --locked
 
 bin=packages/omapp-$os-$cpu/bin
 files=("omapp$exe" "omapp-runtime$exe" "${lib}OmaMedia$ext" "${lib}FFmpeg$ext" FFmpeg.LICENSE "${lib}OmaDevtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
-jsc=target/bun-jsc/$system-$arch
-jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 # Linux links WebGPU into the runtime.
 [[ $os != linux ]] && files+=("${lib}OmaWebGPU$ext")
 # Linux loads the system web view from its own library.
@@ -76,6 +71,5 @@ jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 rm -rf "$bin"
 mkdir -p "$bin"
 for file in "${files[@]}"; do cp "target/release/$file" "$bin/"; done
-for file in "${jscs[@]}"; do cp "$jsc/$file" "$bin/"; done
 cp README.md packages/omapp/README.md
 du -sh "$bin"
