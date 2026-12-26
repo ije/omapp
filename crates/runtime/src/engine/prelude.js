@@ -16,16 +16,18 @@
     constructor(value, thrown) { this.#value = value; this.#thrown = thrown; }
     static open(value) {
       if (typeof value !== 'object' || value === null) return value;
-      if (!(#value in value)) {
-        // An array that Rust made can hold handles.
-        if (isArray(value)) for (let i = 0; i < value.length; i++) if (typeof value[i] === 'object') value[i] = open(value[i]);
-        return value;
-      }
+      if (!(#value in value)) return value;
       if (value.#thrown) throw value.#value;
       return value.#value;
     }
   }
   const { open } = Box;
+  // An array that Rust made can hold handles. The arrays of scripts can have getters, so only `open` is for them.
+  const deep = value => {
+    if (!isArray(value)) return open(value);
+    for (let i = 0; i < value.length; i++) { const item = value[i], opened = deep(item); if (opened !== item) value[i] = opened; }
+    return value;
+  };
   // The stack of V8: the message, `Error.captureStackTrace`, `stackTraceLimit` and `prepareStackTrace`. The engine has
   // only the names of functions, with no places.
   const { get: frames, set } = Object.getOwnPropertyDescriptor(Error.prototype, 'stack'), lines = error => apply(frames, error, []).split('\n').slice(1);
@@ -57,21 +59,21 @@
   } }.captureStackTrace });
   const box = value => typeof value === 'object' && value !== null ? new Box(value) : value;
   const caught = error => { host(0, new Box(error)); };
-  const opened = values => { for (let i = 0; i < values.length; i++) values[i] = open(values[i]); return values; };
+  const opened = values => { for (let i = 0; i < values.length; i++) values[i] = deep(values[i]); return values; };
   return [
     // Calls with a copied result, and with a handle of the result.
     (fn, self, ...args) => { try { return apply(open(fn), open(self), opened(args)); } catch (error) { caught(error); } },
     (fn, self, ...args) => { try { return box(apply(open(fn), open(self), opened(args))); } catch (error) { caught(error); } },
     // Native functions, with copied arguments, and with `this`, `new.target` and handles of the arguments.
-    (id, name) => define(function(...args) { return open(host(id, ...args)); }, 'name', { value: name, configurable: true }),
-    (id, name) => define(function(...args) { for (let i = 0; i < args.length; i++) args[i] = box(args[i]); return open(host(id, ...args)); }, 'name', { value: name, configurable: true }),
+    (id, name) => define(function(...args) { return deep(host(id, ...args)); }, 'name', { value: name, configurable: true }),
+    (id, name) => define(function(...args) { for (let i = 0; i < args.length; i++) args[i] = box(args[i]); return deep(host(id, ...args)); }, 'name', { value: name, configurable: true }),
     // A script, which Rust gives as the result of this call.
     () => { try { return host(1); } catch (error) { caught(error); } },
     () => { try { return box(host(1)); } catch (error) { caught(error); } },
     value => new Box(open(value)),
     value => { value = open(value); return typeof value === 'function' ? 8 : typeof value === 'symbol' ? 6 : typeof value === 'bigint' ? 7 : 5; },
     (object, key) => { try { return box(open(object)[key]); } catch (error) { caught(error); } },
-    (object, key, value) => { try { open(object)[key] = open(value); } catch (error) { caught(error); } },
+    (object, key, value) => { try { open(object)[key] = deep(value); } catch (error) { caught(error); } },
     value => { try { return Text(open(value)); } catch { return 'Unknown error'; } },
     value => { try { return stringify(open(value)); } catch (error) { caught(error); } },
     (message, code) => { const error = new Error(message); if (code !== undefined) error.code = code; return new Box(error); },
@@ -80,7 +82,7 @@
     value => { value = open(value); return new Box(value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Bytes(value) : value); },
     // The buffers of a payload go to the places of their `$omappBytes` markers. Views of one buffer share it.
     (text, buffers) => {
-      open(buffers);
+      deep(buffers);
       const view = index => { const value = buffers[index]; return value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Bytes(value) : isView(value) ? new Bytes(value.buffer, value.byteOffset, value.byteLength) : value; };
       const fill = value => {
         for (const key in value) {

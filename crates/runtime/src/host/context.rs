@@ -782,6 +782,19 @@ mod tests {
   }
 
   #[test]
+  fn a_bundle_chunk_gives_the_result_of_its_function() {
+    let source = "(function omappBundle(){return this === globalThis && (id => id * 2)})";
+    let host = Rc::new(RefCell::new(Host::default()));
+    let scripts = [("script-1.js".to_owned(), source.into())].into();
+    host
+      .borrow_mut()
+      .update_app(|app| app.scripts = std::sync::Arc::new(scripts));
+    let main = JsContext::new(LightJs::load().unwrap(), host, Role::Main).unwrap();
+    let result = main.eval("__omappChunk('script-1.js')(4)", "test").unwrap();
+    assert_eq!(result, "8");
+  }
+
+  #[test]
   fn host_calls_refuse_buffer_lists_with_getters() {
     let main = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
     main

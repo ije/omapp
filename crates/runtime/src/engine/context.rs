@@ -495,7 +495,13 @@ impl LightJs {
   pub(crate) fn run_chunk(&self, ctx: Ptr, name: &str, source: &[u8]) -> Result<Ptr> {
     let source = std::str::from_utf8(source).context("The script is no UTF-8")?;
     self
-      .timed(|| self.run(ctx, source, &format!("app:///{name}"), true))
+      .timed(|| {
+        let result = self.run(ctx, source, &format!("app:///{name}"), true)?;
+        if source.starts_with(BUNDLE) {
+          return self.invoke_boxed(ctx, result, UNDEFINED, &[]);
+        }
+        Ok(result)
+      })
       .map_err(|error| super::Thrown::new(error).into())
   }
 
