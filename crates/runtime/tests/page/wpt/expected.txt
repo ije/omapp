@@ -8,6 +8,7 @@ FileAPI/FileReader/test_errors-manual.html 0/0 error
 FileAPI/FileReader/test_notreadableerrors-manual.html 0/0 error
 FileAPI/FileReader/test_securityerrors-manual.html 0/0 error
 FileAPI/blob/Blob-constructor-dom.window.js 2/4
+FileAPI/blob/Blob-constructor-large-part.tentative.window.js 4/5
 FileAPI/file/send-file-form-controls.html 0/12 error
 FileAPI/file/send-file-form-iso-2022-jp.html 0/6 error
 FileAPI/file/send-file-form-punctuation.html 0/27 error
@@ -161,7 +162,7 @@ dom/events/scrolling/iframe-chains.html 0/1
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html 0/0 error
 dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html 0/2 error
 dom/events/scrolling/scroll-cross-origin-iframes.html 0/1 error
-dom/events/scrolling/scroll-event-fired-to-element.html 1/4
+dom/events/scrolling/scroll-event-fired-to-element.html 2/4
 dom/events/scrolling/scroll-event-fired-to-iframe.html 0/4 error
 dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html 0/1 error
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html 0/2
@@ -380,7 +381,7 @@ dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html 0/5
 dom/traversal/TreeWalker-realm.html 0/2
 encoding/big5-encoder.html 1/13
 encoding/idlharness.any.js 54/57
-encoding/iso-2022-jp-decoder.any.js 0/38
+encoding/iso-2022-jp-decoder.any.js 4/38
 encoding/iso-2022-jp-encoder.html 1/12
 encoding/json-document-utf8.html 0/5 error
 encoding/remove-only-one-bom.html 0/0 error
@@ -388,13 +389,8 @@ encoding/replacement-encodings.any.js 6/12
 encoding/single-byte-decoder-iframe.window.js 0/168 error
 encoding/single-byte-decoder.any.js 168/336
 encoding/sniffing.html 0/1
-encoding/streams/decode-non-utf8.any.js 7/13
 encoding/streams/invalid-realm.window.js 0/4
 encoding/streams/realms.window.js 0/0 error
-encoding/textdecoder-eof.any.js 0/2
-encoding/textdecoder-labels.any.js 184/222
-encoding/textdecoder-mistakes.any.js 51/108
-encoding/textencoder-constructor-non-utf.any.js 72/79
 encoding/unsupported-encodings.any.js 10/14
 encoding/unsupported-labels.window.js 0/158 error
 encoding/utf-32-from-win1252.html 0/8 error
@@ -576,7 +572,6 @@ streams/readable-streams/global.html 0/0 error
 streams/readable-streams/owning-type-message-port.tentative.any.js 0/2
 streams/readable-streams/owning-type-video-frame.tentative.any.js 0/5
 streams/readable-streams/owning-type.tentative.any.js 0/5
-streams/transferable/audioworklet.https.html 0/3
 streams/transferable/deserialize-error.window.js 0/0 error
 streams/transferable/readable-stream.html 14/16
 streams/transferable/service-worker.https.html 0/1 error
@@ -586,7 +581,7 @@ url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
-webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html 0/5 error
+webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html 1/5
 webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any.js 4/9
 webidl/ecmascript-binding/es-exceptions/exceptions.html 6/6 error
 webmessaging/with-options/host-specific-origin.html 0/1

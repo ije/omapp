@@ -425,7 +425,7 @@ impl Desktop {
       renderer.call("__omappWebviews", &[])?;
     }
     if cx.is_none() {
-      renderer.eval_page(
+      renderer.eval_scoped(
                     "(s=>addEventListener('error', event => queueMicrotask(() => { if (!event.defaultPrevented) s.__omappTrackModule(Promise.reject(event.error)); })))(this.__omappInternal)",
                     "omapp:check",
                 )?;
@@ -471,7 +471,13 @@ impl Desktop {
       .map(|(_, script, name)| (&**script, *name))
     {
       loop {
-        let more = match scripted(cx.as_deref_mut(), || renderer.eval_page(source, url)) {
+        let more = match scripted(cx.as_deref_mut(), || {
+          if source == NEXT {
+            renderer.eval_scoped(source, url)
+          } else {
+            renderer.eval_page(source, url)
+          }
+        }) {
           Ok(more) => more == "true",
           Err(error) => {
             if cx.is_none() {

@@ -74,10 +74,6 @@ impl Context {
     api.set(self.ctx, self.scope, "__omappInternal", self.internal);
   }
 
-  pub(crate) fn has_scope(&self) -> bool {
-    !self.scope.is_null()
-  }
-
   // Makes the object that holds the functions that Rust calls by name and the values that runtime scripts share.
   // The scripts find it as `__omappInternal` of the global object, and module code as `this.__omappInternal`. A
   // hidden object is not the global object, so page code can't see or replace these functions. Call it before
@@ -160,8 +156,7 @@ impl Context {
       .timed(|| self.api.run(self.ctx, source(), url, false))
   }
 
-  // Runs a script of the app. If `scoped`, bundles and scripts of the runtime get the scope as `this`. The strict
-  // scripts of a page must run without the function of `scoped`, to keep their variables.
+  // Runs a script of the app. If `scoped`, it gets the scope as `this` and has its own variables.
   pub(crate) fn evaluate(&self, source: &str, url: &str, scoped: bool) -> Result<Ptr, Ptr> {
     let (api, ctx) = (&self.api, self.ctx);
     let this = if scoped && !self.scope.is_null() {
@@ -174,7 +169,7 @@ impl Context {
         let function = api.run(ctx, source, url, true)?;
         return api.helper(ctx, Helper::Call, &[function, this]);
       }
-      if this != UNDEFINED && source.contains("this.__omapp") {
+      if this != UNDEFINED {
         let source = api.add(ctx, Data::Text(source.into()));
         return api.helper(ctx, Helper::Call, &[self.scoped, this, source]);
       }

@@ -92,7 +92,7 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
       }
     }
   }
-  while engine.eval_page(NEXT, &job.url)? == "true" {}
+  while engine.eval_scoped(NEXT, &job.url)? == "true" {}
   let (stop, inbox) = (&job.stop, &job.inbox);
   if stop.load(Ordering::Acquire) {
     return Ok(());

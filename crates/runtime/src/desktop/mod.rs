@@ -757,7 +757,7 @@ impl Desktop {
                             (_, Some(renderer)) => {
                                 let source = format!("(s=>{{const done=s.__omappInternal.__omappExecuted;try{{done({request},s.__omappCompile({},'omapp:execute'),false)}}catch(e){{done({request},e,true)}}}})(this)", args[3]);
                                 scripted(cx.as_deref_mut(), || {
-                                    renderer.eval_page(&source, "omapp:execute")
+                                    renderer.eval_scoped(&source, "omapp:execute")
                                 })
                                 .err()
                             }

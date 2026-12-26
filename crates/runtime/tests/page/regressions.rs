@@ -383,7 +383,11 @@ return [[0,1]];
       "app.js",
     )
     .unwrap();
-  while engine.eval_page("this.__omappNext?.()", "app.js").unwrap() == "true" {}
+  while engine
+    .eval_scoped("this.__omappNext?.()", "app.js")
+    .unwrap()
+    == "true"
+  {}
   let seen = engine.eval("seen.join('|')", "test").unwrap();
   assert!(
     seen.starts_with("Uncaught TypeError") && seen.ends_with("|second ran"),

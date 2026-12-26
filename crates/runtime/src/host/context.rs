@@ -398,7 +398,13 @@ impl JsContext {
 
   pub fn eval_page(&self, source: &str, url: &str) -> Result<String> {
     let _armed = Armed(ARMED.replace(self.engine.ptr() as usize));
-    self.evaluate(source, url, self.engine.has_scope())
+    self.evaluate(source, url, source.starts_with(crate::engine::BUNDLE))
+  }
+
+  // Runs a script of the runtime, which finds the internal functions of the page at `this`.
+  pub fn eval_scoped(&self, source: &str, url: &str) -> Result<String> {
+    let _armed = Armed(ARMED.replace(self.engine.ptr() as usize));
+    self.evaluate(source, url, true)
   }
 
   // Runs the script of a page worker. As in browsers, its exception goes to `reportError()`, and the worker goes on.
@@ -407,7 +413,7 @@ impl JsContext {
     let (api, ctx) = (self.engine.api(), self.engine.ptr());
     let _armed = Armed(ARMED.replace(ctx as usize));
     let _scope = api.scope();
-    let result = (self.engine).evaluate(source, url, self.engine.has_scope());
+    let result = (self.engine).evaluate(source, url, source.starts_with(crate::engine::BUNDLE));
     let (hook, value) = match result {
       Ok(result) if module => ("__omappModuleWorker", result),
       Ok(_) => return Ok(()),
@@ -609,7 +615,7 @@ impl JsContext {
     self
       .eval_page(source, entry)
       .context("Cannot execute the app bundle")?;
-    while self.eval_page(NEXT, entry)? == "true" {}
+    while self.eval_scoped(NEXT, entry)? == "true" {}
     // The loop starts only after `ready`, so the ticks of the module body run now, as in Node.js.
     self.call("__omappSettle", &[])?;
     Ok(())
@@ -1000,7 +1006,7 @@ mod tests {
     assert_ne!(page.eval("imported", "test").unwrap(), "ran");
     assert_eq!(
       page
-        .eval_page(
+        .eval_scoped(
           "globalThis.later=this.__omappCompile;this.__omappCompile('20+22','page')",
           "page"
         )
@@ -1264,7 +1270,7 @@ mod tests {
       page.call("__omappDispatch", &["\"click\"", &ids]).unwrap();
       page.call("__omappAnimationFrame", &[]).unwrap();
       page.tick().unwrap();
-      page.eval_page(NEXT, "page").unwrap();
+      page.eval_scoped(NEXT, "page").unwrap();
       assert_eq!(page.eval("seen.join()", "test").unwrap(), "");
     }
   }
@@ -1318,7 +1324,7 @@ mod tests {
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     page
-      .eval_page(
+      .eval_scoped(
         "const hooks = this.__omappInternal, real = hooks.__omappBridgeClosed; hooks.__omappBridgeClosed = source => { globalThis.gone = typeof source + ' ' + source; return real(source); }",
         "test",
       )
@@ -1430,7 +1436,7 @@ mod tests {
     let host = page_host(1, "<body><p id=label>a</p></body>");
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
-      page.eval_page("const label = document.getElementById('label');for (let i = 0; i < 5000; i++) { label.textContent = 'v' + i; if (i % 100 === 0) this.__omappInternal.__omappDomSweep(); }this.__omappInternal.__omappDomSweep();label.textContent", "test").unwrap(),
+      page.eval_scoped("const label = document.getElementById('label');for (let i = 0; i < 5000; i++) { label.textContent = 'v' + i; if (i % 100 === 0) this.__omappInternal.__omappDomSweep(); }this.__omappInternal.__omappDomSweep();label.textContent", "test").unwrap(),
       "v4999"
     );
     let host = host.borrow().store.clone();
@@ -1445,7 +1451,7 @@ mod tests {
     let host = page_host(1, "<body><div id=list></div></body>");
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
-            page.eval_page("customElements.define('x-row', class extends HTMLElement {});const list = document.getElementById('list');for (let i = 0; i < 50; i++) { list.innerHTML = '<div><span>a</span><span>b</span></div>'.repeat(20); list.insertAdjacentHTML('beforeend', '<p><b>c</b></p>'.repeat(20)); this.__omappInternal.__omappDomSweep(); }const kept = list.firstChild, observer = new MutationObserver(() => {});observer.observe(list, { childList: true });list.innerHTML = '<i>x</i>';const records = observer.takeRecords();this.__omappInternal.__omappDomSweep();[kept.textContent, kept.isConnected, records.length, records[0].removedNodes.length, records[0].removedNodes[0] === kept, list.textContent].join()", "test").unwrap(),
+            page.eval_scoped("customElements.define('x-row', class extends HTMLElement {});const list = document.getElementById('list');for (let i = 0; i < 50; i++) { list.innerHTML = '<div><span>a</span><span>b</span></div>'.repeat(20); list.insertAdjacentHTML('beforeend', '<p><b>c</b></p>'.repeat(20)); this.__omappInternal.__omappDomSweep(); }const kept = list.firstChild, observer = new MutationObserver(() => {});observer.observe(list, { childList: true });list.innerHTML = '<i>x</i>';const records = observer.takeRecords();this.__omappInternal.__omappDomSweep();[kept.textContent, kept.isConnected, records.length, records[0].removedNodes.length, records[0].removedNodes[0] === kept, list.textContent].join()", "test").unwrap(),
             "ab,false,1,40,true,x"
         );
     let host = host.borrow().store.clone();
@@ -1489,7 +1495,7 @@ mod tests {
     layout();
     assert_eq!(
       page
-        .eval_page(
+        .eval_scoped(
           "this.__omappInternal.__omappObserve(true); seen.join()",
           "test"
         )

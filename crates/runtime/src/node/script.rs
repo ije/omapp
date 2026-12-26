@@ -45,7 +45,7 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
     "omapp:node",
   )?;
   engine.eval_page(std::str::from_utf8(&source)?, "omapp:node")?;
-  while engine.eval_page(crate::host::context::NEXT, "omapp:node")? == "true" {}
+  while engine.eval_scoped(crate::host::context::NEXT, "omapp:node")? == "true" {}
   let code = engine.run_idle(
     true,
     true,

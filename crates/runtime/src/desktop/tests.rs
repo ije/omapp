@@ -1303,7 +1303,7 @@ fn main_answers_pages_with_data_for_fixed_functions() {
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   let renderer = desktop.views[&1].renderer.clone().unwrap();
   renderer
-    .eval_page(
+    .eval_scoped(
       "this.__omappInternal.__omappFilesPicked=(...args)=>{globalThis.picked=args}",
       "test",
     )

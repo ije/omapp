@@ -47,7 +47,6 @@ fail test-crypto-x509-name-non-string.js
 fail test-crypto-x509-peer-chain.js
 fail test-crypto.js
 fail test-event-emitter-no-error-provided-to-error-event.js
-fail test-fs-readdir-stack-overflow.js
 fail test-http-agent-free-socket-pending-read.js
 fail test-http-agent-keepalive-delay.js
 fail test-http-agent-keepalive.js
@@ -178,8 +177,6 @@ fail test-tls-friendly-error-message.js
 fail test-tls-generic-stream.js
 fail test-tls-get-ca-certificates-bundled.js
 fail test-tls-get-ca-certificates-default.js
-fail test-tls-get-ca-certificates-extra-empty.js
-fail test-tls-get-ca-certificates-extra-subset.js
 fail test-tls-get-ca-certificates-extra.js
 fail test-tls-get-ca-certificates-node-use-system-ca.js
 fail test-tls-get-ca-certificates-system-without-flag.js
@@ -203,7 +200,6 @@ fail test-tls-name-constraints-cn.js
 fail test-tls-no-cert-required.js
 fail test-tls-no-sslv23.js
 fail test-tls-ocsp-callback.js
-fail test-tls-off-thread-cert-loading-disabled.js
 fail test-tls-off-thread-cert-loading-system.js
 fail test-tls-off-thread-cert-loading.js
 fail test-tls-options-boolean-check.js
@@ -231,7 +227,6 @@ fail test-tls-set-ciphers-error.js
 fail test-tls-set-ciphers.js
 fail test-tls-set-default-ca-certificates-append-https-request.js
 fail test-tls-set-default-ca-certificates-basic.js
-fail test-tls-set-default-ca-certificates-extra-override.js
 fail test-tls-set-default-ca-certificates-mixed-types.js
 fail test-tls-set-default-ca-certificates-precedence-bundled.js
 fail test-tls-set-default-ca-certificates-precedence-empty.js
@@ -279,18 +274,9 @@ fail test-whatwg-url-custom-searchparams.js
 fail test-zlib-brotli-dictionary.js
 fail test-zlib-brotli-flush.js
 fail test-zlib-brotli.js
-fail test-zlib-convenience-async-large.js
 fail test-zlib-convenience-async-round-trip.js
 fail test-zlib-convenience-async.js
-fail test-zlib-convenience-methods.js
-fail test-zlib-decode-strings.js
-fail test-zlib-empty-buffer.js
-fail test-zlib-random-byte-pipes.js
-fail test-zlib-reject-garbage-after-end.js
 fail test-zlib-sync-without-options.js
-fail test-zlib-truncated.js
-fail test-zlib-write-after-flush.js
-fail test-zlib-zero-byte.js
 fail test-zlib-zip-coverage.js
 fail test-zlib-zip-edgecases.js
 fail test-zlib-zip-encoding.js
@@ -311,8 +297,6 @@ fail test-zlib-zip-zip64.js
 fail test-zlib-zip.js
 fail test-zlib-zstd-compress-single-frame.js
 fail test-zlib-zstd-dictionary.js
-fail test-zlib-zstd-flush.js
-fail test-zlib-zstd-from-string.js
 fail test-zlib-zstd-pledged-src-size.js
 fail test-zlib-zstd-reset-incomplete-frame.js
 fail test-zlib-zstd-reset.js
