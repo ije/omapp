@@ -357,12 +357,9 @@ impl Desktop {
         }
       }
     });
-    if windows {
-      let early = cfg!(target_os = "macos") && launch;
+    if windows && launch {
       #[cfg(target_os = "macos")]
-      if early {
-        renderer::native::prepare_appkit();
-      }
+      renderer::native::prepare_appkit();
     }
     crate::web::LOCAL_NETWORK.store(app.features.has(Feature::LocalNetwork), Ordering::Relaxed);
     let template = Arc::new(Template {
