@@ -99,6 +99,6 @@
     value => +open(value),
     // The file, line and column of an error for its `error` event. As in Chrome, a value without a place takes the one of
     // the caller of `above`.
-    (error, above) => (stack(error, 1) ?? (above ? stack(undefined, 1, above) : undefined))?.[0]?.slice(1, 4) ?? [],
+    (error, above) => (stack(error, 1) ?? (above ? stack(undefined, 1, above) : undefined))?.[0]?.slice(1) ?? [],
   ];
 })()

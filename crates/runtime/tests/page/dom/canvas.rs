@@ -562,7 +562,7 @@ fn page_workers_load_files_of_the_app() {
   // a script gives an `ErrorEvent`.
   assert_eq!(
     result,
-    r#"[["afunction","b","app:///work/classic.js","app:///work/classic.js","/work/classic.js","app://app","[object WorkerLocation]","undefined","undefined",true,"[object DedicatedWorkerGlobalScope]"],"NetworkError","NetworkError","NetworkError","NetworkError","NetworkError","ran",["c","d","app:///work/module.mjs","app:///work/module.mjs","function"],["Event",""],["Event",""],["Event",""],["ErrorEvent","Uncaught TypeError: null is not an object (evaluating 'null.x')"],["Event",""],["ErrorEvent","Uncaught SyntaxError: Unexpected token ';'"]]"#
+    r#"[["afunction","b","app:///work/classic.js","app:///work/classic.js","/work/classic.js","app://app","[object WorkerLocation]","undefined","undefined",true,"[object DedicatedWorkerGlobalScope]"],"NetworkError","NetworkError","NetworkError","NetworkError","NetworkError","ran",["c","d","app:///work/module.mjs","app:///work/module.mjs","function"],["Event",""],["Event",""],["Event",""],["ErrorEvent","Uncaught TypeError: Cannot read properties of null (reading 'x')"],["Event",""],["ErrorEvent","Uncaught SyntaxError: Unexpected token ';'"]]"#
   );
 }
 

@@ -36,22 +36,12 @@ fn main() {
   if os == "linux" && arch == "aarch64" {
     build.flag("-march=armv8.2-a+dotprod");
   }
-  let sources = [
-    "engine.S",
-    "wasm_engine.S",
-    "host.c",
-    "embed.c",
-    "debug.c",
-    "inspect.c",
-    "stack.c",
-    "threads.c",
-  ];
+  let sources = std::fs::read_dir(root.join("src")).unwrap();
   build
-    .files(
-      sources
-        .iter()
-        .map(|file| root.join("src").join(file))
-        .filter(|file| file.is_file()),
-    )
+    .files(sources.map(|file| file.unwrap().path()).filter(|path| {
+      path
+        .extension()
+        .is_some_and(|extension| extension == "c" || extension == "S")
+    }))
     .compile("lightjs");
 }

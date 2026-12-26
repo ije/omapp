@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute, eventState) => {
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute, eventState, errorPlace) => {
   const internal = globalThis.__omappInternal;
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
@@ -481,9 +481,10 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     };
     // A module worker imports its script. A script that does not load, or does not parse, gives the `Worker` an
     // `error` event with no details, and the worker ends. An exception of the module goes to `reportError()`.
-    // A parse error has no stack.
     internal.__omappModuleWorker = promise => promise.then(undefined, error => {
-      if (!internal.__omappImportFailures.has(error) && !(error instanceof SyntaxError && error.stack === undefined)) return globalThis.reportError(error);
+      // The flag 16 marks the place of a syntax error. Code of `eval()` has no file.
+      const [file, , , flags] = errorPlace(error);
+      if (!internal.__omappImportFailures.has(error) && !(flags & 16 && file !== '<anonymous>')) return globalThis.reportError(error);
       call('web.worker.failed', String(error?.message));
       call('web.worker.close');
     });
