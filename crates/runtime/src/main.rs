@@ -62,6 +62,7 @@ fn main() {
         perf_hub = true;
       } else if let Some(port) = arg.strip_prefix("--devtools-mcp=") {
         mcp = Some(port.parse().context("Invalid devtools MCP port")?);
+        omapp_runtime::engine::enable_debugger();
       } else if let Some(fd) = arg.strip_prefix("--bundle-fd=") {
         bundle_fd = Some(fd.parse().context("Invalid bundle descriptor")?);
       } else {

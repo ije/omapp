@@ -388,13 +388,6 @@ impl JsContext {
   fn checked(&self, url: &str, result: Result<Ptr, Ptr>) -> Result<Ptr> {
     result.map_err(|error| {
       let message = self.engine.api().text(self.engine.ptr(), error);
-      if std::env::var_os("LJSTRACE").is_some() {
-        let api = self.engine.api();
-        let stack = api
-          .get(self.engine.ptr(), error, "stack")
-          .map(|s| api.text(self.engine.ptr(), s));
-        eprintln!("LJSTRACE {url}: {message} {stack:?}");
-      }
       self.log(url, &message);
       anyhow::anyhow!(message)
     })

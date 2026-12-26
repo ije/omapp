@@ -38,6 +38,10 @@ pub const PAUSE_STEP: c_int = 3;
 pub const PAUSE_REQUEST: c_int = 4;
 pub const PAUSE_THROW: c_int = 5;
 
+pub const THROWS_NONE: c_int = 0;
+pub const THROWS_UNCAUGHT: c_int = 1;
+pub const THROWS_ALL: c_int = 2;
+
 #[repr(C)]
 pub struct ljs_script {
   _private: [u8; 0],
