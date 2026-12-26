@@ -177,7 +177,7 @@ IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone,
 
 - Rust carries the JSON envelope and buffers between JavaScript contexts without parsing them. A page and its preload share a thread and an engine, so they pass the same immutable text and copies of the buffers directly.
 - The codec is JavaScript. It calls each getter once and never calls `toJSON`. It writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
-- A local `structuredClone()` reads the lists and nodes directly. History and IndexedDB save the JSON. The decoder also reads older graph formats in IndexedDB.
+- LightJS clones plain data for a local `structuredClone()` (`__ljsClone`). For other values, the clone reads the lists and nodes directly. History and IndexedDB save the JSON. The decoder also reads older graph formats in IndexedDB.
 - Binary buffers travel beside the text. A transferred `ArrayBuffer` is copied once and detached, and a `SharedArrayBuffer` shares its memory.
 
 A `BroadcastChannel` and the `storage` event use subscriber lists for the whole process. A change sets a flag on each other subscriber and wakes its thread. Contexts without a subscription do not wake.
@@ -465,7 +465,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - [benchmarks/app](../benchmarks/app) is the bench app: a test for each part of the renderer, with the groups on the left, the numbers of each test in the middle, and the stage where a test renders on the right. Its main, preload and page code also run in Electron. [run.mjs](../benchmarks/run.mjs) builds it for both, runs them, and prints script and frame times, the latency of actions, long frames, CPU, GPU, memory and the first paint side by side.
 - `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/node/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with the message channel of Node.js. `ELECTRON_RUN_AS_NODE=1 omapp run script.js` runs the bundled script in this mode, as `electron script.js` does.
 - `oma dev` prints a local MCP URL with a random token. Clients send JSON-RPC requests to that URL. The server listens on a free loopback port by default. Use `--devtools-mcp-port` for a fixed port. The URL stays the same across watch restarts. See the [devtools skill](../skills/omapp-devtools/SKILL.md) for profiling, debugging and inspection.
-- With MCP on, or with `OMAPP_DEBUG_JS=1`, scripts have debug code: LightJS can stop at each statement, but does not use its JIT. [inspector.rs](../crates/runtime/src/engine/inspector.rs) answers the part of the Web Inspector protocol that the devtools library sends.
+- With MCP on, or with `OMAPP_DEBUG_JS=1`, scripts have debug code: LightJS can stop at each statement. This code uses the JIT too, but not while the debugger can stop: with a breakpoint, a pause on exceptions, a `debugger` statement in a script, or a step. [inspector.rs](../crates/runtime/src/engine/inspector.rs) answers the part of the Web Inspector protocol that the devtools library sends.
 - `OMAPP_TRACE_THROWS=1` prints each JavaScript exception with the functions, scripts, lines and columns of its place, also when a script catches it.
 - `oma dev --perf-hub` shows FPS, frame times and resource use in each window.
 

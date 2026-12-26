@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute, eventState, errorPlace) => {
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, jsExecute, eventState, errorPlace, clonePlain) => {
   const internal = globalThis.__omappInternal;
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
@@ -352,6 +352,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // A clone in the same thread keeps shared memory, moves what the transfer list gives and copies other buffers.
   const clone = (value, transfer) => {
+    // The engine clones plain data and gives undefined for the rest.
+    const plain = transfer?.length || uncloneables ? undefined : clonePlain(value);
+    if (plain !== undefined) { portsOf = []; return plain; }
     const buffers = [], wire = encode(value, buffers, transfer, undefined, true);
     return decode(wire, () => buffers.map(buffer => wasm(buffer) || buffer instanceof MessagePort ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
   };

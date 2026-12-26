@@ -227,8 +227,9 @@ pub(crate) enum Helper {
   Plain,
   Number,
   Place,
+  Clone,
 }
-const HELPERS: usize = Helper::Place as usize + 1;
+const HELPERS: usize = Helper::Clone as usize + 1;
 
 struct Realm {
   ctx: Ptr,

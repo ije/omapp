@@ -1,9 +1,9 @@
 // The glue of a realm between the engine and Rust. `host(id, ...values)` suspends the script and runs a native function.
 // A `Box` gives Rust a handle of a value that the engine would copy, like an array or a buffer, or carries an exception.
 (() => {
-  const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy, stack = globalThis.__ljsStack;
+  const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy, stack = globalThis.__ljsStack, clone = globalThis.__ljsClone;
   // omapp has its own forms of the web APIs of the engine.
-  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', '__ljsStack', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
+  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', '__ljsStack', '__ljsClone', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
   // Errors of the callbacks go to `reportError()`. The engine would only give their text to Rust.
   const Registry = globalThis.FinalizationRegistry, callbacks = new Proxy(Registry, { construct: (target, [callback], type) => Reflect.construct(target, [typeof callback !== 'function' ? callback : value => {
     try { callback(value); } catch (error) { if (!globalThis.reportError) throw error; globalThis.reportError(error); }
@@ -100,5 +100,6 @@
     // The file, line and column of an error for its `error` event. As in Chrome, a value without a place takes the one of
     // the caller of `above`.
     (error, above) => (stack(error, 1) ?? (above ? stack(undefined, 1, above) : undefined))?.[0]?.slice(1) ?? [],
+    clone,
   ];
 })()

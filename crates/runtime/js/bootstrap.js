@@ -274,7 +274,7 @@
     promise.then(() => { modulesPending--; }, error => { modulesPending--; moduleErrors.push(error); });
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
-  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'), pollWeb.eventState, codec.errorPlace);
+  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blobs, value => native('web.buffer.take', value), !disabled.has('jsExecute'), pollWeb.eventState, codec.errorPlace, codec.clonePlain);
   // As in Node.js, the console of a worker writes to its process.stdout and process.stderr, which go to the parent.
   if (workers.node) workerLog = (level, text) => globalThis.process[level === 'warn' || level === 'error' ? 'stderr' : 'stdout'].write(text + '\n');
   delete globalThis.__omappWorkers;
