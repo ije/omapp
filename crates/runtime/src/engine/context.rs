@@ -1,6 +1,5 @@
 use super::{
-  Module,
-  BUNDLE, Callback, Helper, LightJs, Ptr, Source,
+  BUNDLE, Callback, Helper, LightJs, Module, Ptr, Source,
   value::{self, Data, NULL, UNDEFINED},
   well_formed,
 };
@@ -419,8 +418,8 @@ impl LightJs {
     let loader = adopt(realm.ptr(), loader).context("Expected a module loader")?;
     self.set_global(realm.ptr(), "__omappModuleLoader", loader);
     realm.take_hooks()?;
-    let evaluate = realm
-      .keep("delete globalThis.__omappModuleLoader; (run => source => run(source))(eval)")?;
+    let evaluate =
+      realm.keep("delete globalThis.__omappModuleLoader; (run => source => run(source))(eval)")?;
     let evaluate = adopt(ctx, evaluate).context("Cannot make a realm")?;
     // The realm lives as long as the context that made it.
     self.nested.borrow_mut().push((ctx, realm));

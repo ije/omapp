@@ -4,6 +4,7 @@ pub(crate) mod inspector;
 pub(crate) mod payload;
 mod single_byte;
 pub(crate) mod value;
+pub use inspector::enable_debugger;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
@@ -250,6 +251,8 @@ struct Module {
 // The engine of a thread: a main script of LightJS, whose realms are the contexts.
 pub struct LightJs {
   root: *mut ljs::ljs_script,
+  // The scripts have debug code.
+  debug: bool,
   this: Weak<LightJs>,
   pub(crate) arena: value::Arena,
   realms: RefCell<Vec<Rc<Realm>>>,
@@ -421,9 +424,7 @@ unsafe extern "C" fn wake(waker: *mut c_void) {
 
 impl LightJs {
   pub fn load() -> Result<Rc<Self>> {
-    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let debug =
-      *DEBUG.get_or_init(|| std::env::var_os("OMAPP_DEBUG_JS").is_some_and(|on| on == "1"));
+    let debug = inspector::debugging();
     let mut status = 0;
     let engine = Rc::new_cyclic(|this: &Weak<Self>| {
       let main = ljs::ljs_module {
@@ -434,7 +435,7 @@ impl LightJs {
       let mut root = std::ptr::null_mut();
       let waker = Box::new(Waker::current());
       unsafe {
-        ljs::ljs_set_debug((debug || inspector::tracing()).into());
+        ljs::ljs_set_debug(debug.into());
         status = ljs::ljs_compile_script(
           &mut root,
           &main,
@@ -447,14 +448,15 @@ impl LightJs {
           ljs::ljs_set_host(root, c"__ljsHost".as_ptr());
           status = ljs::ljs_start(root, std::ptr::null_mut());
           ljs::ljs_set_wake(root, Some(wake), (&raw const *waker).cast_mut().cast());
-          if inspector::tracing() {
-            ljs::ljs_pause_on_throw(root, 2);
+          if debug {
+            inspector::set_throws(root);
           }
         }
       }
       let now = Instant::now();
       Self {
         root,
+        debug,
         this: this.clone(),
         arena: Default::default(),
         realms: Default::default(),
@@ -484,10 +486,6 @@ impl LightJs {
     });
     ensure!(status == ljs::OK, "Cannot start LightJS: status {status}");
     Ok(engine)
-  }
-
-  pub(crate) fn root(&self) -> *mut ljs::ljs_script {
-    self.root
   }
 
   fn create_realm(&self) -> Result<Ptr> {
@@ -520,14 +518,11 @@ impl LightJs {
     let context = (&raw const *modules).cast_mut().cast();
     unsafe { ljs::ljs_set_loader(realm, Some(load_module), context) };
     let ctx = realm.cast();
-    self
-      .realms
-      .borrow_mut()
-      .push(Rc::new(Realm {
-        ctx,
-        helpers,
-        modules,
-      }));
+    self.realms.borrow_mut().push(Rc::new(Realm {
+      ctx,
+      helpers,
+      modules,
+    }));
     Ok(ctx)
   }
 
@@ -580,6 +575,9 @@ impl LightJs {
     let depth = self.depth.get();
     if depth == 0 {
       watch.ticks.store(0, Relaxed);
+      if self.debug {
+        inspector::begin();
+      }
     }
     if watch.stopped.load(Relaxed) {
       return Err(self.add(ctx, Data::Text(TERMINATED.into())));
@@ -594,6 +592,7 @@ impl LightJs {
     }
     let mut out = ljs_value::new(ljs::UNDEFINED);
     let mut status = entry(&mut out);
+    let mut uncaught = Vec::new();
     loop {
       status = match status {
         ljs::HOST => {
@@ -602,7 +601,7 @@ impl LightJs {
         }
         ljs::PAUSED => {
           watch.running.store(false, Relaxed);
-          let step = inspector::paused(self);
+          let step = inspector::paused(self, &mut uncaught);
           watch.running.store(true, Relaxed);
           self.arena.settle();
           unsafe { ljs::ljs_continue(self.root, step, &mut out) }
@@ -616,7 +615,17 @@ impl LightJs {
     match status {
       _ if !thrown.is_null() => Err(thrown),
       ljs::OK | ljs::PENDING => Ok(self.lift(ctx.cast(), &out)),
-      ljs::THROWN => Err(self.lift(ctx.cast(), &out)),
+      ljs::THROWN => {
+        // The engine gives an error of `ljs_eval` as text. Debug code stopped at its value before.
+        let error = self.lift(ctx.cast(), &out);
+        let text = (!uncaught.is_empty()).then(|| self.text(ctx, error));
+        let value = text.and_then(|text| {
+          (uncaught.into_iter().rev())
+            .filter(|&value| value::slot(value).is_none_or(|slot| slot.realm == ctx.cast()))
+            .find(|&value| text.starts_with(&self.text(ctx, value)))
+        });
+        Err(value.unwrap_or(error))
+      }
       ljs::INTERRUPTED => Err(self.add(ctx, Data::Text(TERMINATED.into()))),
       ljs::LIMIT => Err(self.add(
         ctx,
@@ -731,28 +740,44 @@ impl LightJs {
 
   // Runs a classic script. Its exception is a handle of the thrown value.
   pub(crate) fn run(&self, ctx: Ptr, source: &str, url: &str, boxed: bool) -> Result<Ptr, Ptr> {
+    if !self.debug {
+      return self.script(ctx, source, boxed);
+    }
+    // The debugger and profiles need the name of the script, which only `ljs_eval` takes.
+    let name = CString::new(url).unwrap_or_default();
+    inspector::loading(self, ctx, &name);
+    let text = source.replace('\0', "\\0");
+    let result = self.enter(ctx, |out| unsafe {
+      ljs::ljs_eval(
+        ctx.cast(),
+        name.as_ptr(),
+        text.as_ptr().cast(),
+        text.len(),
+        out,
+      )
+    });
+    inspector::loaded(self);
+    match result {
+      Ok(value) if boxed => self.helper(ctx, Helper::Box, &[value]),
+      // The engine gives a syntax error only as text. A function with the same code has the same error as a value.
+      Err(error)
+        if matches!(value::slot(error), Some(slot) if !matches!(*slot.data.borrow(), Data::Held { .. }))
+          && self.text(ctx, error).starts_with("SyntaxError") =>
+      {
+        let function = format!("(function() {{{source}\n}})");
+        self.script(ctx, &function, true).and(Err(error))
+      }
+      result => result,
+    }
+  }
+
+  // Runs a classic script without a name.
+  fn script(&self, ctx: Ptr, source: &str, boxed: bool) -> Result<Ptr, Ptr> {
     let text = match CString::new(source) {
       Ok(text) => text,
       // The engine takes NUL as C0 80, but only in values.
       Err(_) => CString::new(source.replace('\0', "\\0")).unwrap(),
     };
-    if inspector::debugging() {
-      let name = CString::new(url).unwrap_or_default();
-      let value = self.enter(ctx, |out| unsafe {
-        ljs::ljs_eval(
-          ctx.cast(),
-          name.as_ptr(),
-          text.as_ptr(),
-          text.as_bytes().len(),
-          out,
-        )
-      })?;
-      return if boxed {
-        self.helper(ctx, Helper::Box, &[value])
-      } else {
-        Ok(value)
-      };
-    }
     let before = self.script.replace(Some(text));
     let result = self.helper(
       ctx,
@@ -895,7 +920,9 @@ impl LightJs {
   fn with_modules<T>(&self, ctx: Ptr, work: impl FnOnce(&Modules) -> T) -> Result<T> {
     let realms = self.realms.borrow();
     let realm = realms.iter().find(|realm| realm.ctx == ctx);
-    Ok(work(&realm.context("The JavaScript context is closed")?.modules))
+    Ok(work(
+      &realm.context("The JavaScript context is closed")?.modules,
+    ))
   }
 
   pub(crate) fn heap_bytes(&self) -> usize {

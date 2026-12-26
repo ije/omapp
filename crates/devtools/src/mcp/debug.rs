@@ -191,20 +191,10 @@ fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
   });
   let mut placed = Vec::new();
   if locations.is_empty() {
-    let pattern: String = wanted
-      .chars()
-      .flat_map(|c| {
-        if c.is_ascii_alphanumeric() || c == '/' {
-          vec![c]
-        } else {
-          vec!['\\', c]
-        }
-      })
-      .collect();
     let response = request(
       ctx,
       "Debugger.setBreakpointByUrl",
-      json!({"lineNumber": line, "columnNumber": column, "urlRegex": format!("{pattern}$"), "options": options}),
+      json!({"lineNumber": line, "columnNumber": column, "url": wanted, "options": options}),
     )?;
     let id = response["breakpointId"].as_str().unwrap_or("").to_owned();
     let found = response["locations"].as_array().map_or(0, Vec::len);
@@ -502,7 +492,7 @@ mod tests {
     assert_eq!(
       sent("Debugger.setBreakpointByUrl"),
       [
-        json!({"lineNumber": 11, "columnNumber": 0, "urlRegex": "src/app\\.ts$", "options": {"condition": "(true\n)&&(console.log('x is', x\n),false)"}})
+        json!({"lineNumber": 11, "columnNumber": 0, "url": "src/app.ts", "options": {"condition": "(true\n)&&(console.log('x is', x\n),false)"}})
       ]
     );
     assert_eq!(sent("Debugger.enable").len(), 1);

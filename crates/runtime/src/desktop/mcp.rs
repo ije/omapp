@@ -590,6 +590,7 @@ mod tests {
 
   #[test]
   fn inspector_evaluates_pauses_and_disconnects() {
+    engine::inspector::DEBUGGING.set(true);
     let engine =
       JsContext::new(LightJs::load().unwrap(), std::rc::Rc::default(), Role::Main).unwrap();
     let [(ctx, Role::Main)] = crate::host::context::contexts()[..] else {

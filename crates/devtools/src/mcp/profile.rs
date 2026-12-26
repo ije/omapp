@@ -168,10 +168,6 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
     if report["full"] == true {
       text += &format!("Frame times stop after {FRAME_LIMIT} frames of one thread.\n");
     }
-    if report["samples_full"] == true {
-      text +=
-        &format!("JavaScript samples stop after {SAMPLE_LIMIT} stack traces of one thread.\n");
-    }
     if let Some(list) = report["names"].as_str().filter(|list| !list.is_empty()) {
       names = list.split(' ').map(str::to_owned).collect();
     }
@@ -573,11 +569,7 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       }
     }
     for (index, (ctx, _)) in tracked.iter().enumerate() {
-      if let Err(error) = request(
-        *ctx,
-        "ScriptProfiler.startTracking",
-        json!({"includeSamples": true}),
-      ) {
+      if let Err(error) = request(*ctx, "ScriptProfiler.startTracking", json!({})) {
         for (ctx, _) in &tracked[..index] {
           let _ = request(*ctx, "ScriptProfiler.stopTracking", json!({}));
         }
@@ -590,7 +582,6 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       state.profile = Some(Profile {
         tracked,
         attached,
-        taken: Instant::now(),
         error: None,
       });
     });
@@ -616,87 +607,66 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
     }
   }
   let traces = STATE.with_borrow_mut(|state| std::mem::take(&mut state.samples));
-  let samples_full = (traces.iter())
-    .any(|(_, data)| data["stackTraces"].as_array().map_or(0, Vec::len) == SAMPLE_LIMIT);
   let mut functions: HashMap<String, (u64, u64)> = HashMap::new();
   let mut samples = 0;
-  let tree = args["cpuprofile"] == true;
   let mut trees = serde_json::Map::new();
   STATE.with_borrow(|state| {
-    for (ctx, data) in &traces {
-      let label = profile
-        .tracked
-        .iter()
-        .find_map(|(found, label)| (found == ctx).then_some(label.as_str()))
+    for (ctx, mut data) in traces {
+      let label = (profile.tracked.iter())
+        .find_map(|(found, label)| (*found == ctx).then_some(label.as_str()))
         .unwrap_or("");
-      // A Chrome .cpuprofile: nodes from the root, and for each sample its leaf node and the time since the
-      // last sample.
-      let mut nodes = vec![json!({"id": 1, "callFrame": {"functionName": "(root)", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "hitCount": 0, "children": []})];
-      let (mut ids, mut leaves, mut deltas, mut times) = (HashMap::new(), Vec::new(), Vec::new(), (0., 0.));
-      for trace in data["stackTraces"].as_array().into_iter().flatten() {
-        samples += 1;
-        // The frames from the leaf to the root.
-        let frames: Vec<(&str, String, &Value)> = trace["stackFrames"]
-          .as_array()
-          .into_iter()
-          .flatten()
-          .map(|frame| {
-            let at = json!({
-                "scriptId": frame["sourceID"],
-                "lineNumber": frame["line"].as_i64().unwrap_or(0) - 1,
-                "columnNumber": frame["column"].as_i64().unwrap_or(0) - 1,
-            });
-            let name = frame["name"].as_str().unwrap_or("");
-            (name, location(state, &at), &frame["sourceID"])
-          })
-          .collect();
-        let mut seen = Vec::new();
-        for (index, (name, at, _)) in frames.iter().enumerate() {
-          let name = if name.is_empty() { "(anonymous)" } else { name };
-          let key = format!("{label}  {name}  {at}");
-          if seen.contains(&key) {
-            continue;
+      let scripts = data["scripts"].as_u64().unwrap_or(0);
+      let mut tree = data["profile"].take();
+      let nodes = tree["nodes"].as_array_mut().into_iter().flatten();
+      // The function, the samples and the parent of each node. The ids count from 1.
+      let mut list: Vec<(Option<String>, u64, usize)> = Vec::new();
+      for (index, node) in nodes.enumerate() {
+        let frame = &mut node["callFrame"];
+        let id = frame["scriptId"]
+          .as_str()
+          .and_then(|id| id.parse::<u64>().ok());
+        let name = name(frame).to_owned();
+        let mut function = None;
+        if !matches!(&*name, "(root)" | "(idle)" | "(program)") {
+          frame["scriptId"] = match id {
+            Some(id @ 1..) => (scripts + id).to_string().into(),
+            _ => "4294967295".into(),
+          };
+          let at = location(state, frame);
+          let mut parts = at.rsplitn(3, ':');
+          let mut number = || parts.next()?.parse::<i64>().ok();
+          if let (Some(column), Some(line)) = (number(), number()) {
+            frame["url"] = parts.next().into();
+            (frame["lineNumber"], frame["columnNumber"]) = ((line - 1).into(), (column - 1).into());
           }
-          let entry = functions.entry(key.clone()).or_default();
-          entry.0 += u64::from(index == 0);
-          entry.1 += 1;
-          seen.push(key);
+          function = Some(format!("{label}  {name}  {at}"));
         }
-        if !tree {
-          continue;
+        list.resize_with(list.len().max(index + 1), Default::default);
+        (list[index].0, list[index].1) = (function, node["hitCount"].as_u64().unwrap_or(0));
+        for child in node["children"].as_array().into_iter().flatten() {
+          let child = child.as_u64().unwrap_or(1) as usize - 1;
+          list.resize_with(list.len().max(child + 1), Default::default);
+          list[child].2 = index;
         }
-        let mut parent = 1;
-        for (name, at, script) in frames.into_iter().rev() {
-          parent = *ids.entry((parent, name, at.clone())).or_insert_with(|| {
-            let mut parts = at.rsplitn(3, ':');
-            let (column, line, url) = (parts.next(), parts.next(), parts.next());
-            let number = |part: Option<&str>| part.and_then(|part| part.parse::<i64>().ok());
-            let (url, line, column) = match (url, number(line), number(column)) {
-              (Some(url), Some(line), Some(column)) => (url, line - 1, column - 1),
-              _ => ("", -1, -1),
-            };
-            let id = nodes.len() + 1;
-            nodes[parent - 1]["children"]
-              .as_array_mut()
-              .unwrap()
-              .push(id.into());
-            let frame = json!({"functionName": name, "scriptId": script, "url": url, "lineNumber": line, "columnNumber": column});
-            nodes.push(json!({"id": id, "callFrame": frame, "hitCount": 0, "children": []}));
-            id
-          });
-        }
-        let hits = &mut nodes[parent - 1]["hitCount"];
-        *hits = (hits.as_u64().unwrap_or(0) + 1).into();
-        let time = trace["timestamp"].as_f64().unwrap_or(0.) * 1e6;
-        if leaves.is_empty() {
-          times = (time, time);
-        }
-        deltas.push((time - times.1).round() as i64);
-        times.1 = time;
-        leaves.push(parent);
       }
-      if tree && !leaves.is_empty() {
-        trees.insert(label.into(), json!({"nodes": nodes, "startTime": times.0.round() as i64, "endTime": times.1.round() as i64, "samples": leaves, "timeDeltas": deltas}));
+      for (name, hits, parent) in &list {
+        let Some(name) = name.as_ref().filter(|_| *hits > 0) else {
+          continue;
+        };
+        samples += hits;
+        functions.entry(name.clone()).or_default().0 += hits;
+        // A recursive function counts once.
+        let (mut seen, mut name, mut parent) = (Vec::new(), Some(name), *parent);
+        while let Some(function) = name {
+          if !seen.contains(&function) {
+            functions.entry(function.clone()).or_default().1 += hits;
+            seen.push(function);
+          }
+          (name, parent) = (list[parent].0.as_ref(), list[parent].2);
+        }
+      }
+      if args["cpuprofile"] == true {
+        trees.insert(label.into(), tree);
       }
     }
   });
@@ -707,7 +677,6 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       "records": records,
       "maps": maps,
       "full": full,
-      "samples_full": samples_full,
       "cpuprofiles": trees,
       "samples": samples,
       "functions": functions.into_iter().map(|(name, (own, total))| json!([name, own, total])).collect::<Vec<_>>(),
@@ -733,16 +702,53 @@ mod tests {
   }
 
   #[test]
-  fn a_profile_without_stop_keeps_a_limited_number_of_samples() {
-    let mut state = State::default();
-    let batch = || json!({"stackTraces": vec![json!({"timestamp": 0}); SAMPLE_LIMIT / 2 + 1]});
-    add_samples(&mut state, 1, batch());
-    add_samples(&mut state, 1, batch());
-    add_samples(&mut state, 2, batch());
-    let count = |at: usize| state.samples[at].1["stackTraces"].as_array().unwrap().len();
+  fn a_profile_counts_functions_and_keeps_the_call_tree() {
+    use super::super::tests::{event, fake};
+    fake();
+    profile_thread(&json!({"action": "start"}), std::ptr::null_mut()).unwrap();
+    event(
+      "Debugger.scriptParsed",
+      json!({"scriptId": "102", "url": "app:///a.js"}),
+    );
+    let node = |id: u64, name: &str, script: &str, hits: u64, children: &[u64]| {
+      let frame = json!({"functionName": name, "scriptId": script, "url": "", "lineNumber": id, "columnNumber": 0});
+      json!({"id": id, "callFrame": frame, "hitCount": hits, "children": children})
+    };
+    let run = |id, hits, children: &[u64]| {
+      let mut node = node(id, "run", "2", hits, children);
+      node["callFrame"]["lineNumber"] = 3.into();
+      node
+    };
+    let nodes = [
+      node(1, "(root)", "0", 0, &[4, 2]),
+      node(2, "(idle)", "0", 9, &[]),
+      node(3, "leaf", "0", 2, &[]),
+      run(4, 1, &[5]),
+      run(5, 4, &[3]),
+    ];
+    event(
+      "ScriptProfiler.trackingComplete",
+      json!({"scripts": 100, "profile": {"nodes": nodes, "samples": [], "timeDeltas": []}}),
+    );
+    let report = profile_thread(
+      &json!({"action": "stop", "cpuprofile": true}),
+      std::ptr::null_mut(),
+    )
+    .unwrap();
+    assert_eq!(report["samples"], 7);
+    let mut functions = report["functions"].as_array().unwrap().clone();
+    functions.sort_by_key(|function| function[1].as_u64());
     assert_eq!(
-      (state.samples.len(), count(0), count(1)),
-      (2, SAMPLE_LIMIT, SAMPLE_LIMIT / 2 + 1)
+      functions,
+      [
+        json!(["main  leaf  [native code]", 2, 2]),
+        json!(["main  run  app:///a.js:4:1", 5, 7])
+      ]
+    );
+    let frame = &report["cpuprofiles"]["main"]["nodes"][3]["callFrame"];
+    assert_eq!(
+      (&frame["url"], &frame["lineNumber"], &frame["scriptId"]),
+      (&json!("app:///a.js"), &json!(3), &json!("102"))
     );
   }
 }

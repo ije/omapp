@@ -1013,10 +1013,7 @@ impl State {
               database.check(code)?;
             }
             out.extend_from_slice(b"]}");
-            Ok((
-              crate::engine::payload::raw(String::from_utf8(out)?),
-              rows,
-            ))
+            Ok((crate::engine::payload::raw(String::from_utf8(out)?), rows))
           })();
           let reset = if mode != "next" || result.as_ref().map_or(true, |(_, rows)| *rows == 0) {
             ffi::sqlite3_reset(raw)

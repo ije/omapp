@@ -93,8 +93,6 @@ struct Session {
 struct Profile {
   tracked: Vec<(usize, String)>,
   attached: Vec<usize>,
-  // When the samples were last taken from JSC.
-  taken: Instant,
   error: Option<String>,
 }
 
@@ -108,6 +106,7 @@ struct State {
   paused: Option<(usize, Value)>,
   stepping: Option<Reply>,
   profile: Option<Profile>,
+  // The .cpuprofile of contexts, with the number to add to its script ids.
   samples: Vec<(usize, Value)>,
 }
 
@@ -1096,7 +1095,7 @@ const TOOLS: &str = r#"[
   {"name": "memory", "description": "Reports process memory, the JavaScript heaps of the main process and the windows, and for each window its DOM arena slots, its native parts (box tree, text cache, scene, GPU textures) and the sizes of its collections with node keys, as [length, capacity, bytes]. Can collect garbage first or write a heap snapshot.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for all windows and a total."},
     "gc": {"type": "boolean", "description": "Run a full garbage collection first."},
-    "snapshot": {"type": "boolean", "description": "Write a Web Inspector heap snapshot file and summarize it by class. The next snapshot replaces the file, and it is removed when the app quits."}
+    "snapshot": {"type": "boolean", "description": "Write a .heapsnapshot file, which Chrome DevTools opens, and summarize it by class. The next snapshot replaces the file, and it is removed when the app quits."}
   }}},
   {"name": "paint", "description": "First and largest contentful paint (fcp and lcp) in ms from page load, or null before paint. startup measures ms from app launch by the CLI to the window's first contentful paint. size is the visible area in square CSS pixels of the largest text block or image. type is text or image. LCP is final after input or scrolling.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."}
@@ -1171,38 +1170,6 @@ pub extern "C" fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool {
   }
   pump();
   settle_step();
-  // Warning: JSC's sampler keeps each sampled function, and all objects that it reaches, alive until it gives its
-  // samples. Removed DOM trees then outlived each GC of a long profile.
-  let due = STATE.with_borrow_mut(|state| {
-    let profile = (state.profile.as_mut())
-      .filter(|profile| profile.taken.elapsed() >= Duration::from_secs(1))?;
-    profile.taken = Instant::now();
-    Some(
-      profile
-        .tracked
-        .iter()
-        .map(|(ctx, _)| *ctx)
-        .collect::<Vec<_>>(),
-    )
-  });
-  for ctx in due.into_iter().flatten() {
-    let refresh = request(ctx, "ScriptProfiler.stopTracking", json!({})).and_then(|_| {
-      request(
-        ctx,
-        "ScriptProfiler.startTracking",
-        json!({"includeSamples": true}),
-      )
-    });
-    if let Err(error) = refresh {
-      STATE.with_borrow_mut(|state| {
-        if let Some(profile) = state.profile.as_mut() {
-          profile
-            .error
-            .get_or_insert_with(|| format!("JavaScript sampling interrupted: {error:#}"));
-        }
-      });
-    }
-  }
   let mut ran = false;
   while let Some(call) = if app.is_null() {
     MAIN_CHANNEL.with(|channel| channel.get()?.try_recv().ok())
@@ -1231,29 +1198,6 @@ pub unsafe extern "C" fn omapp_devtools_mcp_log(line: *const u8, len: usize) {
 
 // About 9 minutes at 120 frames per second, for a profile that nobody stops.
 const FRAME_LIMIT: usize = 1 << 16;
-// About 65 s of busy JavaScript in one thread, at one sample each ms.
-const SAMPLE_LIMIT: usize = 1 << 16;
-
-fn add_samples(state: &mut State, ctx: usize, mut samples: Value) {
-  let data = match state.samples.iter_mut().find(|(found, _)| *found == ctx) {
-    Some((_, data)) => data,
-    None => {
-      state.samples.push((ctx, json!({"stackTraces": []})));
-      &mut state.samples.last_mut().unwrap().1
-    }
-  };
-  if let (Some(all), Value::Array(more)) = (
-    data["stackTraces"].as_array_mut(),
-    samples["stackTraces"].take(),
-  ) {
-    all.extend(
-      more
-        .into_iter()
-        .take(SAMPLE_LIMIT.saturating_sub(all.len())),
-    );
-  }
-}
-
 /// # Safety
 /// `names` and `values` are valid for their lengths.
 #[unsafe(no_mangle)]
@@ -1278,7 +1222,7 @@ pub unsafe extern "C" fn omapp_devtools_mcp_frame(
 }
 
 /// # Safety
-/// Runs while JSC is paused in `ctx`, and dispatches protocol messages until JSC sets `done`.
+/// Runs while the engine is paused in `ctx`, and dispatches protocol messages until one of them sets `done`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_devtools_mcp_paused(ctx: usize, done: *mut bool) {
   pump();
@@ -1311,7 +1255,7 @@ pub unsafe extern "C" fn omapp_devtools_mcp_paused(ctx: usize, done: *mut bool) 
     role,
     at: at.unwrap_or_else(|| "a statement".into()),
   });
-  // JSC sets `done` while a dispatched message runs, so read it again each time.
+  // The runtime sets `done` while a dispatched message runs, so read it again each time.
   while !unsafe { std::ptr::read_volatile(done) } {
     if let Some(call) = next(true) {
       run(call, std::ptr::null_mut());
@@ -1467,9 +1411,7 @@ fn connect_inspector(ctx: usize) -> Result<bool> {
   match (host().connect)(ctx) {
     0 => Ok(false),
     1 => Ok(true),
-    _ => {
-      bail!("Cannot inspect the JavaScript context. It closed, or JavaScriptCore has no inspector")
-    }
+    _ => bail!("Cannot inspect the JavaScript context. It closed"),
   }
 }
 
@@ -1533,7 +1475,7 @@ fn pump() {
       }
       "Debugger.paused" => state.paused = Some((ctx, params.take())),
       "Debugger.resumed" => state.paused = None,
-      "ScriptProfiler.trackingComplete" => add_samples(state, ctx, params["samples"].take()),
+      "ScriptProfiler.trackingComplete" => state.samples.push((ctx, params.take())),
       _ => {}
     });
   }
@@ -1896,22 +1838,6 @@ fn memory_all(args: &Value) -> Result<Answer> {
 
 fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>> {
   let mut report = desktop_now(app, "memory", args)?;
-  if let Some(types) = report["heap"]
-    .as_object_mut()
-    .and_then(|heap| heap.remove("objectTypeCounts"))
-    && let Some(types) = types.as_object()
-  {
-    let mut types: Vec<_> = types
-      .iter()
-      .map(|(name, count)| (count.as_u64().unwrap_or(0), name))
-      .collect();
-    types.sort_unstable_by(|a, b| b.cmp(a));
-    report["heap"]["topObjectTypes"] = types
-      .into_iter()
-      .take(20)
-      .map(|(count, name)| json!([name, count]))
-      .collect();
-  }
   if args["snapshot"] != true {
     return Ok(Some(report));
   }
@@ -1922,14 +1848,14 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
   };
   // One file for each process, which the next snapshot replaces. The files of processes that ended go too.
   let folder = std::env::temp_dir();
-  let path = folder.join(format!("omapp-heap-{}.json", std::process::id()));
+  let path = folder.join(format!("omapp-heap-{}.heapsnapshot", std::process::id()));
   static CLEAN: std::sync::Once = std::sync::Once::new();
   CLEAN.call_once(|| {
     unsafe extern "C" {
       fn atexit(callback: extern "C" fn()) -> i32;
     }
     extern "C" fn remove() {
-      let name = format!("omapp-heap-{}.json", std::process::id());
+      let name = format!("omapp-heap-{}.heapsnapshot", std::process::id());
       let _ = std::fs::remove_file(std::env::temp_dir().join(name));
     }
     unsafe { atexit(remove) };
@@ -1939,7 +1865,7 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
       let pid = name.to_str().and_then(|name| {
         name
           .strip_prefix("omapp-heap-")?
-          .strip_suffix(".json")?
+          .strip_suffix(".heapsnapshot")?
           .parse::<i32>()
           .ok()
       });
@@ -1965,32 +1891,34 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
                 std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
                 std::io::Write::write_all(&mut file.open(&path)?, data.as_bytes())?;
                 let invalid = || anyhow!("Invalid heap snapshot");
+                // A node has 7 numbers: its type, name, id, size, count of edges and two more. The names are at the end.
                 let at = data.find("\"nodes\":").ok_or_else(invalid)? + 8;
-                let stride = if data[..at].contains("\"GCDebugging\"") {
-                    7
-                } else {
-                    4
-                };
                 let mut nodes =
                     serde_json::Deserializer::from_str(&data[at..]).into_iter::<Vec<u64>>();
                 let list = nodes.next().ok_or_else(invalid)??;
                 let rest = &data[at + nodes.byte_offset()..];
-                let at = rest.find("\"nodeClassNames\":").ok_or_else(invalid)? + 17;
+                let at = rest.find("\"strings\":").ok_or_else(invalid)? + 10;
                 let names = serde_json::Deserializer::from_str(&rest[at..])
                     .into_iter::<Vec<String>>()
                     .next()
                     .ok_or_else(invalid)??;
-                let mut classes: HashMap<usize, (u64, u64)> = HashMap::new();
-                for node in list.chunks_exact(stride) {
-                    let entry = classes.entry(node[2] as usize).or_default();
+                let mut classes: HashMap<&str, (u64, u64)> = HashMap::new();
+                for node in list.as_chunks::<7>().0 {
+                    // Strings and functions have their own text as the name.
+                    let name = match node[0] {
+                        2 | 10 | 11 => "(string)",
+                        5 => "(closure)",
+                        _ => names.get(node[1] as usize).ok_or_else(invalid)?,
+                    };
+                    let entry = classes.entry(name).or_default();
                     entry.0 += 1;
-                    entry.1 += node[1];
+                    entry.1 += node[3];
                 }
                 let mut classes: Vec<_> = classes.into_iter().collect();
                 classes.sort_unstable_by_key(|(_, (_, size))| std::cmp::Reverse(*size));
                 Ok(json!({
                     "path": path,
-                    "largestClasses": classes.into_iter().take(25).map(|(name, (count, size))| json!({"class": names.get(name), "count": count, "bytes": size})).collect::<Vec<_>>(),
+                    "largestClasses": classes.into_iter().take(25).map(|(name, (count, size))| json!({"class": name, "count": count, "bytes": size})).collect::<Vec<_>>(),
                 }))
             })();
             let _ = reply.send(summary.map(|summary| {
