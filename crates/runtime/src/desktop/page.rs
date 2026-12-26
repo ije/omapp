@@ -1,6 +1,6 @@
 use super::{Desktop, RELOADED, View, scripted, view::PageView};
 use crate::host::link::ToMain;
-use crate::{dom::Document, host::context::JsContext, jsc::Role};
+use crate::{dom::Document, engine::Role, host::context::JsContext};
 use anyhow::{Context as _, Result, bail, ensure};
 use renderer::{App, Rect, WindowChange, WindowOptions, point, px, size};
 use std::{

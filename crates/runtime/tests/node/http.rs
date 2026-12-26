@@ -1,7 +1,7 @@
 #[path = "../../src/web/tls.rs"]
 mod tls;
 
-use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{engine::LightJs, engine::Role, host::context::JsContext};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use std::{
   io::{Read, Write},
@@ -65,7 +65,7 @@ fn run_as(role: Role, source: &str) {
     std::fs::write(&path, EXTRA_CERT).unwrap();
     unsafe { std::env::set_var("NODE_EXTRA_CA_CERTS", path) };
   });
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), role).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), role).unwrap();
   engine.eval(&format!("globalThis.result='pending';(async()=>{{{source}}})().then(()=>result='ok',e=>result=String(e)+'\\n'+e.stack);"), "http").unwrap();
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {

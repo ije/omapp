@@ -378,7 +378,7 @@ impl Files {
                 .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
             )
           } else {
-            crate::jsc::payload::write(data)
+            crate::engine::payload::write(data)
           },
         )
       }
@@ -876,7 +876,7 @@ impl Files {
             data.resize(size, 0);
             let count = read(&file, &mut data, args[2].as_u64())?;
             data.truncate(count);
-            Ok(crate::jsc::payload::write(data))
+            Ok(crate::engine::payload::write(data))
           }
           "write" => {
             let data = bytes(&args[1])?;

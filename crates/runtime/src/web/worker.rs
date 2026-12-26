@@ -1,4 +1,4 @@
-use crate::jsc::payload::Payload;
+use crate::engine::payload::Payload;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,7 @@ struct Port {
   events: mpsc::Sender<Event>,
   // The `events` flag of the owner context, so it polls workers only after a wake that brought events.
   woken: Arc<AtomicBool>,
-  wake: crate::jsc::Waker,
+  wake: crate::engine::Waker,
 }
 // The connections of a worker: one with ID 0 for a dedicated worker, and one for each `new SharedWorker()` of a
 // shared worker, with the ID of its link in the page.
@@ -118,14 +118,14 @@ fn buffers(items: Option<&[Value]>) -> Result<Vec<bytes::Bytes>> {
   // Take all the held memory first, so that an error does not leave some of it behind.
   let held: Vec<_> = items
     .iter()
-    .map(|item| item.as_u64().map(crate::jsc::payload::held))
+    .map(|item| item.as_u64().map(crate::engine::payload::held))
     .collect();
   items
     .iter()
     .zip(held)
     .map(|(item, held)| match held {
       Some(bytes) => bytes.context("Expected held memory"),
-      None => crate::jsc::payload::read(item).context("Expected message bytes")?,
+      None => crate::engine::payload::read(item).context("Expected message bytes")?,
     })
     .collect()
 }
@@ -137,7 +137,7 @@ struct Subscriber {
   events: Arc<AtomicBool>,
   names: Vec<String>,
   queue: Vec<(String, Payload)>,
-  wake: crate::jsc::Waker,
+  wake: crate::engine::Waker,
 }
 static CHANNELS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, Subscriber>>> =
   std::sync::LazyLock::new(Default::default);
@@ -161,7 +161,7 @@ fn payload(mut message: Vec<Value>) -> Result<Payload> {
 }
 
 // The VM of a worker while its thread runs, and the function that stops its script from another thread.
-pub(crate) type Running = Arc<std::sync::Mutex<Option<crate::jsc::Terminator>>>;
+pub(crate) type Running = Arc<std::sync::Mutex<Option<crate::engine::Terminator>>>;
 
 struct Worker {
   input: mpsc::Sender<Payload>,
@@ -209,7 +209,7 @@ impl Worker {
       .running
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(terminator) = *running {
+    if let Some(terminator) = &*running {
       terminator.terminate();
     }
   }
@@ -389,7 +389,7 @@ impl State {
     std::thread::Builder::new()
       .name(format!("omapp-worker-{id}"))
       .spawn(move || {
-        crate::jsc::Waker::install(move || {
+        crate::engine::Waker::install(move || {
           let _ = own.send(Value::Null.into());
         });
         PARENT.with(|parent| {
@@ -478,7 +478,7 @@ impl State {
             .map(|parent| std::mem::take(&mut parent.received)))
           .unwrap_or_default()
           .into_iter()
-          .map(crate::jsc::payload::write)
+          .map(crate::engine::payload::write)
           .collect::<Vec<_>>()
       )),
       "close" => {
@@ -503,7 +503,7 @@ impl State {
               events: self.events.clone(),
               names: Vec::new(),
               queue: Vec::new(),
-              wake: crate::jsc::Waker::current(),
+              wake: crate::engine::Waker::current(),
             },
           );
         self.channels.push(id);
@@ -643,7 +643,7 @@ impl State {
           Port {
             events: output,
             woken: self.events.clone(),
-            wake: crate::jsc::Waker::current(),
+            wake: crate::engine::Waker::current(),
           },
         )]);
         // Web workers must not end when idle: they wait for messages.
@@ -683,7 +683,7 @@ impl State {
         let target = Port {
           events: output,
           woken: self.events.clone(),
-          wake: crate::jsc::Waker::current(),
+          wake: crate::engine::Waker::current(),
         };
         let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
         let input = match shared.get(&key) {
@@ -782,7 +782,7 @@ impl State {
                   let mut data = vec![Value::Null];
                   for bytes in buffers {
                     events.push_str(",null");
-                    data.push(crate::jsc::payload::write(bytes));
+                    data.push(crate::engine::payload::write(bytes));
                   }
                   *tree.last_mut().expect("event") = json!({"data": data});
                 }
@@ -803,10 +803,10 @@ impl State {
         });
         if more {
           self.events.store(true, Ordering::Release);
-          crate::jsc::Waker::current().wake();
+          crate::engine::Waker::current().wake();
         }
         events.push(']');
-        Ok(crate::jsc::payload::raw(events, Value::Array(tree)))
+        Ok(crate::engine::payload::raw(events, Value::Array(tree)))
       }
       _ => bail!("Unsupported worker operation: {op}"),
     }
@@ -856,7 +856,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     let woken = std::sync::Arc::new(AtomicBool::new(false));
     let flag = woken.clone();
-    crate::jsc::Waker::install(move || flag.store(true, Relaxed));
+    crate::engine::Waker::install(move || flag.store(true, Relaxed));
     let events = std::sync::Arc::new(AtomicBool::new(false));
     let mut state = super::State::new(
       |_| {

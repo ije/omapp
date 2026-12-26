@@ -74,7 +74,7 @@ pub(crate) fn request(arguments: &Value) -> Result<bool> {
     .write_all(format!("{} {token}", address.port()).as_bytes())?;
   let released = Arc::new(AtomicBool::new(false));
   *OWNER.lock().unwrap_or_else(PoisonError::into_inner) = Some((lock, address, released.clone()));
-  let waker = crate::jsc::Waker::current();
+  let waker = crate::engine::Waker::current();
   std::thread::Builder::new()
     .name("omapp-instance".into())
     .stack_size(128 << 10)

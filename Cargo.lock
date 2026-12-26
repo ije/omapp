@@ -3538,6 +3538,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omapp-lightjs"
+version = "0.0.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "omapp-media"
 version = "0.0.0"
 dependencies = [
@@ -3642,6 +3649,7 @@ dependencies = [
  "notify",
  "omapp-abi",
  "omapp-devtools",
+ "omapp-lightjs",
  "omapp-media",
  "omapp-renderer",
  "omapp-terminal",

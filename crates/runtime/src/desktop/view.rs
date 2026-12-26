@@ -269,7 +269,7 @@ impl Input {
       paths.push(path.to_string_lossy().into_owned());
       files.push(serde_json::json!({"directory":metadata.is_dir(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"file":paths.len() - 1,"size":if metadata.is_dir() { 0 } else { metadata.len() },"lastModified":modified}));
     }
-    let payload = crate::jsc::payload::Payload {
+    let payload = crate::engine::payload::Payload {
       value: serde_json::json!([files, f32::from(position.x), f32::from(position.y), items]),
       buffers: Vec::new(),
     };
@@ -609,7 +609,7 @@ impl Pages for Input {
 
   fn lint(&self, warnings: Vec<String>) {
     for text in warnings {
-      crate::native::devtools::log(crate::jsc::Role::Renderer(self.id), "error", &text);
+      crate::native::devtools::log(crate::engine::Role::Renderer(self.id), "error", &text);
     }
   }
 }
@@ -1419,7 +1419,7 @@ fn events(data: PageView) -> renderer::Node {
                 let mods = u32::from(modifiers.shift()) | u32::from(modifiers.ctrl()) << 1 | u32::from(modifiers.alt()) << 2 | u32::from(modifiers.command()) << 3;
                 let rows = delta.y * if lines { 16. } else { 1. };
                 terminal.wheel(-rows, mods, position.x.into(), position.y.into());
-                crate::jsc::Waker::current().wake();
+                crate::engine::Waker::current().wake();
                 cx.stop_event();
                 window.refresh();
             }

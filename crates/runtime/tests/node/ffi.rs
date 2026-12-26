@@ -1,10 +1,10 @@
 #[cfg(windows)]
 #[test]
 fn the_current_process_opens_as_a_library() {
-  use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
   use std::{cell::RefCell, rc::Rc};
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -20,7 +20,7 @@ fn the_current_process_opens_as_a_library() {
 #[cfg(unix)]
 #[test]
 fn native_calls_callbacks_memory_and_lifecycle() {
-  use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
   use std::{cell::RefCell, process::Command, rc::Rc};
 
   let dir = tempfile::tempdir().unwrap();
@@ -47,7 +47,7 @@ fn native_calls_callbacks_memory_and_lifecycle() {
   );
   for role in [Role::Main, Role::Preload(1)] {
     let engine = JsContext::new(
-      JavaScriptCore::load().unwrap(),
+      LightJs::load().unwrap(),
       Rc::new(RefCell::new(Host::default())),
       role,
     )

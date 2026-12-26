@@ -78,7 +78,7 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
     "{}",
     unsafe { CStr::from_ptr(error) }.to_string_lossy()
   );
-  crate::jsc::set_pause_handler(paused);
+  crate::engine::inspector::set_pause_handler(paused);
   #[cfg(target_os = "macos")]
   renderer::PACE_HIDDEN.store(
     std::env::var_os("OMAPP_DRAW_HIDDEN").is_some_and(|s| s == "1"),
@@ -117,7 +117,7 @@ pub(crate) fn poll(app: *mut c_void) -> bool {
   LIBRARY.get().is_some_and(|library| (library.poll)(app))
 }
 
-pub(crate) fn log(role: crate::jsc::Role, level: &str, text: &str) {
+pub(crate) fn log(role: crate::engine::Role, level: &str, text: &str) {
   if let Some(library) = LIBRARY.get() {
     let text = &text[..text.floor_char_boundary(16384)];
     let line = format!("[{level}] {role}: {text}");
@@ -262,13 +262,13 @@ pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
 
 // Call it only while `enabled()`.
 pub(crate) fn message(
-  from: crate::jsc::Role,
+  from: crate::engine::Role,
   to: &Value,
   kind: &str,
   channel: &Value,
   size: usize,
 ) {
-  use crate::jsc::Role;
+  use crate::engine::Role;
   let to = to.as_str().unwrap_or_default();
   let window = from
     .window()
@@ -354,7 +354,7 @@ mod tests {
       request.end(None);
     });
     message(
-      crate::jsc::Role::Renderer(77),
+      crate::engine::Role::Renderer(77),
       &json!("main"),
       "invoke",
       &json!("save"),

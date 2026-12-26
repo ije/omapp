@@ -1,24 +1,23 @@
 use crate::{
-  host::Host,
-  jsc::{
-    self, Callback, JavaScriptCore, Ptr, Role, context::Context as Engine, encoding,
-    inspector_connect, inspector_disconnect, inspector_dispatch, payload, script_source,
+  engine::{
+    self, Callback, LightJs, Ptr, Role, Thrown, context::Context as Engine, encoding, payload,
+    script_source, value,
   },
+  host::Host,
 };
 use anyhow::{Context, Result, bail};
 use bbtree::unsync::BBTreeMap;
-use std::{cell::RefCell, collections::HashMap, ptr, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub(super) struct Binding {
-  pub(super) api: Rc<JavaScriptCore>,
+  pub(super) api: Rc<LightJs>,
   pub(super) host: Rc<RefCell<Host>>,
   pub(super) role: Role,
   pub(super) sqlite: RefCell<crate::node::sqlite::State>,
   pub(super) web: RefCell<crate::web::State>,
   pub(super) ffi: crate::node::ffi::State,
   pub(super) node: RefCell<crate::node::State>,
-  pub(super) cache: std::cell::OnceCell<jsc::cache::CompileCache>,
-  pub(super) inspector: std::cell::Cell<Ptr>,
+  pub(super) inspected: std::cell::Cell<bool>,
   internal: Ptr,
   hooks: RefCell<HashMap<&'static str, Ptr>>,
 }
@@ -30,18 +29,12 @@ impl Binding {
       return Ok(function);
     }
     let api = &self.api;
-    let key = api.string(name);
-    let mut exception = ptr::null_mut();
-    let function = unsafe { (api.get)(ctx, self.internal, key, &mut exception) };
-    unsafe { (api.string_release)(key) };
-    // JSC casts call targets to objects without checking, so a primitive would crash.
+    let function = (api.get(ctx, self.internal, name)).unwrap_or(value::UNDEFINED);
     anyhow::ensure!(
-      exception.is_null()
-        && unsafe { (api.value_type)(ctx, function) } == 5
-        && unsafe { (api.is_function)(ctx, function) },
+      api.is_callable(ctx, function),
       "Missing JavaScript function: {name}"
     );
-    unsafe { (api.protect)(ctx, function) };
+    api.protect(function);
     self.hooks.borrow_mut().insert(name, function);
     Ok(function)
   }
@@ -61,7 +54,7 @@ pub fn expose_hooks() {
 
 // The binding of a context of this thread.
 pub(super) fn binding(ctx: Ptr) -> Option<Rc<Binding>> {
-  jsc::data(ctx)
+  engine::data(ctx)
 }
 
 // Lays out a page for a script, with its prepaint if `full`.
@@ -92,7 +85,7 @@ type Clipboard = fn(Option<serde_json::Value>) -> Option<serde_json::Value>;
 type NativeCall = fn(&str, &serde_json::Value) -> Result<serde_json::Value>;
 
 pub(crate) fn contexts() -> Vec<(usize, Role)> {
-  jsc::contexts::<Binding>()
+  engine::contexts::<Binding>()
     .into_iter()
     .map(|(ctx, binding)| (ctx as usize, binding.role))
     .collect()
@@ -100,30 +93,20 @@ pub(crate) fn contexts() -> Vec<(usize, Role)> {
 
 pub(crate) fn connect_inspector(ctx: usize) -> Result<bool> {
   let binding = binding(ctx as Ptr).context("The JavaScript context is closed")?;
-  if !binding.inspector.get().is_null() {
+  if binding.inspected.replace(true) {
     return Ok(false);
   }
-  binding.inspector.set(inspector_connect(ctx)?);
+  engine::inspector::connect(ctx)?;
   Ok(true)
 }
 
 pub(crate) fn inspect(ctx: usize, message: &str) -> Result<()> {
   connect_inspector(ctx)?;
-  inspector_dispatch(ctx, message)
+  engine::inspector::dispatch(ctx, message)
 }
 
-unsafe extern "C" fn compile(
-  ctx: Ptr,
-  _function: Ptr,
-  _this: Ptr,
-  count: usize,
-  args: *const Ptr,
-  exception: *mut Ptr,
-) -> Ptr {
-  let Some(binding) = binding(ctx) else {
-    return ptr::null_mut();
-  };
-  let api = &binding.api;
+fn compile(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
+  let binding = binding(ctx).context("The JavaScript context is closed")?;
   // Without jsExecute, pages compile only while Rust evaluates one of their own scripts, never from later strings.
   if matches!(binding.role, Role::Renderer(_))
     && ARMED.get() != ctx as usize
@@ -132,44 +115,22 @@ unsafe extern "C" fn compile(
       .try_borrow()
       .is_ok_and(|host| host.app.features.has(crate::bundle::Feature::JsExecute))
   {
-    api.throw(
-      ctx,
-      exception,
-      "EvalError: Code generation is disabled in pages",
-    );
-    return ptr::null_mut();
+    bail!("EvalError: Code generation is disabled in pages");
   }
-  let args = if count == 0 || args.is_null() {
-    &[][..]
-  } else {
-    unsafe { std::slice::from_raw_parts(args, count) }
-  };
-  api.compile(ctx, args, exception)
+  api.compile(ctx, args)
 }
 
 // This runs only scripts of the app: a script of the bundle by name, or a file of the app by its `app:` URL for
 // `importScripts()`. It never arms code generation. With a second argument, it only tells if the file is there.
-unsafe extern "C" fn chunk(
-  ctx: Ptr,
-  _function: Ptr,
-  _this: Ptr,
-  count: usize,
-  args: *const Ptr,
-  exception: *mut Ptr,
-) -> Ptr {
-  let Some(binding) = binding(ctx) else {
-    return ptr::null_mut();
-  };
-  let api = &binding.api;
-  let name = if count >= 1 {
-    api.text(ctx, unsafe { *args })
-  } else {
-    String::new()
-  };
+fn chunk(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
+  let binding = binding(ctx).context("The JavaScript context is closed")?;
+  let name = args
+    .first()
+    .map_or_else(String::new, |&name| api.text(ctx, name));
   let host = binding.host.try_borrow().ok();
   let file = || crate::bundle::app_asset(&host.as_ref()?.app.assets, &url::Url::parse(&name).ok()?);
-  if count == 2 {
-    return unsafe { (api.boolean)(ctx, file().is_some()) };
+  if args.len() == 2 {
+    return Ok(value::boolean(file().is_some()));
   }
   let source = match name.strip_prefix("app:///") {
     Some(_) => file()
@@ -181,123 +142,68 @@ unsafe extern "C" fn chunk(
   };
   drop(host);
   let name = name.strip_prefix("app:///").unwrap_or(&name);
-  match source.filter(|source| source.is_ascii() || std::str::from_utf8(source).is_ok()) {
-    Some(source) => api.run_chunk(ctx, name, source, binding.cache.get(), exception),
-    None => {
-      api.throw(
-        ctx,
-        exception,
-        &format!("Error: Missing bundled script: {name}"),
-      );
-      ptr::null_mut()
-    }
+  match source.filter(|source| std::str::from_utf8(source).is_ok()) {
+    Some(source) => api.run_chunk(ctx, name, &source),
+    None => bail!("Error: Missing bundled script: {name}"),
   }
 }
 
-unsafe extern "C" fn ffi_call(
-  ctx: Ptr,
-  _function: Ptr,
-  _this: Ptr,
-  count: usize,
-  args: *const Ptr,
-  _exception: *mut Ptr,
-) -> Ptr {
-  let Some(binding) = binding(ctx) else {
-    return ptr::null_mut();
-  };
-  let (api, role, ffi) = (&binding.api, binding.role, &binding.ffi);
+fn ffi_call(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
+  let binding = binding(ctx).context("The JavaScript context is closed")?;
+  let (role, ffi) = (binding.role, &binding.ffi);
   let result = (|| -> Result<crate::node::ffi::Output> {
-    anyhow::ensure!(count > 0 && !args.is_null(), "Missing FFI request");
-    let values = unsafe { std::slice::from_raw_parts(args, count) };
-    if api.kind(ctx, values[0]) == 3 {
-      let id = api.to_f64(ctx, values[0]) as u64;
+    let request = *args.first().context("Missing FFI request")?;
+    if let Some(id) = value::as_number(request) {
       return ffi
-        .invoke(api, ctx, role, id, &values[1..])
+        .invoke(api, ctx, role, id as u64, &args[1..])
         .map(crate::node::ffi::Output::Object);
     }
-    let request = serde_json::from_str(&api.text(ctx, values[0]))?;
-    ffi.call(api, ctx, role, &request, &values[1..])
+    let request = serde_json::from_str(&api.text(ctx, request))?;
+    ffi.call(api, ctx, role, &request, &args[1..])
   })();
   let value = match result {
-    Ok(crate::node::ffi::Output::Object(value)) => return value,
+    Ok(crate::node::ffi::Output::Object(value)) => return Ok(value),
     Ok(crate::node::ffi::Output::Json(value)) => serde_json::json!({"value":value}),
+    Err(error) if error.is::<Thrown>() => return Err(error),
     Err(error) => serde_json::json!({"error":error.to_string()}),
   };
-  api.make_text(ctx, &value.to_string())
-}
-
-unsafe extern "C" fn page_limit(ctx: Ptr, _: Ptr) -> bool {
-  let Some(binding) = binding(ctx) else {
-    return false;
-  };
-  let api = &binding.api;
-  let (Role::Renderer(id) | Role::Preload(id)) = binding.role else {
-    return false;
-  };
-  // The limit ends with this call, so a script that goes on needs a new one.
-  let again = || {
-    api.limit_pages(page_limit);
-    false
-  };
-  let stopping = (binding.host.try_borrow())
-    .is_ok_and(|host| host.link.as_ref().is_some_and(|link| link.stopping(id)));
-  if stopping || api.over_limit() {
-    return true;
-  }
-  again()
-}
-
-struct Interrupt {
-  stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-  api: Rc<JavaScriptCore>,
+  Ok(api.make_text(ctx, &value.to_string()))
 }
 
 // Bundles run one entry script per call of this source, so callers loop until it returns `false`.
 pub(crate) const NEXT: &str = "this.__omappNext?.()";
 
-// Fields drop in order, and the engine releases the JSC context, so it goes last.
+// Fields drop in order, and the engine releases its realm, so it goes last.
 pub struct JsContext {
   binding: Rc<Binding>,
   napi: Option<Rc<crate::node::napi::Root>>,
-  // Kept for the limit callback, which reads it.
-  _interrupt: Option<Box<Interrupt>>,
   engine: Engine,
 }
 
 impl JsContext {
-  pub fn new(api: Rc<JavaScriptCore>, host: Rc<RefCell<Host>>, role: Role) -> Result<Self> {
+  pub fn new(api: Rc<LightJs>, host: Rc<RefCell<Host>>, role: Role) -> Result<Self> {
     Self::new_interruptible(api, host, role, None)
   }
 
   pub fn new_interruptible(
-    api: Rc<JavaScriptCore>,
+    api: Rc<LightJs>,
     host: Rc<RefCell<Host>>,
     role: Role,
     interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
   ) -> Result<Self> {
-    if host.borrow().app.packaged {
-      api.cache_bundle();
-    }
     let devtools = !host.borrow().app.production;
     // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
     let worker = interrupt.is_some();
-    let mut engine = Engine::new(
-      api.clone(),
-      &match role {
-        Role::Main => "omapp Main".into(),
-        Role::Preload(id) => format!("omapp Preload({id})"),
-        Role::Renderer(id) => format!("omapp Renderer({id})"),
-      },
-      devtools,
-    )?;
-    if matches!(role, Role::Renderer(_)) && !worker {
-      engine.add_window_names();
-    }
+    let mut engine = Engine::new(api.clone())?;
+    let _scope = api.scope();
     #[cfg(debug_assertions)]
     let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();
     #[cfg(not(debug_assertions))]
     let exposed = false;
-    engine.add_internal(matches!(role, Role::Renderer(_)) && !exposed);
+    engine.add_internal(matches!(role, Role::Renderer(_)) && !exposed)?;
+    if matches!(role, Role::Renderer(_)) && !worker {
+      engine.add_window_names()?;
+    }
     let ctx = engine.ptr();
     let binding = Binding {
       api: api.clone(),
@@ -311,8 +217,7 @@ impl JsContext {
       )),
       ffi: Default::default(),
       node: RefCell::default(),
-      cache: Default::default(),
-      inspector: std::cell::Cell::new(ptr::null_mut()),
+      inspected: Default::default(),
       internal: engine.internal(),
       hooks: RefCell::default(),
     };
@@ -361,35 +266,17 @@ impl JsContext {
       },
     );
     let binding = Rc::new(binding);
-    jsc::register(ctx, api.clone(), binding.clone());
+    engine::register(ctx, api.clone(), binding.clone());
     let napi = role
       .has_node_apis()
       .then(|| crate::node::napi::Root::new(api.clone(), ctx, &host.borrow().store));
-    let interrupt = match interrupt {
-      Some(stop) => {
-        unsafe extern "C" fn interrupted(_: Ptr, context: Ptr) -> bool {
-          let state = unsafe { &*context.cast::<Interrupt>() };
-          if state.stop.load(std::sync::atomic::Ordering::Acquire) {
-            return true;
-          }
-          state.api.limit(0.01, interrupted, context);
-          false
-        }
-        let mut state = Box::new(Interrupt {
-          stop,
-          api: api.clone(),
-        });
-        api.limit(0.01, interrupted, (&mut *state as *mut Interrupt).cast());
-        Some(state)
-      }
-      None => {
-        if matches!(role, Role::Renderer(_)) {
-          // The limit is per context group, which every engine of this thread shares.
-          api.limit_pages(page_limit);
-        }
-        None
-      }
-    };
+    if let Some(stop) = interrupt {
+      api.limit_scripts(move || stop.load(std::sync::atomic::Ordering::Acquire));
+    } else if let Role::Renderer(id) = role {
+      // Every engine of this thread shares the limit.
+      let link = host.borrow().link.clone();
+      api.limit_pages(link.map(|link| (id, link)));
+    }
     encoding::install(
       &api,
       ctx,
@@ -408,30 +295,35 @@ impl JsContext {
     );
     let natives = [
       ("__omappNative", super::ops::call as Callback),
-      ("__omappNow", jsc::context::now),
+      ("__omappNow", engine::context::now),
       ("__omappLoadAddon", crate::node::napi::load),
       ("__omappFFINative", ffi_call),
-      ("__omappIsProxy", jsc::context::is_proxy),
     ];
     let count = if role.has_node_apis() {
       natives.len()
     } else {
       2
     };
-    engine.install(true, false, &natives[..count]);
+    engine.install(true, false, &natives[..count])?;
+    if role.has_node_apis() {
+      api.set_global(
+        ctx,
+        "__omappIsProxy",
+        api.helper_function(ctx, engine::Helper::IsProxy),
+      );
+    }
     if devtools || matches!(role, Role::Renderer(_)) {
       // Pages get the compiler only as `this` of their own scripts, see `eval_page`.
       if matches!(role, Role::Renderer(_)) {
         engine.add_scope(devtools);
       }
-      engine.install(false, false, &[("__omappCompile", compile)]);
+      engine.install(false, false, &[("__omappCompile", compile)])?;
     }
-    engine.install(false, true, &[("__omappChunk", chunk)]);
+    engine.install(false, true, &[("__omappChunk", chunk)])?;
     let engine = Self {
       engine,
       binding,
       napi,
-      _interrupt: interrupt,
     };
     // Bootstrap scripts call into the host, so the host is only borrowed per check.
     let features = host.borrow().app.features;
@@ -449,22 +341,21 @@ impl JsContext {
       ),
       "omapp:role",
     )?;
-    engine.engine.api().attach_aot(ctx);
     if role.has_node_apis() {
-      for &script in &jsc::NODE_SCRIPTS {
+      for &script in &engine::NODE_SCRIPTS {
         engine.run(script)?;
       }
     }
-    for &script in &jsc::WEB_SCRIPTS {
+    for &script in &engine::WEB_SCRIPTS {
       engine.run(script)?;
     }
-    engine.engine.take_hooks();
+    engine.engine.take_hooks()?;
     if matches!(role, Role::Renderer(_)) {
       let dev = crate::bundle::DEV.load(std::sync::atomic::Ordering::Relaxed);
       if dev {
         engine.eval("globalThis.__omappInternal.__omappDev=true", "omapp:dev")?;
       }
-      for &script in &jsc::PAGE_SCRIPTS {
+      for &script in &engine::PAGE_SCRIPTS {
         if script.0 != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
           engine.run(script)?;
         }
@@ -472,7 +363,7 @@ impl JsContext {
       if !features.has(crate::bundle::Feature::JsExecute) {
         engine
           .engine
-          .disable_eval("Code generation is disabled in pages");
+          .disable_eval("Code generation is disabled in pages")?;
       }
     }
     engine.eval(
@@ -489,20 +380,24 @@ impl JsContext {
     self.evaluate(source, url, false)
   }
 
-  fn run(&self, script: jsc::Source) -> Result<()> {
-    let mut exception = ptr::null_mut();
-    let result = self.engine.run(script, &mut exception);
-    self.checked(script.0, result, exception).map(drop)
+  fn run(&self, script: engine::Source) -> Result<()> {
+    let _scope = self.engine.api().scope();
+    self.checked(script.0, self.engine.run(script)).map(drop)
   }
 
-  fn checked(&self, url: &str, result: Ptr, exception: Ptr) -> Result<Ptr> {
-    if !exception.is_null() {
-      let message = self.engine.api().text(self.engine.ptr(), exception);
+  fn checked(&self, url: &str, result: Result<Ptr, Ptr>) -> Result<Ptr> {
+    result.map_err(|error| {
+      let message = self.engine.api().text(self.engine.ptr(), error);
+      if std::env::var_os("LJSTRACE").is_some() {
+        let api = self.engine.api();
+        let stack = api
+          .get(self.engine.ptr(), error, "stack")
+          .map(|s| api.text(self.engine.ptr(), s));
+        eprintln!("LJSTRACE {url}: {message} {stack:?}");
+      }
       self.log(url, &message);
-      bail!("{message}");
-    }
-    anyhow::ensure!(!result.is_null(), "JSC returned no value");
-    Ok(result)
+      anyhow::anyhow!(message)
+    })
   }
 
   pub fn eval_page(&self, source: &str, url: &str) -> Result<String> {
@@ -515,18 +410,15 @@ impl JsContext {
   pub(crate) fn eval_worker(&self, source: &str, url: &str, module: bool) -> Result<()> {
     let (api, ctx) = (self.engine.api(), self.engine.ptr());
     let _armed = Armed(ARMED.replace(ctx as usize));
-    let mut exception = ptr::null_mut();
-    let result = self
-      .engine
-      .evaluate(source, url, self.engine.has_scope(), &mut exception)?;
-    let (hook, value) = match exception.is_null() {
-      true if module => ("__omappModuleWorker", result),
-      true => return Ok(()),
-      false => ("__omappReportError", exception),
+    let _scope = api.scope();
+    let result = (self.engine).evaluate(source, url, self.engine.has_scope());
+    let (hook, value) = match result {
+      Ok(result) if module => ("__omappModuleWorker", result),
+      Ok(_) => return Ok(()),
+      Err(error) => ("__omappReportError", error),
     };
     let hook = self.binding.hook(ctx, hook)?;
-    let mut thrown = ptr::null_mut();
-    unsafe { (api.invoke)(ctx, hook, ptr::null_mut(), 1, &value, &mut thrown) };
+    let _ = api.invoke(ctx, hook, &[value]);
     Ok(())
   }
 
@@ -560,13 +452,13 @@ impl JsContext {
           .parse::<f64>()
           .map_or(-1, |next| next.ceil() as i64);
       }
-      jsc::idle(true);
+      engine::idle(true);
       let got = wait(api.wait(delay));
-      if api.shrink_if_due(false) {
+      if api.shrink_if_due() {
         #[cfg(target_os = "macos")]
         crate::native::malloc::flush();
       }
-      jsc::idle(false);
+      engine::idle(false);
       if !handle(got)? {
         return Ok(0);
       }
@@ -583,14 +475,7 @@ impl JsContext {
   // Like `call`, but reads the result as JSON. `undefined` reads as `null`.
   pub fn call_value(&self, name: &'static str, arguments: &[&str]) -> Result<serde_json::Value> {
     let (api, ctx) = (self.engine.api(), self.engine.ptr());
-    let text = self.call_read(name, arguments, |value| unsafe {
-      let json = (api.json_string)(ctx, value, 0, ptr::null_mut());
-      (!json.is_null()).then(|| {
-        let text = api.text(ctx, (api.make_string)(ctx, json));
-        (api.string_release)(json);
-        text
-      })
-    })?;
+    let text = self.call_read(name, arguments, |value| api.stringify(ctx, value))?;
     Ok(match text {
       Some(text) => serde_json::from_str(&text)?,
       None => serde_json::Value::Null,
@@ -612,14 +497,10 @@ impl JsContext {
   }
 
   fn evaluate(&self, source: &str, url: &str, scoped: bool) -> Result<String> {
-    let mut exception = ptr::null_mut();
-    let result = self.engine.evaluate(source, url, scoped, &mut exception)?;
-    Ok(
-      self
-        .engine
-        .api()
-        .text(self.engine.ptr(), self.checked(url, result, exception)?),
-    )
+    let api = self.engine.api();
+    let _scope = api.scope();
+    let result = self.engine.evaluate(source, url, scoped);
+    Ok(api.text(self.engine.ptr(), self.checked(url, result)?))
   }
 
   // Like `call`, and logs an error to the console of the page.
@@ -636,6 +517,7 @@ impl JsContext {
   }
 
   pub(crate) fn receive(&self, payload: payload::Payload) -> Result<payload::Payload> {
+    let _scope = self.engine.api().scope();
     let ctx = self.engine.ptr();
     let receiver = self.binding.hook(ctx, "__omappBridgeReceive")?;
     payload::receive(self.engine.api(), ctx, receiver, payload)
@@ -643,13 +525,14 @@ impl JsContext {
 
   // Calls a function of the internal object with the items of a payload as its arguments.
   pub(crate) fn deliver(&self, function: &'static str, payload: payload::Payload) -> Result<()> {
+    let _scope = self.engine.api().scope();
     let ctx = self.engine.ptr();
     let receiver = self.binding.hook(ctx, function)?;
     payload::bridge(self.engine.api(), ctx, receiver, payload).map(|_| ())
   }
 
   pub(crate) fn heap(&self) -> Result<serde_json::Value> {
-    self.engine.heap()
+    Ok(self.engine.api().heap())
   }
 
   pub fn collect_garbage(&self) {
@@ -758,15 +641,14 @@ impl JsContext {
 
 impl Drop for JsContext {
   fn drop(&mut self) {
-    if let Some(cache) = self.binding.cache.get() {
-      cache.flush(self.engine.api());
-    }
+    let _scope = self.engine.api().scope();
     if let Some(napi) = &self.napi {
       napi.close();
     }
-    let binding = jsc::forget(self.engine.ptr()).and_then(|data| data.downcast::<Binding>().ok());
+    let binding =
+      engine::forget(self.engine.ptr()).and_then(|data| data.downcast::<Binding>().ok());
     for function in self.binding.hooks.take().into_values() {
-      unsafe { (self.engine.api().unprotect)(self.engine.ptr(), function) };
+      self.engine.api().unprotect(function);
     }
     if let Some(binding) = &binding {
       if let Role::Preload(id) = binding.role
@@ -776,7 +658,7 @@ impl Drop for JsContext {
       }
       // Bridge code names contexts by their text form, like `preload:1`.
       let role = serde_json::to_string(&binding.role.to_string()).unwrap();
-      for (ctx, peer) in jsc::contexts::<Binding>() {
+      for (ctx, peer) in engine::contexts::<Binding>() {
         if Rc::ptr_eq(&binding.host, &peer.host) {
           let name = "__omappBridgeClosed";
           if let Ok(function) = peer.hook(ctx, name) {
@@ -785,12 +667,8 @@ impl Drop for JsContext {
         }
       }
     }
-    if let Some(connection) = binding
-      .map(|binding| binding.inspector.get())
-      .filter(|connection| !connection.is_null())
-    {
-      // A connected inspector keeps the global object alive.
-      inspector_disconnect(self.engine.ptr(), connection);
+    if self.binding.inspected.get() {
+      engine::inspector::disconnect(self.engine.ptr() as usize);
     }
   }
 }
@@ -798,10 +676,7 @@ impl Drop for JsContext {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{
-    host::ops::{access, dispatch},
-    jsc::add_mapped,
-  };
+  use crate::host::ops::{access, dispatch};
 
   fn page_host(id: u64, html: &str) -> Rc<RefCell<Host>> {
     let host = Rc::new(RefCell::new(Host::default()));
@@ -885,7 +760,7 @@ mod tests {
       ),
     ]));
     host.borrow_mut().update_app(|app| app.scripts = scripts);
-    let main = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Main).unwrap();
+    let main = JsContext::new(LightJs::load().unwrap(), host, Role::Main).unwrap();
     let script = "__omappChunk('script-1.js'); __omappChunk('script-2.js'); \
             [a, f.toString(), b.length, b.charCodeAt(0)].join('|')";
     assert_eq!(
@@ -895,57 +770,40 @@ mod tests {
   }
 
   #[test]
-  fn the_vm_keeps_each_chunk_once_and_frees_it_with_itself() {
+  fn chunks_run_again_and_the_engine_keeps_no_part_of_them() {
     let chunk = bytes::Bytes::from(b"globalThis.runs = (globalThis.runs ?? 0) + 1".to_vec());
     let host = Rc::new(RefCell::new(Host::default()));
     let scripts = std::collections::HashMap::from([("script-1.js".to_owned(), chunk.clone())]);
     host
       .borrow_mut()
       .update_app(|app| app.scripts = std::sync::Arc::new(scripts));
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     let script = "__omappChunk('script-1.js'); __omappChunk('script-1.js'); runs";
     assert_eq!(main.eval(script, "test").unwrap(), "2");
-    assert_eq!(api.chunks.borrow().len(), 1);
     drop((main, api, host));
     assert!(chunk.is_unique());
   }
 
   #[test]
-  fn host_calls_borrow_bytes_after_the_getters_of_buffer_lists_ran() {
-    let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  fn host_calls_refuse_buffer_lists_with_getters() {
+    let main = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
     main
       .engine
-      .install(true, false, &[("testNative", crate::host::ops::call)]);
-    // The getter detaches the data that an earlier argument names.
+      .install(true, false, &[("testNative", crate::host::ops::call)])
+      .unwrap();
+    // A getter could detach the data that an earlier argument names, so it must not run.
     let script = "const data = new Uint8Array(8).fill(1), list = [];\
-      Object.defineProperty(list, 0, { get() { data.buffer.transfer(); return new Uint8Array(1); } });\
+      Object.defineProperty(list, 0, { get() { globalThis.ran = true; data.buffer.transfer(); return new Uint8Array(1); } });\
       testNative('web.crypto.aes', 'ctr', new Uint8Array(16), new Uint8Array(16), data, list, 0, 128, null).length";
-    assert_eq!(main.eval(script, "test").unwrap(), "0");
-  }
-
-  #[test]
-  fn mapped_scripts_run_in_place_and_keep_their_mapping() {
-    let map = |source: &[u8]| {
-      let mut map = memmap2::MmapMut::map_anon(source.len()).unwrap();
-      map.copy_from_slice(source);
-      let map = std::sync::Arc::new(map.make_read_only().unwrap());
-      add_mapped(&map);
-      map
-    };
-    let ascii = map(b"globalThis.f = function f() { return 'in place' }; f.toString()");
-    let wide = map("globalThis.b = '\u{4f60}\u{597d}'; b.length".as_bytes());
-    let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
-    let run = |source: &[u8]| main.eval(std::str::from_utf8(source).unwrap(), "test");
-    assert_eq!(run(&ascii).unwrap(), "function f() { return 'in place' }");
-    assert_eq!(run(&wide).unwrap(), "2");
-    assert_eq!(std::sync::Arc::strong_count(&ascii), 2);
-    assert_eq!(std::sync::Arc::strong_count(&wide), 1);
+    let error = main.eval(script, "test").unwrap_err().to_string();
+    assert!(error.contains("Invalid binary arguments"), "{error}");
+    assert_eq!(main.eval("typeof ran", "test").unwrap(), "undefined");
   }
 
   #[test]
   fn dispatched_clicks_run_activation_behavior() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     let script = "const box = document.createElement('input'); box.type = 'checkbox'; \
@@ -958,7 +816,7 @@ mod tests {
 
   #[test]
   fn storage_listeners_and_channels_make_no_host_calls_in_idle_tasks() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let calls = |setup: &str| {
       let page = JsContext::new(
         api.clone(),
@@ -991,7 +849,7 @@ mod tests {
 
   #[test]
   fn images_ask_for_sizes_once_per_choice() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let calls = |srcset: &str| {
       let page = JsContext::new(
         api.clone(),
@@ -1018,7 +876,7 @@ mod tests {
 
   #[test]
   fn channel_messages_are_tasks_and_file_readers_finish() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     let script = "globalThis.seen = []; const { port1, port2 } = new MessageChannel(); \
@@ -1043,12 +901,12 @@ mod tests {
 
   #[test]
   fn contexts_isolate_privileges_and_share_dom_only() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     assert!(
       crate::node::ffi::State::default()
         .call(
           &api,
-          ptr::null_mut(),
+          std::ptr::null_mut(),
           Role::Renderer(1),
           &serde_json::json!({"op":"info"}),
           &[]
@@ -1108,7 +966,7 @@ mod tests {
     host
       .borrow_mut()
       .update_app(|app| app.features = crate::bundle::Features::NONE);
-    let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+    let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
     for code in [
       "eval('1')",
       "globalThis['ev'+'al']('1')",
@@ -1150,7 +1008,7 @@ mod tests {
     host
       .borrow_mut()
       .update_app(|app| app.features = crate::bundle::Features::NONE);
-    let main = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Main).unwrap();
+    let main = JsContext::new(LightJs::load().unwrap(), host, Role::Main).unwrap();
     assert_eq!(
       main
         .eval("let code; try { __omapp.vm.createContext({}); } catch (error) { code = error.code; } [code, typeof ShadowRealm].join()", "test")
@@ -1161,13 +1019,12 @@ mod tests {
 
   #[test]
   fn runaway_page_scripts_stop_but_main_keeps_running() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(900, "<body></body>");
     let link = crate::host::link::Link::new();
     host.borrow_mut().link = Some(link.clone());
     let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     let page = JsContext::new(api.clone(), host, Role::Renderer(900)).unwrap();
-    api.limit(0.2, page_limit, ptr::null_mut());
     link.stop_page(900);
     assert!(page.eval("while(true){}", "test").is_err());
     link.page_stopped(900);
@@ -1191,7 +1048,7 @@ mod tests {
   // The default features have all on, so each context must take the features of the app before it runs code.
   #[test]
   fn a_context_and_its_workers_take_the_features_of_the_app() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(902, "<body></body>");
     host.borrow_mut().app = Rc::new(crate::bundle::AppInfo {
       features: crate::bundle::Features::NONE,
@@ -1211,11 +1068,11 @@ mod tests {
 
   #[test]
   fn a_runaway_preload_script_stops_at_the_page_limit() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(901, "<body></body>");
     let preload = JsContext::new(api.clone(), host, Role::Preload(901)).unwrap();
     api.set_page_limit(0.2);
-    api.limit_pages(page_limit);
+    api.limit_pages(None);
     // No time check: the limit counts CPU time, so the wall time grows with the load of the machine.
     assert!(preload.eval("while(true){}", "test").is_err());
     assert_eq!(preload.eval("1+1", "test").unwrap(), "2");
@@ -1224,7 +1081,7 @@ mod tests {
   #[test]
   fn timers_and_node_path() {
     let engine = JsContext::new(
-      JavaScriptCore::load().unwrap(),
+      LightJs::load().unwrap(),
       Rc::new(RefCell::new(Host::default())),
       Role::Main,
     )
@@ -1282,7 +1139,7 @@ mod tests {
   #[test]
   fn page_timers_clamp_deep_nesting() {
     let host = page_host(1, "<body></body>");
-    let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+    let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
     page.eval(
             "globalThis.runs=0;const loop=()=>{runs++;setTimeout(loop,0)};setTimeout(loop,0);queueMicrotask(()=>{throw new Error('reported')})",
             "test",
@@ -1325,7 +1182,7 @@ mod tests {
     };
     page.state.base = Some(url::Url::parse("app:///index.html").unwrap());
     host.borrow().store.borrow_mut().pages.insert(1, page);
-    let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+    let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
     crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
     page
       .call("__omappSetLocation", &["\"app:///index.html\""])
@@ -1379,7 +1236,7 @@ mod tests {
     // Development pages of `omapp dev` get more hooks, but no more globals.
     for dev in [false, true] {
       crate::bundle::DEV.store(dev, std::sync::atomic::Ordering::Relaxed);
-      let api = JavaScriptCore::load().unwrap();
+      let api = LightJs::load().unwrap();
       let page = JsContext::new(api, page_host(1, "<body></body>"), Role::Renderer(1)).unwrap();
       crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
       assert_eq!(page.call("__omappSheets", &["[]"]).is_ok(), dev);
@@ -1405,7 +1262,7 @@ mod tests {
 
   #[test]
   fn timer_callbacks_get_the_window_in_pages_and_the_timeout_in_main() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let page = JsContext::new(
       api.clone(),
       page_host(1, "<body></body>"),
@@ -1431,7 +1288,7 @@ mod tests {
 
   #[test]
   fn a_closed_preload_tells_its_page_its_name() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
@@ -1446,8 +1303,8 @@ mod tests {
   }
 
   #[test]
-  fn lone_surrogates_cross_the_bridge_and_bytes_stay_rooted() {
-    let api = JavaScriptCore::load().unwrap();
+  fn lone_surrogates_cross_the_bridge() {
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     let page = JsContext::new(api.clone(), host, Role::Renderer(1)).unwrap();
@@ -1472,28 +1329,11 @@ mod tests {
       "true,true,true,false,",
       "Exposed values are frozen as in Electron"
     );
-    page.eval(
-            "globalThis.items=[];Object.defineProperty(items,0,{get:()=>new Uint8Array(1<<16).fill(7)});Object.defineProperty(items,1,{get:()=>new Uint8Array(4)})",
-            "test",
-        )
-        .unwrap();
-    let items = api.global_value(page.engine.ptr(), "items");
-    let (buffers, roots) = payload::input(&api, page.engine.ptr(), items).unwrap();
-    page.eval("delete globalThis.items", "test").unwrap();
-    page.collect_garbage();
-    page
-      .eval(
-        "globalThis.junk=Array.from({length:64},()=>new Uint8Array(1<<16).fill(1))",
-        "test",
-      )
-      .unwrap();
-    assert!(buffers[0].len() == 1 << 16 && buffers[0].iter().all(|&byte| byte == 7));
-    drop(roots);
   }
 
   #[test]
   fn preload_scripts_share_window_events_and_dom_interfaces() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<div id=box style='overflow-x: scroll'><input></div>");
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
@@ -1526,7 +1366,7 @@ mod tests {
 
   #[test]
   fn preload_document_handles_are_released() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
@@ -1561,7 +1401,7 @@ mod tests {
 
   #[test]
   fn replaced_text_frees_without_gc() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body><p id=label>a</p></body>");
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
@@ -1576,7 +1416,7 @@ mod tests {
 
   #[test]
   fn replaced_rows_free_without_gc() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body><div id=list></div></body>");
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
@@ -1591,7 +1431,7 @@ mod tests {
 
   #[test]
   fn resize_observers_see_style_changes_after_the_next_layout() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(
       1,
       "<body><div id=box style='width:100px;padding:5px'></div></body>",
@@ -1644,7 +1484,7 @@ mod tests {
     ] {
       assert_eq!(access(role, op).is_ok(), allowed, "{role:?} {op}");
     }
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
     let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
     assert_eq!(

@@ -185,7 +185,7 @@ impl State {
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
         let (tx, events) = mpsc::sync_channel(32);
-        let wake = crate::jsc::Waker::current();
+        let wake = crate::engine::Waker::current();
         let waker = wake.clone();
         std::thread::Builder::new()
           .name("omapp-pty-read".into())
@@ -277,7 +277,7 @@ impl State {
             let rest = session.pending.split_off(end);
             let data = std::mem::replace(&mut session.pending, rest);
             let data = if session.raw {
-              crate::jsc::payload::write(data)
+              crate::engine::payload::write(data)
             } else {
               json!(String::from_utf8_lossy(&data))
             };
@@ -290,7 +290,7 @@ impl State {
             let event = json!({"id":id,"type":"exit","exitCode":code,"signal":signal});
             session.exit = Exit::Waiting(event, Instant::now() + EXIT_WAIT);
             if !session.eof {
-              let waker = crate::jsc::Waker::current();
+              let waker = crate::engine::Waker::current();
               std::thread::Builder::new()
                 .name("omapp-pty-exit".into())
                 .spawn(move || {
@@ -326,7 +326,7 @@ impl State {
             .resize(size(&args[1], &args[2], &args[3], &args[4])?)?,
           "pause" => {
             session.paused = args[1] == true;
-            crate::jsc::Waker::current().wake();
+            crate::engine::Waker::current().wake();
           }
           #[cfg(unix)]
           "group" => return Ok(json!(session.master.process_group_leader())),

@@ -5,7 +5,7 @@ pub(crate) mod payload;
 mod single_byte;
 pub(crate) mod value;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
 use lightjs::{self as ljs, ljs_value};
 use std::{
@@ -211,9 +211,7 @@ pub(crate) enum Helper {
   Script,
   ScriptBoxed,
   Box,
-  BoxKind,
   Kind,
-  Open,
   Get,
   Set,
   Text,
@@ -255,6 +253,8 @@ pub struct LightJs {
   // The modules that `import()` downloaded, by URL, and the last one that the loader did not find.
   modules: RefCell<rustc_hash::FxHashMap<String, Box<Module>>>,
   missing: RefCell<Option<String>>,
+  // The realms that a context made.
+  nested: RefCell<Vec<(Ptr, context::Context)>>,
   watch: Arc<Watch>,
   depth: Cell<u32>,
   pending: Cell<bool>,
@@ -279,7 +279,11 @@ pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String
   source.push_str(modules);
   source.push_str("})()(($omappDefine)=>{\n");
   source.push_str(app);
-  source.push_str(if execute { "\n},true)})" } else { "\n},false)})" });
+  source.push_str(if execute {
+    "\n},true)})"
+  } else {
+    "\n},false)})"
+  });
   source
 }
 pub(crate) const BUNDLE: &str = "(function omappBundle(){";
@@ -294,7 +298,7 @@ struct Watch {
   // Ticks of the watchdog in the current outermost call, and how many it can have. 0 is no limit.
   ticks: AtomicU32,
   limit: AtomicU32,
-  stopping: Mutex<Option<Box<dyn Fn() -> bool + Send>>>,
+  stopping: Mutex<Vec<Box<dyn Fn() -> bool + Send>>>,
 }
 
 impl Watch {
@@ -318,8 +322,8 @@ impl Watch {
     if limit > 0 && ticks >= limit
       || self.stopped.load(Relaxed)
       || (self.stopping.lock().unwrap_or_else(PoisonError::into_inner))
-        .as_ref()
-        .is_some_and(|stopping| stopping())
+        .iter()
+        .any(|stopping| stopping())
     {
       self.interrupt();
     }
@@ -333,7 +337,10 @@ static ASLEEP: AtomicBool = AtomicBool::new(false);
 
 fn watch(watch: &Arc<Watch>) {
   let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
-  if watched.iter().any(|item| std::ptr::eq(item.as_ptr(), &**watch)) {
+  if watched
+    .iter()
+    .any(|item| std::ptr::eq(item.as_ptr(), &**watch))
+  {
     return;
   }
   watched.push(Arc::downgrade(watch));
@@ -349,7 +356,10 @@ fn watch(watch: &Arc<Watch>) {
           let watched: Vec<_> = {
             let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
             watched.retain(|item| item.strong_count() > 0);
-            watched.iter().filter_map(std::sync::Weak::upgrade).collect()
+            watched
+              .iter()
+              .filter_map(std::sync::Weak::upgrade)
+              .collect()
           };
           for watch in &watched {
             running |= watch.running.load(Relaxed);
@@ -402,7 +412,8 @@ unsafe extern "C" fn load_module(
 impl LightJs {
   pub fn load() -> Result<Rc<Self>> {
     static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let debug = *DEBUG.get_or_init(|| std::env::var_os("OMAPP_DEBUG_JS").is_some_and(|on| on == "1"));
+    let debug =
+      *DEBUG.get_or_init(|| std::env::var_os("OMAPP_DEBUG_JS").is_some_and(|on| on == "1"));
     let mut status = 0;
     let engine = Rc::new_cyclic(|this: &Weak<Self>| {
       let main = ljs::ljs_module {
@@ -412,7 +423,7 @@ impl LightJs {
       };
       let mut root = std::ptr::null_mut();
       unsafe {
-        ljs::ljs_set_debug(debug.into());
+        ljs::ljs_set_debug((debug || inspector::tracing()).into());
         status = ljs::ljs_compile_script(
           &mut root,
           &main,
@@ -424,6 +435,9 @@ impl LightJs {
           ljs::ljs_set_realm_host(root, c"".as_ptr());
           ljs::ljs_set_host(root, c"__ljsHost".as_ptr());
           status = ljs::ljs_start(root, std::ptr::null_mut());
+          if inspector::tracing() {
+            ljs::ljs_pause_on_throw(root, 2);
+          }
         }
       }
       let now = Instant::now();
@@ -438,13 +452,14 @@ impl LightJs {
         external: Default::default(),
         modules: Default::default(),
         missing: Default::default(),
+        nested: Default::default(),
         watch: Arc::new(Watch {
           root: Mutex::new(root as usize),
           running: AtomicBool::new(false),
           stopped: AtomicBool::new(false),
           ticks: AtomicU32::new(0),
           limit: AtomicU32::new(0),
-          stopping: Mutex::new(None),
+          stopping: Mutex::default(),
         }),
         depth: Cell::new(0),
         pending: Cell::new(false),
@@ -459,6 +474,10 @@ impl LightJs {
     });
     ensure!(status == ljs::OK, "Cannot start LightJS: status {status}");
     Ok(engine)
+  }
+
+  pub(crate) fn root(&self) -> *mut ljs::ljs_script {
+    self.root
   }
 
   fn create_realm(&self) -> Result<Ptr> {
@@ -488,11 +507,18 @@ impl LightJs {
       bail!("Cannot prepare a JavaScript context: status {status}");
     }
     let ctx = realm.cast();
-    self.realms.borrow_mut().push(Rc::new(Realm { ctx, helpers }));
+    self
+      .realms
+      .borrow_mut()
+      .push(Rc::new(Realm { ctx, helpers }));
     Ok(ctx)
   }
 
   fn free_realm(&self, ctx: Ptr) {
+    let nested = std::mem::take(&mut *self.nested.borrow_mut());
+    let (closed, nested) = nested.into_iter().partition(|(owner, _)| *owner == ctx);
+    self.nested.replace(nested);
+    drop::<Vec<_>>(closed);
     self.realms.borrow_mut().retain(|realm| realm.ctx != ctx);
     self.arena.settle();
     unsafe { ljs::ljs_free(ctx.cast()) };
@@ -500,7 +526,11 @@ impl LightJs {
   }
 
   pub(crate) fn live(&self, realm: *mut ljs::ljs_script) -> bool {
-    self.realms.borrow().iter().any(|item| item.ctx == realm.cast())
+    self
+      .realms
+      .borrow()
+      .iter()
+      .any(|item| item.ctx == realm.cast())
   }
 
   // Gives memory back whose buffers are gone.
@@ -540,7 +570,6 @@ impl LightJs {
     self.depth.set(depth + 1);
     watch.running.store(true, SeqCst);
     if ASLEEP.load(SeqCst)
-      && watch.limit.load(Relaxed) > 0
       && ASLEEP.swap(false, SeqCst)
       && let Some(thread) = WATCHDOG.get()
     {
@@ -572,8 +601,16 @@ impl LightJs {
       ljs::OK | ljs::PENDING => Ok(self.lift(ctx.cast(), &out)),
       ljs::THROWN => Err(self.lift(ctx.cast(), &out)),
       ljs::INTERRUPTED => Err(self.add(ctx, Data::Text(TERMINATED.into()))),
-      ljs::LIMIT => Err(self.add(ctx, Data::Text("RangeError: The JavaScript engine is out of memory or stack".into()))),
-      _ => Err(self.add(ctx, Data::Text(format!("Error: The JavaScript engine refused a call: status {status}")))),
+      ljs::LIMIT => Err(self.add(
+        ctx,
+        Data::Text("RangeError: The JavaScript engine is out of memory or stack".into()),
+      )),
+      _ => Err(self.add(
+        ctx,
+        Data::Text(format!(
+          "Error: The JavaScript engine refused a call: status {status}"
+        )),
+      )),
     }
   }
 
@@ -620,7 +657,10 @@ impl LightJs {
       }
       &few[..count - 1]
     } else {
-      many = args[1..].iter().map(|value| self.lift(realm, value)).collect();
+      many = args[1..]
+        .iter()
+        .map(|value| self.lift(realm, value))
+        .collect();
       &many
     };
     let callback = self.callbacks.borrow()[index - 2];
@@ -650,7 +690,10 @@ impl LightJs {
       realms.iter().find(|realm| realm.ctx == ctx).cloned()
     };
     let Some(realm) = realm else {
-      return Err(self.add(ctx, Data::Text("Error: The JavaScript context is closed".into())));
+      return Err(self.add(
+        ctx,
+        Data::Text("Error: The JavaScript context is closed".into()),
+      ));
     };
     self.arena.settle();
     let mut kept = Vec::new();
@@ -679,12 +722,30 @@ impl LightJs {
     if inspector::debugging() {
       let name = CString::new(url).unwrap_or_default();
       let value = self.enter(ctx, |out| unsafe {
-        ljs::ljs_eval(ctx.cast(), name.as_ptr(), text.as_ptr(), text.as_bytes().len(), out)
+        ljs::ljs_eval(
+          ctx.cast(),
+          name.as_ptr(),
+          text.as_ptr(),
+          text.as_bytes().len(),
+          out,
+        )
       })?;
-      return if boxed { self.helper(ctx, Helper::Box, &[value]) } else { Ok(value) };
+      return if boxed {
+        self.helper(ctx, Helper::Box, &[value])
+      } else {
+        Ok(value)
+      };
     }
     let before = self.script.replace(Some(text));
-    let result = self.helper(ctx, if boxed { Helper::ScriptBoxed } else { Helper::Script }, &[]);
+    let result = self.helper(
+      ctx,
+      if boxed {
+        Helper::ScriptBoxed
+      } else {
+        Helper::Script
+      },
+      &[],
+    );
     self.script.replace(before);
     result
   }
@@ -719,7 +780,9 @@ impl LightJs {
   }
 
   pub(crate) fn drain(&self) {
-    let _ = self.enter(self.root.cast(), |out| unsafe { ljs::ljs_drain(self.root, out) });
+    let _ = self.enter(self.root.cast(), |out| unsafe {
+      ljs::ljs_drain(self.root, out)
+    });
   }
 
   // The engine does not wake the thread for its own events, so the loop looks for them while some are pending.
@@ -731,18 +794,75 @@ impl LightJs {
     }
   }
 
-  // Stops scripts that run longer than the limit of pages, or when `stopping` returns true.
-  pub(crate) fn limit_pages(&self, stopping: impl Fn() -> bool + Send + 'static) {
-    if self.watch.limit.load(Relaxed) == 0 {
-      self.watch.limit.store((PAGE_LIMIT / PAGE_TICK) as u32, Relaxed);
+  // Frees the values that Rust makes or gets until the scope drops, except protected ones.
+  pub(crate) fn scope(&self) -> Scope<'_> {
+    Scope(self, self.arena.mark())
+  }
+
+  // Calls a function with JSON arguments.
+  pub(crate) fn call_json<T>(
+    &self,
+    ctx: Ptr,
+    function: Ptr,
+    name: &str,
+    arguments: &[&str],
+    read: impl FnOnce(Ptr) -> T,
+  ) -> Result<T> {
+    let _scope = self.scope();
+    let values: Vec<Ptr> = arguments
+      .iter()
+      .map(|&argument| self.parsed(ctx, argument))
+      .collect::<Option<_>>()
+      .with_context(|| format!("Invalid JSON argument for {name}"))?;
+    match self.timed(|| self.invoke(ctx, function, &values)) {
+      Ok(result) => Ok(read(result)),
+      Err(error) => bail!("{}", self.text(ctx, error)),
     }
-    *self.watch.stopping.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(stopping));
+  }
+
+  // The value of a JSON text.
+  fn parsed(&self, ctx: Ptr, text: &str) -> Option<Ptr> {
+    Some(match text.as_bytes().first()? {
+      b'"' if !text.contains('\\') => {
+        self.make_text(ctx, text.strip_prefix('"')?.strip_suffix('"')?)
+      }
+      b'{' | b'[' | b'"' => self.add(ctx, Data::Json(text.into())),
+      _ => match text {
+        "true" => value::boolean(true),
+        "false" => value::boolean(false),
+        "null" => value::NULL,
+        _ => value::number(text.trim().parse().ok()?),
+      },
+    })
+  }
+
+  // Stops scripts that run longer than the limit of pages, or when `stopping` returns true.
+  pub(crate) fn limit_pages(&self, link: Option<(u64, crate::host::link::Link)>) {
+    if self.watch.limit.load(Relaxed) == 0 {
+      self
+        .watch
+        .limit
+        .store((PAGE_LIMIT / PAGE_TICK) as u32, Relaxed);
+    }
+    match link {
+      Some((id, link)) => self.limit_scripts(move || link.stopping(id)),
+      None => watch(&self.watch),
+    }
+  }
+
+  pub(crate) fn limit_scripts(&self, stopping: impl Fn() -> bool + Send + 'static) {
+    (self.watch.stopping.lock())
+      .unwrap_or_else(PoisonError::into_inner)
+      .push(Box::new(stopping));
     watch(&self.watch);
   }
 
   #[cfg(test)]
   pub(crate) fn set_page_limit(&self, seconds: f64) {
-    self.watch.limit.store((seconds / PAGE_TICK).round() as u32, Relaxed);
+    self
+      .watch
+      .limit
+      .store((seconds / PAGE_TICK).round() as u32, Relaxed);
   }
 
   pub(crate) fn terminator(&self) -> Terminator {
@@ -792,7 +912,10 @@ impl LightJs {
     self.quiet.set(now);
     let (live, bytes) = (self.live.get(), self.heap_bytes());
     if std::env::var_os("OMAPP_TRACE_GC").is_some() {
-      eprintln!("omapp: {:?} live={live} bytes={bytes}", std::thread::current().name());
+      eprintln!(
+        "omapp: {:?} live={live} bytes={bytes}",
+        std::thread::current().name()
+      );
     }
     if now.duration_since(self.shrunk.get()).as_secs() < 300
       && live > 0
@@ -882,9 +1005,21 @@ impl LightJs {
   }
 }
 
+pub(crate) struct Scope<'a>(&'a LightJs, usize);
+
+impl Drop for Scope<'_> {
+  fn drop(&mut self) {
+    self.0.unwind(self.1);
+  }
+}
+
 impl Drop for LightJs {
   fn drop(&mut self) {
-    *self.watch.root.lock().unwrap_or_else(PoisonError::into_inner) = 0;
+    *self
+      .watch
+      .root
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner) = 0;
     self.unwind(0);
     self.realms.borrow_mut().clear();
     unsafe { ljs::ljs_free(self.root) };

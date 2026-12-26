@@ -1,4 +1,4 @@
-use crate::jsc::payload::Payload;
+use crate::engine::payload::Payload;
 use anyhow::{Context, Result};
 use renderer::{WindowControl, WindowId};
 use serde_json::{Value, json};
@@ -370,7 +370,7 @@ pub(crate) fn set_receive_main(receive: fn()) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{host::Host, jsc::Role};
+  use crate::{engine::Role, host::Host};
 
   #[test]
   fn commands_route_by_target_before_and_after_windows_get_threads() {

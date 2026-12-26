@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -27,7 +27,7 @@ fn contexts(features: &str) -> Contexts {
       },
     );
   }
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
   preload
         .eval(

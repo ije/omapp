@@ -43,9 +43,9 @@ fn interactive_native_desktop_dispatches_application_events() {
   let root = Path::new(env!("CARGO_MANIFEST_DIR"));
   let output = tempfile::tempdir().unwrap();
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   load_macos_shell(&engine);
@@ -109,9 +109,9 @@ fn interactive_native_desktop_dispatches_application_events() {
 #[test]
 fn application_menu_defaults_and_overrides() {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   load_macos_shell(&engine);
@@ -121,9 +121,9 @@ fn application_menu_defaults_and_overrides() {
 #[test]
 fn native_theme_properties_and_events() {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   load_macos_shell(&engine);
@@ -142,9 +142,9 @@ fn native_theme_properties_and_events() {
 #[test]
 fn power_save_blocker_and_system_preferences() {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   load_macos_shell(&engine);
@@ -1697,15 +1697,10 @@ fn session_data_works_without_a_web_view_and_stays_on_disk() {
 #[test]
 fn public_electron_platform_behavior() {
   use omapp_runtime::{
+    engine::{LightJs, Role},
     host::context::JsContext,
-    jsc::{JavaScriptCore, Role},
   };
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    Default::default(),
-    Role::Main,
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Default::default(), Role::Main).unwrap();
   engine
     .eval(include_str!("platform.js"), "platform")
     .unwrap();
@@ -1721,15 +1716,10 @@ fn public_electron_platform_behavior() {
 #[test]
 fn platform_methods_use_the_target_dispatch() {
   use omapp_runtime::{
+    engine::{LightJs, Role},
     host::context::JsContext,
-    jsc::{JavaScriptCore, Role},
   };
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    Default::default(),
-    Role::Main,
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Default::default(), Role::Main).unwrap();
   for (target, os) in [
     ("macos", "darwin"),
     ("windows", "win32"),

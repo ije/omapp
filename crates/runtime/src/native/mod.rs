@@ -91,7 +91,7 @@ pub(crate) use windows::known_folder;
 #[cfg(not(target_os = "macos"))]
 static EVENTS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
 #[cfg(not(target_os = "macos"))]
-static WAKER: std::sync::OnceLock<crate::jsc::Waker> = std::sync::OnceLock::new();
+static WAKER: std::sync::OnceLock<crate::engine::Waker> = std::sync::OnceLock::new();
 // `system`, `light` or `dark`.
 #[cfg(not(target_os = "macos"))]
 static SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -124,18 +124,18 @@ fn emit(event: Value) {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn observe() {
-  let _ = WAKER.set(crate::jsc::Waker::current());
+  let _ = WAKER.set(crate::engine::Waker::current());
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn observe() {
-  static WAKER: std::sync::OnceLock<crate::jsc::Waker> = std::sync::OnceLock::new();
+  static WAKER: std::sync::OnceLock<crate::engine::Waker> = std::sync::OnceLock::new();
   extern "C" fn wake() {
     if let Some(waker) = WAKER.get() {
       waker.wake();
     }
   }
-  let _ = WAKER.set(crate::jsc::Waker::current());
+  let _ = WAKER.set(crate::engine::Waker::current());
   unsafe { omapp_theme_observe(wake) };
 }
 

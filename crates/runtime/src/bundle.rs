@@ -510,7 +510,7 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
       // The bundle holds the main script as it runs, so the app reads it in place.
       owned.push((
         name.clone(),
-        crate::jsc::script_source(files, true).into_bytes(),
+        crate::engine::script_source(files, true).into_bytes(),
       ));
     } else {
       ensure!(
@@ -609,18 +609,10 @@ pub fn read(directory: &Path) -> Result<Bundle> {
     #[serde(borrow)]
     pages: Vec<(String, &'a [u8])>,
   }
-  struct Owner(std::sync::Arc<memmap2::Mmap>);
-  impl AsRef<[u8]> for Owner {
-    fn as_ref(&self) -> &[u8] {
-      &self.0
-    }
-  }
   let file = fs::File::open(&path).context("Cannot read app.bundle")?;
   // Do not modify app.bundle while it runs: scripts and pages reference the mapped file.
-  let map =
-    std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.context("Cannot read app.bundle")?);
-  crate::jsc::add_mapped(&map);
-  let bytes = bytes::Bytes::from_owner(Owner(map));
+  let map = unsafe { memmap2::Mmap::map(&file) }.context("Cannot read app.bundle")?;
+  let bytes = bytes::Bytes::from_owner(map);
   ensure!(
     bytes.starts_with(HEADER),
     "Invalid or unsupported app.bundle format"
@@ -809,7 +801,7 @@ mod tests {
   }
 
   use super::*;
-  use crate::{host::Host, jsc::Role, render::Page, style};
+  use crate::{engine::Role, host::Host, render::Page, style};
   use serde_json::json;
 
   fn metadata(source: Option<&str>) -> Result<(String, String, String, String)> {
@@ -1122,7 +1114,7 @@ mod tests {
     assert!(bundle.files.is_empty());
     assert_eq!(
       &bundle.main.as_ref().unwrap()[..],
-      crate::jsc::script_source(&files, true).as_bytes()
+      crate::engine::script_source(&files, true).as_bytes()
     );
     assert_eq!(
       &bundle.scripts["script-0.js"][..],
@@ -1131,7 +1123,7 @@ mod tests {
     write(&path, &BBTreeMap::from([("app.js".into(), String::new())])).unwrap();
     assert_eq!(
       &bundle.main.as_ref().unwrap()[..],
-      crate::jsc::script_source(&files, true).as_bytes()
+      crate::engine::script_source(&files, true).as_bytes()
     );
     assert_eq!(
       &bundle.scripts["script-0.js"][..],

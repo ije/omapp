@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::time::{Duration, Instant};
 
@@ -12,12 +12,7 @@ fn binary_io() {
     .map(|index| (index % 251) as u8)
     .collect();
   std::fs::write(&path, data).unwrap();
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    Default::default(),
-    Role::Main,
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Default::default(), Role::Main).unwrap();
   engine
     .eval(
       &format!("globalThis.path={}", serde_json::json!(path)),
@@ -94,7 +89,7 @@ fn engine(html: &str) -> JsContext {
       ..Default::default()
     },
   );
-  JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap()
+  JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap()
 }
 
 #[test]
@@ -183,7 +178,7 @@ fn release_sweep() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval("for (const h of document.querySelectorAll('x-h')) h.attachShadow({mode:'open'}).innerHTML = '<b>y</b>'; globalThis.kept = Array.from({length: 2000}, () => document.createElement('i'));", "bench").unwrap();
   let sweep = || engine.call("__omappDomSweep", &["true"]).unwrap();
   sweep();
@@ -256,7 +251,7 @@ fn host_calls() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let source =
     "for(let i=0;i<100000;i++){p.getAttribute('class');p.setAttribute('data-i',String(i&7))}";
   engine
@@ -283,7 +278,7 @@ fn dom_updates() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval("globalThis.main = document.querySelector('main'); globalThis.box = document.querySelector('section'); globalThis.items = []; globalThis.k = 0; for (let i = 0; i < 1000; i++) { const d = document.createElement('div'); d.className = 'item'; d.id = 'i' + i; d.append('x'); main.append(d); items.push(d); }", "bench").unwrap();
   let time = |source: &str| {
     let mut rounds: Vec<f64> = (0..9)
@@ -389,7 +384,7 @@ fn image_decode() {
     .unwrap()
     .state
     .base = Some(url::Url::from_directory_path(directory.path()).unwrap());
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let source = url::Url::from_file_path(&path).unwrap();
   let mut rounds = Vec::new();
   for _ in 0..3 {
@@ -422,12 +417,7 @@ fn webgpu_present() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine.eval(r#"(async()=>{const device=await (await navigator.gpu.requestAdapter()).requestDevice();const context=document.getElementById('c').getContext('webgpu');context.configure({device,format:'bgra8unorm'});
       const module=device.createShaderModule({code:`@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i % 2u) * 4 - 1, f32(i / 2u) * 4 - 1, 0, 1); }
         @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { var v = p.x * 0.001; for (var i = 0; i < 1500; i++) { v = fract(sin(v * 12.9898 + p.y) * 43758.5453); } return vec4f(v, 0, 1, 1); }`});
@@ -507,12 +497,7 @@ fn median(engine: &JsContext, source: &str) -> f64 {
 #[ignore = "release performance measurement"]
 fn bridge_calls() {
   let directory = tempfile::tempdir().unwrap();
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    Default::default(),
-    Role::Main,
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Default::default(), Role::Main).unwrap();
   engine.eval(&format!("globalThis.file={};globalThis.db=new __omapp.sqlite.DatabaseSync(':memory:');db.exec('CREATE TABLE t(a INTEGER, b TEXT)');globalThis.insert=db.prepare('INSERT INTO t VALUES (?, ?)');", serde_json::json!(directory.path().join("x.txt"))), "bench").unwrap();
   engine
     .eval("__omapp.fs.writeFileSync(file, 'x')", "bench")
@@ -575,7 +560,7 @@ fn layout_reads() {
       .collect();
     host.state(1).geometry.mirror.extend(bounds);
   }
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval("globalThis.targets = [...document.querySelectorAll('.t')]; globalThis.p = targets[0]; if (targets.length !== 2000) throw Error('targets');", "bench").unwrap();
   let rect = median(
     &engine,
@@ -728,7 +713,7 @@ fn page_style_pass() {
 #[test]
 #[ignore = "release performance measurement"]
 fn clone_round_trips() {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host: std::rc::Rc<std::cell::RefCell<Host>> = Default::default();
   host.borrow().store.borrow_mut().pages.insert(
     1,

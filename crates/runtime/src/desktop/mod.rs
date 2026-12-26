@@ -12,7 +12,7 @@ pub(crate) use view::show_bubble;
 
 use crate::bundle::Feature;
 use crate::host::link::{Link, PageQueue, ToMain, ToPage};
-use crate::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use crate::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
 use anyhow::{Context as _, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
 use main::Main;
@@ -98,7 +98,7 @@ pub fn exit(code: i32) -> ! {
 }
 
 pub struct Desktop {
-  api: Rc<JavaScriptCore>,
+  api: Rc<LightJs>,
   host: Rc<RefCell<Host>>,
   main: Option<Rc<Main>>,
   link: Link,
@@ -116,7 +116,7 @@ pub struct Desktop {
 }
 
 thread_local! {
-    // Skip destruction: this needs the context table of jsc, which exits first.
+    // Skip destruction: this needs the context table of the engine, which exits first.
     static PAGE_SIDE: std::mem::ManuallyDrop<RefCell<Option<Rc<RefCell<Desktop>>>>> = const { std::mem::ManuallyDrop::new(RefCell::new(None)) };
 }
 
@@ -294,8 +294,8 @@ impl Desktop {
     let windows = !pages.is_empty() || files.keys().any(|name| name.ends_with(".html"));
     // Warning: load before other threads start. It sets the JSC options in the environment, and a thread that reads
     // the environment at the same time is a data race.
-    let api = JavaScriptCore::load()?;
-    renderer::trace("jsc loaded");
+    let api = LightJs::load()?;
+    renderer::trace("engine loaded");
     // Preload Metal, the window server and CoreText here, while the main script starts, to avoid delays at launch
     // and the first frame.
     #[cfg(target_os = "macos")]
@@ -346,7 +346,7 @@ impl Desktop {
     }
     let link = Link::new();
     // Install the waker before the app runs, because native producers of this thread capture it then.
-    crate::jsc::Waker::install({
+    crate::engine::Waker::install({
       let link = link.clone();
       move || link.wake_main()
     });
@@ -360,11 +360,7 @@ impl Desktop {
       }
     });
     if windows {
-      // Compile the main scripts while AppKit starts. Elsewhere main runs at once, so prepare the page first.
       let early = cfg!(target_os = "macos") && launch;
-      if !app.packaged || !api.cache_bundle() {
-        api.prebuild(app.features.has(Feature::WebGpu), !rust, early);
-      }
       #[cfg(target_os = "macos")]
       if early {
         renderer::native::prepare_appkit();
@@ -1043,7 +1039,7 @@ impl Desktop {
     if runtime.try_borrow_mut().is_err() {
       return;
     }
-    crate::jsc::idle(false);
+    crate::engine::idle(false);
     let result = (|| -> Result<Option<u64>> {
       let mut app = runtime.borrow_mut();
       app.host.borrow_mut().sync_theme();
@@ -1358,7 +1354,7 @@ impl Desktop {
         runtime.borrow_mut().fail();
       }
     }
-    crate::jsc::idle(true);
+    crate::engine::idle(true);
   }
 
   fn fail(&mut self) {
@@ -1541,7 +1537,7 @@ impl Desktop {
     cx: &mut App,
   ) {
     renderer::trace("render thread");
-    let api = match JavaScriptCore::load() {
+    let api = match LightJs::load() {
       Ok(api) => api,
       Err(error) => {
         eprintln!("omapp: {error:#}");
@@ -1549,17 +1545,10 @@ impl Desktop {
         return;
       }
     };
-    if !template.app.packaged || !api.cache_bundle() {
-      api.prebuild(
-        template.app.features.has(Feature::WebGpu),
-        !template.app.rust_main,
-        false,
-      );
-    }
     let waker = cx.waker();
     queue.set_wake(move || waker.wake());
     let page = queue.clone();
-    crate::jsc::Waker::install(move || page.wake());
+    crate::engine::Waker::install(move || page.wake());
     crate::host::context::NATIVE.set(Some(|op, args| {
       renderer::sync_main(|| crate::native::native_call(op, args))
     }));
@@ -1645,7 +1634,7 @@ fn shrink_when_quiet(
       return shrink_when_quiet(runtime, cx, Instant::now(), None);
     }
     // Keep frequently used input and rendering code linked between interactions.
-    if !api.shrink_if_due(true) {
+    if !api.shrink_if_due() {
       if let Some(next) = api.shrink_at() {
         shrink_when_quiet(runtime, cx, next, None);
       }

@@ -27,9 +27,15 @@ pub(crate) enum Data {
   View(ljs_value),
   Bytes(Vec<u8>),
   External(Ptr, usize, Release, Ptr),
+  // The engine took the memory.
+  Taken,
   Array(Vec<Ptr>),
-  // A value that the realm keeps. `boxed` ones are in a `Box` of the prelude.
-  Held { id: ljs_ref, boxed: bool, kind: Cell<u8> },
+  // A value that the realm keeps, and its word in the engine.
+  Held {
+    id: ljs_ref,
+    word: *const c_char,
+    kind: Cell<u8>,
+  },
   // A function of prelude.js, which the realm owns.
   Helper(ljs_ref),
   Shared(*mut ljs::ljs_shared),
@@ -65,8 +71,7 @@ pub(crate) fn as_boolean(value: Ptr) -> Option<bool> {
 
 pub(crate) fn slot<'a>(value: Ptr) -> Option<&'a Slot> {
   // SAFETY: the other values are not addresses, and callers keep to the lifetime of a slot.
-  (value as u64 > TRUE as u64 && (value as u64) < OFFSET)
-    .then(|| unsafe { &*value.cast::<Slot>() })
+  (value as u64 > TRUE as u64 && (value as u64) < OFFSET).then(|| unsafe { &*value.cast::<Slot>() })
 }
 
 // The slots of a thread's engine, in the order they were made.
@@ -180,7 +185,7 @@ impl LightJs {
           realm,
           Data::Held {
             id,
-            boxed: false,
+            word: value.data,
             kind: Cell::new(0),
           },
         )
@@ -211,22 +216,23 @@ impl LightJs {
         _ => ljs_value::new(ljs::UNDEFINED),
       };
     };
-    if let Data::External(address, length, release, owner) = *slot.data.borrow() {
-      // The realm takes the memory, so the slot becomes a handle of the buffer.
+    let external = match *slot.data.borrow() {
+      Data::External(address, length, release, owner) => Some((address, length, release, owner)),
+      _ => None,
+    };
+    if let Some((address, length, release, owner)) = external {
+      // The engine takes the memory until `release_memory`. It never gives back empty memory.
       if length > 0 {
-        self
-          .external
-          .borrow_mut()
-          .entry(address as usize)
-          .or_default()
-          .push((release, owner));
+        slot.data.replace(Data::Taken);
+        let mut external = self.external.borrow_mut();
+        let owners = external.entry(address as usize).or_default();
+        owners.push((release, owner));
       }
-      let raw = ljs_value {
+      return ljs_value {
         data: address.cast::<c_char>(),
         length,
         ..ljs_value::new(ljs::EXTERNAL)
       };
-      return raw;
     }
     match &*slot.data.borrow() {
       Data::Borrowed(text, length) => {
@@ -269,7 +275,7 @@ impl LightJs {
         data: shared.cast_const().cast(),
         ..ljs_value::new(ljs::SHARED)
       },
-      Data::External(..) => unreachable!(),
+      Data::External(..) | Data::Taken => unreachable!("A buffer was passed twice"),
     }
   }
 
@@ -309,7 +315,9 @@ fn plain(text: &[u8]) -> Result<Cow<'_, str>, String> {
     return Ok(Cow::Borrowed(text));
   }
   let units: Vec<u16> = units(text).collect();
-  String::from_utf16(&units).map(Cow::Owned).map_err(|_| json_units(&units))
+  String::from_utf16(&units)
+    .map(Cow::Owned)
+    .map_err(|_| json_units(&units))
 }
 
 pub(crate) fn json_units(units: &[u16]) -> String {
@@ -388,7 +396,13 @@ mod tests {
   fn engine_text_becomes_utf8() {
     assert_eq!(utf8(b"a\xC0\x80b"), "a\0b");
     assert_eq!(utf8(b"a\xED\xA0\x80"), "a\u{FFFD}");
-    assert_eq!(plain(b"\"\xED\xA0\x80\n").unwrap_err(), r#""\"\ud800\u000a""#);
-    assert_eq!(units("a😀é".as_bytes()).collect::<Vec<_>>(), "a😀é".encode_utf16().collect::<Vec<_>>());
+    assert_eq!(
+      plain(b"\"\xED\xA0\x80\n").unwrap_err(),
+      r#""\"\ud800\u000a""#
+    );
+    assert_eq!(
+      units("a😀é".as_bytes()).collect::<Vec<_>>(),
+      "a😀é".encode_utf16().collect::<Vec<_>>()
+    );
   }
 }

@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
@@ -21,12 +21,7 @@ fn page(features: omapp_runtime::bundle::Features) -> (Rc<RefCell<Host>>, JsCont
     );
     store.state(1).base = Some(base.clone());
   }
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   (host, engine, base.to_string())
 }
 
@@ -57,7 +52,7 @@ fn wait(engine: &JsContext, ready: &str) -> String {
 // real ones: still far more than the 0.3 s that media plays at speed 4 before it waits.
 fn serve(folder: &Path) -> (JsContext, u16) {
   omapp_runtime::player::WAITS.store(30, std::sync::atomic::Ordering::Relaxed);
-  let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let main = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
   let port = main
     .eval(
       &format!(

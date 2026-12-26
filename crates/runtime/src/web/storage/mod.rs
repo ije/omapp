@@ -219,7 +219,7 @@ type Listener = (
   u64,
   String,
   u64,
-  crate::jsc::Waker,
+  crate::engine::Waker,
   Vec<Value>,
   Arc<AtomicBool>,
 );
@@ -418,7 +418,7 @@ impl State {
               self.listener.0,
               self.namespace.clone(),
               self.window,
-              crate::jsc::Waker::current(),
+              crate::engine::Waker::current(),
               Vec::new(),
               self.events.clone(),
             ));

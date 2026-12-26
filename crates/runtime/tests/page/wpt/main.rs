@@ -13,9 +13,9 @@
 // folders or files. skip.txt lists files that hang or crash the runner, and folders (with a trailing /) to skip.
 use omapp_runtime::{
   dom::Document,
+  engine::{LightJs, Role},
   host::Host,
   host::context::JsContext,
-  jsc::{JavaScriptCore, Role},
   render::Page,
 };
 use std::{
@@ -53,7 +53,7 @@ fn wpt() {
   // SAFETY: no other thread reads the environment here.
   unsafe { std::env::set_var("OMAPP_DATA_DIR", &data) };
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   // Pages load from app:///<path from the WPT root>, so relative fetches of test resources work.
@@ -75,7 +75,7 @@ fn wpt() {
     }
   }
   let assets = std::sync::Arc::new(assets);
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let mut results = BTreeMap::new();
   let (mut log, mut summary) = (String::new(), String::new());
   for folder in folders.split_whitespace() {

@@ -575,7 +575,7 @@ fn load_file_literals_bundle_plain_electron_pages() {
       files.contains_key("index.html")
         && files.keys().filter(|name| name.ends_with(".html")).count() == 1
     );
-    let app = omapp_runtime::jsc::script_source(&files, false);
+    let app = omapp_runtime::engine::script_source(&files, false);
     assert!(app.matches("app:///index.html").count() == 2 && app.contains("missing.html"));
     assert_eq!(
       omapp_runtime::desktop::Desktop::new(&files)
@@ -606,7 +606,7 @@ fn load_file_paths_from_dirname_bundle_the_page() {
     let entry = main.join("main.js");
     fs::write(&entry, "import path, {join} from 'node:path'; import {app, BrowserWindow} from 'electron'; const page = join(__dirname, '../renderer/index.html'); app.whenReady().then(() => { new BrowserWindow().loadFile(page); new BrowserWindow().loadFile(path.join(import.meta.dirname, 'about.html')); });").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let app = omapp_runtime::jsc::script_source(&files, false);
+    let app = omapp_runtime::engine::script_source(&files, false);
     let pages: Vec<_> = files
       .keys()
       .filter(|name| name.ends_with(".html"))
@@ -657,9 +657,9 @@ fn resolved_html_survives_relocation() {
     dir.close().unwrap();
     let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.validate_bundle(&files).unwrap();
@@ -1276,7 +1276,7 @@ fn commonjs_app_code_runs_in_main_preload_and_page() {
     fs::write(&entry, "const {app, BrowserWindow} = require('electron'); const path = require('path'); const {create} = require('./window.cjs'); if (typeof module.exports !== 'object' || !__filename.endsWith('main.js')) throw Error('main'); app.whenReady().then(() => create(BrowserWindow).loadFile(path.join(__dirname, 'index.html'))); module.exports = {};").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert!(files.contains_key("index.html"));
-    let app = omapp_runtime::jsc::script_source(&files, false);
+    let app = omapp_runtime::engine::script_source(&files, false);
     assert!(app.contains("app:///index.html"), "production={production}");
     assert_eq!(
       omapp_runtime::desktop::Desktop::new(&files)
@@ -1325,9 +1325,9 @@ fn css_modules_scope_classes_and_export_them() {
       },
     );
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       host,
-      omapp_runtime::jsc::Role::Renderer(1),
+      omapp_runtime::engine::Role::Renderer(1),
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();

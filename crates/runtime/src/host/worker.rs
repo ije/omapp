@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
   dom::Document,
-  jsc::{JavaScriptCore, Role, payload::Payload},
+  engine::{LightJs, Role, payload::Payload},
   web::worker::{Job, Script},
 };
 use anyhow::Result;
@@ -31,7 +31,7 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     );
     Role::Renderer(WORKER_PAGE)
   };
-  let api = JavaScriptCore::load()?;
+  let api = LightJs::load()?;
   let engine = JsContext::new_interruptible(api.clone(), host, role, Some(job.stop.clone()))?;
   // Declared after the engine, so it is cleared before the VM goes away.
   struct Clear(crate::web::worker::Running);

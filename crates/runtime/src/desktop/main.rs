@@ -1,10 +1,10 @@
 use crate::{
+  engine::LightJs,
   host::context::JsContext,
   host::{
     Host,
     link::{Link, PageQueue, ToMain, ToPage},
   },
-  jsc::JavaScriptCore,
   native::browser::Parent,
 };
 use anyhow::{Context, Result};
@@ -121,7 +121,7 @@ pub(crate) struct Main {
   pub(super) engine: Option<JsContext>,
   host: Rc<RefCell<Host>>,
   handlers: RefCell<HashMap<String, Handler>>,
-  api: Rc<JavaScriptCore>,
+  api: Rc<LightJs>,
   pub(super) link: Link,
   pool: Arc<(Mutex<Pool>, Condvar)>,
   windows: RefCell<HashMap<u64, Window>>,
@@ -140,7 +140,7 @@ impl Main {
     engine: Option<JsContext>,
     host: Rc<RefCell<Host>>,
     link: Link,
-    api: Rc<JavaScriptCore>,
+    api: Rc<LightJs>,
   ) -> Rc<Self> {
     let main = Rc::new(Self {
       engine,
@@ -305,7 +305,7 @@ impl Main {
       let sender = match &message {
         ToMain::Bridge(message) | ToMain::Sync(message, _) => {
           match message.value[0].as_str().map(str::parse) {
-            Some(Ok(crate::jsc::Role::Preload(id))) => Some(id),
+            Some(Ok(crate::engine::Role::Preload(id))) => Some(id),
             _ => None,
           }
         }
@@ -837,13 +837,13 @@ impl Main {
   // A message from a preload script to Rust: sender, kind, call ID, channel and the JSON of its arguments. An
   // `event` goes to the listener of `App::on` on this thread; `rust` (invoke) and `sync` go to the handler on the pool.
   fn invoke(&self, message: Value, answer: Option<crate::host::link::Answer>) {
-    let Ok(crate::jsc::Role::Preload(window)) = message[0].as_str().unwrap_or_default().parse()
+    let Ok(crate::engine::Role::Preload(window)) = message[0].as_str().unwrap_or_default().parse()
     else {
       return;
     };
     let channel = message[3].as_str().unwrap_or_default();
     let mut args = message[4].as_str().unwrap_or_default().to_owned();
-    crate::jsc::well_formed(&mut args);
+    crate::engine::well_formed(&mut args);
     let args = serde_json::from_str(&args).map_err(anyhow::Error::from);
     if message[1] == "event" {
       let listener = self.rust.borrow().message_listener(channel);
@@ -949,7 +949,7 @@ impl Main {
       self.receive_with(false);
       return;
     }
-    crate::jsc::idle(false);
+    crate::engine::idle(false);
     let result = self.turn();
     self.driving.set(false);
     match result {
@@ -985,7 +985,7 @@ impl Main {
     {
       self.shrink_when_quiet(at);
     }
-    crate::jsc::idle(true);
+    crate::engine::idle(true);
   }
 
   fn turn(&self) -> Result<Option<u64>> {
@@ -1036,7 +1036,7 @@ impl Main {
         return;
       };
       main.shrink.set(None);
-      if main.api.shrink_if_due(false) {
+      if main.api.shrink_if_due() {
         #[cfg(target_os = "macos")]
         crate::native::malloc::flush();
       } else if let Some(next) = main.api.shrink_at() {
@@ -1049,11 +1049,11 @@ impl Main {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::jsc::Role;
+  use crate::engine::Role;
 
   #[test]
   fn events_call_main_with_their_values_and_drain_microtasks_after_each() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
@@ -1087,7 +1087,7 @@ mod tests {
 
   #[test]
   fn nested_loops_defer_main_scripts_and_closed_windows_lose_their_messages() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
@@ -1128,7 +1128,7 @@ mod tests {
 
   #[test]
   fn a_second_close_of_a_window_does_nothing() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let link = Link::new();
     let main = Main::new(None, host, link.clone(), api);
@@ -1148,7 +1148,7 @@ mod tests {
 
   #[test]
   fn a_capture_waits_for_the_changes_before_it() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let link = Link::new();
     let main = Main::new(None, host, link.clone(), api);
@@ -1164,7 +1164,7 @@ mod tests {
 
   #[test]
   fn nested_loops_defer_navigations_until_main_can_ask_its_listener() {
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
@@ -1198,7 +1198,7 @@ mod tests {
   #[test]
   fn main_filters_the_keys_and_frames_of_listening_windows_outside_its_scripts() {
     use renderer::{Event, Key, Modifiers};
-    let api = JavaScriptCore::load().unwrap();
+    let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(Host::default()));
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine

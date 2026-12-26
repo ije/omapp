@@ -1,8 +1,8 @@
 use super::{Desktop, main::state_json, png};
 use crate::{
+  engine,
+  engine::Role,
   host::link::Link,
-  jsc,
-  jsc::Role,
   native::devtools::{Done, Host},
 };
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -57,7 +57,7 @@ extern "C" fn messages(
   list: *mut c_void,
   push: extern "C" fn(*mut c_void, usize, *const u8, usize),
 ) {
-  for (ctx, message) in jsc::inspector_messages() {
+  for (ctx, message) in engine::inspector::messages() {
     push(list, ctx, message.as_ptr(), message.len());
   }
 }
@@ -583,19 +583,15 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
 #[cfg(test)]
 mod tests {
   use crate::{
+    engine::Role,
+    engine::{self, LightJs},
     host::context::JsContext,
-    jsc::Role,
-    jsc::{self, JavaScriptCore},
   };
 
   #[test]
   fn inspector_evaluates_pauses_and_disconnects() {
-    let engine = JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      std::rc::Rc::default(),
-      Role::Main,
-    )
-    .unwrap();
+    let engine =
+      JsContext::new(LightJs::load().unwrap(), std::rc::Rc::default(), Role::Main).unwrap();
     let [(ctx, Role::Main)] = crate::host::context::contexts()[..] else {
       panic!("Expected one main context");
     };
@@ -607,7 +603,7 @@ mod tests {
     ] {
       crate::host::context::inspect(ctx, message).unwrap();
     }
-    let messages: Vec<_> = jsc::inspector_messages()
+    let messages: Vec<_> = engine::inspector::messages()
       .into_iter()
       .map(|(_, message)| message)
       .collect();

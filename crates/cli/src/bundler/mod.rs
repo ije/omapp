@@ -4,8 +4,8 @@ use emit::bundle;
 use module::Module;
 use omapp_runtime::{
   dom::Document,
+  engine::{LightJs, Role, Waker, script_source},
   host::context::JsContext,
-  jsc::{JavaScriptCore, Role, Waker, script_source},
 };
 use oxc_ast::ast::*;
 use resolve::{entry_fields, native_specifier, remote_base, resolve_file, tsconfig};
@@ -1617,11 +1617,7 @@ pub fn compile_with_options(
           production,
           ..Default::default()
         });
-        let engine = JsContext::new(
-          JavaScriptCore::load()?,
-          Rc::new(RefCell::new(host)),
-          Role::Main,
-        )?;
+        let engine = JsContext::new(LightJs::load()?, Rc::new(RefCell::new(host)), Role::Main)?;
         engine
           .load_bundle(&output, "omapp:loaders")
           .context("Cannot start the package.json loaders")?;

@@ -1,15 +1,15 @@
 use omapp_runtime::{
   dom::Document,
+  engine::{LightJs, Role},
   host::Host,
   host::context::JsContext,
-  jsc::{JavaScriptCore, Role},
   render::Page,
 };
 use std::{cell::RefCell, rc::Rc};
 
 fn offscreen_page(source: &str) -> (Rc<RefCell<Host>>, JsContext, String) {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let (host, engine) = css_page("<body><canvas id=shown width=8 height=8></canvas></body>");
@@ -72,12 +72,7 @@ fn hidden_page(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   (host, engine)
 }
 

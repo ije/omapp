@@ -1,11 +1,11 @@
 use super::context::{Binding, CLIPBOARD, NATIVE, REFLOW, UNPAINTED, binding};
 use super::{Host, WORKER_PAGE, link::Target, window};
-use crate::jsc::{self, Ptr, Role, encoding, payload};
+use crate::engine::{self, LightJs, Ptr, Role, payload, value};
 use crate::web::net::scheme;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use std::rc::Rc;
 use std::{collections::HashMap, io::Write, path::PathBuf};
-use std::{ptr, rc::Rc};
 
 const MAIN: u8 = 1;
 const PRELOAD: u8 = 2;
@@ -67,304 +67,260 @@ fn number_value(number: f64) -> serde_json::Value {
   number.into()
 }
 
-pub(super) unsafe extern "C" fn call(
-  ctx: Ptr,
-  _function: Ptr,
-  _this: Ptr,
-  count: usize,
-  args: *const Ptr,
-  exception: *mut Ptr,
-) -> Ptr {
-  use serde_json::Value;
-  let Some(binding) = binding(ctx) else {
-    return ptr::null_mut();
+pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
+  let binding = binding(ctx).context("The JavaScript context is closed")?;
+  let generic = values
+    .first()
+    .is_some_and(|&value| value::as_number(value).is_some());
+  let mut name = [0u8; 64];
+  let op = {
+    let value = *values
+      .get(usize::from(generic))
+      .context("Missing host operation")?;
+    let text = api
+      .wtf_text(value)
+      .filter(|op| (1..=name.len()).contains(&op.len()))
+      .context("Invalid host operation")?;
+    name[..text.len()].copy_from_slice(text);
+    std::str::from_utf8(&name[..text.len()]).context("Invalid host operation")?
   };
-  let api = binding.api.clone();
-  let values = if count == 0 || args.is_null() {
-    &[][..]
-  } else {
-    unsafe { std::slice::from_raw_parts(args, count) }
-  };
-  let result = (|| -> Result<Ptr> {
-    let generic = values
-      .first()
-      .is_some_and(|&value| api.kind(ctx, value) == 3);
-    let mut name = [0u8; 64];
-    let op = {
-      let value = *values
-        .get(usize::from(generic))
-        .context("Missing host operation")?;
-      let size = match api.chars(ctx, value) {
-        Some(encoding::Chars::Latin1(op)) if op.len() <= name.len() => {
-          name[..op.len()].copy_from_slice(op);
-          op.len()
-        }
-        _ => 0,
-      };
-      std::str::from_utf8(&name[..size])
-        .ok()
-        .filter(|op| !op.is_empty())
-        .context("Invalid host operation")?
+  access(binding.role, op)?;
+  renderer::count!(HostCalls);
+  // Text layouts and hit tests read what hooks keep from their prepaint, which a layout for a script can leave to
+  // the frame. It runs before any borrow, like `dom.reflow`.
+  if let Role::Renderer(id) = binding.role
+    && UNPAINTED.with_borrow(|pages| pages.contains(&id))
+    && matches!(
+      op,
+      "dom.textRect"
+        | "dom.textIndex"
+        | "dom.caretText"
+        | "dom.innerText"
+        | "dom.userSelect"
+        | "dom.selectionText"
+        | "dom.selection"
+        | "dom.highlights"
+        | "dom.hitTest"
+    )
+    && let Some(reflow) = REFLOW.get()
+  {
+    reflow(id, true);
+  }
+  if op == "bridge.dispatch"
+    && let Some(result) = bridge_local(&binding, ctx, values)?
+  {
+    return Ok(result);
+  }
+  // This one needs the buffer itself, not its bytes. A number gives back memory that was never sent.
+  if op == "web.buffer.take" {
+    let value = *values.get(1).context("Expected a buffer")?;
+    let id = match api.kind(ctx, value) {
+      3 => {
+        payload::held(api.to_f64(ctx, value) as u64);
+        None
+      }
+      5 => payload::take(api, ctx, value),
+      _ => None,
     };
-    access(binding.role, op)?;
-    renderer::count!(HostCalls);
-    // Text layouts and hit tests read what hooks keep from their prepaint, which a layout for a script can leave to
-    // the frame. It runs before any borrow, like `dom.reflow`.
-    if let Role::Renderer(id) = binding.role
-      && UNPAINTED.with_borrow(|pages| pages.contains(&id))
-      && matches!(
-        op,
-        "dom.textRect"
-          | "dom.textIndex"
-          | "dom.caretText"
-          | "dom.innerText"
-          | "dom.userSelect"
-          | "dom.selectionText"
-          | "dom.selection"
-          | "dom.highlights"
-          | "dom.hitTest"
-      )
-      && let Some(reflow) = REFLOW.get()
-    {
-      reflow(id, true);
-    }
-    if op == "bridge.dispatch"
-      && let Some(result) = bridge_local(&binding, ctx, values)?
-    {
-      return Ok(result);
-    }
-    // This one needs the buffer itself, not its bytes. A number gives back memory that was never sent.
-    if op == "web.buffer.take" {
-      let value = *values.get(1).context("Expected a buffer")?;
-      let id = match api.kind(ctx, value) {
-        3 => {
-          payload::held(api.to_f64(ctx, value) as u64);
-          None
-        }
-        5 => payload::take(&api, ctx, value),
-        _ => None,
-      };
-      return Ok(match id {
-        Some(id) => api.make_number(ctx, id as f64),
-        None => api.make_undefined(ctx),
-      });
-    }
-    // The flag of `gpu.poll` results in an `ArrayBuffer`, which the page reads in each tick with no host call.
-    if op == "gpu.ready" {
-      let ready = crate::render::media::gpu::READY.with(std::sync::Arc::clone);
-      let pointer = std::sync::Arc::as_ptr(&ready).cast_mut().cast();
-      let owner = std::sync::Arc::into_raw(ready).cast_mut().cast();
-      let release = crate::render::media::gpu::release_ready;
-      return Ok(api.external_buffer(ctx, pointer, 4, release, owner));
-    }
-    // The count of Web Storage writes, which storage caches check in each read with no host call.
-    if op == "web.storage.writes" {
-      let pointer = std::ptr::from_ref(&crate::web::storage::WRITES)
-        .cast_mut()
-        .cast();
-      let release = crate::web::storage::release_writes;
-      return Ok(api.external_buffer(ctx, pointer, 4, release, std::ptr::null_mut()));
-    }
-    let run = |buffers, action: &mut dyn FnMut() -> Result<Value>| -> Result<Ptr> {
-      let mut failure = None;
-      let payload = payload::Payload::capture(buffers, || {
-        action().unwrap_or_else(|error| {
-          failure = Some(error);
-          Value::Null
-        })
-      });
-      match failure {
-        Some(error) => Err(error),
-        None => Ok(payload::result(&api, ctx, payload)),
-      }
-    };
-    if generic {
-      // The text first: reading a value that is not a string runs JavaScript.
-      let json = api.json(ctx, *values.get(2).context("Expected JSON arguments")?);
-      let (buffers, _roots) = values
-        .get(3)
-        .map(|&buffers| payload::input(&api, ctx, buffers))
-        .transpose()?
-        .unzip();
-      let buffers = buffers.unwrap_or_default();
-      if let (Role::Renderer(id), Some(op)) = (binding.role, op.strip_prefix("gpu.")) {
-        return run(buffers, &mut || gpu(&binding, ctx, id, op, json.as_bytes()));
-      }
-      let mut args = Some(serde_json::from_str(&json)?);
-      let result = run(buffers, &mut || {
-        dispatch(&binding, ctx, op, args.take().unwrap_or_default())
-      });
-      if let Role::Renderer(id) = binding.role {
-        report_nodes(&binding, ctx, id);
-      }
-      return result;
-    }
-    let role = binding.role;
-    if op == "web.realm" {
-      ensure!(values.len() == 2, "Expected a module loader");
-      ensure!(
-        binding
-          .host
-          .try_borrow()
-          .is_ok_and(|host| host.app.features.has(crate::bundle::Feature::JsExecute)),
-        "ShadowRealm needs the jsExecute feature"
-      );
-      return Ok(api.realm(values[1]));
-    }
-    // The module loader asks before it downloads a module that is not bundled.
-    if op == "web.import" {
-      use crate::bundle::Feature;
-      let url = api.text(ctx, *values.get(1).context("Expected a module URL")?);
-      let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
-      let feature = match scheme {
-        // A module of a page worker imports the files of the app, as `fetch()` reads them.
-        "app" if matches!(role, Role::Renderer(_)) && crate::web::worker::in_worker() => {
-          return Ok(api.make_undefined(ctx));
-        }
-        "data" | "blob" => Feature::JsExecute,
-        "http" | "https" => Feature::HttpImport,
-        _ => bail!(
-          "Cannot import {url}. Only bundled modules, data:, blob: and http(s) URLs can be imported"
-        ),
-      };
-      let name = feature.name();
-      ensure!(
-        binding
-          .host
-          .try_borrow()
-          .is_ok_and(|host| host.app.features.has(feature)),
-        "Importing {scheme} URLs needs the {name} feature. Add \"{name}\" to \"features\" in package.json"
-      );
-      return Ok(api.make_undefined(ctx));
-    }
-    // A forced layout builds the page, which borrows the store (and the host to log lint warnings), so it runs
-    // before any borrow.
-    if let Role::Renderer(id) = role
-      && op == "dom.reflow"
-    {
-      if let Some(reflow) = REFLOW.get() {
-        reflow(id, false);
-      }
-      return Ok(api.make_undefined(ctx));
-    }
-    if let Role::Renderer(id) = role
-      && op == "dom.batch"
-    {
-      ensure!(values.len() == 4, "Expected DOM operations");
-      let text = api.text(ctx, values[1]);
-      let size = api.to_f64(ctx, values[3]) * 4.;
-      let codes = payload::view(&api, ctx, values[2])?;
-      let codes = (size >= 0. && size.fract() == 0.)
-        .then(|| codes.get(..size as usize))
-        .flatten()
-        .context("Expected DOM operations")?;
-      let errors = binding
-        .host
-        .try_borrow_mut()
-        .context("Host is busy")?
-        .batch(id, codes, &text)?;
-      report_nodes(&binding, ctx, id);
-      return Ok(payload::result(&api, ctx, errors.into()));
-    }
-    if let Role::Renderer(id) = role
-      && op == "dom.layout"
-    {
-      let host = binding.host.try_borrow().context("Host is busy")?;
-      let mut store = host.store.try_borrow_mut().context("Host is busy")?;
-      let store = &mut *store;
-      let page = store.pages.get_mut(&id).context("Window is closed")?;
-      let state = &mut page.state;
-      let viewport = *store.viewports.get(&id).unwrap_or(&[800., 600.]);
-      if values.get(2).is_some_and(|&value| api.to_bool(ctx, value)) {
-        crate::web::dom::geometry::layout_flags(&mut page.doc, state, viewport);
-      }
-      if state.geometry.scroll_synced != renderer::scroll_moves() {
-        state.geometry.sync_scroll();
-      }
-      if !values.get(1).is_some_and(|&value| api.to_bool(ctx, value)) {
-        return Ok(api.make_null(ctx));
-      }
-      let (pointer, size, owner) = state.geometry.mirror.share();
-      return Ok(api.external_buffer(ctx, pointer, size, crate::dom::LayoutMirror::release, owner));
-    }
-    // fs.readSync reads straight into the caller's buffer. No JavaScript runs during the read.
-    if op == "node.readInto" {
-      ensure!(values.len() == 6, "Expected read arguments");
-      let arg = |index: usize| match api.kind(ctx, values[index]) {
-        3 => number_value(api.to_f64(ctx, values[index])),
-        _ => Value::Null,
-      };
-      let out = api.bytes(ctx, values[2]).context("Expected a buffer")?;
-      let offset = arg(3).as_u64().unwrap_or(0) as usize;
-      let length = arg(4).as_u64().context("Expected read size")? as usize;
-      let out = out
-        .get_mut(offset..offset.saturating_add(length))
-        .context("Expected a buffer range")?;
-      let count = binding
-        .node
-        .try_borrow()
-        .context("Node is busy")?
-        .files
-        .read_into(&arg(1), out, arg(5).as_u64())?;
-      return Ok(api.make_number(ctx, count as f64));
-    }
-    // Arrays of buffers run getters, which can detach a buffer, so they are read before any bytes are borrowed.
-    let arrays = values[1..]
-      .iter()
-      .map(|&value| {
-        (api.kind(ctx, value) == 5
-          && !api.is_callable(ctx, value)
-          && api.view(ctx, value).is_none())
-        .then(|| payload::roots(&api, ctx, value))
-        .transpose()
+    return Ok(match id {
+      Some(id) => value::number(id as f64),
+      None => value::UNDEFINED,
+    });
+  }
+  // The flag of `gpu.poll` results in an `ArrayBuffer`, which the page reads in each tick with no host call.
+  if op == "gpu.ready" {
+    let ready = crate::render::media::gpu::READY.with(std::sync::Arc::clone);
+    let pointer = std::sync::Arc::as_ptr(&ready).cast_mut().cast();
+    let owner = std::sync::Arc::into_raw(ready).cast_mut().cast();
+    let release = crate::render::media::gpu::release_ready;
+    return Ok(api.external_buffer(ctx, pointer, 4, release, owner));
+  }
+  // The count of Web Storage writes, which storage caches check in each read with no host call.
+  if op == "web.storage.writes" {
+    let pointer = std::ptr::from_ref(&crate::web::storage::WRITES)
+      .cast_mut()
+      .cast();
+    let release = crate::web::storage::release_writes;
+    return Ok(api.external_buffer(ctx, pointer, 4, release, std::ptr::null_mut()));
+  }
+  let run = |buffers, action: &mut dyn FnMut() -> Result<Value>| -> Result<Ptr> {
+    let mut failure = None;
+    let payload = payload::Payload::capture(buffers, || {
+      action().unwrap_or_else(|error| {
+        failure = Some(error);
+        Value::Null
       })
-      .collect::<Result<Vec<_>>>()?;
-    let mut buffers = Vec::new();
-    let mut args = Vec::with_capacity(values.len() - 1);
-    for (&value, array) in values[1..].iter().zip(&arrays) {
-      args.push(match api.kind(ctx, value) {
-        2 => Value::Bool(api.to_bool(ctx, value)),
-        3 => number_value(api.to_f64(ctx, value)),
-        4 => Value::String(api.text(ctx, value)),
-        5 if api.is_callable(ctx, value) => Value::Null,
-        // These bytes are not static: they borrow the arguments, which live only until the call returns.
-        5 => match array {
-          None => {
-            buffers.push(bytes::Bytes::from_static(payload::view(&api, ctx, value)?));
-            serde_json::json!({"$omappBytes": buffers.len() - 1})
-          }
-          Some(array) => {
-            let first = buffers.len();
-            buffers.extend(array.views()?);
-            Value::Array(
-              (first..buffers.len())
-                .map(|index| serde_json::json!({"$omappBytes": index}))
-                .collect(),
-            )
-          }
-        },
-        7 => bail!("Do not know how to serialize a BigInt"),
-        _ => Value::Null,
-      });
+    });
+    match failure {
+      Some(error) => Err(error),
+      None => Ok(payload::result(api, ctx, payload)),
     }
-    let mut args = Some(Value::Array(args));
+  };
+  if generic {
+    // The text first: reading a value that is not a string runs JavaScript.
+    let json = api.json(ctx, *values.get(2).context("Expected JSON arguments")?);
+    let buffers = (values.get(3))
+      .map(|&buffers| payload::input(api, ctx, buffers))
+      .transpose()?
+      .unwrap_or_default();
+    if let (Role::Renderer(id), Some(op)) = (binding.role, op.strip_prefix("gpu.")) {
+      return run(buffers, &mut || gpu(&binding, ctx, id, op, json.as_bytes()));
+    }
+    let mut args = Some(serde_json::from_str(&json)?);
     let result = run(buffers, &mut || {
       dispatch(&binding, ctx, op, args.take().unwrap_or_default())
     });
-    if let Role::Renderer(id) = role {
+    if let Role::Renderer(id) = binding.role {
       report_nodes(&binding, ctx, id);
     }
-    result
-  })();
-  let error = match result {
-    Ok(value) => return value,
-    Err(error) => error,
-  };
-  let code = error
-    .downcast_ref::<std::io::Error>()
-    .map(crate::node::code);
-  api.throw_error(ctx, exception, &error.to_string(), code);
-  api.make_undefined(ctx)
+    return result;
+  }
+  let role = binding.role;
+  // A realm for `vm` and `ShadowRealm`: a function of it that evaluates a script there.
+  if op == "web.realm" {
+    ensure!(values.len() == 2, "Expected a module loader");
+    ensure!(
+      binding
+        .host
+        .try_borrow()
+        .is_ok_and(|host| host.app.features.has(crate::bundle::Feature::JsExecute)),
+      "ShadowRealm needs the jsExecute feature"
+    );
+    return api.realm(ctx, values[1]);
+  }
+  // The module loader asks before it downloads a module that is not bundled.
+  if op == "web.import" {
+    use crate::bundle::Feature;
+    let url = api.text(ctx, *values.get(1).context("Expected a module URL")?);
+    let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+    let feature = match scheme {
+      // A module of a page worker imports the files of the app, as `fetch()` reads them.
+      "app" if matches!(role, Role::Renderer(_)) && crate::web::worker::in_worker() => {
+        return Ok(value::UNDEFINED);
+      }
+      "data" | "blob" => Feature::JsExecute,
+      "http" | "https" => Feature::HttpImport,
+      _ => bail!(
+        "Cannot import {url}. Only bundled modules, data:, blob: and http(s) URLs can be imported"
+      ),
+    };
+    let name = feature.name();
+    ensure!(
+      binding
+        .host
+        .try_borrow()
+        .is_ok_and(|host| host.app.features.has(feature)),
+      "Importing {scheme} URLs needs the {name} feature. Add \"{name}\" to \"features\" in package.json"
+    );
+    return Ok(value::UNDEFINED);
+  }
+  // A forced layout builds the page, which borrows the store (and the host to log lint warnings), so it runs
+  // before any borrow.
+  if let Role::Renderer(id) = role
+    && op == "dom.reflow"
+  {
+    if let Some(reflow) = REFLOW.get() {
+      reflow(id, false);
+    }
+    return Ok(value::UNDEFINED);
+  }
+  if let Role::Renderer(id) = role
+    && op == "dom.batch"
+  {
+    ensure!(values.len() == 4, "Expected DOM operations");
+    let text = api.text(ctx, values[1]);
+    let size = api.to_f64(ctx, values[3]) * 4.;
+    let codes = payload::view(api, ctx, values[2])?;
+    let codes = (size >= 0. && size.fract() == 0.)
+      .then(|| codes.get(..size as usize))
+      .flatten()
+      .context("Expected DOM operations")?;
+    let errors = binding
+      .host
+      .try_borrow_mut()
+      .context("Host is busy")?
+      .batch(id, codes, &text)?;
+    report_nodes(&binding, ctx, id);
+    return Ok(payload::result(api, ctx, errors.into()));
+  }
+  if let Role::Renderer(id) = role
+    && op == "dom.layout"
+  {
+    let host = binding.host.try_borrow().context("Host is busy")?;
+    let mut store = host.store.try_borrow_mut().context("Host is busy")?;
+    let store = &mut *store;
+    let page = store.pages.get_mut(&id).context("Window is closed")?;
+    let state = &mut page.state;
+    let viewport = *store.viewports.get(&id).unwrap_or(&[800., 600.]);
+    if values.get(2).is_some_and(|&value| api.to_bool(ctx, value)) {
+      crate::web::dom::geometry::layout_flags(&mut page.doc, state, viewport);
+    }
+    if state.geometry.scroll_synced != renderer::scroll_moves() {
+      state.geometry.sync_scroll();
+    }
+    if !values.get(1).is_some_and(|&value| api.to_bool(ctx, value)) {
+      return Ok(value::NULL);
+    }
+    let (pointer, size, owner) = state.geometry.mirror.share();
+    return Ok(api.external_buffer(ctx, pointer, size, crate::dom::LayoutMirror::release, owner));
+  }
+  // fs.readSync reads straight into the caller's buffer. No JavaScript runs during the read.
+  if op == "node.readInto" {
+    ensure!(values.len() == 6, "Expected read arguments");
+    let arg = |index: usize| match api.kind(ctx, values[index]) {
+      3 => number_value(api.to_f64(ctx, values[index])),
+      _ => Value::Null,
+    };
+    let out = api.bytes(ctx, values[2]).context("Expected a buffer")?;
+    let offset = arg(3).as_u64().unwrap_or(0) as usize;
+    let length = arg(4).as_u64().context("Expected read size")? as usize;
+    let out = out
+      .get_mut(offset..offset.saturating_add(length))
+      .context("Expected a buffer range")?;
+    let count = binding
+      .node
+      .try_borrow()
+      .context("Node is busy")?
+      .files
+      .read_into(&arg(1), out, arg(5).as_u64())?;
+    return Ok(value::number(count as f64));
+  }
+  let mut buffers = Vec::new();
+  let mut args = Vec::with_capacity(values.len() - 1);
+  for &value in &values[1..] {
+    args.push(match api.kind(ctx, value) {
+      2 => Value::Bool(api.to_bool(ctx, value)),
+      3 => number_value(api.to_f64(ctx, value)),
+      4 => Value::String(api.text(ctx, value)),
+      5 if api.is_callable(ctx, value) => Value::Null,
+      // These bytes are not static: they borrow the arguments, which live only until the call returns.
+      5 => match api.view(ctx, value) {
+        Some(view) => {
+          buffers.push(bytes::Bytes::from_static(view));
+          serde_json::json!({"$omappBytes": buffers.len() - 1})
+        }
+        None => {
+          let first = buffers.len();
+          buffers.extend(payload::input(api, ctx, value)?);
+          Value::Array(
+            (first..buffers.len())
+              .map(|index| serde_json::json!({"$omappBytes": index}))
+              .collect(),
+          )
+        }
+      },
+      7 => bail!("Do not know how to serialize a BigInt"),
+      _ => Value::Null,
+    });
+  }
+  let mut args = Some(Value::Array(args));
+  let result = run(buffers, &mut || {
+    dispatch(&binding, ctx, op, args.take().unwrap_or_default())
+  });
+  if let Role::Renderer(id) = role {
+    report_nodes(&binding, ctx, id);
+  }
+  result
 }
 
 // A page and its preload share a thread and a VM, so a message between them skips Rust: its text goes as the same
@@ -390,7 +346,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
     (Role::Preload(page), Some(Role::Renderer(other))) => page == other,
     _ => false,
   };
-  let Some((destination, receiver)) = jsc::find::<Binding>(|other| {
+  let Some((destination, receiver)) = engine::find::<Binding>(|other| {
     // Values cross only inside one VM.
     local
       && Rc::ptr_eq(&binding.host, &other.host)
@@ -402,26 +358,15 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
   let copies = |from: Ptr, list: Ptr, into: Ptr| -> Result<Ptr> {
     let items: Vec<Ptr> = match api.kind(from, list) {
       5 => payload::input(api, from, list)?
-        .0
         .iter()
-        .map(|bytes| {
-          let item = payload::buffer(api, into, bytes::Bytes::copy_from_slice(bytes));
-          // Values kept in a heap Vec are invisible to JSC's stack scan.
-          unsafe { (api.protect)(into, item) };
-          item
-        })
+        .map(|bytes| payload::buffer(api, into, bytes::Bytes::copy_from_slice(bytes)))
         .collect(),
       _ => Vec::new(),
     };
-    let array = api.array(into, &items);
-    for &item in &items {
-      unsafe { (api.unprotect)(into, item) };
-    }
-    Ok(array)
+    Ok(api.array(into, &items))
   };
-  let sender = api.utf8(destination, binding.role.to_string().as_bytes())?;
   let arguments = [
-    sender,
+    api.make_text(destination, &binding.role.to_string()),
     kind,
     id,
     extra,
@@ -429,28 +374,17 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
     copies(ctx, buffers, destination)?,
   ];
   let hook = receiver.hook(destination, "__omappBridgeReceive")?;
-  let mut error = ptr::null_mut();
-  let result = unsafe {
-    (api.invoke)(
-      destination,
-      hook,
-      ptr::null_mut(),
-      arguments.len(),
-      arguments.as_ptr(),
-      &mut error,
-    )
-  };
-  if !error.is_null() {
-    bail!("{}", api.text(destination, error));
-  }
+  let result = api
+    .invoke(destination, hook, &arguments)
+    .map_err(|error| anyhow::anyhow!("{}", api.text(destination, error)))?;
   // An answer is null, a boolean, or [mode, text, buffers], as `payload::receive` reads it.
   Ok(Some(match api.kind(destination, result) {
-    2 => unsafe { (api.boolean)(ctx, api.to_bool(destination, result)) },
+    2 => result,
     5 => {
-      let item = |index| unsafe { (api.get_index)(destination, result, index, ptr::null_mut()) };
+      let item = |index| api.item(destination, result, index);
       let string = |value| match api.kind(destination, value) {
         4 => value,
-        _ => unsafe { (api.null)(ctx) },
+        _ => value::NULL,
       };
       let answer = [
         string(item(0)),
@@ -459,7 +393,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
       ];
       api.array(ctx, &answer)
     }
-    _ => unsafe { (api.null)(ctx) },
+    _ => value::NULL,
   }))
 }
 
@@ -487,21 +421,8 @@ pub(super) fn dispatch(
   HOST_CALLS.with(|calls| calls.set(calls.get() + 1));
   let values = &args;
   if op == "node.enableCompileCache" {
-    if let Some(cache) = binding.cache.get() {
-      return Ok(json!({"status":2,"directory":cache.directory}));
-    }
-    let root = values[0]
-      .as_str()
-      .context("Expected a compile cache path")?;
-    return Ok(
-      match jsc::cache::CompileCache::open(root.as_ref(), values[1] == true) {
-        Ok(cache) => {
-          let cache = binding.cache.get_or_init(|| cache);
-          json!({"status":1,"directory":cache.directory})
-        }
-        Err(error) => json!({"status":0,"message":error.to_string()}),
-      },
-    );
+    // LightJS compiles functions on their first call, and has no code to keep.
+    return Ok(json!({"status":3}));
   }
   // The file of an asset of the build. In development it is the source file.
   if op == "web.assetPath" {
@@ -510,12 +431,6 @@ pub(super) fn dispatch(
       .as_str()
       .and_then(|name| host.app.assets.get(name));
     return Ok(path.map_or(Value::Null, |path| path.to_string_lossy().into()));
-  }
-  if op == "node.flushCompileCache" {
-    if let Some(cache) = binding.cache.get() {
-      cache.flush(&binding.api);
-    }
-    return Ok(Value::Null);
   }
   if let Some(op) = op.strip_prefix("browser.") {
     anyhow::ensure!(
@@ -624,10 +539,10 @@ pub(super) fn dispatch(
       matches!(role, Role::Main) || values[0]["op"] != "fileIcon",
       "Native desktop APIs require the main process"
     );
-    let data = crate::jsc::payload::slice(&values[1]).transpose()?;
+    let data = crate::engine::payload::slice(&values[1]).transpose()?;
     let (bytes, width, height) = crate::native::image(&values[0], data.unwrap_or_default())?;
     return Ok(serde_json::json!({
-      "data": crate::jsc::payload::write(bytes), "width": width, "height": height
+      "data": crate::engine::payload::write(bytes), "width": width, "height": height
     }));
   }
   if op == "native.window.handle" {
@@ -789,7 +704,7 @@ pub(super) fn dispatch(
         _ => {}
       }
     }
-    let destination = jsc::find::<Binding>(|binding| {
+    let destination = engine::find::<Binding>(|binding| {
       Rc::ptr_eq(host, &binding.host) && target == Some(binding.role)
     });
     if destination.is_none()
@@ -892,11 +807,11 @@ pub(super) fn dispatch(
     file
       .take(end.saturating_sub(start))
       .read_to_end(&mut bytes)?;
-    Ok(crate::jsc::payload::write(bytes))
+    Ok(crate::engine::payload::write(bytes))
   } else if let (Role::Renderer(id), "dom.download") = (role, op) {
     // Main saves the bytes of a blob link, which only the page has, from a temporary file.
     let url = values[0].as_str().context("Expected a URL")?;
-    let file = match crate::jsc::payload::slice(&values[3]).transpose()? {
+    let file = match crate::engine::payload::slice(&values[3]).transpose()? {
       Some(bytes) => {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1078,15 +993,14 @@ fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
     )
   });
   if let Some(created) = created.filter(|&created| created > 0) {
-    // JSC resets this cost only after a full GC.
-    binding.api.add_memory(ctx, created);
+    binding.api.add_memory(created);
   }
 }
 
 fn gpu(binding: &Binding, ctx: Ptr, id: u64, op: &str, args: &[u8]) -> Result<serde_json::Value> {
   let mut host = binding.host.try_borrow_mut().context("Host is busy")?;
   let result = host.gpu(id, op, args);
-  // JSC cannot see GPU memory, so wrappers that own it would wait for an unrelated GC.
+  // The engine cannot see GPU memory, so wrappers that own it would wait for an unrelated GC.
   let bytes = host
     .store
     .try_borrow_mut()
@@ -1096,7 +1010,7 @@ fn gpu(binding: &Binding, ctx: Ptr, id: u64, op: &str, args: &[u8]) -> Result<se
     && bytes > 0
   {
     drop(host);
-    binding.api.add_memory(ctx, bytes as usize);
+    binding.api.add_memory(bytes as usize);
   }
   result
 }

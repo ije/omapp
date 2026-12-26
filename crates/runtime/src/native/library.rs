@@ -65,7 +65,7 @@ pub(crate) fn set_dev_path(path: std::path::PathBuf) {
   let _ = DEV.set(path);
 }
 
-// Like JavaScriptCore, the library only loads from the app, never from the environment. It is never unloaded,
+// Like LightJs, the library only loads from the app, never from the environment. It is never unloaded,
 // because its threads may outlive every page and device.
 // `missing` ends the error text when the file is not there.
 pub(crate) fn load(

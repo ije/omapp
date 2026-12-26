@@ -313,7 +313,7 @@ fn avif_rejects_corrupt_data_and_respects_limits() {
 
 #[test]
 fn svg_and_bundled_images_load_through_the_host() {
-  use omapp_runtime::{host::Host, jsc::Role, render::Page};
+  use omapp_runtime::{engine::Role, host::Host, render::Page};
   use std::io::Write;
   let mut doc = Document::parse("<body><img></body>");
   let mut state = omapp_runtime::render::PageState::default();
@@ -407,9 +407,9 @@ fn svg_and_bundled_images_load_through_the_host() {
 #[test]
 fn native_images_decode_and_encode() {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   let result = engine.eval(

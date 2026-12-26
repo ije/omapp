@@ -1,4 +1,4 @@
-use crate::jsc::Role;
+use crate::engine::Role;
 use anyhow::{Context, Result, bail, ensure};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use libsqlite3_sys as ffi;
@@ -747,11 +747,11 @@ impl State {
             let data = ffi::sqlite3_serialize(database.0, schema.as_ptr(), &mut size, 0);
             if data.is_null() {
               ensure!(size == 0, "Cannot serialize the database");
-              return Ok(crate::jsc::payload::write(Vec::new()));
+              return Ok(crate::engine::payload::write(Vec::new()));
             }
             let bytes = std::slice::from_raw_parts(data, size as usize).to_vec();
             ffi::sqlite3_free(data.cast());
-            Ok(crate::jsc::payload::write(bytes))
+            Ok(crate::engine::payload::write(bytes))
           }
           _ => {
             let bytes = crate::node::bytes(&args[2])?;
@@ -998,7 +998,7 @@ impl State {
                     if text {
                       serde_json::to_writer(&mut out, &String::from_utf8_lossy(bytes))?;
                     } else {
-                      let marker = json!({"blob": crate::jsc::payload::write(bytes.to_vec())});
+                      let marker = json!({"blob": crate::engine::payload::write(bytes.to_vec())});
                       serde_json::to_writer(&mut out, &marker)?;
                       markers.resize(index as usize, Value::Null);
                       markers.push(marker);
@@ -1026,7 +1026,7 @@ impl State {
               json!({"rows": blobs})
             };
             Ok((
-              crate::jsc::payload::raw(String::from_utf8(out)?, tree),
+              crate::engine::payload::raw(String::from_utf8(out)?, tree),
               rows,
             ))
           })();

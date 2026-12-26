@@ -578,7 +578,7 @@ pub(super) fn scan(args: &Value) -> Result<Value> {
     walker.walk(true)?
   };
   Ok(if args[3] == true {
-    crate::jsc::payload::write(output.into_bytes())
+    crate::engine::payload::write(output.into_bytes())
   } else {
     Value::String(output)
   })

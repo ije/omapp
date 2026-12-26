@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{
   cell::RefCell,
@@ -21,7 +21,7 @@ const CLONE_CASES: &str = r"
 ";
 
 fn run(source: &str) {
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
   engine.eval(&format!("globalThis.result='pending';(async()=>{{{source}}})().then(()=>result='ok',e=>result=String(e)+'\\n'+e.stack);"),"compatibility").unwrap();
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
@@ -471,7 +471,7 @@ fn node_stream_helpers_match_node() {
 
 #[test]
 fn bridge_preload_calls_main_and_publishes_events() {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -539,7 +539,7 @@ fn bridge_preload_calls_main_and_publishes_events() {
 #[test]
 fn bridge_clones_files_and_preload_reads_dropped_paths() {
   omapp_runtime::host::context::expose_hooks();
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -627,7 +627,7 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
 
 #[test]
 fn bridge_capabilities_failures_and_closed_contexts() {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -733,7 +733,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
 }
 
 fn contexts() -> (Rc<RefCell<Host>>, JsContext, JsContext) {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -911,7 +911,7 @@ fn context_bridge_exposes_late_values_promises_and_the_page_dom() {
       "test",
     )
     .unwrap();
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   preload.eval(r#"
         const {contextBridge, ipcRenderer} = __omapp;
         contextBridge.exposeInMainWorld('early', { ready: Promise.resolve(5), fail: () => { throw new TypeError('preload boom'); }, later: () => Promise.reject(new RangeError('no')) });
@@ -959,7 +959,7 @@ fn renderer_cannot_forge_native_worker_requests() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   page.eval(r#"
         (()=>{
             const original=JSON.stringify;
@@ -1020,12 +1020,7 @@ fn pages_share_one_shared_worker() {
     );
   }
   let open = |id| {
-    let page = JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      host.clone(),
-      Role::Renderer(id),
-    )
-    .unwrap();
+    let page = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(id)).unwrap();
     page.eval(&format!(r#"
             globalThis.replies=[];
             globalThis.source='let count=0;const all=[];onconnect=e=>{{const port=e.ports[0];all.push(port);port.onmessage=m=>port.postMessage(m.data===\'open\'?[all.filter(p=>!p._closed).length]:[new TextDecoder().decode(m.data),++count,name,typeof process,e.source===port,new Uint8Array([count])])}}';
@@ -1093,7 +1088,7 @@ fn page_websockets_take_no_options_object() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   assert_eq!(page.eval("[{protocols:['p']},{headers:{a:'b'}}].map(options=>{try{new WebSocket('ws://127.0.0.1:9/',options);return 'opened'}catch(e){return e.name+' '+(e instanceof DOMException)}}).join()", "test").unwrap(), "SyntaxError true,SyntaxError true");
 }
 
@@ -1108,7 +1103,7 @@ fn page_websocket_follows_chrome_without_a_connection() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let result = page
     .eval(
       r#"(() => {
@@ -1144,7 +1139,7 @@ fn page_streams_follow_chrome_for_their_shape() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let result = page
     .eval(
       r#"(() => {
@@ -1178,7 +1173,7 @@ fn page_workers_from_strings_need_js_execute() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   assert_eq!(page.eval("[`data:text/javascript,postMessage(1)`,URL.createObjectURL(new Blob(['postMessage(1)']))].map(url=>{try{new Worker(url);return 'started'}catch(e){return e.name}}).join()", "test").unwrap(), "SecurityError,SecurityError");
 }
 
@@ -1213,7 +1208,7 @@ fn messages_with_many_buffers_cross_the_bridge() {
     preload.tick().unwrap();
   }
   assert_eq!(preload.eval("sent", "test").unwrap(), "100000");
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   assert_eq!(
     page
       .eval(
@@ -1227,7 +1222,7 @@ fn messages_with_many_buffers_cross_the_bridge() {
 
 #[test]
 fn page_and_preload_in_one_vm_clone_values_into_their_own_realm() {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -1273,7 +1268,7 @@ fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
   omapp_runtime::host::context::expose_hooks();
   let (host, _main, preload) = contexts();
   preload.eval("globalThis.errors=[];__omapp.contextBridge.exposeInMainWorld('early',1);try{__omapp.contextBridge.exposeInMainWorld('early',2)}catch(e){errors.push(e.message)}", "test").unwrap();
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   page.eval("globalThis.released=[];const receive=__omappBridgeReceive;__omappBridgeReceive=(...message)=>{if(message[1]==='release')released.push(...JSON.parse(message[4]).p);return receive(...message)};", "test").unwrap();
   preload.eval(r#"
         const {contextBridge} = __omapp;
@@ -2042,7 +2037,7 @@ fn node_fs_watchers_share_one_thread_and_route_events() {
   };
   let dir = tempfile::tempdir().unwrap();
   let root = serde_json::to_string(dir.path()).unwrap();
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
   let before = threads();
   engine
     .eval(&format!("const {{fs,path}}=__omapp;globalThis.folders=Array.from({{length:300}},(_,i)=>{{const folder=path.join({root},'d'+i);fs.mkdirSync(folder);return fs.watch(folder);}});"), "watch")
@@ -3080,14 +3075,14 @@ fn worker_messages_ports_and_listener_errors() {
 
 #[test]
 fn async_atomic_waits_use_the_host_deadline() {
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
   engine.eval(
     "globalThis.cells = new Int32Array(new SharedArrayBuffer(4)); Atomics.waitAsync(cells, 0, 0, 60000);",
     "atomics",
   ).unwrap();
   assert!((30_000..=60_000).contains(&engine.tick().unwrap()));
   {
-    let other = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+    let other = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
     assert_eq!(other.tick().unwrap(), -1);
     other
       .eval(
@@ -3430,7 +3425,7 @@ fn page_web_crypto_follows_chrome() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   page
     .eval(
       r#"globalThis.result = 'pending';
@@ -3485,7 +3480,7 @@ fn page_messaging_follows_chrome_without_a_worker() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let result = page
     .eval(
       r#"(() => {
@@ -3525,7 +3520,7 @@ fn page_fetch_classes_follow_chrome() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let result = page
     .eval(
       r#"(() => {
@@ -3563,7 +3558,7 @@ fn page_url_blob_and_text_codecs_follow_chrome() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   let result = page
     .eval(
       r#"(() => {
@@ -3598,7 +3593,7 @@ fn page_events_timers_console_and_performance_follow_chrome() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   // Chrome has `isTrusted` as an own property of each event, and no own `stack` of a DOMException.
   let result = page
     .eval(

@@ -452,7 +452,7 @@ pub(crate) fn download_later(
 pub(crate) fn drain(
   events: &mut Vec<Value>,
   id: u64,
-  receiver: &mut Receiver<crate::jsc::payload::Payload>,
+  receiver: &mut Receiver<crate::engine::payload::Payload>,
   last: &[&str],
 ) -> Option<bool> {
   for _ in 0..64 {
@@ -474,7 +474,7 @@ pub(crate) fn drain(
 }
 
 pub(crate) fn bytes(value: &Value) -> Result<Vec<u8>> {
-  if let Some(bytes) = crate::jsc::payload::read(value) {
+  if let Some(bytes) = crate::engine::payload::read(value) {
     return bytes.map(Vec::from);
   }
   Ok(match value.as_str() {
@@ -908,7 +908,7 @@ impl tower_service::Service<hyper::Uri> for Connector {
 }
 
 struct Fetch {
-  events: Receiver<crate::jsc::payload::Payload>,
+  events: Receiver<crate::engine::payload::Payload>,
   demand: Sender<()>,
   upload: Sender<Option<bytes::Bytes>>,
   task: tokio::task::JoinHandle<()>,
@@ -921,7 +921,7 @@ impl Drop for Fetch {
 }
 
 pub struct State {
-  role: crate::jsc::Role,
+  role: crate::engine::Role,
   // Set by other contexts when they queue a storage event or a channel message for this one.
   pub(crate) events: Arc<std::sync::atomic::AtomicBool>,
   platform: platform::State,
@@ -937,20 +937,20 @@ pub struct State {
   assets: std::sync::Arc<HashMap<String, std::path::PathBuf>>,
   // Files of the app that the blocking pool has read for `fetch()`.
   reads: (
-    std::sync::mpsc::Sender<crate::jsc::payload::Payload>,
-    std::sync::mpsc::Receiver<crate::jsc::payload::Payload>,
+    std::sync::mpsc::Sender<crate::engine::payload::Payload>,
+    std::sync::mpsc::Receiver<crate::engine::payload::Payload>,
   ),
   canceled: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
   // Results of crypto work that runs on the blocking pool.
   jobs: (
-    std::sync::mpsc::Sender<crate::jsc::payload::Payload>,
-    std::sync::mpsc::Receiver<crate::jsc::payload::Payload>,
+    std::sync::mpsc::Sender<crate::engine::payload::Payload>,
+    std::sync::mpsc::Receiver<crate::engine::payload::Payload>,
   ),
 }
 
 impl State {
   pub(crate) fn new(
-    role: crate::jsc::Role,
+    role: crate::engine::Role,
     assets: std::sync::Arc<HashMap<String, std::path::PathBuf>>,
     run_worker: worker::Run,
   ) -> Self {
@@ -994,13 +994,13 @@ impl State {
           return Ok(Value::Null);
         };
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= 256 << 10) {
-          return Ok(std::fs::read(&path).map_or(Value::Null, crate::jsc::payload::write));
+          return Ok(std::fs::read(&path).map_or(Value::Null, crate::engine::payload::write));
         }
         self.next_id += 1;
         let (id, sender, wake) = (
           self.next_id,
           self.reads.0.clone(),
-          crate::jsc::Waker::current(),
+          crate::engine::Waker::current(),
         );
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.canceled.insert(id, cancel.clone());
@@ -1009,7 +1009,7 @@ impl State {
           let data = (!canceled()).then(|| std::fs::read(path).ok()).flatten();
           let event = match data.filter(|_| !canceled()) {
             Some(data) => {
-              crate::jsc::payload::Payload::with_bytes(json!({"id": id}), "bytes", data)
+              crate::engine::payload::Payload::with_bytes(json!({"id": id}), "bytes", data)
             }
             None => json!({"id": id}).into(),
           };
@@ -1079,7 +1079,8 @@ impl State {
               | "expect"
           ) && !name.starts_with("proxy-")
         });
-        if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = self.role
+        if let crate::engine::Role::Preload(window) | crate::engine::Role::Renderer(window) =
+          self.role
           && !headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
@@ -1112,7 +1113,7 @@ impl State {
         let length = args[0]["length"].as_u64();
         // XHR reports upload progress: a body in memory goes in parts, and each part that hyper takes is an event.
         let progress = args[0]["progress"] == true;
-        let wake = crate::jsc::Waker::current();
+        let wake = crate::engine::Waker::current();
         // The names of the request in devtools and in `webRequest`.
         let (label, kind) = match kind {
           Some("xhr") => ("xhr", "xhr"),
@@ -1242,7 +1243,7 @@ impl State {
                                 let done = buffer.is_empty();
                                 ensure!(!done || zstd.as_ref().is_none_or(|zstd| zstd.1 || !zstd.3), "Incomplete Zstd data");
                                 crate::native::devtools::update(record, |request| if done { request.end(None) } else { request.received(&buffer) });
-                                let event = if done { json!({"kind": "done"}).into() } else { crate::jsc::payload::Payload::with_bytes(json!({"kind":"chunk"}), "bytes", std::mem::take(&mut buffer)) };
+                                let event = if done { json!({"kind": "done"}).into() } else { crate::engine::payload::Payload::with_bytes(json!({"kind":"chunk"}), "bytes", std::mem::take(&mut buffer)) };
                                 if events_tx.send(event).await.is_err() { break; }
                                 wake.wake();
                                 if done { break; }
@@ -1310,7 +1311,7 @@ impl State {
           && let Err(mpsc::error::TrySendError::Closed(())) = fetch.demand.try_send(())
         {
           // The task ended before this read, and its last event waits unread: poll again.
-          crate::jsc::Waker::current().wake();
+          crate::engine::Waker::current().wake();
         }
         Ok(Value::Null)
       }
@@ -1341,12 +1342,12 @@ impl State {
       // Main sets the user agent of a window, or with no window the one of the app. A page reads its own.
       "userAgent" => {
         let window = match self.role {
-          crate::jsc::Role::Main => args[0].as_u64(),
-          crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) => {
+          crate::engine::Role::Main => args[0].as_u64(),
+          crate::engine::Role::Preload(window) | crate::engine::Role::Renderer(window) => {
             Some(worker::window().unwrap_or(window))
           }
         };
-        if let (crate::jsc::Role::Main, Some(agent)) = (self.role, args[1].as_str()) {
+        if let (crate::engine::Role::Main, Some(agent)) = (self.role, args[1].as_str()) {
           AGENTS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1357,7 +1358,7 @@ impl State {
       }
       // Main can set the proxy rules. Gives the proxy of a URL in the form of a PAC result.
       "proxy" => {
-        if let (crate::jsc::Role::Main, Some(config)) = (self.role, args[1].as_object()) {
+        if let (crate::engine::Role::Main, Some(config)) = (self.role, args[1].as_object()) {
           let rules = proxy_rules(config)?;
           *RULES
             .lock()
@@ -1385,19 +1386,19 @@ impl State {
           .as_str()
           .context("Expected crypto operation")?
           .to_owned();
-        let input = crate::jsc::payload::Payload::snapshot(Value::Array(
+        let input = crate::engine::payload::Payload::snapshot(Value::Array(
           args.as_array().map_or(&[][..], |args| &args[1..]).to_vec(),
         ));
         self.next_id += 1;
         let (id, sender, wake) = (
           self.next_id,
           self.jobs.0.clone(),
-          crate::jsc::Waker::current(),
+          crate::engine::Waker::current(),
         );
         crate::node::blocking(move || {
-          let crate::jsc::payload::Payload { value, buffers } = input;
+          let crate::engine::payload::Payload { value, buffers } = input;
           let mut failure = None;
-          let mut result = crate::jsc::payload::Payload::capture(buffers, || {
+          let mut result = crate::engine::payload::Payload::capture(buffers, || {
             crypto::call(&op, &value).unwrap_or_else(|error| {
               failure = Some(format!("{error:#}"));
               Value::Null
@@ -1418,7 +1419,7 @@ impl State {
           .jobs
           .1
           .try_iter()
-          .map(crate::jsc::payload::Payload::into_value)
+          .map(crate::engine::payload::Payload::into_value)
           .collect::<Vec<_>>()
       )),
       "cpus" => Ok(

@@ -1,7 +1,7 @@
 #[cfg(unix)]
 #[test]
 fn native_addons_values_callbacks_and_contexts() {
-  use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
   use std::{cell::RefCell, process::Command, rc::Rc};
   let dir = tempfile::tempdir().unwrap();
   let library = dir.path().join("addon.node");
@@ -34,12 +34,8 @@ fn native_addons_values_callbacks_and_contexts() {
         .native_modules
         .insert("fixture/second.node".into(), second.clone());
     });
-    let engine = JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      Rc::new(RefCell::new(host)),
-      role,
-    )
-    .unwrap();
+    let engine =
+      JsContext::new(LightJs::load().unwrap(), Rc::new(RefCell::new(host)), role).unwrap();
     engine.eval(include_str!("napi.js"), "napi-test").unwrap();
     assert_eq!(engine.eval("napiPromise", "test").unwrap(), "true");
     assert_eq!(
@@ -169,7 +165,7 @@ fn native_addons_values_callbacks_and_contexts() {
         .insert("fixture/addon.node".into(), library.clone())
     });
     JsContext::new(
-      JavaScriptCore::load().unwrap(),
+      LightJs::load().unwrap(),
       Rc::new(RefCell::new(host)),
       Role::Main,
     )
@@ -204,7 +200,7 @@ fn native_addons_values_callbacks_and_contexts() {
     },
   );
   let renderer = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(host)),
     Role::Renderer(1),
   )

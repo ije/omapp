@@ -256,12 +256,6 @@ fn main() {
     (workers.into_iter()).fold(0u64, |sum, worker| sum.wrapping_add(worker.join().unwrap()))
   });
   println!("cargo:rustc-env=OMAPP_RUNTIME_SCRIPTS={scripts:016x}");
-  let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
-  let directory = root.join(format!("../../target/bun-jsc/{target}-{arch}"));
-  println!(
-    "cargo:rustc-env=OMAPP_JSC_BUILD_DIR={}",
-    directory.display()
-  );
   if target == "macos" {
     cc::Build::new()
       .file(root.join("native/desktop.m"))

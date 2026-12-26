@@ -36,7 +36,7 @@ pub(crate) fn register(controls: &std::cell::RefCell<Controls>, id: usize) {
     controls.shown.insert(id, (controls.next, 0));
   }
   if controls.sink.is_none() {
-    let (events, waker) = (controls.events.clone(), crate::jsc::Waker::current());
+    let (events, waker) = (controls.events.clone(), crate::engine::Waker::current());
     controls.sink = Some(Arc::new(move |event| {
       events
         .lock()

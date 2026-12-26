@@ -125,7 +125,7 @@ impl State {
           !finish || *ended || read > 0 || !output.is_empty(),
           "Incomplete compressed data"
         );
-        Ok(json!({"read": read, "bytes": crate::jsc::payload::write(output), "done": *ended}))
+        Ok(json!({"read": read, "bytes": crate::engine::payload::write(output), "done": *ended}))
       }
       "compression.close" => {
         self

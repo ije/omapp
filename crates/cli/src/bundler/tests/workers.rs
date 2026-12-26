@@ -86,9 +86,9 @@ fn import_meta_url_in_modules_and_templates() {
         "#).unwrap();
   for production in [false, true] {
     for (realm, role) in [
-      (Realm::Main, omapp_runtime::jsc::Role::Main),
-      (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
-      (Realm::Renderer, omapp_runtime::jsc::Role::Renderer(1)),
+      (Realm::Main, omapp_runtime::engine::Role::Main),
+      (Realm::Preload, omapp_runtime::engine::Role::Preload(1)),
+      (Realm::Renderer, omapp_runtime::engine::Role::Renderer(1)),
     ] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
       let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
@@ -101,7 +101,7 @@ fn import_meta_url_in_modules_and_templates() {
         },
       );
       let engine = omapp_runtime::host::context::JsContext::new(
-        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        omapp_runtime::engine::LightJs::load().unwrap(),
         host,
         role,
       )
@@ -149,9 +149,9 @@ fn import_meta_url_preserves_non_utf8_paths() {
     )
     .unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -234,9 +234,9 @@ fn bundled_workers_and_dynamic_imports_in_production() {
     fs::write(&entry,"import {Worker} from 'node:worker_threads'; const feature=await import('fixture/features/example'); let matched;matched??=/Mac/.test('Mac');if(feature.answer!==42||!matched)throw Error('package or regexp'); const dynamic=await import('./value'); if(dynamic.value!==42||!import.meta.url.endsWith('/app.ts'))throw Error('module '+JSON.stringify(dynamic)+' url '+import.meta.url); const worker=new Worker(new URL('./worker.ts',import.meta.url)); const value=await new Promise((resolve,reject)=>{worker.on('message',resolve);worker.on('error',reject)}); if(value!==42)throw Error('worker'); await worker.terminate(); globalThis.result='ok';").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     if let Err(error) = engine.load_bundle(&files, "app.js") {
@@ -420,9 +420,9 @@ if (threads.isMainThread) {
       "production={production}"
     );
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -577,7 +577,7 @@ if (threads.isMainThread) {
 
 #[test]
 fn page_workers_and_chunks_load_from_bundled_scripts() {
-  use omapp_runtime::{host::Host, jsc::Role, render::Page};
+  use omapp_runtime::{engine::Role, host::Host, render::Page};
   let dir = tempfile::tempdir().unwrap();
   fs::write(
         dir.path().join("worker.ts"),
@@ -617,7 +617,7 @@ fn page_workers_and_chunks_load_from_bundled_scripts() {
       },
     );
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       host,
       Role::Renderer(1),
     )
@@ -652,9 +652,9 @@ fn import_meta_filename_and_dirname_follow_node() {
   fs::write(&entry, "globalThis.result = typeof import.meta.filename === 'string' ? JSON.stringify([import.meta.filename === globalThis.__omapp.url.fileURLToPath(import.meta.url), import.meta.dirname === globalThis.__omapp.path.dirname(import.meta.filename), import.meta.filename]) : typeof import.meta.dirname;").unwrap();
   for production in [false, true] {
     for (realm, role) in [
-      (Realm::Main, omapp_runtime::jsc::Role::Main),
-      (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
-      (Realm::Renderer, omapp_runtime::jsc::Role::Renderer(1)),
+      (Realm::Main, omapp_runtime::engine::Role::Main),
+      (Realm::Preload, omapp_runtime::engine::Role::Preload(1)),
+      (Realm::Renderer, omapp_runtime::engine::Role::Renderer(1)),
     ] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
       let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
@@ -667,7 +667,7 @@ fn import_meta_filename_and_dirname_follow_node() {
         },
       );
       let engine = omapp_runtime::host::context::JsContext::new(
-        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        omapp_runtime::engine::LightJs::load().unwrap(),
         host,
         role,
       )
@@ -754,7 +754,7 @@ fn shared_workers_bundle_their_scripts() {
 
 #[test]
 fn import_scripts_runs_app_files_as_classic_scripts_in_workers() {
-  use omapp_runtime::{host::Host, jsc::Role, render::Page};
+  use omapp_runtime::{engine::Role, host::Host, render::Page};
   let dir = tempfile::tempdir().unwrap();
   fs::write(
     dir.path().join("lib.ts"),
@@ -788,7 +788,7 @@ fn import_scripts_runs_app_files_as_classic_scripts_in_workers() {
       },
     );
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       host,
       Role::Renderer(1),
     )

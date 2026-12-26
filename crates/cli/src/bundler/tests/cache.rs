@@ -19,9 +19,9 @@ fn watch_cache_reuses_modules_with_stable_ids() {
   let cache = Rc::new(Cache::default());
   let run = |files: &BBTreeMap<String, String>| {
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(files, "app.js").unwrap();
@@ -189,9 +189,9 @@ fn watch_cache_reparses_modules_whose_optional_dependency_is_gone() {
     )
     .unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();

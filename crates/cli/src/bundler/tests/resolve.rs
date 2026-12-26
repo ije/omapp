@@ -19,9 +19,9 @@ fn export_conditions_keep_order_and_accept_arrays() {
   .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -56,9 +56,9 @@ fn package_loaders_transform_files_with_source_maps() {
       )
       .unwrap();
       let engine = omapp_runtime::host::context::JsContext::new(
-        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        omapp_runtime::engine::LightJs::load().unwrap(),
         Rc::default(),
-        omapp_runtime::jsc::Role::Main,
+        omapp_runtime::engine::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "app.js").unwrap();
@@ -583,9 +583,9 @@ fn resolves_dotted_files_package_imports_browser_fields_and_type_only_imports() 
     )
     .unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -645,9 +645,9 @@ fn app_imports_map_bare_specifiers_in_dependencies() {
   let entry = dir.path().join("app.ts");
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -699,9 +699,9 @@ fn tsconfig_paths_and_css_package_exports() {
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert!(files["index.html"].contains(".kit{color:red}"));
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -788,9 +788,9 @@ fn package_folders_css_packages_and_asset_urls() {
     serde_json::from_str(&files["assets.json"]).unwrap();
   assert_eq!(assets.len(), 2);
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -871,9 +871,9 @@ fn http_imports_download_with_the_feature() {
       );
     }
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -964,8 +964,7 @@ fn node_env_matches_nested_exports_in_loaders_and_pages() {
       Some(cache.clone()),
     )
     .unwrap();
-    let engine =
-      JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+    let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
     assert_eq!(
       engine.eval("result", "test").unwrap(),
@@ -1002,9 +1001,9 @@ fn export_conditions_follow_the_build_mode_and_module() {
   for (production, expected) in [(false, "true:module:true"), (true, "false:module:true")] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1047,9 +1046,9 @@ fn browser_field_maps_files_and_modules_in_page_code() {
     for production in [false, true] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
       let engine = omapp_runtime::host::context::JsContext::new(
-        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        omapp_runtime::engine::LightJs::load().unwrap(),
         Rc::default(),
-        omapp_runtime::jsc::Role::Main,
+        omapp_runtime::engine::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "test").unwrap();
@@ -1108,9 +1107,9 @@ fn tsconfig_extends_packages_and_arrays_and_sets_jsx_and_classes() {
     )
     .unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1243,9 +1242,9 @@ fn production_source_maps_point_to_source_lines() {
       .contains_key("app.js.map")
   );
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   let mut app = files.clone();
@@ -1418,9 +1417,9 @@ fn browser_field_holds_after_rebuilds_and_in_the_app_package() {
     )
     .unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(
-      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      omapp_runtime::engine::LightJs::load().unwrap(),
       Rc::default(),
-      omapp_runtime::jsc::Role::Main,
+      omapp_runtime::engine::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "test").unwrap();
@@ -1512,9 +1511,9 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
 
 fn run_main(files: &BBTreeMap<String, String>, expression: &str) -> String {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(files, "app.js").unwrap();
@@ -1896,10 +1895,14 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
     ],
   );
   for (realm, role, expected) in [
-    (Realm::Main, omapp_runtime::jsc::Role::Main, "exports:named"),
+    (
+      Realm::Main,
+      omapp_runtime::engine::Role::Main,
+      "exports:named",
+    ),
     (
       Realm::Renderer,
-      omapp_runtime::jsc::Role::Renderer(1),
+      omapp_runtime::engine::Role::Renderer(1),
       "default:named",
     ),
   ] {
@@ -1923,7 +1926,7 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
         },
       );
       let engine = omapp_runtime::host::context::JsContext::new(
-        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        omapp_runtime::engine::LightJs::load().unwrap(),
         host,
         role,
       )
@@ -2093,9 +2096,9 @@ fn a_package_imports_itself_by_its_name_with_its_own_tsconfig() {
   )
   .unwrap();
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();

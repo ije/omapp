@@ -1,4 +1,4 @@
-use crate::{bundle::Bundle, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use crate::{bundle::Bundle, engine::LightJs, engine::Role, host::Host, host::context::JsContext};
 use anyhow::{Context, Result};
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
 
@@ -17,7 +17,7 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   let source = match bundle.scripts.remove(name) {
     Some(source) => source,
     // `omapp run` gives the main module of the app.
-    None if name == "app.js" => crate::jsc::script_source(&bundle.files, true).into(),
+    None if name == "app.js" => crate::engine::script_source(&bundle.files, true).into(),
     None => match bundle.files.remove(name) {
       Some(source) => source.into(),
       // A script on disk, as the executable of Electron runs it.
@@ -32,14 +32,14 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   };
   drop(bundle.files.remove("app.js"));
   let (wake, wakes) = mpsc::channel();
-  crate::jsc::Waker::install(move || {
+  crate::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let host = Rc::new(RefCell::new(Host {
     argv: Some(argv),
     ..Host::new(crate::bundle::AppInfo::new(&mut bundle, &package, false)?)
   }));
-  let engine = JsContext::new(JavaScriptCore::load()?, host, Role::Main)?;
+  let engine = JsContext::new(LightJs::load()?, host, Role::Main)?;
   engine.eval(
     "Object.defineProperty(globalThis, 'require', { value: globalThis.__omapp.module.createRequire(), writable: true, configurable: true });",
     "omapp:node",

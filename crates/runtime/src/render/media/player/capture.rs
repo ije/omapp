@@ -1,6 +1,6 @@
 // Reads the audio input devices for the pages.
 use super::lock;
-use crate::jsc::Waker;
+use crate::engine::Waker;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::{

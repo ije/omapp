@@ -29,8 +29,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       // Node.js takes `{ name, cause }` in place of the name.
       if (options) name = options.name;
       exceptions.set(self, { message: message === undefined ? '' : `${message}`, name: name === undefined ? 'Error' : `${name}` });
-      // JavaScriptCore adds `line`, `column` and `sourceURL` with the stack. Chrome has none of them.
-      Error.captureStackTrace(self, new.target); delete self.line; delete self.column; delete self.sourceURL;
+      Error.captureStackTrace(self, new.target);
       if (options && 'cause' in options) Object.defineProperty(self, 'cause', { value: options.cause, writable: true, configurable: true });
       return self;
     }

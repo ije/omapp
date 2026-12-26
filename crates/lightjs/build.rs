@@ -27,6 +27,8 @@ fn main() {
   build
     .compiler("clang")
     .include(root.join("include"))
+    // `.incbin` paths start at the root.
+    .include(&root)
     .opt_level_str("s")
     .debug(false)
     .warnings(false)

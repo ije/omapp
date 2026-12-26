@@ -33,7 +33,7 @@ pub fn run() -> Result<i32> {
     Err(error) => report(Some(false), "runtime", format!("{error:#}")),
   }
   let runtime = runtime.canonicalize().unwrap_or(runtime);
-  match omapp_runtime::jsc::library_path(&runtime, os) {
+  match omapp_runtime::engine::library_path(&runtime, os) {
     Ok(path) => match load(&path) {
       Ok(()) => report(Some(true), "JavaScriptCore", path.display().to_string()),
       Err(error) => report(Some(false), "JavaScriptCore", error.to_string()),

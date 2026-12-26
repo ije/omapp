@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{
   cell::RefCell,
@@ -20,7 +20,7 @@ fn canvas_identity_and_webgl_errors() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval(r#"
         const parsed = document.getElementById('parsed');
         const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
@@ -65,12 +65,7 @@ fn page_on(html: &str, virtual_gpu: bool) -> Option<(Rc<RefCell<Host>>, JsContex
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   // Without a GPU adapter, the test is skipped.
   let gpu = host
     .borrow()
@@ -131,7 +126,7 @@ fn present(host: &RefCell<Host>, node: usize) -> Arc<renderer::RenderImage> {
 #[test]
 fn bitmaps_upload_and_offscreen_canvases_draw() {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let Some((host, engine)) = page_on(

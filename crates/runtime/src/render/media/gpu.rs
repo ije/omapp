@@ -24,7 +24,7 @@ static HOST: Host = Host {
 };
 
 extern "C" fn read(index: usize, length: *mut usize) -> *const u8 {
-  let Some((bytes, size)) = crate::jsc::payload::get(index) else {
+  let Some((bytes, size)) = crate::engine::payload::get(index) else {
     return std::ptr::null();
   };
   unsafe { *length = size };
@@ -32,21 +32,21 @@ extern "C" fn read(index: usize, length: *mut usize) -> *const u8 {
 }
 
 extern "C" fn write(bytes: *const u8, length: usize) -> usize {
-  crate::jsc::payload::write(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())["$omappBytes"]
+  crate::engine::payload::write(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())["$omappBytes"]
         .as_u64()
         .map_or(usize::MAX, |index| index as usize)
 }
 
 pub(crate) extern "C" fn waker() -> *mut c_void {
-  Box::into_raw(Box::new(crate::jsc::Waker::current())).cast()
+  Box::into_raw(Box::new(crate::engine::Waker::current())).cast()
 }
 
 pub(crate) extern "C" fn wake(waker: *mut c_void) {
-  unsafe { &*waker.cast::<crate::jsc::Waker>() }.wake();
+  unsafe { &*waker.cast::<crate::engine::Waker>() }.wake();
 }
 
 pub(crate) extern "C" fn drop_waker(waker: *mut c_void) {
-  drop(unsafe { Box::from_raw(waker.cast::<crate::jsc::Waker>()) });
+  drop(unsafe { Box::from_raw(waker.cast::<crate::engine::Waker>()) });
 }
 
 thread_local! {
@@ -56,11 +56,11 @@ thread_local! {
 }
 
 // The GPU library wakes the thread that made the waker through it.
-type GpuWaker = (crate::jsc::Waker, Arc<AtomicU32>);
+type GpuWaker = (crate::engine::Waker, Arc<AtomicU32>);
 
 extern "C" fn gpu_waker() -> *mut c_void {
   let ready = READY.with(Arc::clone);
-  Box::into_raw(Box::new((crate::jsc::Waker::current(), ready))).cast()
+  Box::into_raw(Box::new((crate::engine::Waker::current(), ready))).cast()
 }
 
 extern "C" fn gpu_wake(waker: *mut c_void) {
@@ -294,7 +294,7 @@ impl Drop for Gpu {
 #[cfg(test)]
 mod tests {
   use crate::{
-    dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role,
+    dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext,
     render::Page,
   };
   use std::{cell::RefCell, rc::Rc};
@@ -309,12 +309,7 @@ mod tests {
         ..Default::default()
       },
     );
-    let engine = JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      host.clone(),
-      Role::Renderer(1),
-    )
-    .unwrap();
+    let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
     // Without a GPU adapter, the test is skipped.
     let gpu = host
       .borrow()

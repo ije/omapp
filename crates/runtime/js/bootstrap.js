@@ -61,9 +61,8 @@
     const methods = {
       log: print('log'), info: print('info'), warn: print('warn'), error: print('error'), debug: print('debug'),
       trace: (...args) => {
-        // Node.js contexts have V8's stack form, with an "Error" line. Pages have JavaScriptCore's form.
-        const stack = String(new Error().stack ?? '').split('\n'), v8 = stack[0] === 'Error';
-        write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${stack.slice(v8 ? 2 : 1).map(line => v8 ? line : '    ' + line).join('\n')}`);
+        const stack = String(new Error().stack ?? '').split('\n');
+        write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${stack.slice(2).join('\n')}`);
       },
       dir: (value, options) => write('log', inspect(value, options)), dirxml: print('log'),
       assert: (condition, ...data) => { if (condition) return; if (typeof data[0] === 'string') data[0] = 'Assertion failed: ' + data[0]; else data.unshift('Assertion failed'); write('error', formatWithOptions({}, ...data)); },
@@ -595,8 +594,9 @@
   internal.__omappAlive = () => {
     return refs > 0 || ticks.length > 0 || held > 0 || pollWeb.pending() || !!servers?.pending() || internal.__omappPending();
   };
-  // JavaScriptCore's own ShadowRealm needs a hook that its API globals lack, so a realm is a bare global of this VM.
-  if (!disabled.has('jsExecute')) {
+  // The engine's own ShadowRealm has no module loader, so a realm is a bare global of this VM.
+  if (disabled.has('jsExecute')) delete globalThis.ShadowRealm;
+  else {
     const text = error => { try { return String(error?.message ?? error); } catch { return 'Unknown error'; } };
     const realms = new WeakMap();
     globalThis.ShadowRealm = class ShadowRealm {
@@ -684,13 +684,6 @@
     bridge.ipcRenderer.postMessage = () => { throw new Error('A Rust main takes no ipcRenderer.postMessage()'); };
   }
   globalThis.global = globalThis;
-  // As in Node.js, errors have V8's stack form. Error.prepareStackTrace gets call sites made from its frame lines.
-  codec.errorStackPrepare((error, frames) => Error.prepareStackTrace(error, frames.split('\n').slice(1).map(line => {
-    const [, async, construct, name, place = line.slice(7)] = /^ {4}at (async )?(new )?(.*?) \((.*)\)$/.exec(line) ?? [];
-    const [, file, row, column] = /^(.*?)(?::(\d+):(\d+))?$/.exec(place), known = file !== '<anonymous>';
-    return { getThis: () => undefined, getTypeName: () => null, getFunction: () => undefined, getFunctionName: () => name ?? null, getMethodName: () => null, getFileName: () => known ? file : undefined, getScriptNameOrSourceURL: () => known ? file : undefined,
-      getLineNumber: () => row ? +row : null, getColumnNumber: () => column ? +column : null, getEvalOrigin: () => undefined, isToplevel: () => !name, isEval: () => name === 'eval', isNative: () => false, isConstructor: () => !!construct, isAsync: () => !!async, isPromiseAll: () => false, getPromiseIndex: () => null, toString: () => line.slice(7) };
-  })));
   const callable = (fn, name) => { if (typeof fn !== 'function') throw Object.assign(new TypeError(`The "${name}" argument must be of type function. Received ${fn === null ? 'null' : typeof fn}`), { code: 'ERR_INVALID_ARG_TYPE' }); };
   globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(fn, args); immediates.set(immediate, [fn, args, currentContext()]); held++; return immediate; };
   globalThis.clearImmediate = immediate => { if (!immediates.delete(immediate) || !(immediate instanceof Immediate)) return; if (immediate.hasRef()) held--; immediate._destroyed = true; };
@@ -957,14 +950,12 @@
   hooks.report = error => { if (!uncaught(error)) console.error(error); };
   // As in Node.js, an error of the main module of a script goes to `uncaughtException`.
   if (headless) internal.__omappUncaught = uncaught;
-  // JavaScriptCore reports the errors of FinalizationRegistry callbacks to the global reportError(), so the main
-  // process keeps it as a hidden name. There it goes to `uncaughtException`, as an error of an EventTarget listener.
+  // The main process keeps `reportError()` as a hidden name for the errors of FinalizationRegistry callbacks. There it
+  // goes to `uncaughtException`, as an error of an EventTarget listener.
   globalThis.reportError = role === 'main' ? hooks.report : { reportError(error) {
     if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
     let message; try { message = 'Uncaught ' + error; } catch { message = 'Uncaught exception'; }
-    // As in Chrome, a value without a place takes the place of the caller.
-    const place = error?.sourceURL === undefined ? /@(.*):(\d+):(\d+)$/.exec(new Error().stack.split('\n')[1]) : undefined;
-    const event = new ErrorEvent('error', { cancelable: true, error, message, filename: error?.sourceURL ?? place?.[1], lineno: error?.line ?? +(place?.[2] ?? 0), colno: error?.column ?? +(place?.[3] ?? 0) });
+    const event = new ErrorEvent('error', { cancelable: true, error, message });
     pollWeb.eventState(event).trust = true;
     dispatchEvent(event);
     if (!event.defaultPrevented) hooks.report(error);

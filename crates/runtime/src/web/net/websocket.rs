@@ -28,7 +28,7 @@ use tokio_tungstenite::{
 
 pub(crate) struct Socket {
   commands: mpsc::UnboundedSender<Message>,
-  events: mpsc::Receiver<crate::jsc::payload::Payload>,
+  events: mpsc::Receiver<crate::engine::payload::Payload>,
   written: Arc<AtomicUsize>,
   task: JoinHandle<()>,
 }
@@ -46,9 +46,9 @@ type Stream = WebSocketStream<Box<dyn Io>>;
 async fn run(
   socket: Stream,
   mut commands: mpsc::UnboundedReceiver<Message>,
-  events: mpsc::Sender<crate::jsc::payload::Payload>,
+  events: mpsc::Sender<crate::engine::payload::Payload>,
   written: Arc<AtomicUsize>,
-  wake: crate::jsc::Waker,
+  wake: crate::engine::Waker,
   record: Option<u64>,
 ) -> Result<()> {
   let (writer, mut reader) = socket.split();
@@ -70,7 +70,7 @@ async fn run(
         }
         Message::Binary(bytes) => {
           crate::native::devtools::update(record, |request| request.received(&bytes));
-          crate::jsc::payload::Payload::with_bytes(json!({"kind":"message"}), "bytes", bytes)
+          crate::engine::payload::Payload::with_bytes(json!({"kind":"message"}), "bytes", bytes)
         }
         Message::Close(frame) => {
           let (code, reason) = frame
@@ -145,7 +145,7 @@ impl State {
     let (event_tx, events) = mpsc::channel(64);
     let written = Arc::new(AtomicUsize::new(0));
     let counter = written.clone();
-    let wake = crate::jsc::Waker::current();
+    let wake = crate::engine::Waker::current();
     let task = crate::web::network()?.spawn(crate::web::boxed(async move {
       let result = async {
         let (socket, protocol) = open.await?;
@@ -249,7 +249,12 @@ impl State {
     )
   }
 
-  pub(crate) fn call(&mut self, op: &str, args: &Value, role: crate::jsc::Role) -> Result<Value> {
+  pub(crate) fn call(
+    &mut self,
+    op: &str,
+    args: &Value,
+    role: crate::engine::Role,
+  ) -> Result<Value> {
     match op {
       "connect" => {
         ensure!(self.sockets.len() < 256, "Too many WebSockets");
@@ -281,11 +286,11 @@ impl State {
           }
         }
         // Electron sends this origin for the pages of an app.
-        if role != crate::jsc::Role::Main && !request.headers().contains_key("origin") {
+        if role != crate::engine::Role::Main && !request.headers().contains_key("origin") {
           (request.headers_mut())
             .insert("origin", hyper::header::HeaderValue::from_static("file://"));
         }
-        if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = role
+        if let crate::engine::Role::Preload(window) | crate::engine::Role::Renderer(window) = role
           && !request.headers().contains_key("user-agent")
         {
           (request.headers_mut()).insert(

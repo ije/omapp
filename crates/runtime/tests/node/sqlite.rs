@@ -1,10 +1,10 @@
-use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
 use std::{cell::RefCell, rc::Rc};
 
 #[test]
 fn sqlite_statements_values_and_lifecycle() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -124,7 +124,7 @@ fn sqlite_statements_values_and_lifecycle() {
 #[test]
 fn sqlite_iterators_release_statements_and_read_incrementally() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Preload(1),
   )
@@ -167,7 +167,7 @@ fn sqlite_iterators_release_statements_and_read_incrementally() {
 #[test]
 fn sqlite_errors_match_node() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -196,7 +196,7 @@ fn sqlite_errors_match_node() {
 #[test]
 fn sqlite_statement_of_a_reopened_database_is_finalized() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -221,7 +221,7 @@ fn sqlite_statement_of_a_reopened_database_is_finalized() {
 #[test]
 fn sqlite_functions_and_aggregates_of_javascript() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )

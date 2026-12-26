@@ -2,7 +2,7 @@ use super::*;
 use crate::css;
 use crate::css::properties::Prop;
 use crate::dom::Node;
-use crate::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page};
+use crate::{engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page};
 use std::{cell::RefCell, rc::Rc};
 
 fn engine(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
@@ -13,12 +13,7 @@ fn engine(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
     ..Default::default()
   };
   host.borrow().store.borrow_mut().pages.insert(1, page);
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   (host, engine)
 }
 

@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  dom::Document, engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{
   cell::RefCell,
@@ -21,12 +21,7 @@ fn editor_selection_keyboard_and_input_events() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine
     .eval(include_str!("editor.js"), "editor-tests")
     .unwrap();
@@ -62,12 +57,7 @@ fn page_text_selection_respects_user_select() {
         doc: Document::parse("<html><body><p id='first'>alpha beta</p><p id='blocked' style='user-select:none'>hidden<span id='override' style='user-select:text'>visible</span></p><p id='last'>gamma delta</p><p id='all' style='user-select:all'>whole <span>group</span></p><p id='alias' style='-webkit-user-select:none'>alias</p><button>button</button></body></html>"),
         dirty: false, ..Default::default()
     });
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine.eval(r#"
         const assert=(value,message)=>{if(!value)throw Error(message)};
         const first=document.getElementById('first').firstChild, last=document.getElementById('last').firstChild;
@@ -144,12 +134,7 @@ fn selection_paint_ranges_and_native_text_offsets() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine.eval("const editor=document.querySelector('div');editor.focus();const a=editor.firstChild.firstChild,b=editor.children[1].firstChild,c=editor.lastChild.firstChild;getSelection().setBaseAndExtent(c,1,a,1)", "test").unwrap();
   let ranges = host.borrow().store.borrow().pages[&1]
     .state
@@ -199,12 +184,7 @@ fn empty_selection_fragments_are_not_carets() {
         doc: Document::parse("<div contenteditable><span>A</span><span></span><span>\n</span><span>B</span></div><textarea>A\n\nB</textarea><pre>read only</pre>"),
         dirty: false, ..Default::default()
     });
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine.eval("const editor=document.querySelector('div');editor.children[1].append(document.createTextNode(''));editor.focus();getSelection().selectAllChildren(editor)", "test").unwrap();
   let empty: usize = engine
     .eval("editor.children[1].firstChild._id", "test")
@@ -381,12 +361,7 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
         doc: Document::parse("<html><body><div id=a contenteditable>ab</div><div id=b contenteditable><p>one</p><p>two <i>it</i></p></div><div id=c contenteditable>x <b id=cb>bold</b></div><div id=e contenteditable>one <b id=eb>twZo</b> three</div><div id=g contenteditable>x <b>bold</b> rest</div><div id=h contenteditable><p>one</p><p>two</p></div><div id=k contenteditable>start</div><div id=m contenteditable><p>a <b>b</b></p><p>c <i>d</i></p></div><div id=n contenteditable><p id=n0>alpha one</p><p>beta</p><p>gamma</p></div><div id=r contenteditable><p>one</p><p>two</p></div><div id=t contenteditable><p>bee</p></div><div id=cp contenteditable><p>one</p><p>two</p><div>three</div></div><div id=q contenteditable>\n<p>one</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n</div></body></html>"),
         dirty: false, ..Default::default()
     });
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine.eval(r#"
         const assert=(value,message)=>{if(!value)throw Error(message)};
         const $=id=>document.getElementById(id), s=getSelection(), key=nativeKey=>__omappDispatch('keydown',[],{nativeKey});
@@ -453,12 +428,7 @@ fn focused_fields_keep_their_caret_when_the_tree_changes() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   // The removal moves the document selection in a microtask, after the field has the focus.
   let id: usize = engine
         .eval("const editor=document.querySelector('div'),field=document.querySelector('input');editor.focus();getSelection().collapse(editor.firstChild,1);editor.remove();field.focus();field._id", "test")

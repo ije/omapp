@@ -4,7 +4,7 @@ mod download;
 mod sound;
 mod wave;
 
-use crate::jsc::Waker;
+use crate::engine::Waker;
 use anyhow::{Context, Result};
 pub use capture::{TONE, access};
 use codec::{Codec, Held, Input, Step};
@@ -939,9 +939,9 @@ impl Player {
         // SAFETY: the bytes of the samples, which the copy below reads only.
         let bytes =
           unsafe { std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), samples.len() * 4) };
-        return Ok(crate::jsc::payload::write(bytes::Bytes::copy_from_slice(
-          bytes,
-        )));
+        return Ok(crate::engine::payload::write(
+          bytes::Bytes::copy_from_slice(bytes),
+        ));
       }
       "untap" => input()?.untap(tap),
       "close" => drop(self.inputs.remove(&args[0].as_u64().unwrap_or(0))),

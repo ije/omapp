@@ -479,7 +479,7 @@ fn page_workers_report_errors_and_get_files() {
 #[test]
 fn page_workers_load_files_of_the_app() {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -522,12 +522,7 @@ fn page_workers_load_files_of_the_app() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   engine
     .call("__omappSetLocation", &["\"app:///index.html\""])
     .unwrap();
@@ -770,7 +765,7 @@ fn bitmaps_free_their_pixels() {
 #[test]
 fn images_decode_on_workers_and_load_after_a_wake() {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -800,12 +795,7 @@ fn images_decode_on_workers_and_load_after_a_wake() {
     .unwrap()
     .state
     .base = Some(base.clone());
-  let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
-    host.clone(),
-    Role::Renderer(1),
-  )
-  .unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Renderer(1)).unwrap();
   let settle = |count: usize| {
     let started = std::time::Instant::now();
     while engine
@@ -877,7 +867,7 @@ fn images_decode_on_workers_and_load_after_a_wake() {
 #[test]
 fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -911,7 +901,7 @@ fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
   page.state.base = Some(base.clone());
   page.state.pixel_ratio = 2.;
   host.borrow().store.borrow_mut().pages.insert(1, page);
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
       "__omappSetLocation",
@@ -944,7 +934,7 @@ fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
 #[test]
 fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
   let (wake, woken) = std::sync::mpsc::channel();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -965,7 +955,7 @@ fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
   page.state.base = Some(base.clone());
   page.state.pixel_ratio = 2.;
   host.borrow().store.borrow_mut().pages.insert(1, page);
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
       "__omappSetLocation",

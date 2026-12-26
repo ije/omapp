@@ -1,6 +1,6 @@
-use crate::{
-  jsc::Role,
-  jsc::{JavaScriptCore, Ptr},
+use crate::engine::{
+  LightJs, Ptr, Role,
+  value::{UNDEFINED, as_number},
 };
 use anyhow::{Context, Result, bail, ensure};
 use libffi::{
@@ -41,23 +41,6 @@ impl Drop for Active<'_> {
   }
 }
 
-struct Protected<'a>(&'a JavaScriptCore, Ptr, Ptr);
-impl<'a> Protected<'a> {
-  fn new(api: &'a JavaScriptCore, ctx: Ptr, value: Ptr) -> Self {
-    unsafe {
-      (api.protect)(ctx, value);
-    }
-    Self(api, ctx, value)
-  }
-}
-impl Drop for Protected<'_> {
-  fn drop(&mut self) {
-    unsafe {
-      (self.0.unprotect)(self.1, self.2);
-    }
-  }
-}
-
 struct NativeLibrary {
   callbacks: RefCell<HashMap<usize, Callback>>,
   handle: Library,
@@ -76,7 +59,7 @@ struct CallbackData {
   foreign_thread: Arc<AtomicBool>,
   active: Cell<usize>,
   owner: Weak<NativeLibrary>,
-  api: Rc<JavaScriptCore>,
+  api: Rc<LightJs>,
   ctx: Ptr,
   function: Ptr,
   errors: Rc<RefCell<Vec<Option<String>>>>,
@@ -90,8 +73,8 @@ impl Drop for Callback {
   fn drop(&mut self) {
     unsafe {
       low::closure_free(self.raw);
-      (self.data.api.unprotect)(self.data.ctx, self.data.function);
     }
+    self.data.api.unprotect(self.data.function);
   }
 }
 
@@ -151,43 +134,14 @@ unsafe extern "C" fn free_buffer(_bytes: Ptr, context: Ptr) {
     drop(Box::from_raw(context as *mut Vec<u8>));
   }
 }
-fn buffer(api: &JavaScriptCore, ctx: Ptr, bytes: Vec<u8>) -> Result<Ptr> {
+fn buffer(api: &LightJs, ctx: Ptr, bytes: Vec<u8>) -> Ptr {
   let mut bytes = Box::new(bytes);
-  let data = bytes.as_mut_ptr();
-  let length = bytes.len();
-  let mut exception = ptr::null_mut();
-  let result = unsafe {
-    (api.make_buffer)(
-      ctx,
-      data.cast(),
-      length,
-      Some(free_buffer),
-      Box::into_raw(bytes).cast(),
-      &mut exception,
-    )
-  };
-  ensure!(
-    exception.is_null(),
-    "Cannot create FFI buffer: {}",
-    api.text(ctx, exception)
-  );
-  ensure!(!result.is_null(), "Cannot create FFI buffer");
-  Ok(result)
+  let (data, length) = (bytes.as_mut_ptr().cast(), bytes.len());
+  api.external_buffer(ctx, data, length, free_buffer, Box::into_raw(bytes).cast())
 }
-fn bytes(api: &JavaScriptCore, ctx: Ptr, view: Ptr) -> Result<(*mut u8, usize)> {
-  let mut exception = ptr::null_mut();
-  unsafe {
-    let length = (api.typed_length)(ctx, view, &mut exception);
-    let offset = (api.typed_offset)(ctx, view, &mut exception);
-    let pointer = (api.typed_bytes)(ctx, view, &mut exception);
-    ensure!(
-      exception.is_null(),
-      "Invalid FFI buffer: {}",
-      api.text(ctx, exception)
-    );
-    ensure!(!pointer.is_null() || length == 0, "Invalid FFI buffer");
-    Ok((pointer.cast::<u8>().wrapping_add(offset), length))
-  }
+
+fn bytes(api: &LightJs, ctx: Ptr, view: Ptr) -> Result<(*mut u8, usize)> {
+  api.memory(ctx, view).context("Invalid FFI buffer")
 }
 
 unsafe extern "C" fn callback(_cif: *mut low::ffi_cif, result: Ptr, args: *mut Ptr, data: Ptr) {
@@ -224,24 +178,20 @@ unsafe extern "C" fn callback(_cif: *mut low::ffi_cif, result: Ptr, args: *mut P
       }
     }
     let pointer = storage.as_mut_ptr();
-    let object = buffer(&data.api, data.ctx, storage)?;
-    let _protected = Protected::new(&data.api, data.ctx, object);
-    let mut exception = ptr::null_mut();
-    unsafe {
-      (data.api.invoke)(
-        data.ctx,
-        data.function,
-        ptr::null_mut(),
-        1,
-        &object,
-        &mut exception,
-      );
-    }
-    ensure!(
-      exception.is_null(),
-      "FFI callback failed: {}",
-      data.api.text(data.ctx, exception)
+    let api = &data.api;
+    let _scope = api.scope();
+    let object = api.external_buffer(
+      data.ctx,
+      pointer.cast(),
+      storage.len(),
+      free_buffer,
+      Box::into_raw(Box::new(storage)).cast(),
     );
+    // The handle keeps the storage alive until its result is read.
+    let object = api.hold(data.ctx, object);
+    api
+      .invoke(data.ctx, data.function, &[object])
+      .map_err(|error| anyhow::anyhow!("FFI callback failed: {}", api.text(data.ctx, error)))?;
     unsafe {
       match data.result {
         1 => ptr::write_unaligned(
@@ -299,7 +249,7 @@ impl State {
   // are pairs of an argument slot and the bytes whose address goes in it.
   pub(crate) fn invoke(
     &self,
-    api: &Rc<JavaScriptCore>,
+    api: &Rc<LightJs>,
     ctx: Ptr,
     role: Role,
     id: u64,
@@ -330,12 +280,11 @@ impl State {
     }
     if let Some(&keep) = values.get(1) {
       for index in (2..).step_by(2) {
-        let slot = unsafe { (api.get_index)(ctx, keep, index, ptr::null_mut()) };
-        if slot.is_null() || unsafe { (api.value_type)(ctx, slot) } != 3 {
+        let Some(slot) = as_number(api.item(ctx, keep, index)) else {
           break;
-        }
-        let slot = unsafe { (api.to_number)(ctx, slot, ptr::null_mut()) } as usize;
-        let view = unsafe { (api.get_index)(ctx, keep, index + 1, ptr::null_mut()) };
+        };
+        let slot = slot as usize;
+        let view = api.item(ctx, keep, index + 1);
         ensure!(
           slot >= 1 && slot <= function.count,
           "Invalid FFI call buffer"
@@ -375,12 +324,12 @@ impl State {
     unsafe {
       ptr::copy_nonoverlapping((&result as *const u64).cast::<u8>(), storage, 8);
     }
-    Ok(unsafe { (api.undefined)(ctx) })
+    Ok(UNDEFINED)
   }
 
   pub(crate) fn call(
     &self,
-    api: &Rc<JavaScriptCore>,
+    api: &Rc<LightJs>,
     ctx: Ptr,
     role: Role,
     request: &Value,
@@ -459,9 +408,7 @@ impl State {
           let cif = Box::new(cif);
           let (raw, pointer) = low::try_closure_alloc()
             .context("Cannot allocate executable memory for FFI callback")?;
-          unsafe {
-            (api.protect)(ctx, function);
-          }
+          api.protect(function);
           let callback = Callback {
             raw,
             _cif: cif,
@@ -544,23 +491,10 @@ impl State {
           } else {
             unsafe { std::slice::from_raw_parts(pointer as *const u8, length) }.to_vec()
           };
-          return Ok(Output::Object(buffer(api, ctx, bytes)?));
+          return Ok(Output::Object(buffer(api, ctx, bytes)));
         }
-        let mut exception = ptr::null_mut();
-        let view = unsafe {
-          (api.make_buffer)(
-            ctx,
-            pointer as Ptr,
-            length,
-            None,
-            ptr::null_mut(),
-            &mut exception,
-          )
-        };
-        ensure!(
-          exception.is_null() && !view.is_null(),
-          "Cannot create native memory view"
-        );
+        unsafe extern "C" fn keep(_: Ptr, _: Ptr) {}
+        let view = api.external_buffer(ctx, pointer as Ptr, length, keep, ptr::null_mut());
         return Ok(Output::Object(view));
       }
       "string" => {
@@ -599,12 +533,9 @@ mod tests {
 
   #[test]
   fn callback_outside_a_call_does_not_poison_the_next_call() {
-    let engine = crate::host::context::JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      Rc::default(),
-      Role::Main,
-    )
-    .unwrap();
+    let engine =
+      crate::host::context::JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main)
+        .unwrap();
     let address = engine.eval("globalThis.lib=new __omapp.ffi.DynamicLibrary(null);String(lib.registerCallback(()=>{throw Error('outside call')}))", "test").unwrap().parse::<usize>().unwrap();
     let callback: unsafe extern "C" fn() = unsafe { std::mem::transmute(address) };
     unsafe {
@@ -624,12 +555,9 @@ mod tests {
 
   #[test]
   fn callback_on_another_thread_outside_a_call_does_not_fail_the_next_call() {
-    let engine = crate::host::context::JsContext::new(
-      JavaScriptCore::load().unwrap(),
-      Rc::default(),
-      Role::Main,
-    )
-    .unwrap();
+    let engine =
+      crate::host::context::JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main)
+        .unwrap();
     let address = engine
       .eval(
         "globalThis.lib=new __omapp.ffi.DynamicLibrary(null);String(lib.registerCallback(()=>{}))",

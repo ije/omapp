@@ -22,7 +22,7 @@ pub struct Host {
   pub argv: Option<Vec<String>>,
   pub commands: Vec<Value>,
   pub store: Rc<RefCell<Store>>,
-  pub bridge: HashMap<u64, HashMap<String, crate::jsc::payload::Payload>>,
+  pub bridge: HashMap<u64, HashMap<String, crate::engine::payload::Payload>>,
   pub dropped: HashMap<u64, Vec<String>>,
   pub browsers: crate::native::browser::State,
   pub window_changes: Vec<u64>,

@@ -961,7 +961,7 @@ fn bundled_link_sheets_are_not_text() {
             ..Default::default()
         },
     );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   assert_eq!(
         engine
             .eval("[document.head.innerHTML, document.head.textContent, document.documentElement.textContent, document.querySelector('link').sheet?.cssRules.length].join('|')", "test")
@@ -1258,7 +1258,7 @@ fn author_layers_before_the_import_are_kept_per_tree() {
         doc: Document::parse("<html><style>@import 'tailwindcss';</style><body><p class='text-blue-500'></p><div id=host></div></body></html>"),
         dirty: false, ..Default::default()
     });
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval(r#"
         if (getComputedStyle(document.querySelector('p')).color !== 'oklch(0.623 0.214 259.815)') throw Error('light tree');
         const root = document.getElementById('host').attachShadow({ mode: 'open' });
@@ -1337,7 +1337,7 @@ fn script_links_load_bundled_sheets_and_drop_them_when_removed() {
   };
   page.state.base = Some(url::Url::parse("app:///index.html").unwrap());
   host.borrow().store.borrow_mut().pages.insert(1, page);
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
       "__omappSetLocation",
@@ -1411,7 +1411,7 @@ fn local_pages_link_only_regular_files_in_their_folder() {
   };
   page.state.base = Some(base.clone());
   host.borrow().store.borrow_mut().pages.insert(1, page);
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
       "__omappSetLocation",

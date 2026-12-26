@@ -873,40 +873,35 @@ fn set(url: &Url, key: &str, value: &str, standard: bool) -> Option<String> {
 
 // `codec.url(input, base, key, value)` returns the href and the offsets of its parts. With a key, it
 // parses `input` and then sets the part.
-pub(crate) unsafe extern "C" fn parts<const STANDARD: bool>(
-  ctx: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  count: usize,
-  args: *const crate::jsc::Ptr,
-  exception: *mut crate::jsc::Ptr,
-) -> crate::jsc::Ptr {
-  crate::jsc::encoding::native(ctx, count, args, exception, |api, arg| {
-    let text = |index| {
-      api
-        .chars(ctx, arg(index))
-        .map(|chars| api.utf8_string(chars))
+pub(crate) fn parts<const STANDARD: bool>(
+  api: &std::rc::Rc<crate::engine::LightJs>,
+  ctx: crate::engine::Ptr,
+  args: &[crate::engine::Ptr],
+) -> anyhow::Result<crate::engine::Ptr> {
+  use crate::engine::value;
+  let text = |index: usize| {
+    let text = api.wtf_text(*args.get(index)?)?;
+    Some(value::utf8(text))
+  };
+  let input = text(0).context("Expected URL")?;
+  let base = match text(1) {
+    Some(base) => Some(parse(&base, None, STANDARD).context("Invalid URL")?),
+    None => None,
+  };
+  let mut url = parse(&input, base.as_ref(), STANDARD).context("Invalid URL")?;
+  if let (Some(key), Some(value)) = (text(2), text(3)) {
+    url = if key == "href" {
+      parse(&value, None, STANDARD).context("Invalid URL")?
+    } else {
+      set(&url, &key, &value, STANDARD)
+        .and_then(|href| parse(&href, None, STANDARD))
+        .unwrap_or(url)
     };
-    let input = text(0).context("Expected URL")?;
-    let base = match text(1) {
-      Some(base) => Some(parse(&base, None, STANDARD).context("Invalid URL")?),
-      None => None,
-    };
-    let mut url = parse(&input, base.as_ref(), STANDARD).context("Invalid URL")?;
-    if let (Some(key), Some(value)) = (text(2), text(3)) {
-      url = if key == "href" {
-        parse(&value, None, STANDARD).context("Invalid URL")?
-      } else {
-        set(&url, &key, &value, STANDARD)
-          .and_then(|href| parse(&href, None, STANDARD))
-          .unwrap_or(url)
-      };
-    }
-    let mut items = [std::ptr::null_mut(); 11];
-    items[0] = api.utf8(ctx, url.href.as_bytes())?;
-    for (item, at) in items[1..].iter_mut().zip(url.at) {
-      *item = api.make_number(ctx, at as f64);
-    }
-    Ok(api.array(ctx, &items))
-  })
+  }
+  let mut items = [value::UNDEFINED; 11];
+  for (item, at) in items[1..].iter_mut().zip(url.at) {
+    *item = value::number(at as f64);
+  }
+  items[0] = api.make_text(ctx, &url.href);
+  Ok(api.array(ctx, &items))
 }

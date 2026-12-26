@@ -27,7 +27,8 @@ impl Context {
       internal: std::ptr::null_mut(),
       scoped: std::ptr::null_mut(),
     };
-    context.scoped = context.keep("(function(eval) { return function(source) { return eval(source); }; })(eval)")?;
+    context.scoped = context
+      .keep("(function(eval) { return function(source) { return eval(source); }; })(eval)")?;
     Ok(context)
   }
 
@@ -43,7 +44,9 @@ impl Context {
   // object gets the handler of the proxy as `windowNames`, and dom/window.js adds its traps.
   pub(crate) fn add_window_names(&self) -> Result<()> {
     let handler = self.keep("(handler => { Object.setPrototypeOf(globalThis, Object.create(new Proxy({}, handler))); return handler; })({})")?;
-    self.api.set(self.ctx, self.internal, "windowNames", handler);
+    self
+      .api
+      .set(self.ctx, self.internal, "windowNames", handler);
     self.api.unprotect(handler);
     Ok(())
   }
@@ -61,7 +64,12 @@ impl Context {
     let api = &self.api;
     self.scope = api.bare_object(self.ctx);
     api.protect(self.scope);
-    api.set(self.ctx, self.scope, "__omappDevtools", value::boolean(devtools));
+    api.set(
+      self.ctx,
+      self.scope,
+      "__omappDevtools",
+      value::boolean(devtools),
+    );
     api.set(self.ctx, self.scope, "__omappInternal", self.internal);
   }
 
@@ -146,13 +154,19 @@ impl Context {
   }
 
   pub(crate) fn run(&self, (url, source): Source) -> Result<Ptr, Ptr> {
-    self.api.timed(|| self.api.run(self.ctx, source(), url, false))
+    self
+      .api
+      .timed(|| self.api.run(self.ctx, source(), url, false))
   }
 
   // Runs a script of the app, with the scope as `this` if `scoped`.
   pub(crate) fn evaluate(&self, source: &str, url: &str, scoped: bool) -> Result<Ptr, Ptr> {
     let (api, ctx) = (&self.api, self.ctx);
-    let this = if scoped && !self.scope.is_null() { self.scope } else { UNDEFINED };
+    let this = if scoped && !self.scope.is_null() {
+      self.scope
+    } else {
+      UNDEFINED
+    };
     api.timed(|| {
       if source.starts_with(BUNDLE) {
         let function = api.run(ctx, source, url, true)?;
@@ -225,7 +239,9 @@ impl LightJs {
 
   // A plain object.
   pub(crate) fn object(&self, ctx: Ptr) -> Ptr {
-    self.run(ctx, "({})", "omapp:object", true).unwrap_or(UNDEFINED)
+    self
+      .run(ctx, "({})", "omapp:object", true)
+      .unwrap_or(UNDEFINED)
   }
 
   // A function of prelude.js itself.
@@ -237,9 +253,16 @@ impl LightJs {
     self.add(ctx, Data::Helper(realm.helpers[helper as usize]))
   }
 
+  // A handle of a value, also for a buffer that the realm would get anew each time.
+  pub(crate) fn hold(&self, ctx: Ptr, value: Ptr) -> Ptr {
+    self.helper(ctx, Helper::Box, &[value]).unwrap_or(UNDEFINED)
+  }
+
   // The value behind a handle, if it is an array or a buffer, and `undefined` for others.
   pub(crate) fn plain(&self, ctx: Ptr, value: Ptr) -> Ptr {
-    self.helper(ctx, Helper::Plain, &[value]).unwrap_or(UNDEFINED)
+    self
+      .helper(ctx, Helper::Plain, &[value])
+      .unwrap_or(UNDEFINED)
   }
 
   pub(crate) fn heap(&self) -> serde_json::Value {
@@ -258,7 +281,11 @@ impl LightJs {
       });
     drop(callbacks);
     let name = self.add(ctx, Data::Text(name.into()));
-    let helper = if boxed { Helper::FunctionBoxed } else { Helper::Function };
+    let helper = if boxed {
+      Helper::FunctionBoxed
+    } else {
+      Helper::Function
+    };
     self
       .helper(ctx, helper, &[value::number(index as f64 + 2.), name])
       .unwrap_or(UNDEFINED)
@@ -296,7 +323,10 @@ impl LightJs {
       few[2..args.len() + 2].copy_from_slice(args);
       &few[..args.len() + 2]
     } else {
-      many = [function, this].into_iter().chain(args.iter().copied()).collect();
+      many = [function, this]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect();
       &many
     };
     self.helper(ctx, helper, values)
@@ -319,10 +349,36 @@ impl LightJs {
     }
   }
 
+  // A function that evaluates scripts in a new realm, for a script of another one. The realms share one heap, so
+  // objects can cross.
+  pub(crate) fn realm(&self, ctx: Ptr, loader: Ptr) -> Result<Ptr> {
+    let realm = Context::new(self.this.upgrade().context("The engine is closed")?)?;
+    let adopt = |into: Ptr, value: Ptr| {
+      let word = match &*value::slot(value)?.data.borrow() {
+        Data::Held { word, .. } => *word,
+        _ => return None,
+      };
+      let object = lightjs::ljs_value {
+        data: word,
+        ..lightjs::ljs_value::new(lightjs::OBJECT)
+      };
+      Some(self.lift(into.cast(), &object))
+    };
+    let loader = adopt(realm.ptr(), loader).context("Expected a module loader")?;
+    self.set_global(realm.ptr(), "__omappModuleLoader", loader);
+    realm.take_hooks()?;
+    let evaluate = realm
+      .keep("delete globalThis.__omappModuleLoader; (eval => source => eval(source))(eval)")?;
+    let evaluate = adopt(ctx, evaluate).context("Cannot make a realm")?;
+    // The realm lives as long as the context that made it.
+    self.nested.borrow_mut().push((ctx, realm));
+    Ok(evaluate)
+  }
+
   // The items of an array that the engine copied, or of the array behind a handle.
   pub(crate) fn items(&self, ctx: Ptr, array: Ptr) -> Option<Vec<Ptr>> {
     let array = match &*value::slot(array)?.data.borrow() {
-      Data::Held { boxed: true, .. } => None,
+      Data::Held { .. } => None,
       _ => Some(array),
     }
     .unwrap_or_else(|| self.plain(ctx, array));
@@ -338,7 +394,11 @@ impl LightJs {
       return std::ptr::null_mut();
     };
     let value = match &*slot.data.borrow() {
-      Data::View(view) | Data::Raw(view) => *view,
+      Data::View(view) => *view,
+      Data::Held { word, .. } => lightjs::ljs_value {
+        data: *word,
+        ..lightjs::ljs_value::new(lightjs::OBJECT)
+      },
       _ => return std::ptr::null_mut(),
     };
     unsafe { lightjs::ljs_share(slot.realm, &value) }
@@ -347,7 +407,9 @@ impl LightJs {
   // A handle of a new object of this realm for a shared one.
   pub(crate) fn shared(&self, ctx: Ptr, shared: *mut lightjs::ljs_shared) -> Ptr {
     let shared = self.add(ctx, Data::Shared(shared));
-    self.helper(ctx, Helper::Box, &[shared]).unwrap_or(UNDEFINED)
+    self
+      .helper(ctx, Helper::Box, &[shared])
+      .unwrap_or(UNDEFINED)
   }
 
   // A `Uint8Array` of a whole buffer. Other objects stay.
@@ -464,14 +526,14 @@ impl LightJs {
         _ => 2,
       };
     };
-    let boxed = match &*slot.data.borrow() {
+    match &*slot.data.borrow() {
       Data::Borrowed(..) | Data::Wtf(_) | Data::Text(_) => return 4,
       Data::Held { kind, .. } if kind.get() > 0 => return kind.get(),
-      Data::Held { boxed, .. } => *boxed,
+      Data::Held { .. } => {}
       _ => return 5,
-    };
-    let helper = if boxed { Helper::BoxKind } else { Helper::Kind };
-    let found = (self.helper(ctx, helper, &[value])).map_or(5, |kind| self.to_f64(ctx, kind) as u8);
+    }
+    let found =
+      (self.helper(ctx, Helper::Kind, &[value])).map_or(5, |kind| self.to_f64(ctx, kind) as u8);
     if let Data::Held { kind, .. } = &*slot.data.borrow() {
       kind.set(found);
     }

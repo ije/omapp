@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use bbtree::unsync::BBTreeMap;
 use notify::{PathOp, Watcher};
 use omapp_runtime::{
-  bundle::Bundle, dom::Document, host::context::JsContext, jsc::JavaScriptCore, jsc::Role,
+  bundle::Bundle, dom::Document, engine::LightJs, engine::Role, host::context::JsContext,
 };
 use serde_json::{Value, json};
 use std::{
@@ -60,7 +60,7 @@ pub fn run(
   let runtime = runtime.canonicalize().context(
     "Cannot find the runtime. Build the workspace or set OMAPP_RUNTIME to an executable",
   )?;
-  let library = omapp_runtime::jsc::library_path(&runtime, std::env::consts::OS)?;
+  let library = omapp_runtime::engine::library_path(&runtime, std::env::consts::OS)?;
   let mut files = Rc::new(RefCell::new(BTreeSet::new()));
   let mut cache = bundler::Cache::persistent();
   if watch {
@@ -487,11 +487,7 @@ pub fn run(
           let restart = restart(&bundle);
           if rust.is_none() && restart {
             if validator.is_none() {
-              validator = Some(JsContext::new(
-                JavaScriptCore::load()?,
-                Rc::default(),
-                Role::Main,
-              )?);
+              validator = Some(JsContext::new(LightJs::load()?, Rc::default(), Role::Main)?);
             }
             validator.as_ref().unwrap().validate_bundle(&bundle)?;
           }

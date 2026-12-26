@@ -873,7 +873,7 @@ impl Terminals {
     };
     Self::collect(session, terminal, &mut self.events);
     if !self.events[1 - world].is_empty() {
-      crate::jsc::Waker::current().wake();
+      crate::engine::Waker::current().wake();
     }
     self.events[world]
       .extract_if(.., |event| event[0] == session)

@@ -1,4 +1,4 @@
-use crate::jsc::payload::Payload;
+use crate::engine::payload::Payload;
 use crate::web::tls::PROVIDER;
 use anyhow::{Context, Result, bail};
 use rustls::{
@@ -402,7 +402,7 @@ async fn run(
   mut paused: watch::Receiver<bool>,
   unread: &Unread,
   output: mpsc::Sender<Payload>,
-  wake: &crate::jsc::Waker,
+  wake: &crate::engine::Waker,
 ) -> Result<(), Failure> {
   let events = async |event: Payload| {
     let sent = output.send(ordered(event)).await.is_ok();
@@ -794,7 +794,7 @@ impl State {
     let unread = Arc::new(Unread::default());
     let reading = unread.clone();
     let (output, events) = mpsc::channel(64);
-    let wake = crate::jsc::Waker::current();
+    let wake = crate::engine::Waker::current();
     let task = crate::web::network()?.spawn(crate::web::boxed(async move {
       let result = async {
         run(
@@ -1224,7 +1224,7 @@ impl State {
         let listener = Arc::new(Mutex::new(Some(listener)));
         let accepting = listener.clone();
         let (sender, events) = mpsc::channel(64);
-        let wake = crate::jsc::Waker::current();
+        let wake = crate::engine::Waker::current();
         let task = runtime.spawn(crate::web::boxed(async move {
           loop {
             #[cfg(windows)]

@@ -81,7 +81,7 @@ pub fn run(
         let tokens: Vec<_> = map.get_tokens().collect();
         // The map of app.js counts the lines of the module loader that the runtime puts before it.
         let skip = if name == "app.js" {
-          omapp_runtime::jsc::script_source(
+          omapp_runtime::engine::script_source(
             &bbtree::unsync::BBTreeMap::from([(name.clone(), String::new())]),
             false,
           )

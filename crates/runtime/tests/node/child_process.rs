@@ -1,4 +1,4 @@
-use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
 use std::{
   cell::RefCell,
   rc::Rc,
@@ -7,7 +7,7 @@ use std::{
 
 fn run(source: &str) {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Preload(1),
   )
@@ -155,7 +155,7 @@ fn events_once_resolves_rejects_and_cleans_up() {
 #[test]
 fn diagnostics_channels_without_subscribers_are_freed() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Preload(1),
   )
@@ -366,7 +366,7 @@ fn child_process_streams_large_output_without_blocking_timers() {
 #[test]
 fn child_process_context_cleanup_reaps_running_children() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -426,11 +426,11 @@ fn native_events_wake_the_event_loop() {
   };
   let wakes = Arc::new(AtomicUsize::new(0));
   let counter = wakes.clone();
-  omapp_runtime::jsc::Waker::install(move || {
+  omapp_runtime::engine::Waker::install(move || {
     counter.fetch_add(1, Ordering::SeqCst);
   });
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -465,7 +465,7 @@ fn native_events_wake_the_event_loop() {
 #[test]
 fn closing_terminals_does_not_block_on_kill() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -725,7 +725,7 @@ fn detached_children_get_signals_alone_and_are_reaped() {
     "#,
   );
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -792,7 +792,7 @@ fn inherit_above_2_gives_the_same_descriptor() {
 #[test]
 fn detached_children_lead_a_new_session() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -848,7 +848,7 @@ fn removed_signal_listener_keeps_sigpipe_ignored() {
     read()
   };
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -976,7 +976,7 @@ fn net_servers_and_clients_use_named_pipes() {
 fn windows_detached_children_outlive_their_context() {
   use windows::Win32::{Foundation::*, System::Threading::*};
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )

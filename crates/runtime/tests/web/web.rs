@@ -1,5 +1,5 @@
 use omapp_runtime::{
-  host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
+  engine::LightJs, engine::Role, host::Host, host::context::JsContext, render::Page,
 };
 use std::{
   cell::RefCell,
@@ -9,7 +9,7 @@ use std::{
 
 #[test]
 fn web_apis_in_every_context() {
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   for role in [Role::Main, Role::Preload(1), Role::Renderer(1)] {
     let host = Rc::new(RefCell::new(Host::default()));
     host.borrow().store.borrow_mut().pages.insert(
@@ -75,7 +75,7 @@ fn fetch_reads_app_files_off_the_page_thread() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .eval(
       r#"globalThis.testResult = 'pending';
@@ -122,7 +122,7 @@ fn fetch_reads_app_files_off_the_page_thread() {
 #[test]
 fn page_uploads_files_with_their_size_and_xhr_and_sockets_follow_the_standard() {
   omapp_runtime::host::context::expose_hooks();
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -352,7 +352,7 @@ fn fetch_streams_redirects_and_abort() {
     }
   });
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -387,7 +387,7 @@ fn fetch_streams_redirects_and_abort() {
 #[ignore = "Manual stream throughput measurement"]
 fn stream_throughput() {
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -446,7 +446,7 @@ fn runtime_imports_follow_features() {
       );
     }
   });
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let run = |features: omapp_runtime::bundle::Features, role: Role, code: &str| {
     let host = Rc::new(RefCell::new(Host::default()));
     host.borrow_mut().update_app(|app| app.features = features);
@@ -537,7 +537,7 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
     );
     return;
   }
-  let api = JavaScriptCore::load().unwrap();
+  let api = LightJs::load().unwrap();
   let page = |id| {
     let host = Rc::new(RefCell::new(Host::default()));
     host.borrow().store.borrow_mut().pages.insert(
@@ -644,7 +644,7 @@ fn page_event_sources_follow_the_private_network_rule() {
       ..Default::default()
     },
   );
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .eval(
       &format!(
@@ -665,7 +665,7 @@ fn page_event_sources_follow_the_private_network_rule() {
 #[test]
 fn page_requests_send_the_user_agent_and_upload_progress() {
   let main = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )
@@ -684,7 +684,7 @@ fn page_requests_send_the_user_agent_and_upload_progress() {
       ..Default::default()
     },
   );
-  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  let page = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   page
     .eval(
       &format!(
@@ -746,7 +746,7 @@ fn fetch_and_websockets_go_through_the_proxy_of_the_environment() {
     std::env::set_var("NO_PROXY", "skipped.invalid");
   }
   let engine = JsContext::new(
-    JavaScriptCore::load().unwrap(),
+    LightJs::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
     Role::Main,
   )

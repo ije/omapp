@@ -1,4 +1,4 @@
-use crate::jsc::Waker;
+use crate::engine::Waker;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -819,7 +819,7 @@ impl Process {
         Waker::current().wake();
       }
       events.push(match event {
-                    Event::Data(stream, data) => json!({"id": id, "event": "data", "stream": stream, "data": crate::jsc::payload::write(data)}),
+                    Event::Data(stream, data) => json!({"id": id, "event": "data", "stream": stream, "data": crate::engine::payload::write(data)}),
                     Event::Error(stream, error) => json!({"id": id, "event": "error", "stream": stream, "error": error_value(&error)}),
                     Event::Written(stream, count) => json!({"id": id, "event": "written", "stream": stream, "count": count}),
                     Event::Finish(stream) => {
@@ -957,7 +957,7 @@ impl State {
         let (stdout, stderr, error) = process.wait(deadline, limit, signal)?;
         let output = |data: Vec<u8>, index: usize| {
           if config["stdio"][index] == "pipe" {
-            crate::jsc::payload::write(data)
+            crate::engine::payload::write(data)
           } else {
             Value::Null
           }

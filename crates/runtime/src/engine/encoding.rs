@@ -1,6 +1,6 @@
 use super::{
   Callback, LightJs, Ptr,
-  value::{self, Data, NULL, UNDEFINED},
+  value::{self, Data, UNDEFINED},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::rc::Rc;
@@ -40,7 +40,7 @@ impl LightJs {
       Data::View(view) => return Some((view.data.cast_mut().cast(), view.length)),
       Data::Bytes(bytes) => return Some((bytes.as_mut_ptr(), bytes.len())),
       Data::External(bytes, length, ..) => return Some((bytes.cast(), *length)),
-      Data::Held { boxed: true, .. } => {}
+      Data::Held { .. } => {}
       _ => return None,
     }
     let open = self.plain(ctx, value);
@@ -50,7 +50,10 @@ impl LightJs {
   }
 
   fn latin1(&self, ctx: Ptr, text: &[u8]) -> Ptr {
-    self.add(ctx, Data::Text(text.iter().map(|&byte| byte as char).collect()))
+    self.add(
+      ctx,
+      Data::Text(text.iter().map(|&byte| byte as char).collect()),
+    )
   }
 
   pub(crate) fn utf16(&self, ctx: Ptr, units: &[u16]) -> Ptr {
@@ -102,13 +105,7 @@ fn number(api: &LightJs, ctx: Ptr, value: Ptr) -> f64 {
 }
 
 // Start and end that callers already checked. They are clamped here only to keep the slice in bounds.
-fn range(
-  api: &LightJs,
-  ctx: Ptr,
-  start: Ptr,
-  end: Ptr,
-  length: usize,
-) -> std::ops::Range<usize> {
+fn range(api: &LightJs, ctx: Ptr, start: Ptr, end: Ptr, length: usize) -> std::ops::Range<usize> {
   let end = (number(api, ctx, end) as usize).min(length);
   (number(api, ctx, start) as usize).min(end)..end
 }
@@ -126,13 +123,18 @@ fn encode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
 
 fn encode_into(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
   let text = value::utf8(api.wtf_text(arg(args, 0)).context("Expected a string")?);
-  let mut out = api.bytes(ctx, arg(args, 1)).context("Expected a Uint8Array")?;
+  let mut out = api
+    .bytes(ctx, arg(args, 1))
+    .context("Expected a Uint8Array")?;
   if args.len() > 2 {
     let range = range(api, ctx, arg(args, 2), arg(args, 3), out.len());
     out = &mut out[range];
   }
   let (read, written) = encode_text(&text, out);
-  Ok(api.array(ctx, &[value::number(read as f64), value::number(written as f64)]))
+  Ok(api.array(
+    ctx,
+    &[value::number(read as f64), value::number(written as f64)],
+  ))
 }
 
 thread_local! {
@@ -187,7 +189,10 @@ fn decode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
     bytes = &bytes[range(api, ctx, arg(args, 4), arg(args, 5), bytes.len())];
   }
   let kind = number(api, ctx, arg(args, 1)) as u32;
-  let (fatal, stream) = (api.to_bool(ctx, arg(args, 2)), api.to_bool(ctx, arg(args, 3)));
+  let (fatal, stream) = (
+    api.to_bool(ctx, arg(args, 2)),
+    api.to_bool(ctx, arg(args, 3)),
+  );
   let mut pending = 0;
   let text = match kind {
     0 => {
@@ -334,7 +339,10 @@ fn btoa(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
   let bytes = if text.is_ascii() {
     text
   } else {
-    let Ok(units) = value::units(text).map(u8::try_from).collect::<Result<Vec<_>, _>>() else {
+    let Ok(units) = value::units(text)
+      .map(u8::try_from)
+      .collect::<Result<Vec<_>, _>>()
+    else {
       return Ok(UNDEFINED);
     };
     narrow = units;
@@ -349,7 +357,9 @@ thread_local! {
 
 // Consume each cached entropy byte at most once to prevent duplicate random output.
 fn random(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
-  let out = api.bytes(ctx, arg(args, 0)).context("Expected a typed array")?;
+  let out = api
+    .bytes(ctx, arg(args, 0))
+    .context("Expected a typed array")?;
   ensure!(out.len() <= 65536, "Random byte quota exceeded");
   fill(out)?;
   Ok(UNDEFINED)

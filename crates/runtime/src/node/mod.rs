@@ -27,7 +27,7 @@ use system::{Codec, Hasher};
 pub(crate) const LAUNCH_TOKENS: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
 
 pub(crate) fn bytes(value: &Value) -> Result<&[u8]> {
-  if let Some(bytes) = crate::jsc::payload::slice(value) {
+  if let Some(bytes) = crate::engine::payload::slice(value) {
     return bytes;
   }
   Ok(value.as_str().context("Expected bytes")?.as_bytes())
@@ -562,8 +562,8 @@ pub(crate) fn blocking(job: impl FnOnce() + Send + 'static) -> std::io::Result<(
 pub(crate) struct State {
   pub(crate) files: Arc<Files>,
   next: u64,
-  sender: mpsc::Sender<crate::jsc::payload::Payload>,
-  receiver: mpsc::Receiver<crate::jsc::payload::Payload>,
+  sender: mpsc::Sender<crate::engine::payload::Payload>,
+  receiver: mpsc::Receiver<crate::engine::payload::Payload>,
   #[cfg(target_os = "macos")]
   watcher: Option<fsevents::Stream>,
   #[cfg(not(target_os = "macos"))]
@@ -608,7 +608,7 @@ impl State {
         for event in self.receiver.try_iter() {
           events.push(event.into_value());
           if events.len() == 256 {
-            crate::jsc::Waker::current().wake();
+            crate::engine::Waker::current().wake();
             break;
           }
         }
@@ -618,14 +618,14 @@ impl State {
         self.next += 1;
         let id = self.next;
         let op = args[0].as_str().context("Expected operation")?.to_owned();
-        let payload = crate::jsc::payload::Payload::snapshot(args[1].take());
+        let payload = crate::engine::payload::Payload::snapshot(args[1].take());
         let (files, sender, wake) = (
           self.files.clone(),
           self.sender.clone(),
-          crate::jsc::Waker::current(),
+          crate::engine::Waker::current(),
         );
         blocking(move || {
-          let result = crate::jsc::payload::Payload::capture(payload.buffers, || {
+          let result = crate::engine::payload::Payload::capture(payload.buffers, || {
             match files.call(&op, &payload.value) {
               Ok(value) => json!({"id":id,"value":value}),
               Err(error) => {
@@ -720,7 +720,7 @@ impl State {
         let (watches, sender, wake) = (
           self.watches.clone(),
           self.sender.clone(),
-          crate::jsc::Waker::current(),
+          crate::engine::Waker::current(),
         );
         // Sends an event, or an error when `event` is `Err`, to each watch of the paths.
         let send = move |paths: &[std::path::PathBuf], event: Result<&str, &str>| {
@@ -862,7 +862,7 @@ impl State {
               .sender
               .send(json!({"id":id,"watch":true,"error":error}).into());
           }
-          crate::jsc::Waker::current().wake();
+          crate::engine::Waker::current().wake();
         }
         Ok(Value::Null)
       }
@@ -894,7 +894,7 @@ impl State {
           .update(bytes(&args[1])?);
         Ok(Value::Null)
       }
-      "hash.digest" => Ok(crate::jsc::payload::write(
+      "hash.digest" => Ok(crate::engine::payload::write(
         self
           .hashers
           .remove(&args[0].as_u64().context("Expected hash ID")?)
@@ -926,7 +926,7 @@ impl State {
           .context("Cipher is finalized")?
           .update(bytes(&args[1])?, args[2] == true)
         {
-          Some(data) => crate::jsc::payload::write(data),
+          Some(data) => crate::engine::payload::write(data),
           None => Value::Null,
         },
       ),
@@ -938,7 +938,7 @@ impl State {
           .context("Cipher is finalized")?
           .tag();
         if args[1].is_null() {
-          return Ok(crate::jsc::payload::write(tag.to_vec()));
+          return Ok(crate::engine::payload::write(tag.to_vec()));
         }
         let expected = bytes(&args[1])?;
         use subtle::ConstantTimeEq;
@@ -984,7 +984,7 @@ impl State {
           ended,
           args[3].as_u64().unwrap_or(16384) as usize,
         )?;
-        Ok(json!({"bytes":crate::jsc::payload::write(output),"ended":*ended,"read":read}))
+        Ok(json!({"bytes":crate::engine::payload::write(output),"ended":*ended,"read":read}))
       }
       "zlib.params" => {
         if let Some((Codec::Encode(encoder), _)) = self
@@ -999,7 +999,7 @@ impl State {
       }
       "zlib.crc32" => {
         let mut hasher = crc32fast::Hasher::new_with_initial(args[1].as_u64().unwrap_or(0) as u32);
-        hasher.update(crate::jsc::payload::slice(&args[0]).context("Expected bytes")??);
+        hasher.update(crate::engine::payload::slice(&args[0]).context("Expected bytes")??);
         Ok(json!(hasher.finalize()))
       }
       "zlib.free" => {
@@ -1019,7 +1019,7 @@ impl State {
         Ok(Value::Null)
       }
       "loop" => {
-        let (start, _, idle) = crate::jsc::IDLE.with(std::cell::Cell::get);
+        let (start, _, idle) = crate::engine::IDLE.with(std::cell::Cell::get);
         Ok(start.map_or(Value::Null, |start| {
           json!([
             idle.as_secs_f64() * 1000.,
@@ -1032,8 +1032,8 @@ impl State {
         {
           use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
           type Subscriber = (
-            mpsc::Sender<crate::jsc::payload::Payload>,
-            crate::jsc::Waker,
+            mpsc::Sender<crate::engine::payload::Payload>,
+            crate::engine::Waker,
           );
           struct Watch {
             subscribers: Vec<Subscriber>,
@@ -1126,7 +1126,7 @@ impl State {
           if !std::mem::replace(&mut self.signals, true) {
             watch
               .subscribers
-              .push((self.sender.clone(), crate::jsc::Waker::current()));
+              .push((self.sender.clone(), crate::engine::Waker::current()));
           }
         }
         // Ctrl+C, Ctrl+Break and closing the console, by their control event numbers.
@@ -1135,8 +1135,8 @@ impl State {
           use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
           use windows::{Win32::System::Console::*, core::BOOL};
           type Subscriber = (
-            mpsc::Sender<crate::jsc::payload::Payload>,
-            crate::jsc::Waker,
+            mpsc::Sender<crate::engine::payload::Payload>,
+            crate::engine::Waker,
           );
           const EVENTS: [(&str, u8); 3] = [("SIGINT", 2), ("SIGBREAK", 21), ("SIGHUP", 1)];
           static SUBSCRIBERS: Mutex<Vec<Subscriber>> = Mutex::new(Vec::new());
@@ -1185,7 +1185,7 @@ impl State {
               SUBSCRIBERS
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((self.sender.clone(), crate::jsc::Waker::current()));
+                .push((self.sender.clone(), crate::engine::Waker::current()));
             }
           }
         }

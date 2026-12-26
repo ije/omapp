@@ -876,7 +876,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       }
       ensure!(output.len() >= length, "Invalid key length");
       output.truncate(length);
-      Ok(crate::jsc::payload::write(output))
+      Ok(crate::engine::payload::write(output))
     }
     "scrypt" => {
       let [n, r, p, length, limit] = [2, 3, 4, 5, 6].map(|index| args[index].as_u64().unwrap_or(0));
@@ -969,7 +969,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         password,
         &mut key,
       );
-      Ok(crate::jsc::payload::write(key))
+      Ok(crate::engine::payload::write(key))
     }
     "pbkdf2" => {
       let algorithm = match args[4].as_str().unwrap_or("") {
@@ -1015,7 +1015,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           block.copy_from_slice(&sum[..block.len()]);
         }
       }
-      Ok(crate::jsc::payload::write(key))
+      Ok(crate::engine::payload::write(key))
     }
     "zlib" => {
       let input = bytes(&args[2])?;
@@ -1054,7 +1054,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
             },
         "unexpected end of file"
       );
-      Ok(crate::jsc::payload::write(output))
+      Ok(crate::engine::payload::write(output))
     }
     "lookup" => {
       use std::net::ToSocketAddrs;
@@ -1339,7 +1339,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
               data[0],
               data[1],
               data[2],
-              crate::jsc::payload::write(data[3..].to_vec())
+              crate::engine::payload::write(data[3..].to_vec())
             ]),
             257 if data.len() >= 2 => {
               let tag = data.get(2..2 + data[1] as usize).context("EBADRESP")?;
@@ -2205,28 +2205,19 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
   }
 }
 
-pub(crate) unsafe extern "C" fn digest(
-  ctx: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  count: usize,
-  args: *const crate::jsc::Ptr,
-  exception: *mut crate::jsc::Ptr,
-) -> crate::jsc::Ptr {
-  crate::jsc::encoding::native(ctx, count, args, exception, |api, arg| {
-    let name = match api.chars(ctx, arg(0)) {
-      Some(crate::jsc::encoding::Chars::Latin1(name)) => std::str::from_utf8(name).ok(),
-      _ => None,
-    }
+pub(crate) fn digest(
+  api: &std::rc::Rc<crate::engine::LightJs>,
+  ctx: crate::engine::Ptr,
+  args: &[crate::engine::Ptr],
+) -> Result<crate::engine::Ptr> {
+  use crate::engine::{encoding::arg, value::Data};
+  let name = api
+    .wtf_text(arg(args, 0))
+    .and_then(|name| std::str::from_utf8(name).ok())
     .context("Expected a digest name")?;
-    let key = api.view(ctx, arg(2));
-    let mut hasher = Hasher::new(name, key)?;
-    hasher.update(api.view(ctx, arg(1)).context("Expected bytes")?);
-    let digest = hasher.digest();
-    let (array, out) = api.uint8_array(ctx, digest.len())?;
-    out.copy_from_slice(&digest);
-    Ok(array)
-  })
+  let mut hasher = Hasher::new(name, api.view(ctx, arg(args, 2)))?;
+  hasher.update(api.view(ctx, arg(args, 1)).context("Expected bytes")?);
+  Ok(api.add(ctx, Data::Bytes(hasher.digest())))
 }
 
 #[cfg(test)]

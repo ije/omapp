@@ -1,4 +1,4 @@
-use crate::{jsc::payload, node::sqlite::ffi as sql};
+use crate::{engine::payload, node::sqlite::ffi as sql};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -231,7 +231,7 @@ impl Connection {
 struct Inbox {
   events: Mutex<Vec<Value>>,
   flag: Arc<AtomicBool>,
-  waker: crate::jsc::Waker,
+  waker: crate::engine::Waker,
 }
 
 impl Inbox {
@@ -668,7 +668,7 @@ impl State {
         Arc::new(Inbox {
           events: Mutex::default(),
           flag: self.flag.clone(),
-          waker: crate::jsc::Waker::current(),
+          waker: crate::engine::Waker::current(),
         })
       })
       .clone()
@@ -1395,7 +1395,7 @@ mod tests {
     Arc::new(Inbox {
       events: Mutex::default(),
       flag: Arc::default(),
-      waker: crate::jsc::Waker::current(),
+      waker: crate::engine::Waker::current(),
     })
   }
 

@@ -19,7 +19,7 @@ pub fn package_app(
     features,
     webview,
   } = omapp_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?;
-  let library_name = omapp_runtime::jsc::library_name(target.platform)?;
+  let library_name = omapp_runtime::engine::library_name(target.platform)?;
   let enabled = |feature| features.has(feature);
   let webgpu = omapp_runtime::gpu::library_name(target.platform)
     .filter(|_| enabled(omapp_runtime::bundle::Feature::WebGpu));
@@ -340,7 +340,7 @@ pub fn package_app(
     stage.path().to_owned()
   };
   fs::create_dir_all(&assets)?;
-  let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
+  let jsc = omapp_runtime::engine::library_path(runtime, target.platform)?;
   let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files)?;
   fs::write(stage.path().join(".omapp-build"), b"1")?;
   let executable = if target.platform == "macos" {

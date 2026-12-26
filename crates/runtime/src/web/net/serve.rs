@@ -25,7 +25,7 @@ type Reply = (
   Option<hyper::upgrade::OnUpgrade>,
 );
 type RequestEvent = (
-  crate::jsc::payload::Payload,
+  crate::engine::payload::Payload,
   Option<(Reply, mpsc::Sender<()>)>,
 );
 
@@ -116,7 +116,7 @@ impl State {
         let _guard = network.enter();
         let listener = tokio::net::TcpListener::from_std(listener)?;
         let (sender, events) = mpsc::channel(64);
-        let wake = crate::jsc::Waker::current();
+        let wake = crate::engine::Waker::current();
         // `stop` drops the listener on the JavaScript thread, so the port is free before it returns.
         let listener = Arc::new(Mutex::new(Some((
           listener,
@@ -125,7 +125,7 @@ impl State {
         let (stop, stopping) = watch::channel(false);
         let accepting = listener.clone();
         let task = network.spawn(crate::web::boxed(async move {
-                    let _closed = crate::jsc::WakeOnDrop(wake.clone());
+                    let _closed = crate::engine::WakeOnDrop(wake.clone());
                     let next_id = Arc::new(AtomicU64::new(0));
                     let mut connections = JoinSet::new();
                     let mut stopped = stopping.clone();
@@ -183,7 +183,7 @@ impl State {
                                     }
                                     wake.wake();
                                     // `poll` only sees a dropped reply, so wake it when the client goes away.
-                                    let _closed = crate::jsc::WakeOnDrop(wake.clone());
+                                    let _closed = crate::engine::WakeOnDrop(wake.clone());
                                     let (failed, failure) = oneshot::channel();
                                     tokio::spawn(crate::web::boxed(async move {
                                       let (mut buffer, mut wanted, mut ended) = (Vec::new(), false, false);
@@ -204,7 +204,7 @@ impl State {
                                         if wanted && (ended || !buffer.is_empty()) {
                                             wanted=false;
                                             let done=buffer.is_empty();
-                                            let event=if done { json!({"kind":"body","id":id,"done":true}).into() } else { crate::jsc::payload::Payload::with_bytes(json!({"kind":"body","id":id}), "bytes", std::mem::take(&mut buffer)) };
+                                            let event=if done { json!({"kind":"body","id":id,"done":true}).into() } else { crate::engine::payload::Payload::with_bytes(json!({"kind":"body","id":id}), "bytes", std::mem::take(&mut buffer)) };
                                             if sender.send((event,None)).await.is_err() { break; }
                                             wake.wake();
                                             if done { break; }
@@ -343,7 +343,7 @@ impl State {
           let (sender, receiver) = mpsc::channel::<std::io::Result<Bytes>>(16);
           let full = Arc::new(AtomicBool::new(false));
           server.streams.insert(id, (sender, full.clone()));
-          let closed = crate::jsc::WakeOnDrop(crate::jsc::Waker::current());
+          let closed = crate::engine::WakeOnDrop(crate::engine::Waker::current());
           StreamBody::new(futures_util::stream::unfold(
             (receiver, closed, full),
             |(mut receiver, closed, full)| async move {

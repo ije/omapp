@@ -1,8 +1,8 @@
 #[test]
 fn browser_window_rejects_remote_urls_and_loads_local_urls() {
-  use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{engine::LightJs, engine::Role, host::context::JsContext};
   let host = std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default()));
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host.clone(), Role::Main).unwrap();
+  let engine = JsContext::new(LightJs::load().unwrap(), host.clone(), Role::Main).unwrap();
   assert!(
     engine
       .eval("new __omapp.WebContentsView()", "test")
@@ -70,14 +70,14 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
 #[test]
 fn web_contents_view_matches_electron_api() {
   let engine = omapp_runtime::host::context::JsContext::new(
-    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    omapp_runtime::engine::LightJs::load().unwrap(),
     std::rc::Rc::default(),
-    omapp_runtime::jsc::Role::Main,
+    omapp_runtime::engine::Role::Main,
   )
   .unwrap();
   engine
     .eval(
-      omapp_runtime::jsc::runtime_scripts()
+      omapp_runtime::engine::runtime_scripts()
         .find(|(url, _)| *url == "omapp:browser")
         .unwrap()
         .1,
@@ -98,7 +98,7 @@ fn web_contents_view_matches_electron_api() {
 
 #[test]
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-#[ignore = "requires a desktop display, JavaScriptCore, and the system webview"]
+#[ignore = "requires a desktop display, LightJs, and the system webview"]
 fn iframe_delivers_load_after_native_layout() {
   use std::{
     process::{Command, Stdio},

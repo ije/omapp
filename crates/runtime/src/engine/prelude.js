@@ -12,13 +12,40 @@
       if (value.#thrown) throw value.#value;
       return value.#value;
     }
-    static read(box) { return box.#value; }
   }
-  const { open, read } = Box;
+  const { open } = Box;
+  // The stack of V8: the message, `Error.captureStackTrace`, `stackTraceLimit` and `prepareStackTrace`. The engine has
+  // only the names of functions, with no places.
+  const { get: frames, set } = Object.getOwnPropertyDescriptor(Error.prototype, 'stack'), lines = error => apply(frames, error, []).split('\n').slice(1);
+  const site = line => {
+    const name = line.slice(7), known = name[0] !== '<', none = () => undefined, nil = () => null, no = () => false;
+    return { getThis: none, getTypeName: nil, getFunction: none, getFunctionName: () => known ? name : null, getMethodName: nil, getFileName: none, getScriptNameOrSourceURL: none, getLineNumber: nil, getColumnNumber: nil, getEvalOrigin: none, isToplevel: () => !known, isEval: no, isNative: no, isConstructor: no, isAsync: no, isPromiseAll: no, getPromiseIndex: nil, toString: () => name };
+  };
+  const stackOf = (error, lines) => {
+    const { stackTraceLimit: limit, prepareStackTrace: prepare } = Error;
+    if (typeof limit === 'number') lines = lines.slice(0, limit);
+    if (typeof prepare === 'function') return prepare(error, lines.map(site));
+    let head;
+    try { head = apply(Error.prototype.toString, error, []); } catch { head = 'Error'; }
+    return [head, ...lines].join('\n');
+  };
+  const stacks = new WeakMap(), isError = Error.isError;
+  define(Error.prototype, 'stack', { configurable: true, set, get: { get stack() {
+    if (!isError(this)) return undefined;
+    // `prepareStackTrace` can read the stack of the same error.
+    if (!stacks.has(this)) { const all = lines(this); stacks.set(this, undefined); stacks.set(this, stackOf(this, all)); }
+    return stacks.get(this);
+  } }.__lookupGetter__('stack') });
+  define(Error, 'stackTraceLimit', { value: 10, writable: true, enumerable: true, configurable: true });
+  define(Error, 'captureStackTrace', { writable: true, configurable: true, value: { captureStackTrace(target, above) {
+    let all = lines(new Error()).slice(1);
+    const at = typeof above === 'function' ? all.findIndex(line => line.slice(7) === (above.name || '<anonymous>')) : -1;
+    if (at >= 0) all = all.slice(at + 1);
+    define(target, 'stack', { value: stackOf(target, all), writable: true, configurable: true });
+  } }.captureStackTrace });
   const box = value => typeof value === 'object' && value !== null ? new Box(value) : value;
   const caught = error => { host(0, new Box(error)); };
   const opened = values => { for (let i = 0; i < values.length; i++) values[i] = open(values[i]); return values; };
-  const kind = value => typeof value === 'function' ? 8 : typeof value === 'symbol' ? 6 : typeof value === 'bigint' ? 7 : 5;
   return [
     // Calls with a copied result, and with a handle of the result.
     (fn, self, ...args) => { try { return apply(open(fn), open(self), opened(args)); } catch (error) { caught(error); } },
@@ -30,9 +57,7 @@
     () => { try { return host(1); } catch (error) { caught(error); } },
     () => { try { return box(host(1)); } catch (error) { caught(error); } },
     value => new Box(open(value)),
-    value => kind(read(value)),
-    kind,
-    value => read(value),
+    value => { value = open(value); return typeof value === 'function' ? 8 : typeof value === 'symbol' ? 6 : typeof value === 'bigint' ? 7 : 5; },
     (object, key) => { try { return box(open(object)[key]); } catch (error) { caught(error); } },
     (object, key, value) => { try { open(object)[key] = open(value); } catch (error) { caught(error); } },
     value => { try { return Text(open(value)); } catch { return 'Unknown error'; } },

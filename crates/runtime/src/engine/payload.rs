@@ -366,12 +366,7 @@ pub(crate) fn bridge(api: &LightJs, ctx: Ptr, receiver: Ptr, payload: Payload) -
 }
 
 // Delivers a bridge message and reads the answer: null, a boolean, or [mode, text, buffers].
-pub(crate) fn receive(
-  api: &LightJs,
-  ctx: Ptr,
-  receiver: Ptr,
-  payload: Payload,
-) -> Result<Payload> {
+pub(crate) fn receive(api: &LightJs, ctx: Ptr, receiver: Ptr, payload: Payload) -> Result<Payload> {
   let answer = bridge(api, ctx, receiver, payload)?;
   match api.kind(ctx, answer) {
     2 => return Ok(Value::Bool(api.to_bool(ctx, answer)).into()),

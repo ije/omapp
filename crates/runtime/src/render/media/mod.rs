@@ -126,7 +126,7 @@ fn decode_shared(
 pub(crate) struct Placeholder {
   pub(crate) frames: Frames,
   pub(crate) node: usize,
-  pub(crate) wake: crate::jsc::Waker,
+  pub(crate) wake: crate::engine::Waker,
 }
 
 pub(crate) type Frames = Arc<Mutex<HashMap<usize, Arc<renderer::RenderImage>>>>;
@@ -343,7 +343,7 @@ impl Media {
   pub(crate) fn load_sheet(&mut self, id: usize, path: std::path::PathBuf) -> Value {
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     self.decoding.insert(id, request);
-    let (sheets, wake) = (self.sheets.clone(), crate::jsc::Waker::current());
+    let (sheets, wake) = (self.sheets.clone(), crate::engine::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
       let text =
         crate::bundle::read_file(&path, 64 << 20).and_then(|bytes| String::from_utf8(bytes).ok());
@@ -368,7 +368,7 @@ impl Media {
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     self.decoding.insert(id, request);
     let want = self.wants.entry(id).or_default().clone();
-    let (decoded, wake) = (self.decoded.clone(), crate::jsc::Waker::current());
+    let (decoded, wake) = (self.decoded.clone(), crate::engine::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
       let want = want.load(Ordering::Relaxed);
       let want = [want as u32, (want >> 32) as u32].map(|side| side.min(1 << 20));
@@ -433,7 +433,7 @@ impl Media {
     let done = Arc::<Slot>::default();
     redecodes.insert(id, (size, file.clone(), done.clone()));
     let (file, key) = (file.clone(), key.clone());
-    let (redecoded, wake) = (self.redecoded.clone(), crate::jsc::Waker::current());
+    let (redecoded, wake) = (self.redecoded.clone(), crate::engine::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
       let (state, wait) = &*done;
       // A decode that a new size or file replaced, or that a canvas took, does no work.

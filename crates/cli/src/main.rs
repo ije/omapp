@@ -99,7 +99,7 @@ Options:
   -h, --help             Show this help.",
     "doctor" => "Usage: omapp doctor
 
-Check the runtime, JavaScriptCore, the libraries of the optional features, the OS version and,
+Check the runtime, LightJs, the libraries of the optional features, the OS version and,
 on Linux, the system libraries. Prints one line for each. Exits with 1 when a required part fails.",
     "skill" => "Usage: omapp skill
 

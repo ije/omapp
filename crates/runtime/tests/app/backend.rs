@@ -1,8 +1,8 @@
 use omapp_runtime::{
   dom::Document,
+  engine::{LightJs, Role},
   host::Host,
   host::context::JsContext,
-  jsc::{JavaScriptCore, Role},
   render::Page,
 };
 use std::{
@@ -61,7 +61,7 @@ fn run_together(sources: &[(Role, &str)]) {
           },
         );
       }
-      let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, role).unwrap();
+      let engine = JsContext::new(LightJs::load().unwrap(), host, role).unwrap();
       engine.eval(&format!("globalThis.result='pending'; (async()=>{{{source}}})().then(()=>result='ok',error=>result=String(error)+'\\n'+String(error.stack??''));"), "backend-tests").unwrap();
       engine
     })

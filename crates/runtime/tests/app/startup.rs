@@ -89,8 +89,8 @@ fn rejects_invalid_streamed_bundles_and_conflicting_arguments() {
 #[test]
 #[ignore = "release performance measurement"]
 fn engine_launch() {
-  use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
-  let api = JavaScriptCore::load().unwrap();
+  use omapp_runtime::{engine::LightJs, engine::Role, host::context::JsContext};
+  let api = LightJs::load().unwrap();
   let host: std::rc::Rc<std::cell::RefCell<omapp_runtime::host::Host>> = std::rc::Rc::default();
   let mut times = Vec::new();
   for id in 1..=9 {

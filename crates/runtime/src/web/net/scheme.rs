@@ -233,7 +233,7 @@ pub(crate) fn call(link: Option<&Link>, args: &Value) -> Result<Value> {
     }
     "body" => {
       return Ok(match schemes.open.get_mut(&id()?) {
-        Some(open) => crate::jsc::payload::write(std::mem::take(&mut open.body)),
+        Some(open) => crate::engine::payload::write(std::mem::take(&mut open.body)),
         None => Value::Null,
       });
     }

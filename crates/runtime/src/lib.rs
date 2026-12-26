@@ -50,7 +50,7 @@ fn item_size<T: Items>(_: &T) -> usize {
   size_of::<T::Item>()
 }
 
-// The text is leaked on purpose, because JSC reads runtime scripts in place.
+// The text is leaked on purpose, because each thread reads the runtime scripts.
 #[inline(never)]
 fn inflate(bytes: &[u8]) -> &'static str {
   let mut text = String::with_capacity(bytes.len() * 4);
@@ -69,8 +69,8 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod bundle;
 pub mod desktop;
 pub mod dom;
+pub mod engine;
 pub mod host;
-pub mod jsc;
 pub mod native;
 pub mod node;
 pub mod render;

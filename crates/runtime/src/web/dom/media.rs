@@ -143,7 +143,7 @@ pub(super) fn canvas(
   doc: &mut Document,
   state: &mut PageState,
 ) -> Result<Value> {
-  if let Some(ops) = crate::jsc::payload::slice(&args[1]) {
+  if let Some(ops) = crate::engine::payload::slice(&args[1]) {
     let ops: Vec<f64> = ops?
       .as_chunks::<8>()
       .0
@@ -155,7 +155,7 @@ pub(super) fn canvas(
       .into_iter()
       .flatten()
       .skip(3)
-      .map(|value| crate::jsc::payload::slice(value).context("Expected image data")?)
+      .map(|value| crate::engine::payload::slice(value).context("Expected image data")?)
       .collect::<Result<Vec<_>>>()?;
     let mut canvas = match state.media.canvases.remove(&id) {
       Some(canvas) => canvas,
@@ -227,7 +227,7 @@ pub(super) fn canvas_url(
     },
   };
   Ok(if args[1] == true {
-    json!([crate::jsc::payload::write(bytes), mime])
+    json!([crate::engine::payload::write(bytes), mime])
   } else {
     json!(format!("data:{mime};base64,{}", base64.encode(bytes)))
   })
@@ -253,7 +253,7 @@ pub(super) fn canvas_pixels(
     Some(pixels) => pixels,
     None => match new_canvas(&doc.nodes[id])? {
       Some(canvas) => crate::render::raster::canvas::Source::Shared(Rc::new(canvas.pixels)),
-      None => return Ok(crate::jsc::payload::write(bytes)),
+      None => return Ok(crate::engine::payload::write(bytes)),
     },
   };
   let (w, h) = (i64::from(pixels.width()), i64::from(pixels.height()));
@@ -276,7 +276,7 @@ pub(super) fn canvas_pixels(
       *out = [color.red(), color.green(), color.blue(), color.alpha()];
     }
   }
-  Ok(crate::jsc::payload::write(bytes))
+  Ok(crate::engine::payload::write(bytes))
 }
 
 pub(super) fn canvas_take(
@@ -382,7 +382,7 @@ pub(super) fn canvas_link(id: usize, state: &mut PageState) -> Result<Value> {
     .unwrap_or_else(|| Placeholder {
       frames: state.media.frames.clone(),
       node: id,
-      wake: crate::jsc::Waker::current(),
+      wake: crate::engine::Waker::current(),
     });
   PLACEHOLDERS
     .lock()

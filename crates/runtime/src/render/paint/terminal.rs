@@ -436,7 +436,7 @@ impl Grid {
     terminal.focus(focused);
     if terminal.pending() {
       // The page gets the events in its next task.
-      crate::jsc::Waker::current().wake();
+      crate::engine::Waker::current().wake();
     }
     let mut frame: Frame = unsafe { std::mem::zeroed() };
     if terminal.frame(&mut frame) {
