@@ -274,11 +274,13 @@ impl JsContext {
       .has_node_apis()
       .then(|| crate::node::napi::Root::new(api.clone(), ctx, &host.borrow().store));
     if let Some(stop) = interrupt {
-      api.limit_scripts(move || stop.load(std::sync::atomic::Ordering::Acquire));
-    } else if let Role::Renderer(id) = role {
+      api.limit_scripts(std::ptr::null_mut(), move || {
+        stop.load(std::sync::atomic::Ordering::Acquire)
+      });
+    } else if let Role::Renderer(id) | Role::Preload(id) = role {
       // Every engine of this thread shares the limit.
       let link = host.borrow().link.clone();
-      api.limit_pages(link.map(|link| (id, link)));
+      api.limit_pages(ctx, link.map(|link| (id, link)));
     }
     encoding::install(
       &api,
@@ -1042,6 +1044,13 @@ mod tests {
     let page = JsContext::new(api.clone(), host, Role::Renderer(900)).unwrap();
     link.stop_page(900);
     assert!(page.eval("while(true){}", "test").is_err());
+    // Another page of the engine goes on, like the opener of a popup that closed.
+    let host = page_host(902, "<body></body>");
+    host.borrow_mut().link = Some(link.clone());
+    let opener = JsContext::new(api.clone(), host, Role::Renderer(902)).unwrap();
+    let busy = "for (const end = Date.now() + 350; Date.now() < end;); 1";
+    assert_eq!(opener.eval(busy, "test").unwrap(), "1");
+    assert_eq!(main.eval(busy, "test").unwrap(), "1");
     link.page_stopped(900);
     // Each app has its own stop list, so tests that quit their apps stop no other page.
     crate::host::link::Link::new().stop_pages();
@@ -1087,7 +1096,7 @@ mod tests {
     let host = page_host(901, "<body></body>");
     let preload = JsContext::new(api.clone(), host, Role::Preload(901)).unwrap();
     api.set_page_limit(0.2);
-    api.limit_pages(None);
+    api.limit_pages(std::ptr::null_mut(), None);
     // No time check: the limit counts CPU time, so the wall time grows with the load of the machine.
     assert!(preload.eval("while(true){}", "test").is_err());
     assert_eq!(preload.eval("1+1", "test").unwrap(), "2");

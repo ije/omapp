@@ -16,7 +16,7 @@ use std::{
   sync::{
     Arc, Mutex, PoisonError,
     atomic::{
-      AtomicBool, AtomicU32,
+      AtomicBool, AtomicU32, AtomicUsize,
       Ordering::{Relaxed, SeqCst},
     },
   },
@@ -299,6 +299,8 @@ pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String
 }
 pub(crate) const BUNDLE: &str = "(function omappBundle(){";
 
+type Check = Box<dyn Fn() -> bool + Send>;
+
 // What other threads know about the engine of a thread.
 struct Watch {
   // Null once the engine is gone.
@@ -309,7 +311,10 @@ struct Watch {
   // Ticks of the watchdog in the current outermost call, and how many it can have. 0 is no limit.
   ticks: AtomicU32,
   limit: AtomicU32,
-  stopping: Mutex<Vec<Box<dyn Fn() -> bool + Send>>>,
+  // The realm of the current entry. Jobs and events enter the root.
+  entered: AtomicUsize,
+  // The checks of realms, and of the whole engine with realm 0.
+  stopping: Mutex<Vec<(usize, Check)>>,
 }
 
 impl Watch {
@@ -318,6 +323,19 @@ impl Watch {
     if *root != 0 {
       unsafe { ljs::ljs_interrupt(*root as *mut ljs::ljs_script) };
     }
+  }
+
+  // The pages of an engine stop one by one: the script of a page goes on after it closed its popup.
+  // The jobs of the root stop with the last page.
+  fn stopping(&self) -> bool {
+    let checks = self.stopping.lock().unwrap_or_else(PoisonError::into_inner);
+    let entered = self.entered.load(Relaxed);
+    let is_root = entered == *self.root.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut own = checks
+      .iter()
+      .filter(|&&(realm, _)| realm == 0 || is_root || realm == entered)
+      .peekable();
+    own.peek().is_some() && own.all(|(_, stopping)| stopping())
   }
 
   fn tick(&self) {
@@ -330,12 +348,7 @@ impl Watch {
       let seconds = f64::from(limit) * PAGE_TICK;
       eprintln!("omapp: stopped a page script that ran for more than {seconds} seconds");
     }
-    if limit > 0 && ticks >= limit
-      || self.stopped.load(Relaxed)
-      || (self.stopping.lock().unwrap_or_else(PoisonError::into_inner))
-        .iter()
-        .any(|stopping| stopping())
-    {
+    if limit > 0 && ticks >= limit || self.stopped.load(Relaxed) || self.stopping() {
       self.interrupt();
     }
   }
@@ -474,6 +487,7 @@ impl LightJs {
           stopped: AtomicBool::new(false),
           ticks: AtomicU32::new(0),
           limit: AtomicU32::new(0),
+          entered: AtomicUsize::new(0),
           stopping: Mutex::default(),
         }),
         depth: Cell::new(0),
@@ -535,6 +549,9 @@ impl LightJs {
     self.nested.replace(nested);
     drop::<Vec<_>>(closed);
     self.realms.borrow_mut().retain(|realm| realm.ctx != ctx);
+    (self.watch.stopping.lock())
+      .unwrap_or_else(PoisonError::into_inner)
+      .retain(|&(realm, _)| realm != ctx as usize);
     self.arena.settle();
     unsafe { ljs::ljs_free(ctx.cast()) };
     self.release_memory();
@@ -586,6 +603,7 @@ impl LightJs {
       return Err(self.add(ctx, Data::Text(TERMINATED.into())));
     }
     self.depth.set(depth + 1);
+    let outer = watch.entered.swap(ctx as usize, Relaxed);
     watch.running.store(true, SeqCst);
     if ASLEEP.load(SeqCst)
       && ASLEEP.swap(false, SeqCst)
@@ -613,6 +631,7 @@ impl LightJs {
       };
     }
     self.depth.set(depth);
+    watch.entered.store(outer, Relaxed);
     watch.running.store(false, Relaxed);
     let thrown = self.thrown.replace(std::ptr::null_mut());
     match status {
@@ -881,8 +900,8 @@ impl LightJs {
     })
   }
 
-  // Stops scripts that run longer than the limit of pages, or when `stopping` returns true.
-  pub(crate) fn limit_pages(&self, link: Option<(u64, crate::host::link::Link)>) {
+  // Stops scripts that run longer than the limit of pages, or those of page `id` when it closes.
+  pub(crate) fn limit_pages(&self, ctx: Ptr, link: Option<(u64, crate::host::link::Link)>) {
     if self.watch.limit.load(Relaxed) == 0 {
       self
         .watch
@@ -890,15 +909,15 @@ impl LightJs {
         .store((PAGE_LIMIT / PAGE_TICK) as u32, Relaxed);
     }
     match link {
-      Some((id, link)) => self.limit_scripts(move || link.stopping(id)),
+      Some((id, link)) => self.limit_scripts(ctx, move || link.stopping(id)),
       None => watch(&self.watch),
     }
   }
 
-  pub(crate) fn limit_scripts(&self, stopping: impl Fn() -> bool + Send + 'static) {
+  pub(crate) fn limit_scripts(&self, ctx: Ptr, stopping: impl Fn() -> bool + Send + 'static) {
     (self.watch.stopping.lock())
       .unwrap_or_else(PoisonError::into_inner)
-      .push(Box::new(stopping));
+      .push((ctx as usize, Box::new(stopping)));
     watch(&self.watch);
   }
 
