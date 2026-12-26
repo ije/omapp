@@ -1,4 +1,3 @@
-mod aot;
 mod build_target;
 mod bundler;
 mod commands;
@@ -75,9 +74,6 @@ Options:
   --arch <x64|arm64>                Target architecture. Default this machine.
   --target <platform>-<arch>        Target platform and architecture, like linux-x64. For another target than this
                                     machine, the build fetches the runtime package of the target from npm.
-  --aot                             Compile modules to native code for this machine.
-                                    Uses xcrun clang on macOS and cc on Linux. Windows needs no C compiler.
-                                    Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
   --analyze                         Print the size of each module, script, page and asset in the bundle.
   --dmg                             Also write <productName>.dmg of a macOS app, with hdiutil.
@@ -183,7 +179,6 @@ The npm package also installs this command as oma.",
   let host = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
   let mut target = host;
   let mut explicit_target = false;
-  let mut aot = false;
   let mut sourcemap = false;
   let mut analyze = false;
   let mut dmg = false;
@@ -208,7 +203,6 @@ The npm package also installs this command as oma.",
           .parse()
           .context("Invalid devtools MCP port")?;
       }
-      "--aot" if command == "build" => aot = true,
       "--sourcemap" if command == "build" => sourcemap = true,
       "--analyze" if command == "build" => analyze = true,
       "--dmg" if command == "build" => dmg = true,
@@ -247,12 +241,6 @@ The npm package also installs this command as oma.",
       _ => bail!("Unknown option: {arg}"),
     }
   }
-  ensure!(
-    !aot || target == host,
-    "--aot requires a native build for {}-{}",
-    host.platform,
-    host.arch
-  );
   let entry = entry.unwrap_or_default();
   let entry = if entry.as_os_str().is_empty() || entry.is_dir() {
     let main = match std::fs::read_to_string(entry.join("package.json")) {
@@ -284,10 +272,6 @@ The npm package also installs this command as oma.",
     target.arch,
     host.platform,
     host.arch
-  );
-  ensure!(
-    !aot || rust.is_none(),
-    "--aot currently supports JavaScript and TypeScript apps only"
   );
   let root = rust
     .as_deref()
@@ -353,7 +337,6 @@ The npm package also installs this command as oma.",
         &runtime,
         rust.as_deref(),
         target,
-        aot,
         sourcemap,
         analyze,
       )?;

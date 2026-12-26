@@ -540,7 +540,7 @@ impl Shared {
         let mut scripts = self.scripts.borrow_mut();
         for (index, entries) in groups {
           scripts[index] = format!(
-            "{PRELOAD_ENTRY}('script-{registry}.js'))({});",
+            "(globalThis.__omappPreloadModules??=globalThis.__omappChunk('script-{registry}.js'))({});",
             json!(entries)
           );
         }
@@ -1078,8 +1078,6 @@ fn hash_of(value: &impl std::hash::Hash) -> u64 {
 type Resolved = (PathBuf, Option<PathBuf>, Option<PathBuf>);
 // The realm, the folder, the specifier, `require()`, and a resolution without the `browser` maps.
 type ResolutionKey = (Realm, PathBuf, String, bool, bool);
-pub(crate) const PRELOAD_ENTRY: &str =
-  "(globalThis.__omappPreloadModules??=globalThis.__omappChunk";
 type Entry = (PathBuf, Option<String>, Option<html::Position>);
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]

@@ -3,7 +3,6 @@ use anyhow::{Context, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
 use std::{fs, path::Path};
 
-#[allow(clippy::too_many_arguments)]
 pub fn package_app(
   out: &Path,
   files: &BBTreeMap<String, String>,
@@ -11,7 +10,6 @@ pub fn package_app(
   root: &Path,
   target: BuildTarget,
   app_binary: Option<&Path>,
-  aot: Option<&Path>,
 ) -> Result<usize> {
   let omapp_runtime::bundle::Package {
     name,
@@ -71,7 +69,7 @@ pub fn package_app(
     !files.contains_key(&executable_name)
       && !matches!(
         executable_name.to_ascii_lowercase().as_str(),
-        "app.bundle" | "app.dylib" | "app.so" | ".omapp-build" | "node_modules"
+        "app.bundle" | ".omapp-build" | "node_modules"
       ),
     "Executable name conflicts with a bundle file: {executable_name}"
   );
@@ -344,15 +342,6 @@ pub fn package_app(
   fs::create_dir_all(&assets)?;
   let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
   let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files)?;
-  if let Some(aot) = aot {
-    let image_name = omapp_runtime::jsc::aot::image_name(target.platform);
-    if target.platform != "windows" {
-      target
-        .validate_binary(aot)
-        .with_context(|| format!("{image_name} does not match the build target"))?;
-    }
-    bytes += fs::copy(aot, assets.join(image_name))? as usize;
-  }
   fs::write(stage.path().join(".omapp-build"), b"1")?;
   let executable = if target.platform == "macos" {
     app_directory.join("Contents/MacOS").join(&executable_name)
@@ -593,12 +582,6 @@ pub fn package_app(
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
   }
-  // AOT code runs only in the JSC that its compiler was built with.
-  let jsc = if aot.is_some() {
-    jsc.with_file_name(omapp_runtime::jsc::aot::engine_library(target.platform))
-  } else {
-    jsc
-  };
   target
     .validate_binary(&jsc)
     .context("JavaScriptCore does not match the build target")?;
@@ -668,7 +651,6 @@ pub fn package_app(
         && !(target.platform == "windows"
           && relative.to_str().is_some_and(|name| {
             name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
-              || name.eq_ignore_ascii_case("app.aot")
               || shipped
                 .iter()
                 .any(|(_, library, _)| name.eq_ignore_ascii_case(library))
@@ -676,15 +658,7 @@ pub fn package_app(
         && relative != Path::new(&executable_name)
         && !matches!(
           relative.to_str(),
-          Some(
-            "app.bundle"
-              | "app.dylib"
-              | "app.so"
-              | "native.json"
-              | "assets.json"
-              | "package.json"
-              | ".omapp-build"
-          )
+          Some("app.bundle" | "native.json" | "assets.json" | "package.json" | ".omapp-build")
         )
         && (!destination.try_exists()? || (kind.is_dir() && destination.is_dir())),
       "App file conflicts with a build file: {}",
@@ -1052,7 +1026,6 @@ mod tests {
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
         None,
-        None,
       )
       .unwrap();
       let filename = if cfg!(windows) {
@@ -1143,7 +1116,6 @@ mod tests {
       dir.path(),
       BuildTarget::new("linux", std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     assert_eq!(fs::read(out.join("tea.png")).unwrap(), b"icon");
@@ -1182,7 +1154,6 @@ mod tests {
       &runtime,
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-      None,
       None,
     )
     .unwrap();
@@ -1230,7 +1201,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap_err();
     assert!(error.to_string().contains(".icns"), "{error}");
@@ -1251,7 +1221,6 @@ mod tests {
       &runtime,
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-      None,
       None,
     )
     .unwrap();
@@ -1289,7 +1258,7 @@ mod tests {
     let build = |package: &str| {
       fs::write(dir.path().join("package.json"), package).unwrap();
       let files = BBTreeMap::from([("app.js".into(), String::new())]);
-      package_app(&out, &files, &runtime, dir.path(), target, None, None)
+      package_app(&out, &files, &runtime, dir.path(), target, None)
     };
     build(
       r#"{
@@ -1411,7 +1380,6 @@ mod tests {
           dir.path(),
           BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
           None,
-          None,
         )
         .unwrap();
         assert!(
@@ -1452,7 +1420,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(&out, &files, &runtime, dir.path(), target, None, None)
+      package_app(&out, &files, &runtime, dir.path(), target, None)
     };
     let error = build(r#"["media"]"#).unwrap_err();
     assert!(error.to_string().contains("FFmpeg"), "{error}");
@@ -1510,7 +1478,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(&out, &files, &runtime, dir.path(), target, None, None)
+      package_app(&out, &files, &runtime, dir.path(), target, None)
     };
     let error = build(r#"["webgpu"]"#).unwrap_err();
     assert!(error.to_string().contains("WebGPU library"), "{error}");
@@ -1551,7 +1519,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(&out, &files, &runtime, dir.path(), target, None, None)
+      package_app(&out, &files, &runtime, dir.path(), target, None)
     };
     let error = build(r#"["terminal"]"#).unwrap_err();
     assert!(error.to_string().contains("terminal library"), "{error}");
@@ -1606,7 +1574,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     fs::write(assets.join("apps.json"), b"old manifest").unwrap();
@@ -1616,7 +1583,6 @@ mod tests {
       &runtime,
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-      None,
       None,
     )
     .unwrap();
@@ -1665,7 +1631,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     assert_eq!(
@@ -1698,7 +1663,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     assert!(!assets.join("data/message.txt").exists());
@@ -1724,7 +1688,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     for name in [
@@ -1744,7 +1707,6 @@ mod tests {
         &runtime,
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-        None,
         None,
       )
       .unwrap_err();
@@ -1773,7 +1735,6 @@ mod tests {
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
         None,
-        None,
       )
       .unwrap_err();
       assert!(error.to_string().contains("without backslashes"), "{error}");
@@ -1787,7 +1748,6 @@ mod tests {
         &runtime,
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-        None,
         None,
       )
       .unwrap();
@@ -1896,7 +1856,6 @@ mod tests {
         &runtime,
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-        None,
         None,
       )
       .unwrap();

@@ -45,4 +45,4 @@ These parts of the Linux backend differ from Chrome and Electron on Linux:
 | Media | VA-API frames go to the GPU only as NV12. AV1 decodes only in hardware. Sound needs `libasound.so.2`. Audio input also uses ALSA: `enumerateDevices()` lists the ALSA devices, and with PipeWire or PulseAudio their `default` device is the microphone of the desktop. There is no permission prompt |
 | WebGPU | Vulkan only, no `texture_external` |
 | Node.js | A recursive `fs.watch` adds one inotify watch per folder. Brotli compression throws. No system proxy |
-| Packaging | `omapp build` writes a folder. The folder has `<name>.desktop` and the `linux.icon` of `package.json`, but nothing installs them. It writes no AppImage or package. `--aot` needs a C compiler |
+| Packaging | `omapp build` writes a folder. The folder has `<name>.desktop` and the `linux.icon` of `package.json`, but nothing installs them. It writes no AppImage or package. |

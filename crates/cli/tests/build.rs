@@ -318,8 +318,12 @@ fn rejects_wrong_runtime_addon_and_windows_names_without_replacing_output() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("Invalid Windows filename"));
   }
-  fs::write(dir.path().join("APP.AOT"), "conflict").unwrap();
-  fs::write(dir.path().join("package.json"), r#"{"files":["APP.AOT"]}"#).unwrap();
+  fs::write(dir.path().join("JAVASCRIPTCORE.DLL"), "conflict").unwrap();
+  fs::write(
+    dir.path().join("package.json"),
+    r#"{"files":["JAVASCRIPTCORE.DLL"]}"#,
+  )
+  .unwrap();
   let result = command.output().unwrap();
   assert!(!result.status.success());
   assert!(String::from_utf8_lossy(&result.stderr).contains("conflicts with a build file"));

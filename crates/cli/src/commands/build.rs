@@ -6,14 +6,12 @@ use std::{
   time::Instant,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub fn run(
   entry: &Path,
   out: &Path,
   runtime: &Path,
   rust: Option<&Path>,
   target: BuildTarget,
-  aot: bool,
   sourcemap: bool,
   analyze: bool,
 ) -> Result<()> {
@@ -38,7 +36,7 @@ pub fn run(
     },
   )?;
   files.remove("processes.json");
-  let mut maps: Vec<_> = files
+  let maps: Vec<_> = files
     .iter()
     .filter(|(name, _)| name.ends_with(".js.map"))
     .map(|(name, map)| (name.clone(), map.clone()))
@@ -63,40 +61,8 @@ pub fn run(
   if let Some(path) = &binary {
     target.validate_binary(path)?;
   }
-  let features =
-    omapp_runtime::bundle::Features::parse(files.get("package.json").map(String::as_str))?;
-  let dynamic = [
-    omapp_runtime::bundle::Feature::JsExecute,
-    omapp_runtime::bundle::Feature::HttpImport,
-  ]
-  .into_iter()
-  .find(|&feature| features.has(feature))
-  .map(omapp_runtime::bundle::Feature::name);
-  if aot && let Some(feature) = dynamic {
-    eprintln!(
-      "omapp: warning: --aot is ignored, because the {feature} feature runs code that is not compiled"
-    );
-  }
-  let compiled = (aot && dynamic.is_none())
-    .then(|| crate::aot::compile(&mut files, &mut maps, runtime))
-    .transpose()?;
   let write = bundler::trace::phase(bundler::trace::WRITE);
-  let bytes = packaging::package_app(
-    out,
-    &files,
-    runtime,
-    root,
-    target,
-    binary.as_deref(),
-    compiled
-      .as_ref()
-      .map(|directory| {
-        directory
-          .path()
-          .join(omapp_runtime::jsc::aot::image_name(target.platform))
-      })
-      .as_deref(),
-  )?;
+  let bytes = packaging::package_app(out, &files, runtime, root, target, binary.as_deref())?;
   drop(write);
   if analyze {
     // Source map tokens give the bytes of each module in a script. The rest of a script is its own code.

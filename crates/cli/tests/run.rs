@@ -14,7 +14,6 @@ fn reports_defaults_and_rejects_invalid_arguments() {
     (vec!["dev", "-W"], "Unknown option: -W"),
     (vec!["dev", "index.js", "-h"], "--devtools-mcp-port <port>"),
     (vec!["build", "--help"], "--out-dir <directory>"),
-    (vec!["build", "--aot", "--help"], "--sourcemap"),
     (vec!["init", "--help"], "--template <name>"),
     (vec!["init", "demo"], "Use --template"),
     (vec!["init", "--template"], "Expected template"),

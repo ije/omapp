@@ -18,4 +18,3 @@ These parts of the Windows backend differ from Chrome and Electron on Windows:
 | Hidden windows | A window on another virtual desktop draws no frames. A window that other windows fully cover still draws each frame |
 | Scrolling | For a single whole-pixel scroll in a fixed rectangle, Direct3D reuses the pixels that stay and redraws exposed edges and other changed areas. Captures, unsupported partial clears and unsafe copies use a full redraw |
 | Cursor | Over a window that is not active, the cursor stays that of the active page |
-| AOT | `omapp build --aot` builds for the host architecture (x64 or arm64). Keep `app.aot`, `app.bundle` and `JavaScriptCore.dll` beside the executable. The build needs no C compiler |

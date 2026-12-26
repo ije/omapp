@@ -448,7 +448,6 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
       &input,
       crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      None,
     )
     .unwrap();
     let moved = dir.path().join("relocated");
@@ -2023,7 +2022,6 @@ fn addons_with_libraries_in_their_folder_or_other_packages_load_in_packaged_apps
       &entry,
       &input,
       crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-      None,
       None,
     )
     .unwrap();

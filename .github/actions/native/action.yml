@@ -1,8 +1,5 @@
 name: Native libraries
 description: Restores JavaScriptCore, FFmpeg and libghostty-vt from the cache, or builds them.
-inputs:
-  aot:
-    description: Set to true to also build the AOT libraries.
 runs:
   using: composite
   steps:
@@ -63,19 +60,13 @@ runs:
       id: jsc
       with:
         path: target/bun-jsc/*-*/*.*
-        key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.aot == 'true' && format('aot-{0}', hashFiles('scripts/build-jsc.sh', 'scripts/jsc*', 'scripts/jsc-patches/**', 'scripts/aot-front-end/**')) || hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
+        key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
     - if: steps.jsc.outputs.cache-hit != 'true'
       shell: bash
       run: |
         case $RUNNER_OS in
           Linux)
             sudo apt-get install -y --no-install-recommends clang-19 ninja-build ruby
-            # The runtime library stays on Clang 19. build-jsc.sh uses Clang 21 for --aot when it is installed.
-            if [[ '${{ inputs.aot }}' == true ]] && ! command -v clang-21 >/dev/null; then
-              curl -fsSL https://raw.githubusercontent.com/opencollab/llvm-jenkins.debian.net/076c86e05ebae0ab66edeecd2f0f438ae15de0bb/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
-              echo "da89c676166fd38eebc669b6355c7da27eb3971437059580e86161256d603dc5 *$RUNNER_TEMP/llvm.sh" | sha256sum -c
-              sudo bash "$RUNNER_TEMP/llvm.sh" 21
-            fi
             options='-DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19'
             ;;
           Windows)
@@ -91,18 +82,6 @@ runs:
             clang=$temp/llvm/bin/clang-cl.exe
             "$clang" --version
             options="-DCMAKE_C_COMPILER=$clang -DCMAKE_CXX_COMPILER=$clang"
-            if [[ '${{ inputs.aot }}' == true ]]; then
-              # Match the LLVM that writes the bitcode in Bun's pinned Rust nightly.
-              case $RUNNER_ARCH in
-                ARM64) arch=aarch64 sha256=cb523582d9fe00862c5584ce5f7715f963037c11bba95181fa98425f48e06863 ;;
-                *) arch=x86_64 sha256=b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7 ;;
-              esac
-              archive=clang+llvm-23.1.5-$arch-pc-windows-msvc
-              curl -fsSL --retry 5 -o "$temp/llvm.tar.zst" "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/$archive.tar.zst"
-              echo "$sha256 *$temp/llvm.tar.zst" | sha256sum -c
-              zstd -dc --long=30 "$temp/llvm.tar.zst" | tar -xf - -C "$temp" "$archive/bin/opt.exe" "$archive/bin/llc.exe"
-              export PATH="$(cygpath -u "$temp")/$archive/bin:$PATH"
-            fi
             ;;
         esac
         # WebKit runs its generators with Bun in both builds. Match Bun's scripts/build/ci-images/spec.ts.
@@ -117,18 +96,7 @@ runs:
         esac
         npm install --prefix target/bun "$bun_pkg@1.4.4"
         export PATH="$PWD/target/bun/node_modules/$bun_pkg/bin:$PATH"
-        if [[ '${{ inputs.aot }}' == true ]]; then
-          if [[ $RUNNER_OS-$RUNNER_ARCH == macOS-X64 ]]; then
-            # macos-15 has Apple Clang 17 and Homebrew has no Intel bottle for LLVM 21.
-            curl -fsSL --retry 5 -o "$RUNNER_TEMP/clang.tar.gz" https://github.com/xpack-dev-tools/clang-xpack/releases/download/v21.1.8-1/xpack-clang-21.1.8-1-darwin-x64.tar.gz
-            echo "eab22258684105f5c32bb29772e2b17bc2ec4eac49b3c4d1775e45b3d1baf385 *$RUNNER_TEMP/clang.tar.gz" | shasum -a 256 -c
-            mkdir -p "$RUNNER_TEMP/clang"
-            tar -xzf "$RUNNER_TEMP/clang.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/clang"
-            export OMAPP_AOT_CLANG=$RUNNER_TEMP/clang/bin/clang
-          fi
-          aot=--aot
-        fi
-        bash scripts/build-jsc.sh ${aot-} -- ${options-}
+        bash scripts/build-jsc.sh -- ${options-}
     - if: steps.jsc.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
