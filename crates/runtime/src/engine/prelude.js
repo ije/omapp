@@ -4,6 +4,12 @@
   const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy;
   // omapp has its own forms of the web APIs of the engine.
   for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
+  // Errors of the callbacks go to `reportError()`. The engine would only give their text to Rust.
+  const Registry = globalThis.FinalizationRegistry, callbacks = new Proxy(Registry, { construct: (target, [callback], type) => Reflect.construct(target, [typeof callback !== 'function' ? callback : value => {
+    try { callback(value); } catch (error) { if (!globalThis.reportError) throw error; globalThis.reportError(error); }
+  }], type) });
+  Object.defineProperty(globalThis, 'FinalizationRegistry', { value: callbacks, writable: true, configurable: true });
+  Registry.prototype.constructor = callbacks;
   const apply = Reflect.apply, stringify = JSON.stringify, parse = JSON.parse, define = Object.defineProperty, create = Object.create, Bytes = Uint8Array, Text = String, isView = ArrayBuffer.isView, isArray = Array.isArray, collect = Array.from;
   class Box {
     #value; #thrown;

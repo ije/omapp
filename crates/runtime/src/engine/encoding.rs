@@ -44,9 +44,10 @@ impl LightJs {
       _ => return None,
     }
     let open = self.plain(ctx, value);
-    matches!(&*value::slot(open)?.data.borrow(), Data::View(_))
-      .then(|| self.memory(ctx, open))
-      .flatten()
+    match &*value::slot(open)?.data.borrow() {
+      Data::View(view) => Some((view.data.cast_mut().cast(), view.length)),
+      _ => None,
+    }
   }
 
   fn latin1(&self, ctx: Ptr, text: &[u8]) -> Ptr {

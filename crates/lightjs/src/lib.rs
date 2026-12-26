@@ -146,6 +146,12 @@ unsafe extern "C" {
   pub fn ljs_interrupt(script: *mut ljs_script);
   pub fn ljs_drain(script: *mut ljs_script, out: *mut ljs_value) -> c_int;
   pub fn ljs_new_realm(script: *mut ljs_script, prelude: *const c_char) -> *mut ljs_script;
+  pub fn ljs_next_event(script: *mut ljs_script) -> f64;
+  pub fn ljs_set_wake(
+    script: *mut ljs_script,
+    wake: Option<unsafe extern "C" fn(*mut c_void)>,
+    context: *mut c_void,
+  );
   pub fn ljs_gc(script: *mut ljs_script);
   pub fn ljs_released(script: *mut ljs_script) -> *mut c_void;
   pub fn ljs_heap_bytes(script: *mut ljs_script) -> usize;

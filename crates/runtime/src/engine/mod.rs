@@ -257,7 +257,7 @@ pub struct LightJs {
   nested: RefCell<Vec<(Ptr, context::Context)>>,
   watch: Arc<Watch>,
   depth: Cell<u32>,
-  pending: Cell<bool>,
+  waker: Box<Waker>,
   // Native bytes that `add_memory` reported since its last GC.
   reported: Cell<usize>,
   live: Cell<usize>,
@@ -409,6 +409,11 @@ unsafe extern "C" fn load_module(
   std::ptr::null()
 }
 
+// Another thread ended an `Atomics.waitAsync()` of the engine.
+unsafe extern "C" fn wake(waker: *mut c_void) {
+  unsafe { &*waker.cast::<Waker>() }.wake();
+}
+
 impl LightJs {
   pub fn load() -> Result<Rc<Self>> {
     static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -422,6 +427,7 @@ impl LightJs {
         byte_length: 0,
       };
       let mut root = std::ptr::null_mut();
+      let waker = Box::new(Waker::current());
       unsafe {
         ljs::ljs_set_debug((debug || inspector::tracing()).into());
         status = ljs::ljs_compile_script(
@@ -435,6 +441,7 @@ impl LightJs {
           ljs::ljs_set_realm_host(root, c"".as_ptr());
           ljs::ljs_set_host(root, c"__ljsHost".as_ptr());
           status = ljs::ljs_start(root, std::ptr::null_mut());
+          ljs::ljs_set_wake(root, Some(wake), (&raw const *waker).cast_mut().cast());
           if inspector::tracing() {
             ljs::ljs_pause_on_throw(root, 2);
           }
@@ -462,7 +469,7 @@ impl LightJs {
           stopping: Mutex::default(),
         }),
         depth: Cell::new(0),
-        pending: Cell::new(false),
+        waker,
         reported: Cell::new(0),
         live: Cell::new(0),
         busy: Default::default(),
@@ -750,20 +757,17 @@ impl LightJs {
     result
   }
 
-  fn pump(&self) -> bool {
-    let mut again = 0;
-    loop {
-      let mut status = ljs::OK;
-      let result = self.enter(self.root.cast(), |_| {
-        status = unsafe { ljs::ljs_poll(self.root, std::ptr::null_mut()) };
-        status
+  fn pump(&self) {
+    // An event can add others, so stop after some and let the loop go on.
+    for _ in 0..16 {
+      if self.next_event() > 0. {
+        return;
+      }
+      let result = self.enter(self.root.cast(), |_| unsafe {
+        ljs::ljs_poll(self.root, std::ptr::null_mut())
       });
       if let Err(error) = result {
         eprintln!("omapp: {}", self.text(self.root.cast(), error));
-      }
-      again += 1;
-      if status != ljs::PENDING || again == 16 {
-        return status == ljs::PENDING;
       }
     }
   }
@@ -772,11 +776,10 @@ impl LightJs {
   // Returns true while work is still to come, which keeps a script or worker alive.
   pub(crate) fn run_deferred(&self) -> bool {
     let mark = self.arena.mark();
-    let pending = self.timed(|| self.pump());
+    self.timed(|| self.pump());
     self.unwind(mark);
-    self.pending.set(pending);
     self.release_memory();
-    pending
+    self.next_event().is_finite()
   }
 
   pub(crate) fn drain(&self) {
@@ -785,12 +788,16 @@ impl LightJs {
     });
   }
 
-  // The engine does not wake the thread for its own events, so the loop looks for them while some are pending.
+  // The time in milliseconds until the engine has work of its own.
+  fn next_event(&self) -> f64 {
+    unsafe { ljs::ljs_next_event(self.root) }
+  }
+
   pub(crate) fn next_delay(&self, delay: i64) -> i64 {
-    match (self.pending.get(), delay) {
-      (false, _) => delay,
-      (true, ..0) => 4,
-      (true, _) => delay.min(4),
+    match (self.next_event(), delay) {
+      (f64::INFINITY, _) => delay,
+      (due, ..0) => due.ceil() as i64,
+      (due, _) => delay.min(due.ceil() as i64),
     }
   }
 
@@ -898,6 +905,10 @@ impl LightJs {
     self.live.set(self.heap_bytes());
     self.reported.set(0);
     self.release_memory();
+    // The callbacks of a FinalizationRegistry wait for the loop.
+    if self.next_event() == 0. {
+      Waker::current().wake();
+    }
   }
 
   // Collects garbage in a quiet moment after scripts ran.
