@@ -29,11 +29,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       if (start || end < data.length) data = data.subarray(start, end);
       return long(encoding === 'hex' ? data.toHex() : data.toBase64({ alphabet: encoding, omitPadding: encoding === 'base64url' }));
     }
-    return long(start === undefined ? codec.decode(data, decodeKinds[encoding]) : codec.decode(data, decodeKinds[encoding], false, false, start, end));
+    try { return long(start === undefined ? codec.decode(data, decodeKinds[encoding]) : codec.decode(data, decodeKinds[encoding], false, false, start, end)); } catch (cause) { throw cause instanceof RangeError ? tooLong() : cause; }
   };
-  // The engine makes longer strings than V8, so the limit of Node.js is checked here.
+  // The limit of Node.js. The engine can have a lower one, where it throws a RangeError.
   const kStringMaxLength = 2 ** 29 - 24;
-  const long = text => { if (text.length > kStringMaxLength) throw error(Error, 'ERR_STRING_TOO_LONG', `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`); return text; };
+  const tooLong = () => error(Error, 'ERR_STRING_TOO_LONG', `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`);
+  const long = text => { if (text.length > kStringMaxLength) throw tooLong(); return text; };
   const bounds = (value, length, type) => { if (Math.floor(value) !== value) { if (typeof value !== 'number') throw typeError(type || 'offset', 'of type number', value); throw rangeError(type || 'offset', 'an integer', value); } if (length < 0) throw error(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', 'Attempt to access memory outside buffer bounds'); throw rangeError(type || 'offset', `>= ${type ? 1 : 0} and <= ${length}`, value); };
   const at = (buffer, offset, size) => { if (typeof offset !== 'number') throw typeError('offset', 'of type number', offset); if (buffer[offset] === undefined || buffer[offset + size - 1] === undefined) bounds(offset, buffer.length - size); return offset; };
   const width = size => size >= 1 && size <= 6 && Number.isInteger(size) ? size : bounds(size, 6, 'byteLength');

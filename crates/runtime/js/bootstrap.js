@@ -208,12 +208,13 @@
     schedule({ id, fn, args, delay: after, at: clock() + after, ref: true, level: nesting + 1, interval: interval ? Math.max(1, after) : 0, handle, context: currentContext() });
     return handle ?? id;
   };
+  const clear = id => { if (id instanceof Timeout) { spent.delete(id); if (!id._destroyed) Object.assign(id, { _onTimeout: null, _idleTimeout: -1, _destroyed: true }); } remove(+id); };
   // Methods of an object literal get the names of Chrome and Node.js, and are no constructors.
   Object.assign(globalThis, {
     setTimeout(handler, delay = 0, ...args) { if (!arguments.length && !nodeRole) throw new TypeError("Failed to execute 'setTimeout' on 'Window': 1 argument required, but only 0 present."); return start(handler, delay, args, false); },
-    clearTimeout(id = undefined) { if (id instanceof Timeout) { spent.delete(id); if (!id._destroyed) Object.assign(id, { _onTimeout: null, _idleTimeout: -1, _destroyed: true }); } remove(+id); },
+    clearTimeout(id = undefined) { clear(id); },
     setInterval(handler, delay = 0, ...args) { if (!arguments.length && !nodeRole) throw new TypeError("Failed to execute 'setInterval' on 'Window': 1 argument required, but only 0 present."); return start(handler, delay, args, true); },
-    clearInterval(id = undefined) { clearTimeout(id); },
+    clearInterval(id = undefined) { clear(id); },
   });
   if (nodeRole) for (const [fn, length] of [[setTimeout, 2], [clearTimeout, 1], [setInterval, 2], [clearInterval, 1]]) Object.defineProperty(fn, 'length', { value: length });
   const task = fn => { refs++; schedule({ id: ++timerID, fn, args: [], delay: 0, at: clock(), ref: true, level: 0, interval: 0 }); };
