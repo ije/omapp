@@ -757,7 +757,7 @@ impl State {
         Ok(Value::Null)
       }
       "poll" => {
-        let (mut events, mut tree, mut more) = (String::from("["), Vec::new(), false);
+        let (mut events, mut more) = (String::from("["), false);
         self.workers.retain(|id, link| {
           for index in 0..=64 {
             // The rest waits for the next tick, and nothing else wakes the thread for it.
@@ -773,18 +773,12 @@ impl State {
             if events.len() > 1 {
               events.push(',');
             }
-            tree.push(Value::Null);
             let _ = match event {
               Event::Online => write!(events, r#"{{"kind":"online","id":{id}}}"#),
               Event::Message(text, buffers) => {
                 let _ = write!(events, r#"{{"kind":"message","id":{id},"data":[{text}"#);
-                if !buffers.is_empty() {
-                  let mut data = vec![Value::Null];
-                  for bytes in buffers {
-                    events.push_str(",null");
-                    data.push(crate::engine::payload::write(bytes));
-                  }
-                  *tree.last_mut().expect("event") = json!({"data": data});
+                for bytes in buffers {
+                  let _ = write!(events, ",{}", crate::engine::payload::write(bytes));
                 }
                 write!(events, "]}}")
               }
@@ -806,7 +800,7 @@ impl State {
           crate::engine::Waker::current().wake();
         }
         events.push(']');
-        Ok(crate::engine::payload::raw(events, Value::Array(tree)))
+        Ok(crate::engine::payload::raw(events))
       }
       _ => bail!("Unsupported worker operation: {op}"),
     }

@@ -445,6 +445,7 @@ pub(crate) fn install(api: &LightJs, ctx: Ptr, services: &[(&str, Callback)]) {
   for (name, helper) in [
     // The async context that promise reactions and await capture and put back, for AsyncLocalStorage.
     ("asyncContext", super::Helper::AsyncContext),
+    ("setAsyncContext", super::Helper::AsyncContext),
     ("isProxy", super::Helper::IsProxy),
   ] {
     api.set(ctx, object, name, api.helper_function(ctx, helper));

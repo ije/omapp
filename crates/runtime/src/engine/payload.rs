@@ -258,9 +258,9 @@ unsafe extern "C" fn release(_pointer: Ptr, owner: Ptr) {
 }
 
 // A call result that is JSON text already. The engine parses it as it is, so a large message is not parsed and
-// serialized again here. `buffers` has the shape of the result, but only down to its `$omappBytes` markers.
-pub(crate) fn raw(json: String, buffers: Value) -> Value {
-  json!({"$omappRaw": json, "$omappBuffers": buffers})
+// serialized again here. The text has the `$omappBytes` markers of its buffers.
+pub(crate) fn raw(json: String) -> Value {
+  json!({"$omappRaw": json})
 }
 
 fn marker(value: &Value) -> Option<u64> {
@@ -329,7 +329,7 @@ pub(crate) fn result(api: &LightJs, ctx: Ptr, payload: Payload) -> Ptr {
       if let Some(bytes) = marker(&value).and_then(|index| buffers.get_mut(index as usize)) {
         return buffer(api, ctx, std::mem::take(bytes));
       }
-      // See `raw`. The tree with the markers is in the text too.
+      // See `raw`.
       let text = match value {
         Value::Object(mut raw) if raw.contains_key("$omappRaw") => match raw.remove("$omappRaw") {
           Some(Value::String(text)) => text,

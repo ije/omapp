@@ -1327,11 +1327,14 @@ fn scan(connection: &Connection, args: &Value) -> Result<Value> {
     rows += 1;
     Ok(())
   })?;
-  values.push_str("],null]");
+  values.push_str("],");
   if pack.is_empty() {
-    return Ok(payload::raw(values, Value::Null));
+    values.push_str("null");
+  } else {
+    values.push_str(&payload::write(pack).to_string());
   }
-  Ok(payload::raw(values, json!([0, payload::write(pack)])))
+  values.push(']');
+  Ok(payload::raw(values))
 }
 
 // Moves the tables of the first IndexedDB format: keys as hex text and store options as JSON.

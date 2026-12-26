@@ -355,17 +355,21 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   }
   for (const key of ['promise', 'reason']) Object.defineProperty(PromiseRejectionEvent.prototype, key, { enumerable: true });
   // The main process has no global dispatchEvent(), as in Node.js, and a page replaces it with the one of its window.
-  const rejections = new WeakMap(), trusted = globalThis.__omappInternal.__omappTrusted, fire = node ? globalThis.dispatchEvent : event => dispatchEvent(event);
-  // JSC calls this when a rejection has no handler after the microtasks, and with `handled` when a rejected promise gets its first handler.
-  globalThis.__omappRejection = (promise, reason, handled) => {
-    if (handled) {
-      const record = rejections.get(promise);
-      if (!record) return;
-      record.handled = true;
-      if (record.reported) setTimeout(() => fire(trusted(new PromiseRejectionEvent('rejectionhandled', { promise, reason }))), 0);
-      return;
-    }
-    const record = { handled: false, reported: false }; rejections.set(promise, record);
+  const trusted = globalThis.__omappInternal.__omappTrusted, fire = node ? globalThis.dispatchEvent : event => dispatchEvent(event);
+  // The engine calls this when a rejection has no handler after the microtasks.
+  globalThis.__omappRejection = (promise, reason) => {
+    const record = { handled: false, reported: false };
+    // `await` and `then()` read the constructor first, so the first read shows a late handler.
+    if (Object.isExtensible(promise) && !Object.hasOwn(promise, 'constructor')) Object.defineProperty(promise, 'constructor', {
+      get() {
+        delete promise.constructor;
+        record.handled = true;
+        if (record.reported) setTimeout(() => fire(trusted(new PromiseRejectionEvent('rejectionhandled', { promise, reason }))), 0);
+        return promise.constructor;
+      },
+      set(value) { Object.defineProperty(promise, 'constructor', { value, writable: true, enumerable: true, configurable: true }); },
+      configurable: true,
+    });
     setTimeout(() => {
       if (record.handled) return;
       const event = trusted(new PromiseRejectionEvent('unhandledrejection', { promise, reason, cancelable: true }));

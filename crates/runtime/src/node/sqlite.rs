@@ -955,10 +955,9 @@ impl State {
               )?;
             }
             out.extend_from_slice(b"],\"rows\":[");
-            let (mut rows, mut blobs) = (0, Vec::new());
+            let mut rows = 0;
             while code == ffi::SQLITE_ROW {
               out.extend_from_slice(if rows > 0 { b",[" } else { b"[" });
-              let mut markers = Vec::new();
               for index in 0..count {
                 if index > 0 {
                   out.push(b',');
@@ -998,20 +997,14 @@ impl State {
                     if text {
                       serde_json::to_writer(&mut out, &String::from_utf8_lossy(bytes))?;
                     } else {
-                      let marker = json!({"blob": crate::engine::payload::write(bytes.to_vec())});
-                      serde_json::to_writer(&mut out, &marker)?;
-                      markers.resize(index as usize, Value::Null);
-                      markers.push(marker);
+                      let marker = crate::engine::payload::write(bytes.to_vec());
+                      write!(out, "{{\"blob\":{marker}}}")?;
                     }
                   }
                   _ => bail!("Unsupported SQLite value"),
                 }
               }
               out.push(b']');
-              if !markers.is_empty() {
-                blobs.resize(rows, Value::Null);
-                blobs.push(Value::Array(markers));
-              }
               rows += 1;
               if mode != "all" {
                 break;
@@ -1020,13 +1013,8 @@ impl State {
               database.check(code)?;
             }
             out.extend_from_slice(b"]}");
-            let tree = if blobs.is_empty() {
-              Value::Null
-            } else {
-              json!({"rows": blobs})
-            };
             Ok((
-              crate::engine::payload::raw(String::from_utf8(out)?, tree),
+              crate::engine::payload::raw(String::from_utf8(out)?),
               rows,
             ))
           })();

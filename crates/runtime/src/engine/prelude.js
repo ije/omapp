@@ -2,7 +2,8 @@
 // A `Box` gives Rust a handle of a value that the engine would copy, like an array or a buffer, or carries an exception.
 (() => {
   const host = globalThis.__ljsHost, context = globalThis.__ljsAsyncContext, proxy = globalThis.__ljsIsProxy;
-  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy']) delete globalThis[name];
+  // omapp has its own forms of the web APIs of the engine.
+  for (const name of ['__ljsHost', '__ljsAsyncContext', '__ljsIsProxy', 'print', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'structuredClone', 'DOMException', 'console', 'performance']) delete globalThis[name];
   const apply = Reflect.apply, stringify = JSON.stringify, parse = JSON.parse, define = Object.defineProperty, create = Object.create, Bytes = Uint8Array, Text = String, isView = ArrayBuffer.isView, isArray = Array.isArray, collect = Array.from;
   class Box {
     #value; #thrown;
@@ -80,7 +81,7 @@
       };
       return new Box(fill({ value: parse(text) }).value);
     },
-    value => context(value),
+    (...value) => context(...value),
     value => proxy(value),
     value => { value = open(value); return isArray(value) || isView(value) || value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? value : undefined; },
     value => +open(value),
