@@ -282,7 +282,7 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
   };
   const v8 = {
     getHeapStatistics() { const rss = process.memoryUsage.rss(); return { total_heap_size: rss, total_heap_size_executable: 0, total_physical_size: rss, total_available_size: 0, used_heap_size: rss, heap_size_limit: 0, malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0, number_of_native_contexts: 1, number_of_detached_contexts: 0, total_global_handles_size: 0, used_global_handles_size: 0, external_memory: 0 }; },
-    // JavaScriptCore has one heap, without the spaces of V8.
+    // The engine has one heap, without the spaces of V8.
     getHeapSpaceStatistics() { const { heapTotal, heapUsed } = process.memoryUsage(); return [{ space_name: 'old_space', space_size: heapTotal, space_used_size: heapUsed, space_available_size: Math.max(heapTotal - heapUsed, 0), physical_space_size: heapTotal }]; },
     getHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },
     writeHeapSnapshot() { throw Object.assign(new Error('Heap snapshots are not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }); },

@@ -20,7 +20,7 @@ const define = definition => {
   definition.stars ??= [];
   if (definition.source !== undefined) { definition.factory = compile(`(${definition.source})`, ''); delete definition.source; }
   if (definition.code === undefined) return;
-  // JSC ignores a sourceMappingURL that contains a quote, and encodeURIComponent keeps `'`.
+  // A sourceMappingURL cannot contain a quote, and encodeURIComponent keeps `'`.
   const map = devtools && definition.map;
   const debug = map ? `\n//# sourceURL=${definition.url}\n//# sourceMappingURL=${typeof map === 'string' ? map : 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(map)).replaceAll("'", '%27')}\n` : '';
   // Pages compile only while their own script runs, so development modules compile here, before any of them runs.

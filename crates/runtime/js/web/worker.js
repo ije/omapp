@@ -4,10 +4,6 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
   delete globalThis.__omappTransformOf;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
-  const plainJSON = globalThis.__omappPlainJSON, graph = globalThis.__omappGraph, readGraph = globalThis.__omappReadGraph;
-  delete globalThis.__omappPlainJSON;
-  delete globalThis.__omappGraph;
-  delete globalThis.__omappReadGraph;
   delete globalThis.__omappCryptoCodec;
   if (!nativeAccess) delete globalThis.__omappBytes;
   const fresh = new WeakSet();
@@ -217,29 +213,12 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     if (!nodes.length && (wire.value === null || typeof wire.value !== 'object')) return { p: wire.value };
     return wire;
   };
-  // JSC never calls getters. Only the fallback handles transfers and marked objects.
-  const fast = (value, transfer, local) => !uncloneables && !transfer?.length
-    ? plainJSON?.(value) ?? graph?.(value, local) : undefined;
-  const serialize = (value, buffers, transfer, extend) => {
-    const result = fast(value, transfer, false);
-    if (result === undefined) return stringify(encode(value, buffers, transfer, extend));
-    if (typeof result === 'string') return result;
-    fresh.add(result);
-    buffers.push(result);
-    return '1'; // One JSC binary buffer. JSON envelopes are always objects.
-  };
+  const serialize = (value, buffers, transfer, extend) => stringify(encode(value, buffers, transfer, extend));
   const failure = (name, message) => Object.assign(new (errors[name] ?? Error)(message), { name });
   // `revive` makes the value of a node that `extend` gave.
   // The ports of the last decoded message, for its `ports`.
   let portsOf = [];
   const decode = (wire, buffers, revive) => {
-    if (wire !== 1) return decodeJSON(wire, buffers, revive);
-    portsOf = [];
-    const bytes = buffers();
-    if (!readGraph || bytes.length !== 1) throw cloneError();
-    return readGraph(bytes[0]);
-  };
-  const decodeJSON = (wire, buffers, revive) => {
     portsOf = [];
     if (!wire) return undefined;
     if (!wire.nodes) return wire.p;
@@ -370,11 +349,6 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // A clone in the same thread keeps shared memory, moves what the transfer list gives and copies other buffers.
   const clone = (value, transfer) => {
-    const result = fast(value, transfer, true);
-    if (result !== undefined) {
-      portsOf = [];
-      return typeof result === 'string' ? parse(result).p : result;
-    }
     const buffers = [], wire = encode(value, buffers, transfer, undefined, true);
     return decode(wire, () => buffers.map(buffer => wasm(buffer) || buffer instanceof MessagePort ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
   };
@@ -385,11 +359,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return result;
   } }.structuredClone;
-  // History and IndexedDB must remain readable across JSC versions.
-  globalThis.__omappStorageClone = {
-    serialize: (value, buffers) => (!uncloneables ? plainJSON?.(value) : undefined) ?? stringify(encode(value, buffers)),
-    decode: decodeJSON, clone,
-  };
+  globalThis.__omappStorageClone = { serialize, decode, clone };
   // The ports of the last clone, for the `ports` of a message event.
   internal.__omappClonedPorts = () => portsOf;
   // Events of the runtime are trusted, as in browsers.

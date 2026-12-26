@@ -34,7 +34,7 @@
     for (const key in value) if (nested(value[key], depth + 1)) return true;
     return false;
   };
-  // Avoid JSON.stringify replacers in JSC. Pack only arguments with bytes.
+  // A replacer makes JSON.stringify slow. Pack only arguments with bytes.
   const call = (op, ...args) => {
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
@@ -818,7 +818,7 @@
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
     ...typeof role === 'object' && 'preload' in role && { contextIsolated: true, isMainFrame: true, sandboxed: false },
-    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, openssl: opensslVersion, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
+    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, openssl: opensslVersion, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
     argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, resourcesPath: info.appPath, exitCode: undefined,
     cwd: () => call('cwd'),
     dlopen(module, filename) {

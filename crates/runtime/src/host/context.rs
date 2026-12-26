@@ -1504,7 +1504,7 @@ mod tests {
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     let binding = binding(page.engine.ptr()).unwrap();
     let open = |args| {
-      dispatch(&binding, page.engine.ptr(), "dom.open", args)
+      dispatch(&binding, "dom.open", args)
         .unwrap_err()
         .to_string()
     };
@@ -1516,15 +1516,7 @@ mod tests {
       open(serde_json::json!(["closed", 1])),
       "The main process is unavailable"
     );
-    let picker = |picker| {
-      dispatch(
-        &binding,
-        page.engine.ptr(),
-        "dom.filePicker",
-        serde_json::json!([picker]),
-      )
-      .is_ok()
-    };
+    let picker = |picker| dispatch(&binding, "dom.filePicker", serde_json::json!([picker])).is_ok();
     assert!(!picker(
       serde_json::json!({"id":"1);evil(","multiple":false,"directory":false,"accept":""})
     ));
@@ -1534,7 +1526,6 @@ mod tests {
     let popup = |items| {
       dispatch(
         &binding,
-        page.engine.ptr(),
         "dom.selectPopup",
         serde_json::json!([{"id":1,"x":0,"y":0,"width":9,"selected":-1,"items":items}]),
       )
@@ -1545,7 +1536,6 @@ mod tests {
     let bubble = |bubble| {
       dispatch(
         &binding,
-        page.engine.ptr(),
         "dom.validationBubble",
         serde_json::json!([bubble]),
       )
@@ -1559,7 +1549,7 @@ mod tests {
     ));
     assert!(bubble(serde_json::Value::Null));
     for op in ["node.poll", "child.spawn", "pty.spawn"] {
-      let error = dispatch(&binding, page.engine.ptr(), op, serde_json::json!([])).unwrap_err();
+      let error = dispatch(&binding, op, serde_json::json!([])).unwrap_err();
       assert!(
         error.to_string().contains("unavailable in page scripts"),
         "{op}"

@@ -1,6 +1,6 @@
 globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec, each) => {
   const windows = info.platform === 'win32';
-  // Results are new arrays. Reading `.buffer` of a new array makes JSC allocate an ArrayBuffer and move the bytes.
+  // Results are new arrays. Reading `.buffer` of a new array allocates an ArrayBuffer.
   const bytes = data => Object.getPrototypeOf(data) === Uint8Array.prototype ? Object.setPrototypeOf(data, Buffer.prototype) : new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
   // Own byte arrays skip `subarray()`: it allocates an ArrayBuffer, and subclasses run species code. Empty ones may be detached.
   // A brand check, as in Node.js: an object can have Uint8Array.prototype in its chain and not be one.
@@ -31,7 +31,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     }
     return long(start === undefined ? codec.decode(data, decodeKinds[encoding]) : codec.decode(data, decodeKinds[encoding], false, false, start, end));
   };
-  // JSC makes longer strings than V8, so the limit of Node.js is checked here.
+  // The engine makes longer strings than V8, so the limit of Node.js is checked here.
   const kStringMaxLength = 2 ** 29 - 24;
   const long = text => { if (text.length > kStringMaxLength) throw error(Error, 'ERR_STRING_TOO_LONG', `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`); return text; };
   const bounds = (value, length, type) => { if (Math.floor(value) !== value) { if (typeof value !== 'number') throw typeError(type || 'offset', 'of type number', value); throw rangeError(type || 'offset', 'an integer', value); } if (length < 0) throw error(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', 'Attempt to access memory outside buffer bounds'); throw rangeError(type || 'offset', `>= ${type ? 1 : 0} and <= ${length}`, value); };

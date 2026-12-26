@@ -166,7 +166,7 @@ fn iframe_delivers_load_after_native_layout() {
 }
 
 #[test]
-#[ignore = "Requires a desktop display and JavaScriptCore"]
+#[ignore = "Requires a desktop display"]
 fn page_error_survives_and_native_window_runs_finalizers() {
   use std::{
     process::{Command, Stdio},

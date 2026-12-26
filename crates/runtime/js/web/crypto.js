@@ -2,7 +2,7 @@
 globalThis.__omappCrypto = (call, decodeBytes, later, base, plainBuffer, bufferSource) => {
   const internal = globalThis.__omappInternal;
   const keys = new WeakMap();
-  // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so plain byte arrays go to native calls as they are.
+  // The first `.buffer` read of a new array allocates an ArrayBuffer, so plain byte arrays go to native calls as they are.
   // Kept values stay plain views: they are read with array methods. Empty ones may be detached.
   const bytes = (value, kept) => !kept && value instanceof Uint8Array && value.length && Object.getPrototypeOf(value) === Uint8Array.prototype && plainBuffer(value.buffer) ? value : bufferSource(value);
   // The algorithm getters may detach the buffer of the data: then it has no bytes.

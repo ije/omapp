@@ -265,7 +265,8 @@ pub struct LightJs {
   nested: RefCell<Vec<(Ptr, context::Context)>>,
   watch: Arc<Watch>,
   depth: Cell<u32>,
-  waker: Box<Waker>,
+  // `ljs_set_wake` holds its address.
+  _waker: Box<Waker>,
   // Native bytes that `add_memory` reported since its last GC.
   reported: Cell<usize>,
   live: Cell<usize>,
@@ -474,7 +475,7 @@ impl LightJs {
           stopping: Mutex::default(),
         }),
         depth: Cell::new(0),
-        waker,
+        _waker: waker,
         reported: Cell::new(0),
         live: Cell::new(0),
         busy: Default::default(),

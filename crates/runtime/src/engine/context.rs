@@ -650,11 +650,6 @@ impl LightJs {
       self.collect_garbage();
     }
   }
-
-  #[cfg(test)]
-  pub(crate) fn global_value(&self, ctx: Ptr, name: &str) -> Ptr {
-    (self.run(ctx, &format!("globalThis.{name}"), "test", true)).unwrap_or(UNDEFINED)
-  }
 }
 
 // The engine's own globals. With an argument, the time is in steps of 5 microseconds, as pages have it.

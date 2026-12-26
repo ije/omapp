@@ -154,7 +154,7 @@ const notify = lib.registerCallback(() => { notified++; });
 lib.getFunction('call_void', { arguments: ['function'] })(notify);
 assert(notified === 1, 'Default void callback');
 throws(() => lib.getFunction('call_thread', { arguments: ['function'] })(notify), 'Foreign thread callback');
-assert(notified === 1, 'Foreign thread does not enter JSC');
+assert(notified === 1, 'Foreign thread does not enter the engine');
 lib.unregisterCallback(notify);
 const pointerCallback = lib.registerCallback({ arguments: ['ptr'], return: 'ptr' }, value => value);
 assert(lib.getFunction('call_pointer', { arguments: ['function', 'ptr'], return: 'ptr' })(pointerCallback, base) === base, 'Pointer callback');

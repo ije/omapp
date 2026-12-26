@@ -168,7 +168,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
     }
     let mut args = Some(serde_json::from_str(&json)?);
     let result = run(buffers, &mut || {
-      dispatch(&binding, ctx, op, args.take().unwrap_or_default())
+      dispatch(&binding, op, args.take().unwrap_or_default())
     });
     if let Role::Renderer(id) = binding.role {
       report_nodes(&binding, id);
@@ -315,7 +315,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
   }
   let mut args = Some(Value::Array(args));
   let result = run(buffers, &mut || {
-    dispatch(&binding, ctx, op, args.take().unwrap_or_default())
+    dispatch(&binding, op, args.take().unwrap_or_default())
   });
   if let Role::Renderer(id) = role {
     report_nodes(&binding, id);
@@ -404,7 +404,6 @@ thread_local! { pub(crate) static HOST_CALLS: std::cell::Cell<u64> = const { std
 
 pub(super) fn dispatch(
   binding: &Binding,
-  ctx: Ptr,
   op: &str,
   mut args: serde_json::Value,
 ) -> Result<serde_json::Value> {
@@ -1685,7 +1684,7 @@ impl Host {
           .filter(|(name, _)| !crate::node::LAUNCH_TOKENS.contains(&&**name))
           .collect();
         Ok(
-          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"sqlite":unsafe{std::ffi::CStr::from_ptr(crate::node::sqlite::ffi::sqlite3_libversion())}.to_str().unwrap_or_default(),"javascriptcore":if std::env::var_os("OMAPP_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"production":self.app.production,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
+          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"sqlite":unsafe{std::ffi::CStr::from_ptr(crate::node::sqlite::ffi::sqlite3_libversion())}.to_str().unwrap_or_default(),"isPackaged":self.app.packaged,"production":self.app.production,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
         )
       }
       // getcwd takes about 9 µs on macOS, so like Node the process keeps the path until `chdir`.

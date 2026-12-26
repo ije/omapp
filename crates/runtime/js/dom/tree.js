@@ -143,7 +143,7 @@ const liveList = (node, i) => {
   (node._lists ??= [null, null])[i] = list[listRef] ??= new WeakRef(list);
   return list;
 };
-// JavaScriptCore shifts the front of an array in constant time, where a splice moves all its items.
+// LightJS shifts the front of an array in constant time, where a splice moves all its items.
 const cut = (list, at) => (at === 0 ? list.shift() : list.splice(at, 1));
 // The place of an item near index `near` of a list that is `size` long, searched from the nearer end.
 const seek = (list, item, near, size) => (near * 2 < size ? list.indexOf(item) : list.lastIndexOf(item));

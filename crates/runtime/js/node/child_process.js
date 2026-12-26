@@ -296,7 +296,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each, 
     else if (!options.stdio) stdio = [...stdio, 'ipc'];
     else if (!stdio.includes('ipc')) throw Object.assign(new Error("Forked processes must have an IPC channel, missing value 'ipc' in options.stdio"), { code: 'ERR_CHILD_PROCESS_IPC_REQUIRED' });
     const env = { ...options.env ?? process.env, ELECTRON_RUN_AS_NODE: '1' };
-    for (const name of ['OMAPP_DEV_BUNDLE', 'OMAPP_JSC_LIBRARY']) env[name] ??= process.env[name];
+    env.OMAPP_DEV_BUNDLE ??= process.env.OMAPP_DEV_BUNDLE;
     return spawn(options.execPath ?? process.execPath, [...options.execArgv ?? process.execArgv, modulePath, ...args], { ...options, stdio, env, shell: false });
   };
   class UtilityProcess extends EventEmitter {
