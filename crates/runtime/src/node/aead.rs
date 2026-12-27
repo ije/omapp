@@ -16,7 +16,8 @@ pub(crate) enum Aead {
     mask: [u8; 16],
   },
   ChaCha {
-    mac: Mac<Poly1305>,
+    // Its state is large on x64.
+    mac: Box<Mac<Poly1305>>,
     cipher: ChaCha20,
   },
 }
@@ -39,7 +40,7 @@ impl Aead {
     cipher.apply_keystream(&mut block);
     let poly = Poly1305::new_from_slice(&block[..32]).map_err(|_| anyhow!("Invalid key length"))?;
     Ok(Self::ChaCha {
-      mac: Mac::new(poly, aad),
+      mac: Box::new(Mac::new(poly, aad)),
       cipher,
     })
   }

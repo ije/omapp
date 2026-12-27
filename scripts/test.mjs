@@ -32,7 +32,7 @@ const run = async (name, cwd, file, args) => {
     }
   } catch (error) {
     process.exitCode = 1
-    console.error(name, error.message, error.stdout)
+    console.error(name, error.signal ?? '', error.message, error.stdout)
   }
 }
 
