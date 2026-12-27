@@ -175,7 +175,6 @@ path = "tests/web/web.rs"
 
 [dev-dependencies]
 omapp-devtools = { path = "../devtools" }
-omapp-media = { path = "../media" }
 omapp-terminal = { path = "../terminal" }
 omapp-webgpu = { path = "../webgpu" }
 

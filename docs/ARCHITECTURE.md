@@ -14,7 +14,6 @@
 | [crates/renderer](../crates/renderer) | Native windows, input, retained box trees, layout, text, atlases, and GPU backends |
 | [crates/webview](../crates/webview) | System web views and their native bridge |
 | [crates/webgpu](../crates/webgpu) | The optional WebGPU API through wgpu |
-| [crates/media](../crates/media) | The optional FFmpeg decoder for video and audio |
 | [crates/terminal](../crates/terminal) | The optional terminal for `<terminal>`: libghostty-vt and the PTY of the program |
 | [crates/devtools](../crates/devtools) | The local MCP server and the optional performance display |
 | [crates/lightjs](../crates/lightjs) | The build of LightJS and the bindings to its host API |
@@ -377,7 +376,7 @@ When accessibility is active, the render thread sends the latest page snapshot t
 - [Media](../crates/runtime/src/render/media/player/mod.rs) has the player, the WAV decoder, and the audio output through cpal. Web Audio and `<audio>` with WAV files need nothing else.
 - [Audio input](../crates/runtime/src/render/media/player/capture.rs) also uses cpal. Each open device has a thread that owns its stream. A recorder or a Web Audio node taps the device at its own sample rate, and the audio callback changes the rate and queues the samples of each tap. The page reads a tap when it needs the samples, so an open device does not wake the page, and a device without a tap drops its samples.
 - An `AudioContext` starts a JavaScript worker when it loads its first audio worklet. The page sends input samples in batches. The worker runs the processors in blocks of 128 frames and sends output samples back to the live audio graph. Each processor has its own message port. Closing the context stops the worker.
-- The `media` feature loads `omapp-media`, an optional shared library that only decodes with FFmpeg, in hardware where it can. Its C ABI is in [crates/abi](../crates/abi/src/media.rs).
+- The `media` feature decodes with FFmpeg, in hardware where it can. [ffmpeg.c](../crates/runtime/native/ffmpeg.c) loads the shared library `libFFmpeg` when the first media opens. Only apps with the feature ship it. [ffmpeg.inc](../crates/runtime/native/ffmpeg.inc) lists the functions that the runtime calls and `libFFmpeg` exports.
 
 ## Terminal
 

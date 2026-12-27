@@ -17,7 +17,7 @@ const binaries = build.stdout.trim().split('\n').map(line => JSON.parse(line)).f
 const suites = binaries.filter(item => item.profile.test)
 if (!suites.length) throw Error('Cargo built no tests')
 
-// Cargo adds these directories to PATH when it runs tests. OmaMedia.dll loads FFmpeg.dll from there.
+// Cargo adds these directories to PATH when it runs tests. Libraries load from there.
 if (process.platform === 'win32') {
   const dir = dirname(binaries.find(item => item.target.name === 'omapp-runtime' && !item.profile.test).executable)
   process.env.PATH = [dir, join(dir, 'deps'), process.env.PATH].join(';')

@@ -64,7 +64,7 @@ unset OMAPP_LIGHTJS_LIB
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace --locked
 
 bin=packages/omapp-$os-$cpu/bin
-files=("omapp$exe" "omapp-runtime$exe" "${lib}OmaMedia$ext" "${lib}FFmpeg$ext" FFmpeg.LICENSE "${lib}OmaDevtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
+files=("omapp$exe" "omapp-runtime$exe" "${lib}FFmpeg$ext" FFmpeg.LICENSE "${lib}OmaDevtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
 # Linux links WebGPU into the runtime.
 [[ $os != linux ]] && files+=("${lib}OmaWebGPU$ext")
 # Linux loads the system web view from its own library.

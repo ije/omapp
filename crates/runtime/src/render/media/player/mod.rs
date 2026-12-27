@@ -7,10 +7,10 @@ mod wave;
 use crate::engine::Waker;
 use anyhow::{Context, Result};
 pub use capture::{TONE, access};
+use codec::Library;
 use codec::{Codec, Held, Input, Step};
 use download::Download;
 pub use download::WAITS;
-use omapp_abi::media::Codec as Library;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use sound::{Sound, Stretch, mixer};
@@ -637,14 +637,6 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         )
         .unwrap_or_else(PoisonError::into_inner),
     );
-  }
-}
-
-pub fn library_name(platform: &str) -> &'static str {
-  match platform {
-    "macos" => "libOmaMedia.dylib",
-    "windows" => "OmaMedia.dll",
-    _ => "libOmaMedia.so",
   }
 }
 

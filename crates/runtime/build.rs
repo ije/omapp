@@ -9,7 +9,10 @@ mod tailwind;
 #[path = "build/electron_platform.rs"]
 mod electron_platform;
 
-use std::{env, fs, path::PathBuf};
+use std::{
+  env, fs,
+  path::{Path, PathBuf},
+};
 
 const DOM_PARTS: &[&str] = &[
   "host.js",
@@ -263,6 +266,55 @@ fn main() {
     (workers.into_iter()).fold(0u64, |sum, worker| sum.wrapping_add(worker.join().unwrap()))
   });
   println!("cargo:rustc-env=OMAPP_RUNTIME_SCRIPTS={scripts:016x}");
+  let ffmpeg = root.join(format!("../../target/ffmpeg/{target}-{arch}"));
+  println!("cargo:rustc-check-cfg=cfg(ffmpeg)");
+  println!("cargo:rerun-if-changed=native/ffmpeg.c");
+  println!("cargo:rerun-if-changed=native/ffmpeg.inc");
+  let name = match target.as_str() {
+    "macos" => "libFFmpeg.dylib",
+    "windows" => "FFmpeg.dll",
+    _ => "libFFmpeg.so",
+  };
+  let library = ffmpeg.join("lib").join(name);
+  if library.is_file() {
+    println!("cargo:rustc-cfg=ffmpeg");
+    // Cargo runs this script in each build when a watched path is missing. build-ffmpeg.sh touches ffmpeg.c for that.
+    println!("cargo:rerun-if-changed={}", ffmpeg.display());
+    let calls: String = (read("native/ffmpeg.inc").lines())
+      .filter_map(|line| line.strip_prefix("FFMPEG(")?.strip_suffix(')'))
+      .map(|name| format!("#define {name} ffmpeg.{name}\n"))
+      .collect();
+    fs::write(out.join("ffmpeg-calls.h"), calls).unwrap();
+    cc::Build::new()
+      .file(root.join("native/ffmpeg.c"))
+      .include(ffmpeg.join("include"))
+      .include(&out)
+      .flag_if_supported("-Wno-unused-parameter")
+      .compile("omapp_ffmpeg");
+    // Cargo 1.100 moved the output folder one level down, so find the profile folder by name. Older versions
+    // run tests in its `deps` folder.
+    let profile = (out.ancestors())
+      .find(|folder| folder.ends_with("build"))
+      .and_then(Path::parent)
+      .unwrap();
+    for folder in [profile.to_owned(), profile.join("deps")] {
+      if !folder.is_dir() {
+        continue;
+      }
+      let target = folder.join(name);
+      // MacOS kills processes that load a library rewritten in place, so copy to a new file.
+      if fs::read(&target).ok() != Some(fs::read(&library).unwrap()) {
+        let temporary = folder.join(format!(".{name}"));
+        fs::copy(&library, &temporary).unwrap();
+        fs::rename(&temporary, &target).unwrap();
+      }
+      fs::copy(ffmpeg.join("FFmpeg.LICENSE"), folder.join("FFmpeg.LICENSE")).unwrap();
+    }
+  } else {
+    println!(
+      "cargo:warning=FFmpeg is missing, so the media feature will not work. Run bash scripts/build-ffmpeg.sh"
+    );
+  }
   if target == "macos" {
     cc::Build::new()
       .file(root.join("native/desktop.m"))

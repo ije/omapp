@@ -1,10 +1,9 @@
-// The decoders of the player: the WAV reader of the runtime, and FFmpeg in the optional media library.
+// The decoders of the player: the WAV reader of the runtime, and FFmpeg in an optional library.
 use super::{
   download::Download,
   wave::{self, Wave},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use omapp_abi::media::{ABI, Codec as Library, Info, Surface};
 use std::{
   ffi::{CStr, CString, c_char, c_int, c_void},
   io::{Read, Seek, SeekFrom},
@@ -12,24 +11,169 @@ use std::{
   sync::{Arc, OnceLock},
 };
 
+/// `OmappMediaInfo` of `native/ffmpeg.c`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct Info {
+  /// In seconds, or infinity when it is not known.
+  pub duration: f64,
+  pub width: c_int,
+  pub height: c_int,
+  /// 1 when the media has audio.
+  pub audio: c_int,
+}
+
+/// A decoded NV12 frame in GPU memory: `OmappSurface` of `native/ffmpeg.c`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct Surface {
+  pub handle: *mut c_void,
+  pub width: u32,
+  pub height: u32,
+  /// `SWS_CS_*` of FFmpeg.
+  pub matrix: u32,
+  pub full_range: u32,
+  pub fds: [c_int; 2],
+  pub offsets: [u32; 2],
+  pub pitches: [u32; 2],
+  pub modifiers: [u64; 2],
+}
+
+/// Copies up to `size` bytes at `position` of the source. Returns the count, 0 at the end, or a negative number on an
+/// error.
+type InputRead =
+  extern "C" fn(source: *mut c_void, position: i64, buffer: *mut u8, size: c_int) -> c_int;
+/// The size of the source in bytes, or a negative number when it is not known.
+type InputSize = extern "C" fn(source: *mut c_void) -> i64;
+
+/// The functions of `native/ffmpeg.c`.
+pub(super) struct Library {
+  /// Opens the file at `path`, or else `source`, which must live until `close`. Returns null and writes `error` when
+  /// this fails.
+  open: unsafe extern "C" fn(
+    path: *const c_char,
+    source: *mut c_void,
+    read: InputRead,
+    size: InputSize,
+    video: c_int,
+    rate: c_int,
+    channels: c_int,
+    info: *mut Info,
+    error: *mut c_char,
+    error_size: c_int,
+  ) -> *mut c_void,
+  /// Reads video when `want` has bit 0, or audio when it has bit 1. Returns 0 at the end, 1 for video, 2 for audio, 4
+  /// when the other track must be read first, or a negative number on an error. The samples are valid until the next
+  /// call.
+  next: unsafe extern "C" fn(
+    media: *mut c_void,
+    want: c_int,
+    time: *mut f64,
+    width: *mut c_int,
+    height: *mut c_int,
+    samples: *mut *const f32,
+    count: *mut c_int,
+  ) -> c_int,
+  /// Writes the last video frame as BGRA pixels.
+  pixels: unsafe extern "C" fn(media: *mut c_void, pixels: *mut u8) -> c_int,
+  /// Returns 0 when the GPU can't read the last video frame in place.
+  surface: unsafe extern "C" fn(media: *mut c_void, surface: *mut Surface) -> c_int,
+  /// Copies a surface to BGRA pixels. `read` and `release` can run on any thread.
+  read: unsafe extern "C" fn(
+    handle: *mut c_void,
+    width: c_int,
+    height: c_int,
+    pixels: *mut u8,
+  ) -> c_int,
+  release: unsafe extern "C" fn(handle: *mut c_void),
+  seek: unsafe extern "C" fn(media: *mut c_void, time: f64) -> c_int,
+  speed: unsafe extern "C" fn(media: *mut c_void, speed: f64),
+  close: unsafe extern "C" fn(media: *mut c_void),
+}
+
+#[cfg(ffmpeg)]
+fn load() -> Result<&'static Library> {
+  unsafe extern "C" {
+    fn omapp_ffmpeg_load(
+      find: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+      library: *mut c_void,
+    ) -> *const c_char;
+    fn omapp_ffmpeg_open(
+      path: *const c_char,
+      source: *mut c_void,
+      read: InputRead,
+      size: InputSize,
+      video: c_int,
+      rate: c_int,
+      channels: c_int,
+      info: *mut Info,
+      error: *mut c_char,
+      error_size: c_int,
+    ) -> *mut c_void;
+    fn omapp_ffmpeg_next(
+      media: *mut c_void,
+      want: c_int,
+      time: *mut f64,
+      width: *mut c_int,
+      height: *mut c_int,
+      samples: *mut *const f32,
+      count: *mut c_int,
+    ) -> c_int;
+    fn omapp_ffmpeg_pixels(media: *mut c_void, pixels: *mut u8) -> c_int;
+    fn omapp_ffmpeg_surface(media: *mut c_void, surface: *mut Surface) -> c_int;
+    fn omapp_ffmpeg_read(
+      handle: *mut c_void,
+      width: c_int,
+      height: c_int,
+      pixels: *mut u8,
+    ) -> c_int;
+    fn omapp_ffmpeg_release(handle: *mut c_void);
+    fn omapp_ffmpeg_seek(media: *mut c_void, time: f64) -> c_int;
+    fn omapp_ffmpeg_speed(media: *mut c_void, speed: f64);
+    fn omapp_ffmpeg_close(media: *mut c_void);
+  }
+  static LIBRARY: Library = Library {
+    open: omapp_ffmpeg_open,
+    next: omapp_ffmpeg_next,
+    pixels: omapp_ffmpeg_pixels,
+    surface: omapp_ffmpeg_surface,
+    read: omapp_ffmpeg_read,
+    release: omapp_ffmpeg_release,
+    seek: omapp_ffmpeg_seek,
+    speed: omapp_ffmpeg_speed,
+    close: omapp_ffmpeg_close,
+  };
+  unsafe extern "C" fn find(library: *mut c_void, name: *const c_char) -> *mut c_void {
+    let (library, name) = unsafe {
+      (
+        &*library.cast::<libloading::Library>(),
+        CStr::from_ptr(name),
+      )
+    };
+    unsafe { library.get::<*mut c_void>(name.to_bytes_with_nul()) }
+      .map_or(std::ptr::null_mut(), |symbol| *symbol)
+  }
+  let name = super::ffmpeg_name(std::env::consts::OS);
+  let library = crate::native::library::open(name, "media", "")?;
+  let missing = unsafe { omapp_ffmpeg_load(find, (&raw const *library).cast_mut().cast()) };
+  if !missing.is_null() {
+    let function = unsafe { CStr::from_ptr(missing) }.to_string_lossy();
+    return Err(anyhow!("{name} has no {function}"));
+  }
+  Ok(&LIBRARY)
+}
+
+#[cfg(not(ffmpeg))]
+fn load() -> Result<&'static Library> {
+  Err(anyhow!(
+    "This runtime was built without FFmpeg. Run bash scripts/build-ffmpeg.sh, then build it again"
+  ))
+}
+
 pub(super) fn library() -> Result<&'static Library> {
   static LIBRARY: OnceLock<Result<&'static Library, String>> = OnceLock::new();
   LIBRARY
-    .get_or_init(|| {
-      (|| -> Result<_> {
-        let library = crate::native::library::load(
-          super::library_name(std::env::consts::OS),
-          "media",
-          b"omapp_media_abi\0",
-          ABI,
-          "",
-        )?;
-        let codec: libloading::Symbol<extern "C" fn() -> &'static Library> =
-          unsafe { library.get(b"omapp_media_codec\0")? };
-        Ok(codec())
-      })()
-      .map_err(|error| format!("{error:#}"))
-    })
+    .get_or_init(|| load().map_err(|error| format!("{error:#}")))
     .as_ref()
     .copied()
     .map_err(|error| anyhow!("{error}"))
@@ -111,7 +255,7 @@ pub(super) struct Held {
   library: &'static Library,
 }
 
-// SAFETY: the media library permits reads and the release of a surface on any thread.
+// SAFETY: FFmpeg permits reads and the release of a surface on any thread.
 unsafe impl Send for Held {}
 unsafe impl Sync for Held {}
 

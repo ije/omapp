@@ -19,6 +19,25 @@
 #include <va/va_drmcommon.h>
 #endif
 
+// The runtime loads libFFmpeg when the first media opens, so an app without the media feature can ship without it.
+static struct {
+#define FFMPEG(name) __typeof__(name) *name;
+#include "ffmpeg.inc"
+#undef FFMPEG
+} ffmpeg;
+
+// Returns the name of a function that the library does not have, or NULL.
+const char *omapp_ffmpeg_load(void *(*find)(void *library, const char *name), void *library) {
+#define FFMPEG(name) \
+  if (!(*(void **)&ffmpeg.name = find(library, #name))) return #name;
+#include "ffmpeg.inc"
+#undef FFMPEG
+  return NULL;
+}
+
+// build.rs writes `#define name ffmpeg.name` for each function.
+#include "ffmpeg-calls.h"
+
 // The decoder has this many frames more than it needs, which surfaces can hold.
 #define SURFACES 6
 
@@ -404,7 +423,7 @@ static int convert(struct SwsContext **scale, const AVFrame *frame, int width, i
   return 0;
 }
 
-// A decoded frame in GPU memory. Change `Surface` in `crates/abi/src/media.rs` together with this.
+// A decoded frame in GPU memory. Change `Surface` in `codec.rs` together with this.
 typedef struct {
   void *handle;
   uint32_t width, height, matrix, full_range;

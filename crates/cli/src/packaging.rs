@@ -27,13 +27,9 @@ pub fn package_app(
     let ffmpeg = omapp_runtime::player::ffmpeg_name(target.platform);
     ensure!(
       runtime.canonicalize()?.with_file_name(ffmpeg).is_file(),
-      "The media feature needs the media library and its FFmpeg next to the runtime. Run bash scripts/build-ffmpeg.sh, then cargo build --workspace --release."
+      "The media feature needs FFmpeg next to the runtime. Run bash scripts/build-ffmpeg.sh, then cargo build --workspace --release."
     );
-    vec![
-      omapp_runtime::player::library_name(target.platform),
-      ffmpeg,
-      "FFmpeg.LICENSE",
-    ]
+    vec![ffmpeg, "FFmpeg.LICENSE"]
   } else {
     Vec::new()
   };
@@ -598,7 +594,7 @@ pub fn package_app(
     shipped.push((folder.with_file_name(name), name, Some("The webgpu feature needs the WebGPU library next to the runtime. Build the workspace first with cargo build --workspace --release.")));
   }
   for name in media {
-    shipped.push((folder.with_file_name(name), name, (name != "FFmpeg.LICENSE").then_some("The media feature needs its library next to the runtime. Build the workspace first with cargo build --workspace --release.")));
+    shipped.push((folder.with_file_name(name), name, (name != "FFmpeg.LICENSE").then_some("The media feature needs FFmpeg next to the runtime. Build the workspace first with cargo build --workspace --release.")));
   }
   for name in terminal.into_iter().flatten() {
     shipped.push((folder.with_file_name(name), name, (name != omapp_runtime::terminal::LICENSE).then_some("The terminal feature needs the terminal library next to the runtime. Run bash scripts/build-ghostty.sh, then cargo build --workspace --release.")));
@@ -1423,7 +1419,6 @@ mod tests {
     let error = build(r#"["media"]"#).unwrap_err();
     assert!(error.to_string().contains("FFmpeg"), "{error}");
     let names = [
-      omapp_runtime::player::library_name(target.platform),
       omapp_runtime::player::ffmpeg_name(target.platform),
       "FFmpeg.LICENSE",
     ];

@@ -107,13 +107,14 @@ make -C "$build" -j"$jobs"
 make -C "$build" install-headers DESTDIR="$build/install"
 rm -rf "$build/install/share" "$build/install/lib/pkgconfig"
 
-# The library exports only what the media library calls, so the linker drops the rest of FFmpeg.
+# The library exports only what the runtime calls, so the linker drops the rest of FFmpeg.
 lib=$build/install/lib
 mkdir -p "$lib"
 config=$build/ffbuild/config.mak
 cc=$(sed -n 's/^CC=//p' "$config")
-"$cc" -c "$root/crates/media/native/ffmpeg.c" -I"$build/install/include" -o "$build/ffmpeg.o"
-symbols=($(nm -u "$build/ffmpeg.o" | awk '{print $NF}' | grep -E '^_?(av|sws|swr)'))
+prefix=
+[[ $system == macos ]] && prefix=_
+symbols=($(sed -n "s/^FFMPEG(\\([A-Za-z0-9_]*\\)).*/$prefix\\1/p" "$root/crates/runtime/native/ffmpeg.inc"))
 objects=()
 libs=$(sed -n 's/^EXTRALIBS[^=]*=//p' "$config")
 case "$system" in
@@ -124,13 +125,13 @@ case "$system" in
     ;;
   windows)
     { printf 'EXPORTS\n'; printf '%s\n' "${symbols[@]}"; } > "$build/exports.def"
-    link=("$build/exports.def" -shared -static-libgcc -s -Wl,--out-implib,"$lib/FFmpeg.lib" -o "$lib/FFmpeg.dll")
+    link=("$build/exports.def" -shared -static-libgcc -s -o "$lib/FFmpeg.dll")
     ;;
   linux)
     # libva.c takes the place of libva, which the library must not need to load.
     nm -u "$build"/lib{avcodec,avutil}/*.a | awk '$2 ~ /^va[A-Z]/ && $2 != "vaGetDisplayDRM" { print "LIBVA(" $2 ")" }' |
       sort -u > "$build/libva.inc"
-    "$cc" -c -Os -fPIC "$root/crates/media/native/libva.c" -I"$build" -o "$build/libva.o"
+    "$cc" -c -Os -fPIC "$root/crates/runtime/native/libva.c" -I"$build" -o "$build/libva.o"
     objects+=("$build/libva.o")
     libs=$(sed -E 's/(^| )-lva(-drm)?( |$)/ /g; s/(^| )-lva(-drm)?( |$)/ /g' <<< "$libs")
     { printf '{ global:\n'; printf '%s;\n' "${symbols[@]}"; printf 'local: *; };\n'; } > "$build/exports"
@@ -158,4 +159,6 @@ esac
 rm -rf "$output"
 mv "$build/install" "$output"
 rm -rf "$build"
+# Without FFmpeg, Cargo does not watch its folder.
+touch "$root/crates/runtime/native/ffmpeg.c"
 printf '%s\n' "$output"

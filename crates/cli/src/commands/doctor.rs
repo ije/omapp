@@ -113,10 +113,6 @@ pub fn run() -> Result<i32> {
     ("the webgpu feature", omapp_runtime::gpu::library_name(os)),
     (
       "the media feature",
-      Some(omapp_runtime::player::library_name(os)),
-    ),
-    (
-      "the media feature",
       Some(omapp_runtime::player::ffmpeg_name(os)),
     ),
     (

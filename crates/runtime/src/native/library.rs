@@ -68,13 +68,7 @@ pub(crate) fn set_dev_path(path: std::path::PathBuf) {
 // Like LightJs, the library only loads from the app, never from the environment. It is never unloaded,
 // because its threads may outlive every page and device.
 // `missing` ends the error text when the file is not there.
-pub(crate) fn load(
-  name: &str,
-  what: &str,
-  abi_symbol: &[u8],
-  abi: u32,
-  missing: &str,
-) -> Result<&'static libloading::Library> {
+pub(crate) fn open(name: &str, what: &str, missing: &str) -> Result<&'static libloading::Library> {
   let executable = exe(name)?;
   let directory = executable
     .parent()
@@ -95,11 +89,19 @@ pub(crate) fn load(
     })?;
   let library = unsafe { libloading::Library::new(&path) }
     .with_context(|| format!("Cannot load the {what} library from {}", path.display()))?;
-  let version: libloading::Symbol<extern "C" fn() -> u32> = unsafe { library.get(abi_symbol)? };
-  ensure!(
-    version() == abi,
-    "{} does not match this runtime",
-    path.display()
-  );
   Ok(Box::leak(Box::new(library)))
+}
+
+// Loads a library of omapp, which must have the ABI of this runtime.
+pub(crate) fn load(
+  name: &str,
+  what: &str,
+  abi_symbol: &[u8],
+  abi: u32,
+  missing: &str,
+) -> Result<&'static libloading::Library> {
+  let library = open(name, what, missing)?;
+  let version: libloading::Symbol<extern "C" fn() -> u32> = unsafe { library.get(abi_symbol)? };
+  ensure!(version() == abi, "{name} does not match this runtime");
+  Ok(library)
 }

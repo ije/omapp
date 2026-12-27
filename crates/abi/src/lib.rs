@@ -1,6 +1,5 @@
 #![no_std]
 
-pub mod media;
 pub mod terminal;
 pub mod webgpu;
 
