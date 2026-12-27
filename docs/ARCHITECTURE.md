@@ -108,7 +108,7 @@ On macOS, the package uses `Contents/MacOS`, `Contents/Resources`, and `Contents
 
 ### LightJS
 
-[LightJS](https://github.com/ije/lightjs) is a small JavaScript and WebAssembly engine in assembly and C, with a JIT for arm64 and x64. It has its own `Intl` data. [crates/lightjs](../crates/lightjs) builds it with Clang from a checkout, `OMAPP_LIGHTJS_DIR` or `../lightjs` next to this repository, and links it into the executable. No engine library ships with an app. It supports macOS and Linux.
+[LightJS](https://github.com/ije/lightjs) is a small JavaScript and WebAssembly engine in assembly and C, with a JIT for arm64 and x64. It has its own `Intl` data. [crates/lightjs](../crates/lightjs) builds it with Clang and links it into the executable. [fetch-lightjs.sh](../scripts/fetch-lightjs.sh) downloads the pinned commit to `target/lightjs`. Set `OMAPP_LIGHTJS_DIR` to build from another checkout. No engine library ships with an app. It supports macOS and Linux.
 
 Values of LightJS hold 47-bit addresses. Linux loads position-independent executables above them on arm64, so the build scripts of the runtime and the CLI link with `-no-pie` there.
 

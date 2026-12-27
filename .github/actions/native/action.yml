@@ -1,22 +1,14 @@
 name: Native libraries
-description: Checks out LightJS, and restores FFmpeg and libghostty-vt from the cache, or builds them.
-inputs:
-  token:
-    description: A token that can read ije/lightjs, which is private.
-    required: true
+description: Downloads LightJS, and restores FFmpeg and libghostty-vt from the cache, or builds them.
 runs:
   using: composite
   steps:
-    # Cargo builds LightJS from this checkout with Clang.
-    - uses: actions/checkout@v7
+    - uses: actions/cache@v6
       with:
-        repository: ije/lightjs
-        ref: 55690e7407140470211bd04ff305018f471ccf89
         path: target/lightjs
-        token: ${{ inputs.token }}
-        persist-credentials: false
+        key: lightjs-${{ hashFiles('scripts/fetch-lightjs.sh') }}
     - shell: bash
-      run: echo "OMAPP_LIGHTJS_DIR=$PWD/target/lightjs" >> "$GITHUB_ENV"
+      run: bash scripts/fetch-lightjs.sh
 
     # The Ubuntu mirrors can be slow, so the packages stay in a cache. The build tools install only when a library must be built.
     - if: runner.os == 'Linux'

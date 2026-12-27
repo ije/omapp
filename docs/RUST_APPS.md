@@ -16,7 +16,7 @@ omapp build    # make the app in dist/
 
 The `omapp` crate is not on crates.io yet. The `rust` template works only in a CLI built from the omapp source, or with `OMAPP_RUST_SDK` set to the folder of the `omapp` crate. `omapp build` makes a Rust app only for the platform and architecture of the build machine.
 
-The crate builds LightJS, the JavaScript engine, with Clang from a checkout of [ije/lightjs](https://github.com/ije/lightjs). Put it next to the omapp repository, or set `OMAPP_LIGHTJS_DIR`. On Linux arm64 the executable must not be position-independent. The CLI links it so. When you run Cargo yourself, add this to the `build.rs` of the app:
+The crate builds [LightJS](https://github.com/ije/lightjs), the JavaScript engine, with Clang. Run `bash scripts/fetch-lightjs.sh` in the omapp repository to download it, or set `OMAPP_LIGHTJS_DIR` to your own checkout. On Linux arm64 the executable must not be position-independent. The CLI links it so. When you run Cargo yourself, add this to the `build.rs` of the app:
 
 ```rust
 fn main() {

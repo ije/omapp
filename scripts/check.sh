@@ -3,9 +3,10 @@
 # Every step runs, and the exit code is the one of the first step that failed.
 # With the argument "webview" or "window" it runs only the web view tests or only the window tests.
 # Use --interactive to include tests that need the current desktop.
-# Needs the native libraries of .github/actions/native in target/, and LightJS in ../lightjs or OMAPP_LIGHTJS_DIR.
+# Needs FFmpeg and libghostty-vt in target/, see .github/actions/native. Uses LightJS from OMAPP_LIGHTJS_DIR if it is set.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+[[ -n ${OMAPP_LIGHTJS_DIR-} ]] || bash scripts/fetch-lightjs.sh || exit
 
 code=0
 if [[ -z ${1-} || $1 == --interactive ]]; then

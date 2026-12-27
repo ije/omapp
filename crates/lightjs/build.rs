@@ -1,10 +1,10 @@
 use std::{env, path::PathBuf};
 
-// Builds LightJS from its checkout: `OMAPP_LIGHTJS_DIR`, or `lightjs` next to this repository.
+// Builds LightJS from its checkout: `OMAPP_LIGHTJS_DIR`, or `target/lightjs` from scripts/fetch-lightjs.sh.
 fn main() {
   println!("cargo:rerun-if-env-changed=OMAPP_LIGHTJS_DIR");
   let root = env::var_os("OMAPP_LIGHTJS_DIR").map_or_else(
-    || PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../../lightjs"),
+    || PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../target/lightjs"),
     PathBuf::from,
   );
   let (os, arch) = (
@@ -17,7 +17,7 @@ fn main() {
   );
   assert!(
     root.join("include/lightjs.h").is_file(),
-    "LightJS is missing. Clone https://github.com/ije/lightjs to {}, or set OMAPP_LIGHTJS_DIR",
+    "LightJS is missing in {}. Run bash scripts/fetch-lightjs.sh, or set OMAPP_LIGHTJS_DIR",
     root.display()
   );
   println!("cargo:rerun-if-changed={}", root.join("src").display());
@@ -42,6 +42,7 @@ fn main() {
       path
         .extension()
         .is_some_and(|extension| extension == "c" || extension == "S")
+        && !path.ends_with("win32.c")
     }))
     .compile("lightjs");
 }

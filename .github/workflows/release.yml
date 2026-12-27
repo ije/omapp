@@ -36,8 +36,6 @@ jobs:
       - if: runner.os == 'macOS'
         run: xcrun -sdk macosx metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal --version; }
       - uses: ./.github/actions/native
-        with:
-          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: bash scripts/build-npm.sh "${GITHUB_REF_NAME#v}"
       # A broken package must not reach npm: the packed CLI must start and build an app from the packed files.
       - run: |

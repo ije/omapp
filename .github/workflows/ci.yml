@@ -35,8 +35,6 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
-        with:
-          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: node scripts/test.mjs --interactive
         env:
           OMAPP_TEST_TIME_SCALE: 3

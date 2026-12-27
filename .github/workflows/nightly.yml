@@ -38,8 +38,6 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
-        with:
-          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       # A debug build takes about 7 s for each Node.js test.
       # The Chrome diff loads the developer tools library from the folder of the runtime.
       - run: cargo build --release --locked -p omapp-cli -p omapp-runtime -p omapp-devtools
@@ -124,8 +122,6 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
-        with:
-          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: cargo build --release --locked -p omapp-cli -p omapp-runtime
       - run: |
           npm ci --prefix examples/react --no-audit --no-fund
@@ -164,8 +160,6 @@ jobs:
         with:
           cache-on-failure: true
       - uses: ./.github/actions/native
-        with:
-          token: ${{ secrets.LIGHTJS_TOKEN || github.token }}
       - run: node scripts/test.mjs --headless --interactive
       - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

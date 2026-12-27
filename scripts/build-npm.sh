@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Builds the npm package of this platform and sets the version of all npm packages.
 #
-#   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh
-#   git clone https://github.com/ije/lightjs ../lightjs
+#   bash scripts/fetch-lightjs.sh && bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh
 #   bash scripts/build-npm.sh 0.1.0
 #   npm publish packages/omapp-darwin-arm64 --access public
 #
