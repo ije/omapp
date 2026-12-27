@@ -3,12 +3,28 @@ description: Downloads LightJS, and restores FFmpeg and libghostty-vt from the c
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v6
+    # The source and the library of the pinned commit. The library depends on the macOS version of the image.
+    - shell: bash
+      id: image
+      run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: lightjs
       with:
         path: target/lightjs
-        key: lightjs-${{ hashFiles('scripts/fetch-lightjs.sh') }}
+        key: lightjs-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-lightjs.sh', 'crates/lightjs/build.rs') }}
     - shell: bash
-      run: bash scripts/fetch-lightjs.sh
+      run: |
+        bash scripts/fetch-lightjs.sh
+        echo "OMAPP_LIGHTJS_LIB=$PWD/target/lightjs/build" >> "$GITHUB_ENV"
+    # LightJS has no Windows support yet.
+    - if: steps.lightjs.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      run: cargo build -p omapp-lightjs --locked
+    - if: steps.lightjs.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      uses: actions/cache/save@v6
+      with:
+        path: target/lightjs
+        key: ${{ steps.lightjs.outputs.cache-primary-key }}
 
     # The Ubuntu mirrors can be slow, so the packages stay in a cache. The build tools install only when a library must be built.
     - if: runner.os == 'Linux'

@@ -59,6 +59,8 @@ for (const root of roots) flags.push(`--remap-path-prefix=${root}=`)
 process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
 # FFmpeg needs macOS 13, so the runtime says so too.
 [[ $os == darwin ]] && export MACOSX_DEPLOYMENT_TARGET=13.0
+# The library that CI keeps is for the macOS version of its image.
+unset OMAPP_LIGHTJS_LIB
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace --locked
 
 bin=packages/omapp-$os-$cpu/bin

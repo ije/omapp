@@ -22,8 +22,21 @@ fn main() {
   );
   println!("cargo:rerun-if-changed={}", root.join("src").display());
   println!("cargo:rerun-if-changed={}", root.join("include").display());
+  // CI keeps the library in this folder between runs.
+  println!("cargo:rerun-if-env-changed=OMAPP_LIGHTJS_LIB");
+  let lib = env::var_os("OMAPP_LIGHTJS_LIB").map(PathBuf::from);
+  if let Some(lib) = &lib
+    && lib.join("liblightjs.a").is_file()
+  {
+    println!("cargo:rustc-link-search=native={}", lib.display());
+    println!("cargo:rustc-link-lib=static=lightjs");
+    return;
+  }
   // The assembly is the same in all profiles. The C host is not hot, so it is built small.
   let mut build = cc::Build::new();
+  if let Some(lib) = lib {
+    build.out_dir(lib);
+  }
   build
     .compiler("clang")
     .include(root.join("include"))
