@@ -1000,7 +1000,9 @@ impl LightJs {
   }
 
   fn quiet_deadline(&self) -> std::time::Instant {
-    self.quiet.get() + std::time::Duration::from_secs(if self.burst.get() { 5 } else { 30 })
+    // The launch is a burst too.
+    let soon = self.burst.get() || self.live.get() == 0;
+    self.quiet.get() + std::time::Duration::from_secs(if soon { 5 } else { 30 })
   }
 
   pub(crate) fn shrink_pending(&self) -> bool {
@@ -1213,6 +1215,7 @@ mod tests {
   #[test]
   fn small_runs_of_an_idle_loop_do_not_wake_it_each_second() {
     let api = LightJs::load().unwrap();
+    api.live.set(1);
     let start = api.busy_mark.get().0;
     run(&api, 30);
     let first = api.next_shrink(start);
@@ -1235,6 +1238,8 @@ mod tests {
     run(&api, 30);
     let first = api.next_shrink(start);
     assert!(!api.sample_shrink(first));
+    assert_eq!(api.next_shrink(first), first + Duration::from_secs(5));
+    api.live.set(1);
     assert_eq!(api.next_shrink(first), first + Duration::from_secs(30));
     run(&api, 120);
     let second = api.next_shrink(first);
