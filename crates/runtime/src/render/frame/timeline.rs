@@ -57,9 +57,7 @@ impl<'a> Timelines<'a> {
   }
 
   fn parent(&self, id: usize) -> Option<usize> {
-    // A shadow root goes on to its host.
-    (crate::dom::tree::flat_parent(self.doc, &self.styles.children, id))
-      .or_else(|| self.tree.hosts.get(&id).copied())
+    crate::dom::tree::flat_parent(self.doc, self.styles, id)
   }
 
   // The scroll container around a box, in the flat tree and the chain of containing blocks.

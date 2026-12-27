@@ -692,7 +692,7 @@ impl ViewState {
         if let Some(info) = info.get_mut(id) {
           info.flags |= cull::SHOWN;
         }
-        node = crate::dom::tree::flat_parent(&doc, &styles.children, id);
+        node = crate::dom::tree::flat_parent(&doc, &styles, id);
       }
     }
     let autos = !dom.layout.autos.is_empty();

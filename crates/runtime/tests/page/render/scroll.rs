@@ -1342,6 +1342,31 @@ fn wheel_events_of_a_gesture_go_to_the_node_where_it_began() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn a_wheel_over_a_shadow_tree_scrolls_the_boxes_around_it() {
+  run_hidden(
+    &format!(
+      r#"{INPUT}
+        await load('page.html');
+        for (const [y, lines] of [[50, false], [50, true], [150, false]]) {{
+          await run('s.scrollTop = 0');
+          await frames(5);
+          for (let i = 0; i < 4; i++) await input({{ action: 'scroll', x: 50, y, delta_y: lines ? 1 : 20, lines }});
+          await until('s.scrollTop >= 40').catch(() => fail(`no scroll at ${{y}}, lines: ${{lines}}`));
+        }}
+        "#
+    ),
+    &[(
+      "page.html",
+      "<body style='margin:0'><div id=s style='height:200px;overflow:auto'><div id=a></div><div id=b><p style='height:400px;margin:0'>x</p></div></div>\
+             <script>globalThis.s = document.getElementById('s');\
+             a.attachShadow({ mode: 'open' }).innerHTML = '<div style=\"height:100px;overflow:scroll clip;overscroll-behavior-x:none\"><div style=\"width:2000px\">x</div></div>';\
+             b.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn scrollend_fires_when_each_kind_of_scroll_ends() {
   run_hidden(
     &format!(

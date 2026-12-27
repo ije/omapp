@@ -330,6 +330,7 @@ impl Styles {
     }
     self.sheets.retain(|text, _| Rc::strong_count(text) > 1);
     result.children = shadow_walk.children.clone();
+    result.shadows = shadow_walk.shadows.clone();
     let serial = self.walk.serial;
     let walked = serial;
     let mut relisted = false;

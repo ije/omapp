@@ -1382,7 +1382,7 @@ fn events(data: PageView) -> renderer::Node {
                                 terminal = Some((id, state.media.terminals.clone()));
                             }
                             chain.extend(state.geometry.scroll.get(&id).cloned());
-                            node = seen.as_ref().and_then(|computed| crate::dom::tree::flat_parent(&page.doc, &computed.children, id));
+                            node = seen.as_ref().and_then(|computed| crate::dom::tree::flat_parent(&page.doc, computed, id));
                         }
                         if !pinch {
                             window.scroll_only(chain);

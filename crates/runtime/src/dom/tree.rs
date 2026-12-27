@@ -231,45 +231,28 @@ impl Tree {
   }
 }
 
-// The parent in the flat tree: the slot of a slotted node, or the host of a shadow root. `composed` has the children
-// of the slots and hosts in the last style pass, and a host's list starts with its shadow root.
+// The parent in the flat tree of the last style pass: the slot of a slotted node, or the host of a shadow root.
 pub(crate) fn flat_parent(
   doc: &Document,
-  composed: &std::rc::Rc<Composed>,
+  styles: &crate::style::ComputedStyles,
   id: usize,
 ) -> Option<usize> {
   thread_local! {
-    // The flat parent of each slotted node and shadow root, for the composed children it comes from. The weak link
-    // keeps that allocation, so a new map never gets its address.
-    static FLAT: std::cell::RefCell<(std::rc::Weak<Composed>, rustc_hash::FxHashMap<usize, usize>)> =
+    // The slot of each slotted node, for the composed children it comes from. The weak link keeps that allocation,
+    // so a new map never gets its address.
+    static SLOTS: std::cell::RefCell<(std::rc::Weak<Composed>, rustc_hash::FxHashMap<usize, usize>)> =
       Default::default();
   }
-  let root = |kids: &[usize]| {
-    kids
-      .first()
-      .copied()
-      .filter(|&root| doc.nodes[root].parent.is_none() && doc.nodes[root].tag == "#fragment")
-  };
+  let (composed, shadows) = (&styles.children, &styles.shadows);
   match doc.nodes[id].parent {
-    Some(parent)
-      if !composed
-        .get(&parent)
-        .is_some_and(|kids| root(kids).is_some()) =>
-    {
-      return Some(parent);
-    }
-    None if doc.nodes[id].tag != "#fragment" => return None,
+    Some(parent) if !shadows.roots.contains_key(&parent) => return Some(parent),
+    None => return shadows.hosts.get(&id).copied(),
     _ => {}
   }
-  FLAT.with_borrow_mut(|(seen, flat)| {
+  SLOTS.with_borrow_mut(|(seen, slots)| {
     if seen.as_ptr() != std::rc::Rc::as_ptr(composed) {
       *seen = std::rc::Rc::downgrade(composed);
-      flat.clear();
-      flat.extend(
-        composed
-          .iter()
-          .filter_map(|(&host, kids)| Some((root(kids)?, host))),
-      );
+      slots.clear();
       // A list can hold the nodes of a slot inside it too, so a node keeps the slot of its host's shadow tree.
       for (&slot, kids) in composed.iter() {
         if doc.nodes[slot].tag != "slot" {
@@ -279,15 +262,15 @@ pub(crate) fn flat_parent(
         while let Some(parent) = doc.nodes[top].parent {
           top = parent;
         }
-        let host = flat.get(&top).copied();
-        for &kid in kids {
-          if host.is_some() && doc.nodes[kid].parent == host {
-            flat.insert(kid, slot);
-          }
+        if let Some(&host) = shadows.hosts.get(&top) {
+          let own = kids
+            .iter()
+            .filter(|&&kid| doc.nodes[kid].parent == Some(host));
+          slots.extend(own.map(|&kid| (kid, slot)));
         }
       }
     }
-    flat.get(&id).copied()
+    slots.get(&id).copied()
   })
 }
 
@@ -419,20 +402,21 @@ mod tests {
       doc.nodes[root].tag = "#fragment".into();
       doc.nodes[root].parent = None;
     }
+    let styles = |slots: &[usize]| {
+      let mut styles = crate::style::ComputedStyles::default();
+      styles.children = std::rc::Rc::new(slots.iter().map(|&slot| (slot, vec![x])).collect());
+      styles.shadows = std::rc::Rc::new(crate::style::Shadows {
+        roots: [(a, r1), (c, r2)].into_iter().collect(),
+        hosts: std::rc::Rc::new([(r1, a), (r2, c)].into_iter().collect()),
+        ..Default::default()
+      });
+      styles
+    };
     // The list of the outer slot holds the nodes of the inner slot, which passes its children on.
-    let composed = std::rc::Rc::new(rustc_hash::FxHashMap::from_iter([
-      (a, vec![r1]),
-      (c, vec![r2]),
-      (s1, vec![x]),
-      (s2, vec![x]),
-    ]));
-    assert_eq!(flat_parent(&doc, &composed, x), Some(s1));
-    assert_eq!(flat_parent(&doc, &composed, r1), Some(a));
-    let composed = std::rc::Rc::new(rustc_hash::FxHashMap::from_iter([
-      (a, vec![r1]),
-      (c, vec![r2]),
-      (s2, vec![x]),
-    ]));
-    assert_eq!(flat_parent(&doc, &composed, x), None);
+    let both = styles(&[s1, s2]);
+    assert_eq!(flat_parent(&doc, &both, x), Some(s1));
+    assert_eq!(flat_parent(&doc, &both, r1), Some(a));
+    assert_eq!(flat_parent(&doc, &both, s2), Some(r2));
+    assert_eq!(flat_parent(&doc, &styles(&[s2]), x), None);
   }
 }

@@ -990,9 +990,9 @@ pub(super) fn remeasure(
     // Container units change the boxes in the resized containers, and the sizes of the boxes around them.
     let mut nodes = rustc_hash::FxHashSet::default();
     for &container in &dom.styles.cache.units {
-      let mut node = crate::dom::tree::flat_parent(cx.doc, &styles.children, container);
+      let mut node = crate::dom::tree::flat_parent(cx.doc, styles, container);
       while let Some(id) = node.filter(|&id| nodes.insert(id)) {
-        node = crate::dom::tree::flat_parent(cx.doc, &styles.children, id);
+        node = crate::dom::tree::flat_parent(cx.doc, styles, id);
       }
       let mut pending = vec![container];
       while let Some(id) = pending.pop() {
@@ -1017,7 +1017,7 @@ pub(super) fn remeasure(
       let mut node = Some(id);
       while let Some(id) = node.filter(|&id| around.insert(id)) {
         fresh.iter_mut().for_each(|fresh| fresh.push(id));
-        node = crate::dom::tree::flat_parent(cx.doc, &styles.children, id);
+        node = crate::dom::tree::flat_parent(cx.doc, styles, id);
       }
     }
   }

@@ -331,6 +331,7 @@ pub(crate) struct ComputedStyles {
   frame_pseudos: FxHashMap<usize, Rc<[Style; 2]>>,
   pub user_select: Chunked<(UserSelect, usize)>,
   pub children: Rc<FxHashMap<usize, Vec<usize>>>,
+  pub(crate) shadows: Rc<super::Shadows>,
   pub list_items: Rc<FxHashMap<usize, i64>>,
   pub registry: Rc<Registry>,
   pub(crate) counter_styles: Rc<crate::css::value::counter::TreeStyles>,

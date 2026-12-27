@@ -701,10 +701,9 @@ pub(super) fn computed(
   let area = (!generated && !position.is_absolute() && !style::table_part(doc, &styles, id))
     .then(|| {
       // The box parent, past `display: contents` boxes.
-      std::iter::successors(
-        crate::dom::tree::flat_parent(doc, &styles.children, id),
-        |&parent| crate::dom::tree::flat_parent(doc, &styles.children, parent),
-      )
+      std::iter::successors(crate::dom::tree::flat_parent(doc, &styles, id), |&parent| {
+        crate::dom::tree::flat_parent(doc, &styles, parent)
+      })
       .find(|&parent| styles.values[parent].display() != Some(Display::Contents))
     })
     .flatten()
@@ -832,8 +831,8 @@ pub(super) fn computed(
           && size.is_none()
           && (style.display() == Some(Display::Contents)
             || std::iter::successors(
-              crate::dom::tree::flat_parent(doc, &styles.children, id),
-              |&node| crate::dom::tree::flat_parent(doc, &styles.children, node),
+              crate::dom::tree::flat_parent(doc, &styles, id),
+              |&node| crate::dom::tree::flat_parent(doc, &styles, node),
             )
             .any(|node| styles.values[node].display() == Some(Display::None))) =>
       {

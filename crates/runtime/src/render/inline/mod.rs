@@ -1410,7 +1410,7 @@ pub(crate) fn inline_text(
   // The opacity of the inline boxes around a node, and of the node itself when it is a spliced box.
   let fade = |node: usize| {
     std::iter::successors(Some(node).filter(|&node| node < doc.nodes.len()), |&up| {
-      crate::dom::tree::flat_parent(doc, &styles.children, up)
+      crate::dom::tree::flat_parent(doc, styles, up)
     })
     .take_while(|&up| up != id)
     .filter(|&up| {
