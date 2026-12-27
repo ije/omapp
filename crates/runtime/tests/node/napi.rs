@@ -47,7 +47,18 @@ fn native_addons_values_callbacks_and_contexts() {
         .unwrap(),
       "18:0"
     );
-    engine.eval("globalThis.initialFinalizers=addon.finalizerCount();for(let i=0;i<100000;i++)addon.garbage()", "test").unwrap();
+    engine
+      .eval(
+        "globalThis.initialFinalizers=addon.finalizerCount()",
+        "test",
+      )
+      .unwrap();
+    // One call can reach the time limit of page scripts on a slow machine.
+    for _ in 0..10 {
+      engine
+        .eval("for(let i=0;i<10000;i++)addon.garbage()", "test")
+        .unwrap();
+    }
     let collect = |done: &str| {
       for _ in 0..200 {
         engine.tick().unwrap();

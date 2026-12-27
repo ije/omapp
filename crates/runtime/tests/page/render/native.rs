@@ -1673,7 +1673,7 @@ fn webview_elements_load_events_methods_and_layout_like_electron() {
           const error = await page(`view.executeJavaScript('nothing.here').then(() => '', error => error.message)`);
           if (!error) fail('no error');
           const failed = await page(`view.loadURL('http://127.0.0.1:1/').then(() => '', error => 'failed')`);
-          if (failed !== 'failed') fail('a failed load');
+          if (failed !== 'failed') fail('a failed load: ' + await page('view.getURL() + JSON.stringify(log.map(item => item.slice(0, 2)))'));
           await until(`log.some(([name]) => name === 'did-fail-load')`, 'did-fail-load');
         }
         await page(`view.loadURL('${base}/a')`);
