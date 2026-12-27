@@ -167,6 +167,7 @@ typedef void (*OmappCallback)(void *, const char *);
 // late event of an older load cannot pass for one of a newer load.
 @property(nonatomic, strong) WKNavigation *load;
 @property(nonatomic) NSInteger loads;
+@property(nonatomic, strong) NSURL *target;
 @property(nonatomic, copy) NSString *committedURL;
 @property(nonatomic) NSInteger nextDecision;
 @property(nonatomic, strong) NSMutableDictionary *decisions;
@@ -310,6 +311,11 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     // WebKit updates `title` just after this call, and code reads the title when the load ends.
     NSNumber *load = OmappLoad(self, navigation);
+    // For a blocked port, macOS 15 loads about:blank. Newer versions give this error.
+    if (load && [view.URL.scheme isEqual:@"about"] && ![self.target.scheme.lowercaseString isEqual:@"about"]) {
+        [self webView:view didFailNavigation:navigation withError:[NSError errorWithDomain:@"WebKitErrorDomain" code:103 userInfo:@{ NSLocalizedDescriptionKey: @"Not allowed to use restricted network port" }]];
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         NSMutableDictionary *event = [@{ @"type": @"did-finish-load", @"url": view.URL.absoluteString ?: @"", @"title": view.title ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) } mutableCopy];
         event[@"load"] = load;
@@ -545,6 +551,7 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
         owner.programmatic = YES;
         owner.load = url.isFileURL ? [view loadFileURL:url allowingReadAccessToURL:[url URLByDeletingLastPathComponent]] : [view loadRequest:[NSURLRequest requestWithURL:url]];
         owner.loads++;
+        owner.target = url;
     } else if ([op isEqualToString:@"loadHTML"]) {
         owner.programmatic = YES;
         [view loadHTMLString:args[@"html"] baseURL:[NSURL URLWithString:args[@"baseURL"] ?: @"about:blank"]];

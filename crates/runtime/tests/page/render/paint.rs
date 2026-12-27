@@ -31,21 +31,24 @@ fn overlay_scrollbars_have_the_places_of_chrome() {
   run_hidden(
     r#"
         await load('page.html');
-        const shot = async rect => (await win.webContents.capturePage(rect)).toBitmap().filter((_, index) => index % 4 === 0);
-        const across = async (x, y) => [...(await shot({ x: x + 80, y, width: 20, height: 1 })).subarray(0, 40)];
+        // One capture for all places, because the bars fade out after a second.
+        const shot = async () => (await win.webContents.capturePage({ x: 0, y: 0, width: 250, height: 200 })).toBitmap().filter((_, index) => index % 4 === 0);
+        const across = (pixels, x, y) => [...pixels.subarray((y * 500 + x + 80) * 2, (y * 500 + x + 100) * 2)];
         const knob = row => [row.findIndex(value => value < 160) / 2 - 20, row.findLastIndex(value => value < 160) / 2 - 19.5].join();
-        const down = async x => {
-          const values = [...await shot({ x, y: 0, width: 1, height: 200 })].filter((_, index) => index % 2 === 0);
+        const down = (pixels, x) => {
+          const values = [...pixels].filter((_, index) => index % 500 === x * 2);
           return [values.findIndex(value => value < 160) / 2, values.findLastIndex(value => value < 160) / 2 + .5].join();
         };
         await run("for (const box of document.querySelectorAll('div div')) box.scrollTop = 20");
         await draw();
-        const idle = [knob(await across(0, 24)), await down(94), knob(await across(150, 24)), await down(245)].join(' ');
+        const still = await shot();
+        const idle = [knob(across(still, 0, 24)), down(still, 94), knob(across(still, 150, 24)), down(still, 245)].join(' ');
         if (idle !== '-9,-2 6,42 -7.5,-1.5 6,42') fail('idle: ' + idle);
         for (const [left, want] of [[0, '-13,-2'], [150, '-11,-2']]) {
           await MCP('input', { window: win.id, action: 'move', x: left + 95, y: 25 });
           await draw();
-          const [thumb, track] = [knob(await across(left, 24)), await across(left, 150)];
+          const hovered = await shot();
+          const [thumb, track] = [knob(across(hovered, left, 24)), across(hovered, left, 150)];
           const edge = track.findIndex(value => value < 240) / 2 - 20;
           if (thumb !== want || edge !== (left ? -14 : -16)) fail('hovered: ' + thumb + ' ' + edge);
         }
