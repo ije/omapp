@@ -11,7 +11,7 @@ runs:
     - uses: actions/checkout@v7
       with:
         repository: ije/lightjs
-        ref: 2ce9ae700e15228b1a3ba06e9c23dac505e09ac4
+        ref: d2587d47f7146314af3f0fa26dd182fdbad7337f
         path: target/lightjs
         token: ${{ inputs.token }}
         persist-credentials: false
