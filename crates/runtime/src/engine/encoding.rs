@@ -450,6 +450,9 @@ pub(crate) fn install(api: &LightJs, ctx: Ptr, services: &[(&str, Callback)]) {
     ("isProxy", super::Helper::IsProxy),
     ("errorPlace", super::Helper::Place),
     ("clonePlain", super::Helper::Clone),
+    // UTF-8 without a call to Rust. They return undefined for what only `decode` and `encodeInto` can do.
+    ("decodeText", super::Helper::Decode),
+    ("encodeText", super::Helper::Encode),
   ] {
     api.set(ctx, object, name, api.helper_function(ctx, helper));
   }

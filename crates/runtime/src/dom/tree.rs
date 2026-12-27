@@ -7,6 +7,7 @@ pub struct Tree {
   pub(crate) free: std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
   pub(crate) removed: Vec<usize>,
   pub(crate) created: usize,
+  pub(crate) pixels: usize,
   // Removed nodes since the last release.
   pub(crate) waiting: usize,
   pub(crate) detached: Vec<usize>,
@@ -191,6 +192,15 @@ impl Tree {
 
   pub(crate) fn take_created(&mut self) -> usize {
     std::mem::take(&mut self.created)
+  }
+
+  // The same for pixels, which can grow while scripts allocate little.
+  pub(crate) fn note_pixels(&mut self, bytes: usize) {
+    self.pixels += bytes;
+  }
+
+  pub(crate) fn take_pixels(&mut self) -> usize {
+    std::mem::take(&mut self.pixels)
   }
 
   pub(crate) fn free_count(&self) -> usize {

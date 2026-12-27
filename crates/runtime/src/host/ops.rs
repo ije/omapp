@@ -174,7 +174,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
     if let Role::Renderer(id) = binding.role
       && op != "dom.release"
     {
-      report_nodes(&binding, id);
+      report_nodes(&binding, ctx, id);
     }
     return result;
   }
@@ -243,7 +243,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
       .try_borrow_mut()
       .context("Host is busy")?
       .batch(id, codes, &text)?;
-    report_nodes(&binding, id);
+    report_nodes(&binding, ctx, id);
     return Ok(payload::result(api, ctx, errors.into()));
   }
   if let Role::Renderer(id) = role
@@ -321,7 +321,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
     dispatch(&binding, op, args.take().unwrap_or_default())
   });
   if let Role::Renderer(id) = role {
-    report_nodes(&binding, id);
+    report_nodes(&binding, ctx, id);
   }
   result
 }
@@ -981,21 +981,19 @@ pub(super) fn dispatch(
   }
 }
 
-// Account for native DOM memory so removed wrappers trigger GC before row churn exhausts memory.
-fn report_nodes(binding: &Binding, id: u64) {
+// Account for native DOM memory so removed wrappers start a GC before row churn exhausts memory.
+fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
   let created = binding.host.try_borrow().ok().and_then(|host| {
-    Some(
-      host
-        .store
-        .try_borrow_mut()
-        .ok()?
-        .page_state_mut(id)?
-        .tree
-        .take_created(),
-    )
+    let mut store = host.store.try_borrow_mut().ok()?;
+    let tree = &mut store.page_state_mut(id)?.tree;
+    Some((tree.take_created(), tree.take_pixels()))
   });
-  if let Some(created) = created.filter(|&created| created > 0) {
-    binding.api.add_memory(created);
+  let (nodes, pixels) = created.unwrap_or_default();
+  if nodes > 0 {
+    binding.api.charge(ctx, nodes);
+  }
+  if pixels > 0 {
+    binding.api.add_memory(pixels);
   }
 }
 

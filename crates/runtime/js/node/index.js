@@ -139,7 +139,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     static compare(a, b) { if (!isU8(a)) throw typeError('buf1', bufferTypes, a); if (!isU8(b)) throw typeError('buf2', bufferTypes, b); return compare(a, b); }
     toString(encoding, start, end) {
       // The length getter throws the TypeError of Node.js for an object that is not a typed array.
-      if (!arguments.length) try { return long(codec.decode(this, 0)); } catch (error) { typedLength.call(this); throw error; }
+      if (!arguments.length) try { return long(codec.decodeText(this, false) ?? codec.decode(this, 0)); } catch (error) { typedLength.call(this); throw error; }
       const length = this.length;
       if (start <= 0) start = 0; else if (start >= length) return ''; else start = Math.trunc(start) || 0;
       if (end === undefined || end > length) end = length; else end = Math.trunc(end) || 0;

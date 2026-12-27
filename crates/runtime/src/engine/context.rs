@@ -645,7 +645,12 @@ impl LightJs {
     self.add(ctx, Data::External(bytes, size, release, owner))
   }
 
-  // Native memory that wrappers of the context hold, so GC starts sooner.
+  // Native memory that small wrappers of the realm hold, so its next GC starts sooner.
+  pub(crate) fn charge(&self, ctx: Ptr, bytes: usize) {
+    unsafe { lightjs::ljs_charge(ctx.cast(), bytes) };
+  }
+
+  // Native memory that a few wrappers of the context hold. Collects as soon as it is a lot.
   pub(crate) fn add_memory(&self, bytes: usize) {
     self.reported.set(self.reported.get() + bytes);
     if self.reported.get() >= 128 << 20 {

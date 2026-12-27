@@ -322,7 +322,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     encode(input = '') { return codec.encode(`${input}`, 0); }
     encodeInto(input, output) {
       if (!(output instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
-      const [read, written] = codec.encodeInto(`${input}`, output);
+      const text = `${input}`, length = codec.encodeText(text, output);
+      if (length !== undefined) return { read: text.length, written: length };
+      const [read, written] = codec.encodeInto(text, output);
       return { read, written };
     }
   }
@@ -352,6 +354,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     get fatal() { return this.#fatal; }
     get ignoreBOM() { return this.#ignoreBOM; }
     decode(input = new Uint8Array(), options = undefined) {
+      if (options === undefined && !this.#started && !this.#pending && this.#encoding === 'utf-8') {
+        const text = codec.decodeText(input, this.#fatal);
+        if (text !== undefined) return !this.#ignoreBOM && text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
+      }
       let data = input;
       if (this.#pending) { const head = bytes(input), combined = new Uint8Array(this.#pending.length + head.length); combined.set(this.#pending); combined.set(head, this.#pending.length); data = combined; }
       else if (typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer) data = new Uint8Array(data).slice();
