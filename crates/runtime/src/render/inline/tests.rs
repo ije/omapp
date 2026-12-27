@@ -567,11 +567,12 @@ fn slotted_text_takes_no_opacity_of_the_light_tree() {
     None,
   );
   (doc.nodes[root].tag, doc.nodes[root].parent) = ("#fragment".into(), None);
-  computed.children = Rc::new(
-    [(slot, vec![light]), (host, vec![root])]
-      .into_iter()
-      .collect(),
-  );
+  computed.children = Rc::new([(slot, vec![light]), (host, vec![p])].into_iter().collect());
+  computed.shadows = Rc::new(crate::style::Shadows {
+    roots: [(host, root)].into_iter().collect(),
+    hosts: Rc::new([(root, host)].into_iter().collect()),
+    ..Default::default()
+  });
   doc.nodes.compose_children(slot, vec![light]);
   let inline = inline_text(&doc, &computed, p, &[], &[], [true; 2]).unwrap();
   assert_eq!(&*inline.text, "ab");
