@@ -2,7 +2,7 @@
 use crate::css::properties::{Display, Prop};
 use crate::css::value::timeline::{AXES, Scroll, Timeline, insets};
 use crate::css::value::tokens::components;
-use crate::dom::{Document, Geometry, Tree, geometry::scroll_offset};
+use crate::dom::{Document, Geometry, geometry::scroll_offset};
 use crate::render::element::query::{escape_step, scroller};
 use crate::style::ComputedStyles;
 use rustc_hash::FxHashMap;
@@ -14,7 +14,6 @@ type Found = (usize, u8, Option<(usize, [String; 2])>);
 pub(crate) struct Timelines<'a> {
   doc: &'a Document,
   styles: &'a ComputedStyles,
-  tree: &'a Tree,
   geometry: &'a Geometry,
   scopes: &'a Scopes,
 }
@@ -37,7 +36,6 @@ impl<'a> Timelines<'a> {
   pub(crate) fn new(
     doc: &'a Document,
     styles: &'a ComputedStyles,
-    tree: &'a Tree,
     geometry: &'a Geometry,
     scopes: &'a Scopes,
   ) -> Self {
@@ -50,7 +48,6 @@ impl<'a> Timelines<'a> {
     Self {
       doc,
       styles,
-      tree,
       geometry,
       scopes,
     }

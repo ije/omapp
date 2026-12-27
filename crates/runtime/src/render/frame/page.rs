@@ -469,13 +469,8 @@ impl renderer::Hooks for Mirror {
       if dom.styles.motion.scrolls
         && let Some(styles) = dom.styles.computed.clone()
       {
-        let timelines = timeline::Timelines::new(
-          &page.doc,
-          &styles,
-          &dom.tree,
-          &dom.geometry,
-          &dom.timeline_scopes,
-        );
+        let timelines =
+          timeline::Timelines::new(&page.doc, &styles, &dom.geometry, &dom.timeline_scopes);
         if dom
           .styles
           .motion

@@ -318,13 +318,7 @@ impl ViewState {
       false => crate::style::animation::Pass::Frame,
     };
     if dom.styles.motion.scrolls {
-      let timelines = timeline::Timelines::new(
-        &doc,
-        &styles,
-        &dom.tree,
-        &dom.geometry,
-        &dom.timeline_scopes,
-      );
+      let timelines = timeline::Timelines::new(&doc, &styles, &dom.geometry, &dom.timeline_scopes);
       dom
         .styles
         .motion
