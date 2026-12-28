@@ -104,7 +104,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     buffer.resize(size); new Uint8Array(buffer).set(tail, size - step);
     return cut;
   };
-  // `extend` gives the node of a value that only the context bridge can send, like a function, or undefined.
+  // `extend` gives the node of a value that only the context bridge can send, like a function or a long string, or undefined.
   // `local` is a clone in this thread: a transferred port goes in `buffers` as it is.
   const encode = (value, buffers, transfer, extend, local) => {
     const seen = new Map(), nodes = [], shapes = [], piped = [];
@@ -120,7 +120,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     const write = (data, value) => {
       if (value === null) { data.push(null, null); return; }
       const type = typeof value;
-      if (type === 'string' || type === 'boolean' || type === 'number' && (local || Number.isFinite(value) && !Object.is(value, -0))
+      if (type === 'string' && !(extend && value.length >= 4096) || type === 'boolean' || type === 'number' && (local || Number.isFinite(value) && !Object.is(value, -0))
           || local && (type === 'undefined' || type === 'bigint')) {
         data.push(value);
         return;
@@ -156,7 +156,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     const visit = value => {
       const type = typeof value;
       if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0) ? value : { n: Object.is(value, -0) ? '-0' : String(value) };
-      if (type === 'string' || type === 'boolean' || value === null) return value;
+      if (type === 'string') { const node = extend && value.length >= 4096 ? extend(value) : undefined; return node ? { r: nodes.push(node) - 1 } : value; }
+      if (type === 'boolean' || value === null) return value;
       if (type === 'undefined') return { u: true };
       if (type === 'bigint') return { b: String(value) };
       if (type === 'symbol' || type === 'function' && !extend) uncloneable();

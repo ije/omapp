@@ -1372,6 +1372,24 @@ mod tests {
   }
 
   #[test]
+  fn long_strings_cross_the_bridge() {
+    let api = LightJs::load().unwrap();
+    let host = page_host(1, "<body></body>");
+    let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
+    let page = JsContext::new(api.clone(), host, Role::Renderer(1)).unwrap();
+    preload
+      .eval("__omapp.contextBridge.exposeInMainWorld('api',{text:'\\ufeff\\u00e9\"'.repeat(3000),echo:(...values)=>values.concat({values})})", "test")
+      .unwrap();
+    page.call("__omappSyncBridge", &[]).unwrap();
+    let script = "const long='\\ufeff\\u00e9\"\\0\\u{1f600}'.repeat(3000),lone='\\ud83d'.repeat(5000),bytes=new Uint8Array([1,2]),out=api.echo(long,lone,bytes,long,'short'); \
+      [api.text==='\\ufeff\\u00e9\"'.repeat(3000),out[0]===long,out[1]===lone,out[2][1]===2,out[3]===long,out[4],out[5].values[0]===long].join()";
+    assert_eq!(
+      page.eval(script, "test").unwrap(),
+      "true,true,true,true,true,short,true"
+    );
+  }
+
+  #[test]
   fn preload_scripts_share_window_events_and_dom_interfaces() {
     let api = LightJs::load().unwrap();
     let host = page_host(1, "<div id=box style='overflow-x: scroll'><input></div>");

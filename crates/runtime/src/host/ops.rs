@@ -327,7 +327,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
 }
 
 // A page and its preload share a thread and a VM, so a message between them skips Rust: its text goes as the same
-// string, which no context can change, and its buffers as copies. `None` takes the general path.
+// string, which no context can change, and so do long strings. Its buffers go as copies. `None` takes the general path.
 fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Ptr>> {
   let api = &binding.api;
   // The values are the op, target, kind, call ID, extra word, text and buffers.
@@ -360,10 +360,20 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
   };
   let copies = |from: Ptr, list: Ptr, into: Ptr| -> Result<Ptr> {
     let items: Vec<Ptr> = match api.kind(from, list) {
-      5 => payload::input(api, from, list)?
-        .iter()
-        .map(|bytes| payload::buffer(api, into, bytes::Bytes::copy_from_slice(bytes)))
-        .collect(),
+      5 => api
+        .items(from, list)
+        .context("Invalid binary arguments")?
+        .into_iter()
+        .map(|item| {
+          Ok(match api.kind(from, item) {
+            4 => item,
+            _ => {
+              let bytes = bytes::Bytes::copy_from_slice(payload::view(api, from, item)?);
+              payload::buffer(api, into, bytes)
+            }
+          })
+        })
+        .collect::<Result<_>>()?,
       _ => Vec::new(),
     };
     Ok(api.array(into, &items))

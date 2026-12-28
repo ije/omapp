@@ -2,7 +2,7 @@
 globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   const internal = globalThis.__omappInternal;
   const pending=new Map(),functions=new Map(),functionIds=new WeakMap(),handlers=new Map(),queue=[],refs=new Map(),refIds=new WeakMap(),facades=new Map(),emitter=EventEmitter?new EventEmitter():null;
-  const random=crypto.randomUUID.bind(crypto),{serialize,decode:unwire,files}=hooks.codec,stringify=JSON.stringify.bind(JSON),parse=JSON.parse.bind(JSON);
+  const random=crypto.randomUUID.bind(crypto),{serialize,decode:unwire,files}=hooks.codec,stringify=JSON.stringify.bind(JSON),parse=JSON.parse.bind(JSON),utf8=new TextDecoder('utf-8',{ignoreBOM:true});
   // A target is 'main', 'preload:<window>' or 'renderer:<window>'.
   const native=hooks.native,send=(target,kind,id=0,extra=null,[text,buffers]=[])=>native('bridge.dispatch',target,kind,id,extra==null?null:String(extra),text,buffers);
   const uncloneable=()=>{throw new Error('An object could not be cloned.');};
@@ -10,6 +10,8 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   // [the JSON text of a value, its buffers]. Only contextBridge values (`strict` false) can hold functions and promises.
   const encode=(value,target,strict=true,persistent=false)=>{
     const buffers=[],extend=value=>{
+      // A page and its preload share strings, so a long one goes next to the JSON text.
+      if(typeof value==='string')return role!=='main'&&target!=='main'&&value.isWellFormed()?['text',buffers.push(value)-1]:undefined;
       // A terminal session crosses between a preload script and its page as an ID. The other side has its own object for it.
       const session=hooks.session?.(value);
       if(session!==undefined){if(target==='main')uncloneable();return['terminal',session];}
@@ -19,7 +21,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     };
     let text;
     try{text=serialize(value,buffers,undefined,extend);}catch(error){if(error?.name==='DataCloneError')uncloneable();throw error;}
-    for(const buffer of buffers)if(!(buffer instanceof ArrayBuffer))uncloneable();
+    for(const buffer of buffers)if(typeof buffer!=='string'&&!(buffer instanceof ArrayBuffer))uncloneable();
     return[text,buffers];
   };
   // Each encode of a function counts one proxy on the other side. The proxy sends a release when it is collected,
@@ -27,6 +29,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   const releases=new Map(),flushReleases=()=>{for(const[target,ids]of releases)try{send(target,'release',0,null,[stringify({p:ids})]);}catch{}releases.clear();};
   const proxies=new FinalizationRegistry(([target,id])=>{if(!releases.size)queueMicrotask(flushReleases);if(releases.has(target))releases.get(target).push(id);else releases.set(target,[id]);});
   const decode=(text,buffers,target)=>text==null?undefined:unwire(parse(text),()=>buffers,node=>{
+    if(node[0]==='text'){const text=buffers[node[1]];return typeof text==='string'?text:utf8.decode(text);}
     if(node[0]==='function'){const proxy=(...args)=>rpc(target,'call',node[1],encode(args,target,false));proxies.register(proxy,[target,node[1]]);return proxy;}
     if(node[0]==='promise')return new Promise((resolve,reject)=>rpc(target,'call',node[1],[stringify({value:{r:0},nodes:[['array',[{r:1}]],['function',capability((ok,v)=>ok?resolve(v):reject(v),target,true)]]})]));
     if(node[0]==='terminal')return hooks.adopt?.(node[1])??null;

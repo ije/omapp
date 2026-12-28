@@ -248,10 +248,14 @@ pub(crate) fn input(api: &LightJs, ctx: Ptr, values: Ptr) -> Result<Vec<Bytes>> 
   items
     .into_iter()
     .map(|value| {
-      let bytes = view(api, ctx, value)?;
+      // The bridge puts long strings next to its buffers.
+      let bytes = match api.kind(ctx, value) {
+        4 => Bytes::from(api.text(ctx, value)),
+        _ => Bytes::from_static(view(api, ctx, value)?),
+      };
       total += bytes.len();
       ensure!(total <= 1 << 31, "Binary arguments are too large");
-      Ok(Bytes::from_static(bytes))
+      Ok(bytes)
     })
     .collect()
 }
