@@ -140,6 +140,8 @@ globalThis.testStep = 'base64';
   }
   testStep = 'Intl';
   assert(new Intl.NumberFormat('en-US').format(1234.5) === '1,234.5', 'native number formatting');
+  assert(new Intl.NumberFormat('de-DE').format(1234.5) === '1.234,5', 'number formatting in other languages');
+  assert(new Intl.DateTimeFormat('ja-JP', { timeZone: 'UTC', month: 'long' }).format(0) === '1月', 'date formatting in other languages');
   assert(new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric' }).format(new Date('2020-01-01')) === '2020', 'native date formatting');
   testStep = 'compression';
   const data = new TextEncoder().encode('hello 水 '.repeat(20000));

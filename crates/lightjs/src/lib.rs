@@ -109,6 +109,9 @@ pub struct ljs_name {
 }
 
 unsafe extern "C" {
+  static js_intl_file: u8;
+  static js_intl_file_end: u8;
+  fn ljs_set_intl_data(data: *const c_void, length: usize) -> c_int;
   pub fn ljs_compile_script(
     script: *mut *mut ljs_script,
     source: *const ljs_module,
@@ -196,4 +199,13 @@ unsafe extern "C" {
   pub fn ljs_profile_start(script: *mut ljs_script, interval: u32) -> c_int;
   pub fn ljs_profile_stop(script: *mut ljs_script, length: *mut usize) -> *mut c_char;
   pub fn ljs_heap_snapshot(script: *mut ljs_script, length: *mut usize) -> *mut c_char;
+}
+
+/// Gives `Intl` all languages. Only the first call has an effect.
+pub fn load_intl() {
+  unsafe {
+    let start = &raw const js_intl_file;
+    let length = (&raw const js_intl_file_end).offset_from_unsigned(start);
+    ljs_set_intl_data(start.cast(), length);
+  }
 }
