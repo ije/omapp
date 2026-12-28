@@ -1093,14 +1093,7 @@ mod tests {
     let tree = host
       .call(Role::Renderer(1), "dom.tree", json!([card]))
       .unwrap();
-    let tree: Vec<serde_json::Value> = serde_json::from_str(tree.as_str().unwrap()).unwrap();
-    let style = tree.iter().position(|value| value == "style").unwrap();
-    assert!(
-      tree[style + 1]
-        .as_str()
-        .unwrap()
-        .contains("height:30px !important")
-    );
+    assert!(tree[0].as_str().unwrap().contains("height:30px !important"));
     for (codes, text, height) in [
       ([4, card as i32, 5, 11], "styleheight:42px", "42px"),
       ([5, card as i32, 5, 0], "style", "20px"),

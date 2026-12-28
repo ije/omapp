@@ -723,7 +723,7 @@ for (const tag of ['a', 'area', 'link'])
     configurable: true
   });
 }
-load(json(call('dom.tree', 0)));
+load(call('dom.tree', 0));
 const document = (globalThis.document = wrap(0));
 namedDoc = document;
 // `location` is unforgeable in Chrome, so no name hides it.

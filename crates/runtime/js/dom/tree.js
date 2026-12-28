@@ -83,35 +83,33 @@ const load = list => {
     controls = null,
     details = null,
     named = null;
-  for (let i = 0; i < list.length;) {
-    const rec = (records[list[i]] = new Record(list[i], list[i + 2], list[i + 3])),
-      up = records[list[i + 1]],
-      end = i + 5 + 2 * list[i + 4];
-    if (end > i + 5) {
-      rec.attrs = new Attrs(list.slice(i + 5, end));
-      const id = rec.attrs.get('id');
+  decodeTree(list, (id, parent, tag, text, attrs) => {
+    const rec = (records[id] = new Record(id, tag, text)),
+      up = records[parent],
+      some = attrs !== noAttrs;
+    if (some) {
+      rec.attrs = attrs;
+      const id = attrs.get('id');
       if (id) idAdd(id, rec);
     }
-    const tag = rec.tag;
     if (tag.includes('-')) customTags.add(tag);
     if (tag === 'base' || tag === 'title') rare[tag]++;
-    if (tag === 'template' && end > i + 5 && rec.attrs.has('shadowrootmode')) (declarative ??= []).push(rec);
+    if (tag === 'template' && some && rec.attrs.has('shadowrootmode')) (declarative ??= []).push(rec);
     media ||= tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'link';
     if (readers) noteNode(rec, up);
-    if (tag === 'input' && end > i + 5 && rec.attrs.has('checked')) (radios ??= []).push(rec);
-    if (tag === 'details' && end > i + 5 && rec.attrs.get('name') && rec.attrs.has('open')) {
+    if (tag === 'input' && some && rec.attrs.has('checked')) (radios ??= []).push(rec);
+    if (tag === 'details' && some && rec.attrs.get('name') && rec.attrs.has('open')) {
       openDetails.add(rec);
       (details ??= []).push(rec);
     }
-    if ((tag === 'input' || tag === 'select' || tag === 'textarea') && end > i + 5 && limited(rec.attrs))
+    if ((tag === 'input' || tag === 'select' || tag === 'textarea') && some && limited(rec.attrs))
       (controls ??= []).push(rec);
-    if (end > i + 5 && namedTags.has(tag)) (named ??= []).push(rec);
-    i = end;
+    if (some && namedTags.has(tag)) (named ??= []).push(rec);
     if (up) {
       rec.up = up;
       rec.i = up.kids.push(rec) - 1;
     }
-  }
+  });
   if (named) namedLoaded(named);
   if (radios)
     for (const rec of radios) {

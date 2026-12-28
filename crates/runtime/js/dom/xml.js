@@ -378,7 +378,7 @@ class DOMParser {
     else if (type !== 'text/html') throw new TypeError(`'${type}' is not a supported type`);
     else {
       doc = wrap(create('#document'));
-      load(json(call('dom.html', doc._id, String(source))));
+      load(call('dom.html', doc._id, String(source)));
     }
     // As in browsers, the document has the URL of the page.
     doc._url = location.href;

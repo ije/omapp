@@ -492,17 +492,16 @@ const parseFragment = scoped((source, context) => {
   const fragment = docView.createDocumentFragment(),
     tag = contextTag(context);
   if (tag === 'svg') fragment._svg = true;
-  if (load(json(call('dom.html', fragment._id, String(source), tag)))) internal.__omappImages(fragment);
+  if (load(call('dom.html', fragment._id, String(source), tag))) internal.__omappImages(fragment);
   if (definitions.size) reactions(fragment._m);
   return fragment;
 });
 const setHTML = (node, value, inert = false) =>
   replaceAll(node, removed => {
-    const list = json(
+    const list =
       node.nodeType === 1
         ? call('dom.html', node._id, String(value), contextTag(node))
-        : call('dom.html', node._id, String(value))
-    );
+        : call('dom.html', node._id, String(value));
     release(node);
     detach(node._m);
     const media = load(list);

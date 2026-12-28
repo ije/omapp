@@ -45,8 +45,26 @@ fn cache(doc: &Document, state: &PageState, id: usize) -> SelectorCache {
   memo
 }
 
+// The nodes in document order, as one text and a list of numbers. `decodeTree` in dom/host.js reads them.
+// The text has the names of tags and attributes, each once, and then the texts and attribute values. The numbers are
+// the count of names, the length of each name, and for each node its ID, its parent or -1, the index of its tag, the
+// length of its text or -1, the count of its attributes, and the name index and value length of each.
 fn tree(doc: &Document, root: usize, inclusive: bool) -> Value {
-  let mut list = Vec::with_capacity(1024);
+  let mut names: HashMap<&str, i32> = HashMap::new();
+  let (mut heads, mut head) = (vec![0], String::new());
+  let (mut codes, mut out) = (Vec::with_capacity(1024), String::with_capacity(1024));
+  let length = |text: &str| match text.is_ascii() {
+    true => text.len() as i32,
+    false => text.encode_utf16().count() as i32,
+  };
+  let mut name = |name| {
+    let next = names.len() as i32;
+    *names.entry(name).or_insert_with(|| {
+      head.push_str(name);
+      heads.push(length(name));
+      next
+    })
+  };
   let mut pending: Vec<_> = if inclusive {
     vec![root]
   } else {
@@ -59,27 +77,26 @@ fn tree(doc: &Document, root: usize, inclusive: bool) -> Value {
         && node
           .parent
           .is_some_and(|parent| matches!(doc.nodes[parent].tag.as_str(), "script" | "style"));
-    let text = (!lazy).then_some(&node.text);
-    let count = node.attrs.iter().count();
-    let at = list.len();
-    let _ = serde_json::to_writer(&mut list, &(id, node.parent, &node.tag, text, count));
-    if at > 0 {
-      list[at] = b',';
-    }
-    list.pop();
-    for pair in &node.attrs {
-      let at = list.len();
-      let _ = serde_json::to_writer(&mut list, &pair);
-      list[at] = b',';
-      list.pop();
+    let size = if lazy {
+      -1
+    } else {
+      out.push_str(&node.text);
+      length(&node.text)
+    };
+    let parent = node.parent.map_or(-1, |parent| parent as i32);
+    let count = node.attrs.iter().count() as i32;
+    codes.extend([id as i32, parent, name(&node.tag), size, count]);
+    for (key, value) in &node.attrs {
+      out.push_str(value);
+      codes.extend([name(key), length(value)]);
     }
     pending.extend(node.children.iter().rev());
   }
-  if list.is_empty() {
-    list.push(b'[');
-  }
-  list.push(b']');
-  Value::String(String::from_utf8(list).unwrap_or_default())
+  heads[0] = names.len() as i32;
+  heads.append(&mut codes);
+  head.push_str(&out);
+  let bytes: Vec<u8> = heads.iter().flat_map(|code| code.to_le_bytes()).collect();
+  json!([head, crate::engine::payload::write(bytes)])
 }
 
 pub(super) fn release(args: &Value, doc: &mut Document, state: &mut PageState) -> Result<Value> {

@@ -1408,3 +1408,21 @@ fn dom_core_edges_like_chrome() {
         "#,
   );
 }
+
+#[test]
+fn parsed_nodes_keep_their_text_and_attributes() {
+  let (_, engine) = css_page("<body title='Ä😀'><p>é</p><style>p{color:red}</style></body>");
+  engine.eval(r#"
+    const same = (got, want) => { if (got !== want) throw Error(JSON.stringify(got) + ' is not ' + JSON.stringify(want)); };
+    same(document.body.title + document.querySelector('p').textContent + document.querySelector('style').textContent, 'Ä😀ép{color:red}');
+    const box = document.createElement('div');
+    box.innerHTML = '<a href="ü" title="">日本<b data-x="😀1" data-y="2">😀</b>tail</a><!--ö--><i></i><script>"ß"<\/script><a title="z" href="ü">end</a>';
+    const nodes = [], walk = node => { for (const kid of node.childNodes) { nodes.push([kid.nodeName, kid.nodeValue ?? '', ...[...kid.attributes ?? []].map(({ name, value }) => name + '=' + value)].join()); walk(kid); } };
+    walk(box);
+    same(nodes.join('|'), 'A,,href=ü,title=|#text,日本|B,,data-x=😀1,data-y=2|#text,😀|#text,tail|#comment,ö|I,|SCRIPT,|#text,"ß"|A,,title=z,href=ü|#text,end');
+    box.innerHTML = '';
+    same(box.childNodes.length, 0);
+    box.innerHTML = 'only';
+    same(box.firstChild.data, 'only');
+  "#, "test").unwrap();
+}

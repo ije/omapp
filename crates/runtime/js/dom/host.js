@@ -78,6 +78,29 @@ class Record {
     this.transient = null;
   }
 }
+// Calls `each` with the ID, parent, tag, text and attributes of each node of `dom.html` or `dom.tree`. The `tree`
+// function of nodes.rs describes the format.
+const decodeTree = ([text, bytes], each) => {
+  const codes = new Int32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4),
+    names = [];
+  let at = 0,
+    i = 1;
+  while (i <= codes[0]) names.push(text.slice(at, (at += codes[i++])));
+  while (i < codes.length) {
+    const size = codes[i + 3],
+      data = size < 0 ? null : size ? text.slice(at, (at += size)) : '',
+      head = i,
+      end = i + 5 + 2 * codes[i + 4];
+    let attrs = noAttrs;
+    i += 5;
+    if (i < end) {
+      const list = [];
+      for (; i < end; i += 2) list.push(names[codes[i]], text.slice(at, (at += codes[i + 1])));
+      attrs = new Attrs(list);
+    }
+    each(codes[head], codes[head + 1], names[codes[head + 2]], data, attrs);
+  }
+};
 const records = [],
   texts = [];
 let detached = false;
@@ -136,7 +159,7 @@ const flush = () => {
   for (const rec of records)
     if (rec && !rec.up)
       try {
-        lists.push(json(host('dom.tree', rec.id)));
+        lists.push(host('dom.tree', rec.id));
       } catch {}
   if (!lists.length) return;
   version++;
@@ -145,18 +168,17 @@ const flush = () => {
   slotEpoch++;
   ids.clear();
   for (const list of lists) {
-    for (let i = 0; i < list.length;) {
-      const id = list[i],
-        tag = list[i + 2],
-        end = i + 5 + 2 * list[i + 4],
-        up = i ? records[list[i + 1]] : null;
+    let first = true;
+    decodeTree(list, (id, parent, tag, text, attrs) => {
+      const up = first ? null : records[parent];
+      first = false;
       let rec = records[id];
       if (rec?.tag !== tag) {
-        rec = records[id] = new Record(id, tag, list[i + 3]);
+        rec = records[id] = new Record(id, tag, text);
         if (tag.includes('-')) customTags.add(tag);
-      } else rec.text = list[i + 3];
+      } else rec.text = text;
       if (rec.attrs) {
-        rec.attrs = end > i + 5 ? new Attrs(list.slice(i + 5, end)) : noAttrs;
+        rec.attrs = attrs;
         const value = rec.attrs.get('id');
         if (value) idAdd(value, rec);
       }
@@ -165,8 +187,7 @@ const flush = () => {
         rec.i = up.kids.push(rec) - 1;
         seen.add(rec);
       }
-      i = end;
-    }
+    });
   }
   for (const rec of records)
     if (rec) {
