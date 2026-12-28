@@ -368,11 +368,13 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         try { return codec.multibyte(this.#id, this.#encoding, data, this.#fatal, stream); }
         catch (error) { throw new TypeError(error.message); }
       }
-      let text;
-      try { text = this.#encoding === 'x-user-defined' ? xUserDefined(data, stream) : codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream); }
-      catch (error) { this.#pending = null; this.#started = false; throw new TypeError(error.message); }
-      this.#pending = null;
-      if (stream) { const kept = text[1]; text = text[0]; if (kept) this.#pending = bytes(data).slice(-kept); }
+      // A part of a stream that ends with an ASCII byte cuts no character.
+      let kept = 0, text = this.#encoding === 'utf-8' && !(stream && bytes(data).at(-1) >= 0x80) ? codec.decodeText(data, this.#fatal) : undefined;
+      if (text === undefined) try {
+        text = this.#encoding === 'x-user-defined' ? xUserDefined(data, stream) : codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream);
+        if (stream) { kept = text[1]; text = text[0]; }
+      } catch (error) { this.#pending = null; this.#started = false; throw new TypeError(error.message); }
+      this.#pending = kept ? bytes(data).slice(-kept) : null;
       if (text && !this.#started) { this.#started = true; if (!this.#ignoreBOM && text.charCodeAt(0) === 0xFEFF) text = text.slice(1); }
       if (!stream) this.#started = false;
       return text;

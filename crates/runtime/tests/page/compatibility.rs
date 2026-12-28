@@ -3627,3 +3627,28 @@ fn page_events_timers_console_and_performance_follow_chrome() {
     "true,true,true,,8,8,8,NotFoundError: m,[object DOMException],1,get type,true,TypeError,TypeError,,,4294967295,1,1,TypeError,,TypeError,TypeError,set onabort,setTimeout,1,0,false,TypeError,queueMicrotask,reportError,TypeError,alert,0,[object console],false,false,log,0,function,function,,function,true,[object Performance],SyntaxError,TypeError,0,TypeError,TypeError,navigation:timeOrigin:timing,number,0,1,0,,TypeError,false,true,false,true,true,true,true,false"
   );
 }
+
+// The parts of a stream give the text of the whole input, wherever a cut is.
+#[test]
+fn text_decoder_streams_join_cut_characters() {
+  let page = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let script = r#"
+    (() => {
+      const valid = [...new TextEncoder().encode('\ufeffa\u00e9\u4e2d b\u{1f600}\0\ufeffz')], broken = [0x61, 0xe2, 0x82, 0x62, 0xff, 0xf0, 0x9f, 0x98, 0x63, 0xed, 0xa0, 0x80, 0xc3], fails = [];
+      for (const list of [valid, broken]) for (const ignoreBOM of [false, true]) {
+        const bytes = new Uint8Array(list), whole = new TextDecoder('utf-8', { ignoreBOM }).decode(bytes);
+        for (let i = 0; i <= bytes.length; i++) for (let j = i; j <= bytes.length; j++) {
+          const decoder = new TextDecoder('utf-8', { ignoreBOM }), parts = [bytes.subarray(0, i), bytes.subarray(i, j), bytes.slice(j).buffer];
+          const text = parts.map(part => decoder.decode(part, { stream: true })).join('') + decoder.decode();
+          if (text !== whole || decoder.decode(bytes) !== whole) fails.push([i, j, text]);
+        }
+      }
+      const strict = new TextDecoder('utf-8', { fatal: true }), result = [strict.decode(new Uint8Array([0xe2, 0x82]), { stream: true }).length, strict.decode(new Uint8Array([0xac, 0x61]), { stream: true })];
+      for (const part of [[0xff, 0x61], [0xe2]]) try { strict.decode(new Uint8Array(part)); } catch (error) { result.push(error.name); }
+      return JSON.stringify([fails, ...result, strict.decode(new Uint8Array([0x62]))]);
+    })()"#;
+  assert_eq!(
+    page.eval(script, "test").unwrap(),
+    r#"[[],0,"€a","TypeError","TypeError","b"]"#
+  );
+}
