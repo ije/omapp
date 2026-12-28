@@ -113,9 +113,9 @@ fn main() {
     })
   };
   // Zopfli takes seconds for the scripts, so an output whose text did not change stays.
-  let pack = |path: PathBuf, text: &str| {
+  let pack = |path: PathBuf, text: &[u8]| {
     let stamp = path.with_added_extension("hash");
-    let hash = format!("{:016x}", fnv(text.as_bytes()));
+    let hash = format!("{:016x}", fnv(text));
     if path.exists() && fs::read_to_string(&stamp).is_ok_and(|old| old == hash) {
       return;
     }
@@ -124,13 +124,13 @@ fn main() {
       zopfli::compress(
         zopfli::Options::default(),
         zopfli::Format::Deflate,
-        text.as_bytes(),
+        text,
         &mut data,
       )
       .unwrap();
       data
     } else {
-      miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 10)
+      miniz_oxide::deflate::compress_to_vec(text, 10)
     };
     fs::write(&path, data).unwrap();
     fs::write(stamp, hash).unwrap();
@@ -147,8 +147,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.join(file).display());
   }
   let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
-  pack(out.join("entities"), entities::ENTITIES);
-  pack(out.join("ua.css"), &read("src/style/ua.css"));
+  pack(out.join("entities"), entities::ENTITIES.as_bytes());
+  pack(out.join("ua.css"), read("src/style/ua.css").as_bytes());
   pack(
     out.join("tailwind"),
     &[
@@ -159,7 +159,8 @@ fn main() {
       &read("src/style/tailwind/theme.css"),
       &read("src/style/tailwind/preflight.css"),
     ]
-    .join("\0"),
+    .join("\0")
+    .as_bytes(),
   );
   let platform = electron_platform::Platform::new(&target);
   fs::write(out.join("electron_platform.rs"), platform.native_dispatch()).unwrap();
@@ -239,7 +240,15 @@ fn main() {
       .build(&parsed.program)
       .code;
     assert!(text.is_ascii(), "{} must stay ASCII", path.display());
-    pack(out.join(dir).join(path.file_name().unwrap()), &text);
+    // See `engine::script` for the other end.
+    let mut packed = text.clone().into_bytes();
+    packed.resize((text.len() + 1).next_multiple_of(4), 0);
+    // The other file, modules.js, is a function body for `engine::script_source`.
+    if !path.ends_with("modules.js") {
+      let skeleton = lightjs::skeleton(&text);
+      packed.extend(skeleton.unwrap_or_else(|| panic!("LightJS cannot read {}", path.display())));
+    }
+    pack(out.join(dir).join(path.file_name().unwrap()), &packed);
     // A sum of the hashes does not depend on the order of the files.
     let name = path
       .strip_prefix(&root)

@@ -22,9 +22,11 @@ fn main() {
   );
   println!("cargo:rerun-if-changed={}", root.join("src").display());
   println!("cargo:rerun-if-changed={}", root.join("include").display());
-  // CI keeps the library in this folder between runs.
+  // CI keeps the libraries in this folder between runs. The build script of the runtime uses LightJS too, so a build
+  // for another target has two.
   println!("cargo:rerun-if-env-changed=OMAPP_LIGHTJS_LIB");
-  let lib = env::var_os("OMAPP_LIGHTJS_LIB").map(PathBuf::from);
+  let lib = env::var_os("OMAPP_LIGHTJS_LIB")
+    .map(|folder| PathBuf::from(folder).join(env::var_os("TARGET").unwrap()));
   if let Some(lib) = &lib
     && lib.join("liblightjs.a").is_file()
   {
@@ -34,9 +36,6 @@ fn main() {
   }
   // The assembly is the same in all profiles. The C host is not hot, so it is built small.
   let mut build = cc::Build::new();
-  if let Some(lib) = lib {
-    build.out_dir(lib);
-  }
   build
     .compiler("clang")
     .include(root.join("include"))
@@ -60,4 +59,12 @@ fn main() {
         && !path.ends_with("intl_file.c")
     }))
     .compile("lightjs");
+  if let Some(lib) = lib {
+    // Both builds can end at the same time.
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let temporary = lib.join(format!("{}.tmp", std::process::id()));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::copy(out.join("liblightjs.a"), &temporary).unwrap();
+    std::fs::rename(temporary, lib.join("liblightjs.a")).unwrap();
+  }
 }

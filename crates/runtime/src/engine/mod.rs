@@ -3,6 +3,7 @@ pub(crate) mod encoding;
 pub(crate) mod inspector;
 pub(crate) mod payload;
 mod single_byte;
+pub mod skeleton;
 pub(crate) mod value;
 pub use inspector::enable_debugger;
 
@@ -262,7 +263,7 @@ pub struct LightJs {
   realms: RefCell<Vec<Rc<Realm>>>,
   callbacks: RefCell<Vec<Callback>>,
   thrown: Cell<Ptr>,
-  script: RefCell<Option<CString>>,
+  script: RefCell<Option<Script>>,
   // The owners of the memory that buffers of scripts use, by its address.
   external: RefCell<rustc_hash::FxHashMap<usize, Vec<(value::Release, Ptr)>>>,
   // The realms that a context made.
@@ -302,6 +303,13 @@ pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String
 pub(crate) const BUNDLE: &str = "(function omappBundle(){";
 
 type Check = Box<dyn Fn() -> bool + Send>;
+
+// The script that `Helper::Script` runs next.
+enum Script {
+  Text(CString),
+  // With the name in it.
+  Code(ljs::ljs_code, #[allow(dead_code)] CString),
+}
 
 // What other threads know about the engine of a thread.
 struct Watch {
@@ -690,11 +698,18 @@ impl LightJs {
       return resume(&undefined, out);
     }
     if index == 1 {
-      let script = self.script.take().unwrap_or_default();
-      let value = ljs_value {
-        data: script.as_ptr(),
-        length: script.as_bytes().len(),
-        ..ljs_value::new(ljs::SCRIPT)
+      let script = self.script.take();
+      let value = match &script {
+        Some(Script::Text(text)) => ljs_value {
+          data: text.as_ptr(),
+          length: text.as_bytes().len(),
+          ..ljs_value::new(ljs::SCRIPT)
+        },
+        Some(Script::Code(code, _)) => ljs_value {
+          data: (&raw const *code).cast(),
+          ..ljs_value::new(ljs::CODE)
+        },
+        None => undefined,
       };
       return resume(&value, out);
     }
@@ -798,12 +813,26 @@ impl LightJs {
 
   // Runs a classic script from inside a script, which gives exceptions as values.
   fn script(&self, ctx: Ptr, source: &str, url: &str, boxed: bool) -> Result<Ptr, Ptr> {
-    let text = format!("{source}\n//# sourceURL={url}");
-    let text = CString::new(text).unwrap_or_else(|error| {
-      // The engine takes NUL as C0 80, but only in values.
-      CString::new(String::from_utf8_lossy(&error.into_vec()).replace('\0', "\\0")).unwrap()
-    });
-    let before = self.script.replace(Some(text));
+    let script = match (skeleton::find(source), CString::new(url)) {
+      (Some(skeleton), Ok(name)) => Script::Code(
+        ljs::ljs_code {
+          name: name.as_ptr(),
+          source: source.as_ptr().cast(),
+          length: source.len(),
+          skeleton: skeleton.as_ptr().cast(),
+          skeleton_length: skeleton.len(),
+        },
+        name,
+      ),
+      _ => {
+        let text = format!("{source}\n//# sourceURL={url}");
+        Script::Text(CString::new(text).unwrap_or_else(|error| {
+          // The engine takes NUL as C0 80, but only in values.
+          CString::new(String::from_utf8_lossy(&error.into_vec()).replace('\0', "\\0")).unwrap()
+        }))
+      }
+    };
+    let before = self.script.replace(Some(script));
     let result = self.helper(
       ctx,
       if boxed {

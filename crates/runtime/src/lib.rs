@@ -2,17 +2,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Text that build.rs deflated, inflated once.
 macro_rules! packed {
-    ($($path:literal),+) => {{
+    ($($path:literal),+) => { packed!(inflate, $($path),+) };
+    ($inflate:ident, $($path:literal),+) => {{
         static SOURCE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
         *SOURCE.get_or_init(|| {
-            crate::inflate(include_bytes!(concat!(env!("OUT_DIR"), "/", $($path),+)))
+            crate::$inflate(include_bytes!(concat!(env!("OUT_DIR"), "/", $($path),+)))
         })
     }};
 }
 
 macro_rules! js {
   ($path:literal) => {
-    packed!("js/", $path)
+    packed!(inflate_script, "js/", $path)
   };
 }
 
@@ -56,6 +57,18 @@ fn inflate(bytes: &[u8]) -> &'static str {
   let mut text = String::with_capacity(bytes.len() * 4);
   std::io::Read::read_to_string(&mut flate2::read::DeflateDecoder::new(bytes), &mut text).unwrap();
   Box::leak(text.into_boxed_str())
+}
+
+// A script, one to four NUL bytes and its skeleton at a multiple of four.
+#[inline(never)]
+fn inflate_script(bytes: &[u8]) -> &'static str {
+  let mut data = Vec::with_capacity(bytes.len() * 4);
+  std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(bytes), &mut data).unwrap();
+  let data: &[u8] = Box::leak(data.into_boxed_slice());
+  let end = data.iter().position(|&byte| byte == 0).unwrap();
+  let text = std::str::from_utf8(&data[..end]).unwrap();
+  engine::skeleton::register(&data[..=end], &data[(end + 1).next_multiple_of(4)..]);
+  text
 }
 
 #[cfg(target_os = "macos")]

@@ -7,7 +7,7 @@ use bbtree::unsync::BBTreeMap;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::Path, path::PathBuf};
 
-const HEADER: &[u8; 8] = b"APP\0\x04\0\0\0";
+const HEADER: &[u8; 8] = b"APP\0\x05\0\0\0";
 
 pub const LINK_SHEET: &str = "omapp-sheet";
 
@@ -444,17 +444,26 @@ fn check_entry(main: bool, package: Option<&String>) -> Result<()> {
   Ok(())
 }
 
+// Scripts of the app have a NUL byte behind them in app.bundle, so that the engine runs them there.
+fn is_script(name: &str) -> bool {
+  name == "app.js" || name.starts_with("script-")
+}
+
 pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
   #[derive(Serialize)]
   struct Packed<'a> {
     files: Vec<(&'a str, &'a [u8])>,
     pages: Vec<(&'a str, Vec<u8>)>,
+    // Names and sizes. The skeletons follow at a multiple of four, as LightJS needs them.
+    skeletons: Vec<(&'a str, usize)>,
   }
   check_entry(files.contains_key("app.js"), files.get("package.json"))?;
   let mut owned = Vec::new();
+  let mut skeletons = Vec::new();
   let mut bundle = Packed {
     files: Vec::new(),
     pages: Vec::new(),
+    skeletons: Vec::new(),
   };
   for (name, source) in files {
     if name.ends_with(".html") {
@@ -506,12 +515,19 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
         name.clone(),
         copy_assets(path.parent().context("Missing bundle directory")?, source)?.into_bytes(),
       ));
-    } else if name == "app.js" {
-      // The bundle holds the main script as it runs, so the app reads it in place.
-      owned.push((
-        name.clone(),
-        crate::engine::script_source(files, true).into_bytes(),
-      ));
+    } else if is_script(name) {
+      // The bundle holds the main script as it runs.
+      let mut source = if name == "app.js" {
+        crate::engine::script_source(files, true)
+      } else {
+        source.clone()
+      };
+      if let Some(skeleton) = crate::engine::skeleton::make(&source) {
+        bundle.skeletons.push((name, skeleton.len()));
+        skeletons.extend(skeleton);
+      }
+      source.push('\0');
+      owned.push((name.clone(), source.into_bytes()));
     } else {
       ensure!(
         name.ends_with(".js") || name.starts_with("sheet-") || name == "package.json",
@@ -527,6 +543,8 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
   );
   let mut bytes = HEADER.to_vec();
   bytes.extend(postcard::to_allocvec(&bundle)?);
+  bytes.resize(bytes.len().next_multiple_of(4), 0);
+  bytes.extend(skeletons);
   // Running apps map app.bundle, so a new bundle replaces the file instead of rewriting it.
   let temporary = path.with_extension("bin.tmp");
   fs::write(&temporary, &bytes)
@@ -608,32 +626,58 @@ pub fn read(directory: &Path) -> Result<Bundle> {
     files: Vec<(String, &'a [u8])>,
     #[serde(borrow)]
     pages: Vec<(String, &'a [u8])>,
+    skeletons: Vec<(String, usize)>,
   }
   let file = fs::File::open(&path).context("Cannot read app.bundle")?;
   // Do not modify app.bundle while it runs: scripts and pages reference the mapped file.
   let map = unsafe { memmap2::Mmap::map(&file) }.context("Cannot read app.bundle")?;
-  let bytes = bytes::Bytes::from_owner(map);
+  // The engine keeps functions of scripts, so the map stays until the process ends.
+  let bytes: &'static [u8] = Box::leak(Box::new(map));
   ensure!(
     bytes.starts_with(HEADER),
     "Invalid or unsupported app.bundle format"
   );
   let (mapped, rest): (Mapped, _) =
     postcard::take_from_bytes(&bytes[HEADER.len()..]).context("Invalid app.bundle data")?;
+  let mut rest = (bytes.get((bytes.len() - rest.len()).next_multiple_of(4)..))
+    .context("Invalid app.bundle data")?;
+  let mut skeletons = HashMap::new();
+  for (name, length) in mapped.skeletons {
+    let skeleton;
+    (skeleton, rest) = (rest.split_at_checked(length)).context("Invalid app.bundle data")?;
+    skeletons.insert(name, skeleton);
+  }
   ensure!(rest.is_empty(), "Trailing app.bundle data");
   let mut bundle = Bundle::default();
   for (name, page) in mapped.pages {
     ensure!(
-      bundle.pages.insert(name, bytes.slice_ref(page)).is_none(),
+      bundle
+        .pages
+        .insert(name, bytes::Bytes::from_static(page))
+        .is_none(),
       "Duplicate bundle key"
     );
   }
   for (name, source) in mapped.files {
+    let mut source = source;
+    if is_script(&name) {
+      let text = source;
+      source = text
+        .strip_suffix(b"\0")
+        .context("Invalid app.bundle data")?;
+      if let Some(skeleton) = skeletons.get(&name) {
+        crate::engine::skeleton::register(text, skeleton);
+      }
+    }
     let duplicate = if name == "app.js" {
-      bundle.main.replace(bytes.slice_ref(source)).is_some()
+      bundle
+        .main
+        .replace(bytes::Bytes::from_static(source))
+        .is_some()
     } else if name.starts_with("script-") || name.starts_with("sheet-") || name.ends_with(".node") {
       bundle
         .scripts
-        .insert(name, bytes.slice_ref(source))
+        .insert(name, bytes::Bytes::from_static(source))
         .is_some()
     } else {
       let source = String::from_utf8(source.to_vec()).context("Invalid app.bundle data")?;
@@ -1112,6 +1156,14 @@ mod tests {
     write(&path, &files).unwrap();
     let bundle = read(dir.path()).unwrap();
     assert!(bundle.files.is_empty());
+    for script in [
+      bundle.main.as_ref().unwrap(),
+      &bundle.scripts["script-0.js"],
+    ] {
+      let text = std::str::from_utf8(script).unwrap();
+      let skeleton = crate::engine::skeleton::find(text).unwrap();
+      assert_eq!(Some(skeleton), lightjs::skeleton(text).as_deref());
+    }
     assert_eq!(
       &bundle.main.as_ref().unwrap()[..],
       crate::engine::script_source(&files, true).as_bytes()

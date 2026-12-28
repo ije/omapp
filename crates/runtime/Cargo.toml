@@ -180,6 +180,7 @@ omapp-webgpu = { path = "../webgpu" }
 
 [build-dependencies]
 cc.workspace = true
+lightjs = { package = "omapp-lightjs", path = "../lightjs" }
 miniz_oxide.workspace = true
 oxc_allocator = "=0.164.0"
 oxc_codegen = "=0.164.0"

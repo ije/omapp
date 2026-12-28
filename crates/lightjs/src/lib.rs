@@ -26,6 +26,7 @@ pub const EXTERNAL: u32 = 10;
 pub const REF: u32 = 11;
 pub const SCRIPT: u32 = 12;
 pub const SHARED: u32 = 13;
+pub const CODE: u32 = 14;
 
 pub const STEP_NONE: c_int = 0;
 pub const STEP_INTO: c_int = 1;
@@ -81,6 +82,15 @@ pub struct ljs_module {
   pub name: *const c_char,
   pub source: *const c_char,
   pub byte_length: usize,
+}
+
+#[repr(C)]
+pub struct ljs_code {
+  pub name: *const c_char,
+  pub source: *const c_char,
+  pub length: usize,
+  pub skeleton: *const c_void,
+  pub skeleton_length: usize,
 }
 
 pub type ljs_loader =
@@ -156,6 +166,8 @@ unsafe extern "C" {
     length: usize,
     out: *mut ljs_value,
   ) -> c_int;
+  fn ljs_skeleton(source: *const c_char, length: usize, skeleton_length: *mut usize)
+  -> *mut c_void;
   pub fn ljs_interrupt(script: *mut ljs_script);
   pub fn ljs_drain(script: *mut ljs_script, out: *mut ljs_value) -> c_int;
   pub fn ljs_new_realm(script: *mut ljs_script, prelude: *const c_char) -> *mut ljs_script;
@@ -199,6 +211,23 @@ unsafe extern "C" {
   pub fn ljs_profile_start(script: *mut ljs_script, interval: u32) -> c_int;
   pub fn ljs_profile_stop(script: *mut ljs_script, length: *mut usize) -> *mut c_char;
   pub fn ljs_heap_snapshot(script: *mut ljs_script, length: *mut usize) -> *mut c_char;
+}
+
+/// The list of functions with which `ljs_code` runs a script in place. A script with an error has none.
+pub fn skeleton(source: &str) -> Option<Vec<u8>> {
+  unsafe extern "C" {
+    fn free(data: *mut c_void);
+  }
+  let mut length = 0;
+  unsafe {
+    let data = ljs_skeleton(source.as_ptr().cast(), source.len(), &mut length);
+    if data.is_null() {
+      return None;
+    }
+    let bytes = std::slice::from_raw_parts(data.cast(), length).to_vec();
+    free(data);
+    Some(bytes)
+  }
 }
 
 /// Gives `Intl` all languages. Only the first call has an effect.

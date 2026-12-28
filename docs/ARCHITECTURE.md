@@ -100,8 +100,9 @@ The linker follows literal `require()` calls inside TypeScript UMD factories tha
 
 - Files: main code, script chunks, style sheets for `<link>` elements, package metadata, asset maps, and native addons.
 - Pages: one packed block for each page, with its parsed HTML document, stylesheets, and inline style declarations.
+- Skeletons: the list of functions of each script, see [LightJS](#lightjs).
 
-Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. The runtime copies a script when it runs it, because LightJS needs text that ends with NUL. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
+Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. Each script ends with NUL, so LightJS runs it there without a copy. The mapping stays until the process ends. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
 
 On macOS, the package uses `Contents/MacOS`, `Contents/Resources`, and `Contents/Frameworks`. Windows and Linux packages keep the executable, bundle, and libraries in the output directory. [packaging.rs](../crates/cli/src/packaging.rs) selects the libraries from the app features.
 
@@ -120,7 +121,7 @@ Values of LightJS hold 47-bit addresses. Linux loads position-independent execut
 - **Time limit**: the thread `omapp-watchdog` checks all engines with a limit every 100 ms while one of them runs a script. It stops a page script after 10 seconds, and any script whose window or worker closes. Time in native functions does not count.
 - **Errors**: the engine records the frames of an error and gives them to the prelude as `[function, file, line, column, flags]`. A `//# sourceURL=` line names a script. The prelude gives `error.stack` the form of V8 in all contexts, with `Error.captureStackTrace()`, `stackTraceLimit` and `prepareStackTrace`.
 
-LightJS compiles source at run time, each function at its first call. There is no bytecode cache. The runtime supplies timers, task queues and native operations.
+LightJS compiles source at run time, each function at its first call. There is no bytecode cache. The build scripts of the runtime and `omapp build` store a skeleton with each script: a list of its functions, about 25 bytes for each. With it, the engine skips a function until something calls it, and runs the script in place without a copy. All windows share one text. Scripts without a skeleton, as in `omapp dev`, are parsed in full when they load. The runtime supplies timers, task queues and native operations.
 
 ## Threads and ownership
 
