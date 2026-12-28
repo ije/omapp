@@ -443,7 +443,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     // The window script keeps these. The name of a dedicated worker is the last item of its start data.
     if (!info.node) {
       Object.assign(globalThis, { postMessage: parentPort.postMessage, close: parentPort.close });
-      Object.defineProperty(globalThis, 'name', Object.getOwnPropertyDescriptor({ get name() { return `${startData()[3] ?? ''}`; } }, 'name'));
+      Object.defineProperty(globalThis, 'name', Object.getOwnPropertyDescriptor({ get name() { return `${startData()[3] ?? ''}`; }, set name(value) { Object.defineProperty(globalThis, 'name', { value, writable: true, enumerable: true, configurable: true }); } }, 'name'));
       internal.__omappHandlers(globalThis, ['message', 'messageerror']);
     }
     internal.__omappWorkerReceive = (text, _, buffers) => {
