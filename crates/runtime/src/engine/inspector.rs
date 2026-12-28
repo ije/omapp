@@ -1134,7 +1134,7 @@ globalThis.run = function run(n) {
   #[test]
   fn heap_snapshots() {
     let api = LightJs::load().unwrap();
-    let context = crate::engine::context::Context::new(api.clone()).unwrap();
+    let context = crate::engine::context::Context::new(api.clone(), false).unwrap();
     let ctx = context.ptr();
     crate::engine::register(ctx, api.clone(), Rc::new(()));
     connect(ctx as usize).unwrap();

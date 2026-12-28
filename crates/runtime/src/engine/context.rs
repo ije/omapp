@@ -18,8 +18,9 @@ pub(crate) struct Context {
 }
 
 impl Context {
-  pub(crate) fn new(api: Rc<LightJs>) -> Result<Self> {
-    let ctx = api.create_realm()?;
+  // With `main`, the context lives as long as the engine and can use its main realm.
+  pub(crate) fn new(api: Rc<LightJs>, main: bool) -> Result<Self> {
+    let ctx = api.create_realm(main)?;
     let mut context = Self {
       api,
       ctx,
@@ -399,7 +400,7 @@ impl LightJs {
   // A function that evaluates scripts in a new realm, for a script of another one. The realms share one heap, so
   // objects can cross.
   pub(crate) fn realm(&self, ctx: Ptr, loader: Ptr) -> Result<Ptr> {
-    let realm = Context::new(self.this.upgrade().context("The engine is closed")?)?;
+    let realm = Context::new(self.this.upgrade().context("The engine is closed")?, false)?;
     let adopt = |into: Ptr, value: Ptr| {
       let word = match &*value::slot(value)?.data.borrow() {
         Data::Held { word, .. } => *word,

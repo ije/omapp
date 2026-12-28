@@ -203,7 +203,7 @@ impl JsContext {
     let devtools = !host.borrow().app.production;
     // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
     let worker = interrupt.is_some();
-    let mut engine = Engine::new(api.clone())?;
+    let mut engine = Engine::new(api.clone(), worker || role == Role::Main)?;
     let _scope = api.scope();
     #[cfg(debug_assertions)]
     let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();

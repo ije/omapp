@@ -256,6 +256,7 @@ struct Module {
 // The engine of a thread: a main script of LightJS, whose realms are the contexts.
 pub struct LightJs {
   root: *mut ljs::ljs_script,
+  root_used: Cell<bool>,
   // The scripts have debug code.
   debug: bool,
   this: Weak<LightJs>,
@@ -483,6 +484,7 @@ impl LightJs {
       let now = Instant::now();
       Self {
         root,
+        root_used: Cell::new(false),
         debug,
         this: this.clone(),
         arena: Default::default(),
@@ -516,10 +518,15 @@ impl LightJs {
     Ok(engine)
   }
 
-  fn create_realm(&self) -> Result<Ptr> {
-    let realm = unsafe { ljs::ljs_new_realm(self.root, std::ptr::null()) };
-    ensure!(!realm.is_null(), "Cannot create a JavaScript context");
-    unsafe { ljs::ljs_set_host(realm, c"__ljsHost".as_ptr()) };
+  fn create_realm(&self, main: bool) -> Result<Ptr> {
+    let realm = if main && !self.root_used.replace(true) {
+      self.root
+    } else {
+      let realm = unsafe { ljs::ljs_new_realm(self.root, std::ptr::null()) };
+      ensure!(!realm.is_null(), "Cannot create a JavaScript context");
+      unsafe { ljs::ljs_set_host(realm, c"__ljsHost".as_ptr()) };
+      realm
+    };
     let source = include_str!("prelude.js");
     let mut out = ljs_value::new(ljs::UNDEFINED);
     let status = unsafe {
@@ -539,7 +546,9 @@ impl LightJs {
       }
     }
     if helpers.contains(&0) {
-      unsafe { ljs::ljs_free(realm) };
+      if realm != self.root {
+        unsafe { ljs::ljs_free(realm) };
+      }
       bail!("Cannot prepare a JavaScript context: status {status}");
     }
     let modules = Box::<Modules>::default();
@@ -564,7 +573,10 @@ impl LightJs {
       .unwrap_or_else(PoisonError::into_inner)
       .retain(|&(realm, _)| realm != ctx as usize);
     self.arena.settle();
-    unsafe { ljs::ljs_free(ctx.cast()) };
+    // The main realm ends with the engine.
+    if ctx != self.root.cast() {
+      unsafe { ljs::ljs_free(ctx.cast()) };
+    }
     self.release_memory();
   }
 
