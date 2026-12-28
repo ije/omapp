@@ -11,7 +11,7 @@ static SKELETONS: RwLock<Option<Skeletons>> = RwLock::new(None);
 
 // `text` ends with a NUL byte, and `skeleton` is aligned to four bytes.
 pub(crate) fn register(text: &'static [u8], skeleton: &'static [u8]) {
-  assert!(text.last() == Some(&0) && skeleton.as_ptr().addr() % 4 == 0);
+  assert!(text.last() == Some(&0) && skeleton.as_ptr().addr().is_multiple_of(4));
   (SKELETONS.write().unwrap())
     .get_or_insert_default()
     .insert(text.as_ptr() as usize, (text.len() - 1, skeleton));

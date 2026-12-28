@@ -151,7 +151,7 @@ fn main() {
   pack(out.join("ua.css"), read("src/style/ua.css").as_bytes());
   pack(
     out.join("tailwind"),
-    &[
+    [
       tailwind::PROPERTIES,
       tailwind::ORDER,
       tailwind::STATIC,
