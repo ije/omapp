@@ -738,54 +738,6 @@ class ScriptProcessorNode extends AudioNode {
     });
   }
 }
-// One worker per context owns the processor instances. Its first script is the first module.
-internal.__omappAudioScope = sampleRate => {
-  const types = new Map(), nodes = new Map();
-  let port;
-  Object.assign(globalThis, {
-    sampleRate, currentFrame: 0, currentTime: 0,
-    AudioWorkletProcessor: class AudioWorkletProcessor {
-      constructor() {
-        if (!port) throw new TypeError('Illegal constructor');
-        this.port = port;
-        port = null;
-      }
-    },
-    registerProcessor(name, type) {
-      if (!name || types.has(name)) throw new DOMException('Invalid or duplicate processor', 'NotSupportedError');
-      if (typeof type?.prototype?.process !== 'function') throw new TypeError('Expected a process method');
-      types.set(name, type);
-    }
-  });
-  globalThis.onmessage = ({ data: { id, url, name, options, input, frame, parameters, channel } }) => {
-    try {
-      if (url) {
-        if (url !== location.href) importScripts(url);
-        postMessage({ url, types: [...types].map(([key, type]) => [key, type.parameterDescriptors ?? []]) });
-      } else if (channel) {
-        port = channel;
-        const Processor = types.get(name);
-        nodes.set(id, new Processor(options));
-        port = null;
-      } else {
-        const node = nodes.get(id);
-        if (!node) return;
-        const output = Array.from({ length: options }, () => new Float32Array(input[0].length));
-        for (let i = 0; i < input[0].length; i += 128) {
-          globalThis.currentFrame = frame + i;
-          globalThis.currentTime = currentFrame / sampleRate;
-          const block = data => data.subarray(i, i + 128);
-          node.process([input.map(block)], output.length ? [output.map(block)] : [], parameters);
-        }
-        if (output.length) postMessage({ id, output, frame }, output.map(data => data.buffer));
-      }
-    } catch (error) {
-      port = null;
-      nodes.delete(id);
-      postMessage({ url, id, error: String(error) });
-    }
-  };
-};
 class AudioWorklet {
   _modules = new Map();
   _nodes = new Map();

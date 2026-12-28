@@ -133,7 +133,7 @@ The runtime uses threads in one process, so a native crash can end the whole app
 | Rust handler pool | `ipcRenderer.invoke()` and `sendSync()` handlers registered with `App::handle()`. It adds a thread when all are busy, up to 64, and a thread exits after 10 s without a job |
 | Shared blocking pool | Async file work, glob scans, DNS lookup, crypto, zlib, and Node-API work, on up to four threads or `UV_THREADPOOL_SIZE` |
 | Network | A shared Tokio runtime for HTTP, WebSocket, TCP, and server I/O |
-| JavaScript workers | One thread and LightJS engine per worker. A shared worker is one thread for all pages that connect to it |
+| JavaScript workers | One thread and LightJS engine per worker. A shared worker is one thread for all pages that connect to it. A page worker loads the DOM script when it first uses a class of it, like `OffscreenCanvas` |
 | Child processes | The network thread reads the output pipes and sees the exits on macOS and Linux. Windows uses one thread per pipe and per exit |
 | Terminal programs | Three threads per program: output, input, and exit |
 

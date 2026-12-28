@@ -1093,3 +1093,33 @@ fn images_fonts_and_cues_read_their_inputs_like_chrome() {
   );
   assert_eq!(result, "ok");
 }
+
+// A page worker loads the DOM script when it first uses a class of it.
+#[test]
+fn page_workers_load_the_dom_on_first_use() {
+  let (.., result) = offscreen_page(
+    r#"
+        const names = worker(`postMessage([typeof document, typeof window, typeof HTMLElement, typeof Node, typeof MouseEvent, typeof matchMedia, typeof self.onclick, typeof onerror, typeof OffscreenCanvas, 'FileList' in self, origin, isSecureContext, String(new Headers()), Object.keys(self).includes('ImageData')])`);
+        same(await reply(names), ['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'object', 'function', true, 'null', true, '[object Headers]', false], 'names');
+        // The names of the worker script stay, and so do its listeners.
+        const own = worker(`
+          var event = 1, origin = 2, name = 'own', Range = 3, window = self, document = { mine: true };
+          self.Path2D = 'polyfill';
+          const seen = [];
+          addEventListener('message', ({ data }) => seen.push('first ' + data));
+          const pixels = new ImageData(1, 1), before = String(pixels);
+          onmessage = ({ data }) => { seen.push('second ' + data); postMessage([event, origin, name, Range, window === self, document.mine, Path2D, before, typeof HTMLElement, typeof __omappDOM, seen, new Event('x').constructor === Event]); };
+        `);
+        const answer = reply(own);
+        own.postMessage('hi');
+        same(await answer, [1, 2, 'own', 3, true, true, 'polyfill', '[object ImageData]', 'undefined', 'undefined', ['first hi', 'second hi'], true], 'own names');
+        const failing = worker(`onerror = message => { postMessage(message); return true; }; requestAnimationFrame(() => { throw new TypeError('frame'); });`);
+        same(await reply(failing), 'Uncaught TypeError: frame', 'an error in a frame');
+        const cloning = worker(`onmessage = ({ data }) => postMessage([data, new DOMRect(1, 2, 3, 4), new Map([[1, new Date(0)]])])`), cloned = reply(cloning);
+        cloning.postMessage(new DOMPoint(5, 6));
+        const [point, rect, map] = await cloned;
+        same([point instanceof DOMPoint, point.y, rect instanceof DOMRect, rect.height, map.size], [true, 6, true, 4, 1], 'clones');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}

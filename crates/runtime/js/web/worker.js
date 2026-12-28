@@ -29,8 +29,10 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
   };
   // DOMMatrix, DOMPoint, DOMRect and DOMQuad clone as in Chrome, with their read-only kinds.
   const geometry = ['DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMRect', 'DOMRectReadOnly', 'DOMQuad'];
+  // Until a page worker loads the DOM script, it has no value of these classes, and a read of the names would load it.
+  const isDom = (value, name) => !internal.__omappDomWaits && globalThis[name] !== undefined && value instanceof globalThis[name];
   const geometryOf = value => {
-    const name = geometry.find(name => globalThis[name] && value instanceof globalThis[name]);
+    const name = geometry.find(name => isDom(value, name));
     if (!name) return null;
     if (name[3] === 'M') return [name, [...value.toFloat64Array()], value.is2D];
     if (name === 'DOMQuad') return [name, [value.p1, value.p2, value.p3, value.p4].flatMap(p => [p.x, p.y, p.z, p.w])];
@@ -176,9 +178,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else if (type === 'function') uncloneable();
       else if (globalThis.CryptoKey && value instanceof CryptoKey) node = ['crypto', cryptoCodec.encode(value)];
       else if (internal.__omappKeyObjects?.is(value)) node = ['keyobject', internal.__omappKeyObjects.encode(value)];
-      else if (globalThis.ImageBitmap && value instanceof ImageBitmap) { const [width, height, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['bitmap', width, height, visit(bytes.buffer)]; }
-      else if (globalThis.ElementImage && value instanceof ElementImage) { const [size, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['element', size, visit(bytes.buffer)]; }
-      else if (globalThis.OffscreenCanvas && value instanceof OffscreenCanvas) { if (!transfer?.includes(value)) throw new DOMException('An OffscreenCanvas must be transferred', 'DataCloneError'); node = ['offscreen', ...value._wire()]; }
+      else if (isDom(value, 'ImageBitmap')) { const [width, height, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['bitmap', width, height, visit(bytes.buffer)]; }
+      else if (isDom(value, 'ElementImage')) { const [size, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['element', size, visit(bytes.buffer)]; }
+      else if (isDom(value, 'OffscreenCanvas')) { if (!transfer?.includes(value)) throw new DOMException('An OffscreenCanvas must be transferred', 'DataCloneError'); node = ['offscreen', ...value._wire()]; }
       else if (value instanceof MessagePort) node = transfer?.includes(value) ? ['port', local ? buffers.push(value) - 1 : value._wire()] : uncloneable();
       else if (value instanceof ArrayBuffer) node = value.detached ? detached() : ['buffer', buffers ? buffers.push(value) - 1 : new Uint8Array(value).toBase64(), ...value.resizable ? [value.maxByteLength] : []];
       else if (shared(value)) node = ['buffer', buffers ? buffers.push(value) - 1 : uncloneable()];
@@ -193,8 +195,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       else if (value instanceof Error) { const message = Object.getOwnPropertyDescriptor(value, 'message'), cause = Object.getOwnPropertyDescriptor(value, 'cause'), { name, stack } = value; node = ['error', typeof name === 'string' && errors[name] ? name : 'Error', message && 'value' in message ? String(message.value) : null, typeof stack === 'string' ? stack : null, ...cause && 'value' in cause ? [visit(cause.value)] : []]; }
       else if ((box = boxes.find(Type => value instanceof Type))) node = ['boxed', visit(box.prototype.valueOf.call(value))];
       else if (value instanceof Blob) node = ['blob', value.type, visit(blobs.bytes(value)), value.name ?? null, value.lastModified ?? null, files.get(value) ?? null];
-      else if (globalThis.ImageData && value instanceof ImageData) node = ['pixels', visit(value.data), value.width, value.height];
-      else if (globalThis.FileList && value instanceof FileList) node = ['files', Array.from(value, visit)];
+      else if (isDom(value, 'ImageData')) node = ['pixels', visit(value.data), value.width, value.height];
+      else if (isDom(value, 'FileList')) node = ['files', Array.from(value, visit)];
       else if (value instanceof ReadableStream || value instanceof WritableStream || value instanceof TransformStream) {
         if (!transfer?.includes(value)) uncloneable();
         node = value instanceof ReadableStream ? ['stream', 'r', pipe('r', value)] : value instanceof WritableStream ? ['stream', 'w', pipe('w', value)] : ['stream', 't', pipe('r', value.readable), pipe('w', value.writable)];
@@ -329,7 +331,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     if (typeof list !== 'object' || typeof list[Symbol.iterator] !== 'function') throw new TypeError('The transfer list cannot be converted to a sequence.');
     const values = Array.from(list);
     const stream = v => v instanceof ReadableStream || v instanceof WritableStream || v instanceof TransformStream;
-    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
+    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !isDom(v, 'ImageBitmap') && !isDom(v, 'OffscreenCanvas') && !isDom(v, 'ElementImage'))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
     if (values.some(v => untransferables?.has(v))) throw new DOMException('Cannot transfer object of unsupported type.', 'DataCloneError');
     if (values.some(v => v instanceof ArrayBuffer && v.detached)) detached();
     if (values.some(v => v._gone || v._remote)) throw new DOMException('A MessagePort was already transferred', 'DataCloneError');
@@ -452,6 +454,54 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       if (!info.node) toGlobal(messageEvent('message', { data, ports }));
     };
   }
+  // One worker per `AudioContext` owns the processor instances. Its first script is the first module.
+  const audioScope = sampleRate => {
+    const types = new Map(), nodes = new Map();
+    let port;
+    Object.assign(globalThis, {
+      sampleRate, currentFrame: 0, currentTime: 0,
+      AudioWorkletProcessor: class AudioWorkletProcessor {
+        constructor() {
+          if (!port) throw new TypeError('Illegal constructor');
+          this.port = port;
+          port = null;
+        }
+      },
+      registerProcessor(name, type) {
+        if (!name || types.has(name)) throw new DOMException('Invalid or duplicate processor', 'NotSupportedError');
+        if (typeof type?.prototype?.process !== 'function') throw new TypeError('Expected a process method');
+        types.set(name, type);
+      }
+    });
+    globalThis.onmessage = ({ data: { id, url, name, options, input, frame, parameters, channel } }) => {
+      try {
+        if (url) {
+          if (url !== location.href) importScripts(url);
+          postMessage({ url, types: [...types].map(([key, type]) => [key, type.parameterDescriptors ?? []]) });
+        } else if (channel) {
+          port = channel;
+          const Processor = types.get(name);
+          nodes.set(id, new Processor(options));
+          port = null;
+        } else {
+          const node = nodes.get(id);
+          if (!node) return;
+          const output = Array.from({ length: options }, () => new Float32Array(input[0].length));
+          for (let i = 0; i < input[0].length; i += 128) {
+            globalThis.currentFrame = frame + i;
+            globalThis.currentTime = currentFrame / sampleRate;
+            const block = data => data.subarray(i, i + 128);
+            node.process([input.map(block)], output.length ? [output.map(block)] : [], parameters);
+          }
+          if (output.length) postMessage({ id, output, frame }, output.map(data => data.buffer));
+        }
+      } catch (error) {
+        port = null;
+        nodes.delete(id);
+        postMessage({ url, id, error: String(error) });
+      }
+    };
+  };
   // As in browsers, the location of a page worker is the URL of its script.
   if (parentPort && !nativeAccess && !info.node || sharedScope) {
     const href = `${info.url ?? startData()[4] ?? 'about:blank'}`, url = new URL(href);
@@ -484,7 +534,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       for (const name of ['Location', 'History', 'history', 'navigation', 'Navigation', 'NavigationHistoryEntry', 'NavigationDestination', 'NavigationTransition', 'NavigationActivation', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationPrecommitController']) delete globalThis[name];
       Object.defineProperty(globalThis, 'WorkerLocation', { value: WorkerLocation, writable: true, configurable: true });
       Object.defineProperty(globalThis, 'location', { get: () => location, enumerable: true, configurable: true });
-      if (startData()[5]) internal.__omappAudioScope(startData()[5]);
+      if (startData()[5]) audioScope(startData()[5]);
     };
     // A module worker imports its script. A script that does not load, or does not parse, gives the `Worker` an
     // `error` event with no details, and the worker ends. An exception of the module goes to `reportError()`.

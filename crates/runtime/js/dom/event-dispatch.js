@@ -186,40 +186,7 @@ const change = record => {
     }
   });
 };
-let reporting = false;
-// An exception in an `error` listener must not report itself again.
-const errorPlace = globalThis.__omappErrorPlace;
-delete globalThis.__omappErrorPlace;
-const report = (error, above) => {
-  if (reporting) return console.error(error);
-  reporting = true;
-  let message;
-  try {
-    message = 'Uncaught ' + error;
-  } catch {
-    message = 'Uncaught exception';
-  }
-  try {
-    const [filename, lineno, colno] = errorPlace(error, above);
-    const event = new ErrorEvent('error', { cancelable: true, error, message, filename, lineno, colno });
-    dispatch(globalThis, trusted(event));
-    if (!event.defaultPrevented) {
-      console.error(error);
-      escalate?.(event);
-    }
-  } finally {
-    reporting = false;
-  }
-};
-globalThis.reportError = {
-  reportError(error) {
-    if (!arguments.length) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
-    report(error, reportError);
-  }
-}.reportError;
-// In a page worker, an error that the worker does not handle goes on to its `Worker` object.
-const escalate = globalThis.__omappReport?.(report);
-delete globalThis.__omappReport;
+const report = internal.__omappReport ?? internal.__omappReporter(event => dispatch(globalThis, event));
 // Before the first frame, the page has no boxes until a layout runs.
 const laidOut = () => {
   layout();

@@ -127,6 +127,15 @@ fn chunk(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
   let name = args
     .first()
     .map_or_else(String::new, |&name| api.text(ctx, name));
+  // The DOM for a page worker, as a function of its global object.
+  if name == "omapp:dom" {
+    let mut source = String::from("(function(globalThis){");
+    for (_, script) in (engine::PAGE_SCRIPTS.iter()).filter(|script| script.0 != "omapp:gpu") {
+      source += script();
+    }
+    source += "})";
+    return (api.run(ctx, &source, &name, true)).map_err(|error| Thrown::new(error).into());
+  }
   let host = binding.host.try_borrow().ok();
   let file = || crate::bundle::app_asset(&host.as_ref()?.app.assets, &url::Url::parse(&name).ok()?);
   if args.len() == 2 {
@@ -361,7 +370,11 @@ impl JsContext {
         engine.eval("globalThis.__omappInternal.__omappDev=true", "omapp:dev")?;
       }
       for &script in &engine::PAGE_SCRIPTS {
-        if script.0 != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
+        // A worker loads the DOM later, if it needs it, see `chunk`.
+        if match script.0 {
+          "omapp:gpu" => features.has(crate::bundle::Feature::WebGpu),
+          _ => !worker,
+        } {
           engine.run(script)?;
         }
       }

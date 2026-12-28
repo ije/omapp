@@ -141,6 +141,11 @@ for (const [name, tags] of Object.entries({
     Type = (globalThis[key] = { [key]: class extends HTMLElement {} }[key]);
   for (const tag of tags.split(' ')) if (tag) htmlTypes.set(tag, Type);
 }
+// In a page worker, `globalThis` is not the global object here, see `pageWorker`.
+const {
+  HTMLDataListElement, HTMLLinkElement, HTMLMeterElement, HTMLProgressElement, HTMLScriptElement, HTMLStyleElement,
+  HTMLTableCellElement, HTMLTableElement, HTMLTableRowElement, HTMLTableSectionElement, HTMLUnknownElement
+} = globalThis;
 // Known tags without their own class. Other tags without a hyphen are `HTMLUnknownElement`. MathML is plain
 // `HTMLElement` here.
 for (const tag of (
@@ -789,7 +794,7 @@ if (windowNames) {
   });
 }
 globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis.frames = globalThis;
-// A shared worker runs this script after it sets its own `name` and `close()`.
+// A worker has its own `name` and `close()`.
 let windowName = '';
 if (!Object.hasOwn(globalThis, 'name'))
   Object.defineProperty(globalThis, 'name', {

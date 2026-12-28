@@ -653,25 +653,78 @@
     for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...node ? [] : ['localStorage', 'sessionStorage']]) delete globalThis[name];
     if (!node) { globalThis.self = globalThis; internal.__omappWorkerGlobal?.(); }
   };
+  // The DOM script is large and few workers use it, so a page worker loads it when it reads one of these names.
+  const pageWorker = parts => {
+    const names = ['CanvasGradient', 'CanvasPattern', 'DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMQuad', 'DOMRect', 'DOMRectReadOnly', 'ElementImage', 'FileList', 'FontFace', 'ImageBitmap', 'ImageBitmapRenderingContext', 'ImageData', 'OffscreenCanvas', 'OffscreenCanvasRenderingContext2D', 'Path2D', 'TextMetrics', 'cancelAnimationFrame', 'createImageBitmap', 'requestAnimationFrame'];
+    const define = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, enumerable: /^[a-z]/.test(name), configurable: true });
+    const load = () => {
+      // The script gets a copy of the global object, so the worker sees no other names of it.
+      const scope = {}, getters = new Set(), { __omappGlobalListeners } = internal;
+      for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(globalThis))) {
+        if (waiting.has(property.get)) getters.add(name);
+        else Object.defineProperty(scope, name, 'value' in property ? { value: property.value, writable: true, enumerable: property.enumerable, configurable: true } : { ...property, configurable: true });
+      }
+      internal.__omappDomWaits = false;
+      internal.__omappChunk('omapp:dom')(Object.assign(scope, parts, { __omappInternal: internal }));
+      // The worker keeps its own listeners.
+      internal.__omappGlobalListeners = __omappGlobalListeners;
+      delete internal.__omappGlobalEvent;
+      for (const name of getters) define(name, scope[name]);
+      return scope;
+    };
+    let loaded;
+    const waiting = new Set();
+    internal.__omappDomWaits = true;
+    for (const name of names) {
+      const { get, set } = Object.getOwnPropertyDescriptor({ get [name]() { return (loaded ??= load())[name]; }, set [name](value) { define(name, value); } }, name);
+      waiting.add(get);
+      Object.defineProperty(globalThis, name, { get, set, enumerable: /^[a-z]/.test(name), configurable: true });
+    }
+    internal.__omappReporter(dispatchEvent);
+    internal.__omappHandlers(globalThis, ['error', 'languagechange', 'offline', 'online', 'rejectionhandled', 'unhandledrejection']);
+    Object.defineProperties(globalThis, {
+      isSecureContext: { value: true, enumerable: true, configurable: true },
+      origin: { get: () => location.origin, set: value => define('origin', value), enumerable: true, configurable: true },
+    });
+    for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(globalThis))) if (/^[A-Z]/.test(name) && typeof value === 'function' && value.name === name && value.prototype && !Object.hasOwn(value.prototype, Symbol.toStringTag)) Object.defineProperty(value.prototype, Symbol.toStringTag, { value: name, configurable: true });
+  };
   if (!nodeRole) {
     // As in browsers, a page can't block its thread. Its workers can.
     if (workers.api.isMainThread) Atomics.wait = () => { throw new TypeError('Atomics.wait cannot be called from the current thread.'); };
     dialogs(askMain);
-    globalThis.__omappDOM = call;
-    globalThis.__omappScripts = !disabled.has('jsExecute');
-    globalThis.__omappRemoteScripts = !disabled.has('httpImport');
-    globalThis.__omappEventState = pollWeb.eventState;
-    globalThis.__omappErrorPlace = codec.errorPlace;
-    globalThis.__omappFiles = workers.codec.files;
-    globalThis.__omappBlobs = pollWeb.blobs;
-    globalThis.__omappDrain = codec.drain;
-    globalThis.__omappReport = report => { uncaught = error => (report(error), true); return workers.report; };
+    const parts = {
+      __omappDOM: call, __omappScripts: !disabled.has('jsExecute'), __omappRemoteScripts: !disabled.has('httpImport'), __omappEventState: pollWeb.eventState, __omappFiles: workers.codec.files,
+      __omappBlobs: pollWeb.blobs, __omappDrain: codec.drain, __omappMedia: !disabled.has('media'), __omappTerminal: { session: sessionId, call: terminalCall },
+    };
+    // `send` dispatches an event to the global object. An exception in an `error` listener must not report itself again.
+    internal.__omappReporter = send => {
+      let reporting = false;
+      const report = internal.__omappReport = (error, above) => {
+        if (reporting) return console.error(error);
+        reporting = true;
+        let message;
+        try { message = 'Uncaught ' + error; } catch { message = 'Uncaught exception'; }
+        try {
+          const [filename, lineno, colno] = codec.errorPlace(error, above), event = new ErrorEvent('error', { cancelable: true, error, message, filename, lineno, colno });
+          send(internal.__omappTrusted(event));
+          // In a page worker, an error that the worker does not handle goes on to its `Worker` object.
+          if (!event.defaultPrevented) { console.error(error); workers.report?.(event); }
+        } finally { reporting = false; }
+      };
+      const scope = workers.api.isMainThread ? 'Window' : 'WorkerGlobalScope';
+      globalThis.reportError = { reportError(error) {
+        if (!arguments.length) throw new TypeError(`Failed to execute 'reportError' on '${scope}': 1 argument required, but only 0 present.`);
+        report(error, globalThis.reportError);
+      } }.reportError;
+      uncaught = error => (report(error), true);
+      return report;
+    };
+    if (workers.api.isMainThread) Object.assign(globalThis, parts);
+    else pageWorker(parts);
     const executed = (id, data) => call('dom.executed', id, stringify(data));
     Object.defineProperty(internal, '__omappExecuted', { value: (id, value, failed) => (failed ? Promise.reject(value) : Promise.resolve(value)).then(value => executed(id, { value: workers.codec.encode(value) })).catch(error => executed(id, { error: String(error?.message ?? error) })) });
     if (!disabled.has('webgpu')) globalThis.__omappGPU = [call, (op, json) => native(0, op, json)];
     else { globalThis.navigator.gpu = feature('webgpu'); globalThis.GPUCanvasContext = feature('webgpu'); }
-    globalThis.__omappMedia = !disabled.has('media');
-    globalThis.__omappTerminal = { session: sessionId, call: terminalCall };
     return;
   }
   const info = call('info');
