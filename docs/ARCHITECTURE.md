@@ -173,6 +173,7 @@ A frame does its work in this order, as in Chrome:
 [bridge.js](../crates/runtime/js/electron/bridge.js) implements IPC and `contextBridge`. Rust handlers accept JSON values. `AppHandle` lets Rust threads send events to pages or request app exit.
 
 IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone, in [worker.js](../crates/runtime/js/web/worker.js).
+Between a page and its preload, long strings of `contextBridge` go next to the JSON text of the message as they are.
 
 - Rust carries the JSON envelope and buffers between JavaScript contexts without parsing them. A page and its preload share a thread and an engine, so they pass the same immutable text and copies of the buffers directly.
 - The codec is JavaScript. It calls each getter once and never calls `toJSON`. It writes objects and arrays as a flat list of values. Consecutive records with the same keys in the same order share a key list. References use the order in which the encoder first visits each object. Special types use separate graph nodes.
