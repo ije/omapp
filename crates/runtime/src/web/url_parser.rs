@@ -879,10 +879,7 @@ pub(crate) fn parts<const STANDARD: bool>(
   args: &[crate::engine::Ptr],
 ) -> anyhow::Result<crate::engine::Ptr> {
   use crate::engine::value;
-  let text = |index: usize| {
-    let text = api.wtf_text(*args.get(index)?)?;
-    Some(value::utf8(text))
-  };
+  let text = |index: usize| api.utf8_text(*args.get(index)?);
   let input = text(0).context("Expected URL")?;
   let base = match text(1) {
     Some(base) => Some(parse(&base, None, STANDARD).context("Invalid URL")?),

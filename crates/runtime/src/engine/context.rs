@@ -509,15 +509,8 @@ impl LightJs {
   }
 
   pub(crate) fn text(&self, ctx: Ptr, value: Ptr) -> String {
-    if let Some(slot) = value::slot(value) {
-      match &*slot.data.borrow() {
-        Data::Borrowed(text, length) => {
-          return value::utf8(unsafe { std::slice::from_raw_parts(*text, *length) }).into_owned();
-        }
-        Data::Wtf(text) => return value::utf8(text).into_owned(),
-        Data::Text(text) => return text.clone(),
-        _ => {}
-      }
+    if let Some(text) = self.utf8_text(value) {
+      return text.into_owned();
     }
     if let Some(number) = value::as_number(value)
       && number.fract() == 0.

@@ -3,19 +3,32 @@ use super::{
   value::{self, Data, UNDEFINED},
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 
 impl LightJs {
   // The text of a string value as the engine has it: WTF-8 with NUL as C0 80. It is valid until a script runs.
   pub(crate) fn wtf_text<'a>(&self, value: Ptr) -> Option<&'a [u8]> {
     let slot = value::slot(value)?;
     let text: *const [u8] = match &*slot.data.borrow() {
-      Data::Borrowed(text, length) => std::ptr::slice_from_raw_parts(*text, *length),
+      Data::Borrowed(text, length, _) => std::ptr::slice_from_raw_parts(*text, *length),
       Data::Wtf(text) => text.as_slice(),
       Data::Text(text) => text.as_bytes(),
       _ => return None,
     };
     Some(unsafe { &*text })
+  }
+
+  // The same as UTF-8, with U+FFFD for lone surrogates.
+  pub(crate) fn utf8_text<'a>(&self, value: Ptr) -> Option<Cow<'a, str>> {
+    let text = self.wtf_text(value)?;
+    let known = matches!(
+      *value::slot(value)?.data.borrow(),
+      Data::Text(_) | Data::Borrowed(_, _, true)
+    );
+    Some(match known {
+      true => Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(text) }),
+      false => value::utf8(text),
+    })
   }
 
   // The memory of a buffer or a view, valid until a script runs. For bytes that are only read: two arguments can be
@@ -112,9 +125,10 @@ fn range(api: &LightJs, ctx: Ptr, start: Ptr, end: Ptr, length: usize) -> std::o
 }
 
 fn encode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
-  let text = api.wtf_text(arg(args, 0)).context("Expected a string")?;
+  let input = arg(args, 0);
+  let text = api.wtf_text(input).context("Expected a string")?;
   let bytes = match number(api, ctx, arg(args, 1)) as u32 {
-    0 => value::utf8(text).into_owned().into_bytes(),
+    0 => api.utf8_text(input).unwrap().into_owned().into_bytes(),
     1 if text.is_ascii() => text.to_vec(),
     1 => value::units(text).map(|unit| unit as u8).collect(),
     _ => value::units(text).flat_map(u16::to_le_bytes).collect(),
@@ -123,7 +137,7 @@ fn encode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
 }
 
 fn encode_into(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
-  let text = value::utf8(api.wtf_text(arg(args, 0)).context("Expected a string")?);
+  let text = api.utf8_text(arg(args, 0)).context("Expected a string")?;
   let mut out = api
     .bytes(ctx, arg(args, 1))
     .context("Expected a Uint8Array")?;
@@ -297,8 +311,8 @@ fn decode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
 }
 
 fn utf8_length(api: &Rc<LightJs>, _: Ptr, args: &[Ptr]) -> Result<Ptr> {
-  let text = api.wtf_text(arg(args, 0)).context("Expected a string")?;
-  Ok(value::number(value::utf8(text).len() as f64))
+  let text = api.utf8_text(arg(args, 0)).context("Expected a string")?;
+  Ok(value::number(text.len() as f64))
 }
 
 fn valid(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {

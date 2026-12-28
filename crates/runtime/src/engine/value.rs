@@ -17,8 +17,9 @@ const TRUE: Ptr = 8 as Ptr;
 pub(crate) type Release = unsafe extern "C" fn(Ptr, Ptr);
 
 pub(crate) enum Data {
-  // Text of the engine: WTF-8 with NUL as C0 80. It is borrowed until the engine runs again.
-  Borrowed(*const u8, usize),
+  // Text of the engine: WTF-8 with NUL as C0 80. It is borrowed until the engine runs again. The flag is set for text
+  // of ASCII without NUL, which is UTF-8 as it is.
+  Borrowed(*const u8, usize, bool),
   Wtf(Vec<u8>),
   // Text of Rust: UTF-8.
   Text(String),
@@ -105,8 +106,12 @@ impl Arena {
   pub(crate) fn settle(&self) {
     for value in self.borrowed.borrow_mut().drain(..) {
       let mut data = slot(value).unwrap().data.borrow_mut();
-      if let Data::Borrowed(text, length) = *data {
-        *data = Data::Wtf(unsafe { std::slice::from_raw_parts(text, length) }.to_vec());
+      if let Data::Borrowed(text, length, ascii) = *data {
+        let text = unsafe { std::slice::from_raw_parts(text, length) }.to_vec();
+        *data = match ascii {
+          true => Data::Text(unsafe { String::from_utf8_unchecked(text) }),
+          false => Data::Wtf(text),
+        };
       }
     }
   }
@@ -168,9 +173,11 @@ impl LightJs {
       ljs::NULL => NULL,
       ljs::BOOLEAN => boolean(value.number != 0.),
       ljs::NUMBER => number(value.number),
-      ljs::STRING => self
-        .arena
-        .add(realm, Data::Borrowed(value.data.cast(), value.length)),
+      ljs::STRING => {
+        let ascii = value.flags & ljs::ASCII != 0;
+        let data = Data::Borrowed(value.data.cast(), value.length, ascii);
+        self.arena.add(realm, data)
+      }
       ljs::BYTES => self.arena.add(realm, Data::View(*value)),
       ljs::ARRAY => {
         let items = match value.length {
@@ -243,7 +250,12 @@ impl LightJs {
       };
     }
     match &*slot.data.borrow() {
-      Data::Borrowed(text, length) => {
+      Data::Borrowed(text, length, true) => ljs_value {
+        data: text.cast(),
+        length: *length,
+        ..ljs_value::new(ljs::STRING)
+      },
+      Data::Borrowed(text, length, false) => {
         self.wtf(unsafe { std::slice::from_raw_parts(*text, *length) }, kept)
       }
       Data::Wtf(text) => self.wtf(text, kept),

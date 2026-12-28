@@ -27,6 +27,8 @@ pub const REF: u32 = 11;
 pub const SCRIPT: u32 = 12;
 pub const SHARED: u32 = 13;
 pub const CODE: u32 = 14;
+/// A flag of text from script: only the characters U+0001 to U+007F.
+pub const ASCII: u32 = 1;
 
 pub const STEP_NONE: c_int = 0;
 pub const STEP_INTO: c_int = 1;
