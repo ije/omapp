@@ -148,6 +148,10 @@ pub(super) fn namespace_id(name: &str) -> Option<usize> {
   name.strip_prefix("$omappN")?.parse().ok()
 }
 
+pub(super) fn commonjs_id(name: &str) -> Option<usize> {
+  name.strip_prefix("$omappC")?.parse().ok()
+}
+
 // `(0, read)` keeps `this` undefined when an imported function is called.
 pub(super) fn unbound<'a>(
   ast: &AstBuilder<'a>,
@@ -195,6 +199,51 @@ pub(super) fn namespace_read<'a>(
       false,
       ast,
     )
+  }
+}
+
+// Reads an export of a CommonJS module from its `exports`, so it is live and needs no proxy of the namespace.
+// `$omappC` is `exports` in a flat module, which runs after its imports, and else the module record.
+pub(super) fn commonjs_read<'a>(
+  ast: &AstBuilder<'a>,
+  allocator: &'a Allocator,
+  span: Span,
+  dep: usize,
+  name: &str,
+  flat: bool,
+  interop: bool,
+) -> Expression<'a> {
+  let exports = || {
+    let mut read =
+      Expression::new_identifier(span, allocator.alloc_str(&format!("$omappC{dep}")), ast);
+    for name in ["commonjs", "exports"].into_iter().filter(|_| !flat) {
+      let name = IdentifierName::new(span, name, ast);
+      read = Expression::new_static_member_expression(span, read, name, false, ast);
+    }
+    read
+  };
+  // `exports` can be null.
+  let member = |name: &str| {
+    let property = allocator.alloc_str(name);
+    let read = if identifier(name) {
+      let name = IdentifierName::new(span, property, ast);
+      ChainElement::new_static_member_expression(span, exports(), name, true, ast)
+    } else {
+      let name = Expression::new_string_literal(span, property, None, ast);
+      ChainElement::new_computed_member_expression(span, exports(), name, true, ast)
+    };
+    Expression::new_chain_expression(span, read, ast)
+  };
+  match name {
+    "default" if interop => Expression::new_conditional_expression(
+      span,
+      member("__esModule"),
+      member("default"),
+      exports(),
+      ast,
+    ),
+    "default" | "module.exports" => exports(),
+    _ => member(name),
   }
 }
 

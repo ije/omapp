@@ -1,6 +1,8 @@
 use super::{
   Builder, Entry, Realm, Shared, ascii_json,
-  module::{Export, Import, Module, namespace_id, namespace_read, unbound},
+  module::{
+    Export, Import, Module, commonjs_id, commonjs_read, namespace_id, namespace_read, unbound,
+  },
   report,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -398,9 +400,16 @@ pub(super) fn bundle(
           .collect::<Vec<_>>()
           .join(",");
         let params = if module.linked {
-          module.deps.iter().fold(
+          let records = module
+            .deps
+            .iter()
+            .rposition(|&dep| modules[dep].commonjs)
+            .map_or(0, |last| last + 1);
+          let names = module.deps.iter().map(|dep| ("N", dep));
+          let records = module.deps[..records].iter().map(|dep| ("C", dep));
+          names.chain(records).fold(
             String::from(",$omappImport,$omappRequire"),
-            |params, dep| params + ",$omappN" + &dep.to_string(),
+            |params, (kind, dep)| format!("{params},$omapp{kind}{dep}"),
           )
         } else {
           String::new()
@@ -433,15 +442,28 @@ pub(super) fn bundle(
         }
         .visit_program(&mut parsed.program);
       }
+      // A flat module gets its reads in the second pass, which needs what this pass learns.
+      if module.linked && !flat[id] {
+        Slots {
+          ast: AstBuilder::from_program(&allocator, &parsed.program),
+          allocator: &allocator,
+          origin: &|dep, name| (dep, name.to_owned()),
+          modules,
+          flat: &[],
+          slots: &HashMap::new(),
+          namespaces: BTreeSet::new(),
+        }
+        .visit_program(&mut parsed.program);
+      }
       let result = Minifier::new(minifier(module)).minify(&allocator, &mut parsed.program);
       let scoping = result.scoping.as_ref().unwrap();
       let references = scoping.root_unresolved_references();
       let eval = references.contains_key("eval");
       let mut compiled = Compiled::default();
-      let mut uses = Uses(Vec::new());
+      let mut uses = Uses::default();
       if module.linked {
         uses.visit_program(&parsed.program);
-        for (target, name) in &uses.0 {
+        for (target, name) in &uses.reads {
           match name {
             Some(name) if flat[id] => compiled.requests.push(origin(*target, name)),
             Some(name) => compiled.requests.push((*target, name.clone())),
@@ -461,7 +483,7 @@ pub(super) fn bundle(
           continue;
         };
         if module.linked {
-          if uses.0.iter().any(|(dep, used)| {
+          if uses.reads.iter().any(|(dep, used)| {
             *dep == import.dep
               && (import.name == "*" || used.as_deref().is_none_or(|used| used == import.name))
           }) {
@@ -491,7 +513,7 @@ pub(super) fn bundle(
           }
         }
       }
-      compiled.uses = uses.0;
+      compiled.uses = uses.reads;
       if !flat[id] {
         compiled.factory = Some(factory(&parsed.program, result, module, false)?);
       }
@@ -586,7 +608,7 @@ pub(super) fn bundle(
         );
       }
     }
-    let mut arguments: Vec<Vec<Option<usize>>> = vec![Vec::new(); modules.len()];
+    let mut arguments: Vec<Vec<Option<i64>>> = vec![Vec::new(); modules.len()];
     let flat_ids: Vec<usize> = (0..modules.len()).filter(|&id| flat[id]).collect();
     let wait = super::trace::phase(super::trace::MINIFY);
     let compiled = super::parallel(&flat_ids, shared.threads, |id| {
@@ -614,14 +636,19 @@ pub(super) fn bundle(
         ast: AstBuilder::from_program(&allocator, &parsed.program),
         allocator: &allocator,
         origin: &origin,
+        modules,
         flat: &flat,
         slots: &slots,
         namespaces: BTreeSet::new(),
       };
       linker.visit_program(&mut parsed.program);
-      let params = linker.namespaces.iter().fold(String::new(), |params, dep| {
-        params + ",$omappN" + &dep.to_string()
-      });
+      let params = linker
+        .namespaces
+        .iter()
+        .fold(String::new(), |params, (dep, record)| {
+          let kind = if *record { "C" } else { "N" };
+          format!("{params},$omapp{kind}{dep}")
+        });
       let declared = linker.namespaces.into_iter().collect::<Vec<_>>();
       let wrapper = allocator.alloc_str(&format!(
         "$omappFactory=function($omappS,$omappImport,$omappRequire{params}){{'use strict';}};"
@@ -649,12 +676,19 @@ pub(super) fn bundle(
       let result = Minifier::new(minifier(module)).minify(&allocator, &mut program);
       // Pruned imports need no argument. Preserve parameter positions for imports that survive
       // minification.
-      let mut kept = Uses(Vec::new());
-      kept.visit_program(&program);
-      let kept: BTreeSet<usize> = kept.0.into_iter().map(|(dep, _)| dep).collect();
+      let mut uses = Uses::default();
+      uses.visit_program(&program);
+      let kept: BTreeSet<usize> = uses.reads.into_iter().map(|(dep, _)| dep).collect();
+      // `~dep` stands for the exports of a CommonJS module, and `dep` for a namespace.
       let mut used: Vec<_> = declared
         .iter()
-        .map(|dep| kept.contains(dep).then_some(*dep))
+        .map(|&(dep, record)| {
+          if record {
+            uses.commonjs.contains(&dep).then_some(!(dep as i64))
+          } else {
+            kept.contains(&dep).then_some(dep as i64)
+          }
+        })
         .collect();
       while used.last() == Some(&None) {
         used.pop();
@@ -1053,9 +1087,11 @@ struct Slots<'a, 'b> {
   ast: AstBuilder<'a>,
   allocator: &'a Allocator,
   origin: &'b (dyn Fn(usize, &str) -> (usize, String) + Sync),
+  modules: &'b [Module],
   flat: &'b [bool],
   slots: &'b HashMap<(usize, String), (usize, bool)>,
-  namespaces: BTreeSet<usize>,
+  // The modules whose namespace, or with `true` whose CommonJS exports, the code reads.
+  namespaces: BTreeSet<(usize, bool)>,
 }
 
 impl<'a> Slots<'a, '_> {
@@ -1101,7 +1137,19 @@ impl<'a> Slots<'a, '_> {
         read
       };
     }
-    if self.flat[origin] {
+    if self.modules[origin].commonjs {
+      self.namespaces.insert((origin, true));
+      return commonjs_read(
+        &self.ast,
+        self.allocator,
+        span,
+        origin,
+        &name,
+        !self.flat.is_empty(),
+        self.modules[origin].interop,
+      );
+    }
+    if self.flat.get(origin) == Some(&true) {
       return Expression::new_unary_expression(
         span,
         UnaryOperator::Void,
@@ -1109,7 +1157,7 @@ impl<'a> Slots<'a, '_> {
         &self.ast,
       );
     }
-    self.namespaces.insert(origin);
+    self.namespaces.insert((origin, false));
     namespace_read(&self.ast, self.allocator, span, origin, &name)
   }
 
@@ -1118,13 +1166,24 @@ impl<'a> Slots<'a, '_> {
     if let Some((dep, name)) = Self::import(expression) {
       let span = expression.span();
       let read = self.read(span, dep, &name);
-      *expression = unbound(&self.ast, span, read);
+      // A function of a CommonJS namespace can use `this` to read the other exports.
+      *expression = if matches!(read, Expression::ChainExpression(_)) {
+        read
+      } else {
+        unbound(&self.ast, span, read)
+      };
     }
   }
 }
 
 impl<'a> VisitMut<'a> for Slots<'a, '_> {
   fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+    // `delete` fails on a namespace. It must not reach the exports or a slot.
+    if let Expression::UnaryExpression(unary) = expression
+      && unary.operator == UnaryOperator::Delete
+    {
+      return walk_mut::walk_expression(self, &mut unary.argument);
+    }
     if let Some((dep, name)) = Self::import(expression) {
       *expression = self.read(expression.span(), dep, &name);
       return;
@@ -1144,7 +1203,7 @@ impl<'a> VisitMut<'a> for Slots<'a, '_> {
 
   fn visit_identifier_reference(&mut self, ident: &mut IdentifierReference<'a>) {
     if let Some(dep) = namespace_id(&ident.name) {
-      self.namespaces.insert(dep);
+      self.namespaces.insert((dep, false));
     }
   }
 }
@@ -1210,14 +1269,20 @@ fn in_cycles(modules: &[Module]) -> Vec<bool> {
   cyclic
 }
 
-struct Uses(Vec<(usize, Option<String>)>);
+#[derive(Default)]
+struct Uses {
+  reads: Vec<(usize, Option<String>)>,
+  commonjs: BTreeSet<usize>,
+}
 
 impl<'a> Visit<'a> for Uses {
   fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
     if let Expression::Identifier(object) = &member.object
       && let Some(dep) = namespace_id(&object.name)
     {
-      self.0.push((dep, Some(member.property.name.to_string())));
+      self
+        .reads
+        .push((dep, Some(member.property.name.to_string())));
     } else {
       walk::walk_static_member_expression(self, member);
     }
@@ -1228,7 +1293,9 @@ impl<'a> Visit<'a> for Uses {
       (&member.object, &member.expression)
       && let Some(dep) = namespace_id(&object.name)
     {
-      self.0.push((dep, key.value.as_str().map(str::to_owned)));
+      self
+        .reads
+        .push((dep, key.value.as_str().map(str::to_owned)));
     } else {
       walk::walk_computed_member_expression(self, member);
     }
@@ -1236,8 +1303,9 @@ impl<'a> Visit<'a> for Uses {
 
   fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
     if let Some(dep) = namespace_id(&ident.name) {
-      self.0.push((dep, None));
+      self.reads.push((dep, None));
     }
+    self.commonjs.extend(commonjs_id(&ident.name));
   }
 }
 

@@ -92,6 +92,8 @@ Modules with cycles, CommonJS, top-level await, or other incompatible constructs
 The bundler records type-only imports before the React compiler can remove their uses, then resolves their bindings in the transformed program.
 The linker follows literal `require()` calls inside TypeScript UMD factories that receive `require` and `exports`.
 
+Production bundles read an export of a CommonJS module from its `exports` object at each use, so the export is live and the read is a plain property read. A module of the general loader gets the module record instead, because its imports can run after it is set up. Only code that uses the namespace as an object, like `import * as ns` with `Object.keys(ns)`, a computed name or `import()`, gets a proxy of `exports`. Development bundles always read through the proxy.
+
 `import defer` gives a proxy of the module namespace. The module runs when code first reads one of its exports.
 
 ### App bundle

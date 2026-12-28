@@ -143,6 +143,7 @@ const setup = root => {
     const module = { namespace: null, commonjs, definition, state: 0, dynamicStars: !!commonjs || !!definition.preload };
     const exported = () => module.commonjs.exports;
     const defaultExport = () => definition.interop && exported()?.__esModule ? exported().default : exported();
+    // The keys of `exports` can change at any time, so this is a proxy. The bundler reads single exports without it.
     module.namespace = commonjs ? new Proxy(Object.create(null), {
       get: (_, name) => name === 'default' ? defaultExport() : name === 'module.exports' ? exported() : exported()?.[name],
       has: (_, name) => name === 'default' || name === 'module.exports' || Object.hasOwn(Object(exported()), name),
@@ -165,7 +166,7 @@ const setup = root => {
         if (item.local) Object.defineProperty(scope, item.local, { get: () => item.name === '*' ? namespaceOf(target) : namespaceOf(target)[item.name] });
       }
       module.iterator = factory(scope)(namespace, bind);
-    } else module.iterator = factory(namespace, bind, $omappImport, $omappRequire, ...definition.deps.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
+    } else module.iterator = factory(namespace, bind, $omappImport, $omappRequire, ...definition.deps.map(id => id === null ? undefined : namespaceOf(modules.get(id))), ...definition.deps.map(id => modules.get(id)));
     module.iterator.next();
     for (const id of definition.stars) {
       if (!starredBy.has(id)) starredBy.set(id, []);
@@ -226,7 +227,7 @@ const load = (id, ancestors = new Set()) => {
     if (module.definition.flat) {
       const { factory, args } = module.definition;
       module.definition.factory = null;
-      if (args) factory(slots, $omappImport, $omappRequire, ...args.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
+      if (args) factory(slots, $omappImport, $omappRequire, ...args.map(id => id === null ? undefined : id < 0 ? modules.get(~id).commonjs.exports : namespaceOf(modules.get(id))));
       else factory(slots, $omappImport, $omappRequire);
       module.state = 2;
       return;

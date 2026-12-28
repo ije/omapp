@@ -628,6 +628,111 @@ fn commonjs_cycles_and_module_exports() {
 }
 
 #[test]
+fn imports_of_commonjs_stay_live() {
+  let dir = tempfile::tempdir().unwrap();
+  let write = |name: &str, source: &str| fs::write(dir.path().join(name), source).unwrap();
+  write(
+    "live.cjs",
+    r#"exports.count = 1;
+exports.next = () => { exports.count++; exports.late = 'LATE'; };
+exports.self = function () { 'use strict'; return this === undefined; };
+exports.owner = function () { return this.count; };
+exports['a-b'] = 'DASH';
+Object.defineProperty(exports, 'got', { enumerable: true, get: () => 'GOT' + exports.count });
+"#,
+  );
+  write("reexport.cjs", "module.exports = require('./live.cjs');");
+  write(
+    "inherited.cjs",
+    "class Base { get base() { return this.own + 'BASE'; } } module.exports = new Base(); module.exports.own = 'OWN';",
+  );
+  write("empty.cjs", "module.exports = null;");
+  write(
+    "transpiled.cjs",
+    "exports.__esModule = true; exports.default = 'FIRST'; exports.change = () => { exports.default = 'SECOND'; };",
+  );
+  write(
+    "barrel.js",
+    "export { count as through } from './live.cjs';",
+  );
+  write(
+    "star.js",
+    "export * from './live.cjs'; export const own = 1;",
+  );
+  // The modules of a cycle keep the general loader.
+  write(
+    "cycle-a.js",
+    "import { b } from './cycle-b.js'; import transpiled from './transpiled.cjs'; import { count } from './live.cjs'; import * as live from './live.cjs'; export const a = () => [count, live.got, transpiled, b(), Object.keys(live).length].join();",
+  );
+  write(
+    "cycle-b.js",
+    "import { a } from './cycle-a.js'; import { count, 'a-b' as dash } from './live.cjs'; export const b = () => count + dash + typeof a;",
+  );
+  // A CommonJS module and an ES module that load each other.
+  write(
+    "loop.cjs",
+    "exports.early = 'EARLY'; exports.seen = require('./loop.mjs').seen; exports.late = 'LATER';",
+  );
+  write(
+    "loop.mjs",
+    "import { early, late } from './loop.cjs'; export const seen = early + late; export const now = () => early + late;",
+  );
+  write(
+    "app.js",
+    r#"import live, { count, next, self, late, missing, got, 'a-b' as dash, 'module.exports' as whole } from './live.cjs';
+import * as ns from './live.cjs';
+import { count as again } from './reexport.cjs';
+import { base } from './inherited.cjs';
+import empty, { nothing } from './empty.cjs';
+import transpiled, { change } from './transpiled.cjs';
+import { through } from './barrel.js';
+import { count as starred, own } from './star.js';
+import { a } from './cycle-a.js';
+import { seen } from './loop.cjs';
+import { now } from './loop.mjs';
+const object = ns, read = name => object[name];
+const all = () => [count, late, got, through, starred, again, live.count, whole.count, ns.count, read('late')].join();
+const result = [all()];
+next();
+result.push(all(), missing, dash, self(), ns.owner(), base, empty, nothing, own);
+result.push(Object.keys(object).join(), 'late' in object, 'missing' in object, a(), seen, now());
+result.push(typeof transpiled === 'string' ? transpiled : transpiled.default);
+change();
+result.push(typeof transpiled === 'string' ? transpiled : transpiled.default);
+try { delete ns.count; } catch {}
+result.push(ns.count);
+globalThis.result = result.join('|');
+"#,
+  );
+  let entry = dir.path().join("app.js");
+  for production in [false, true] {
+    for realm in [Realm::Main, Realm::Renderer] {
+      let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::engine::LightJs::load().unwrap(),
+        Rc::default(),
+        omapp_runtime::engine::Role::Main,
+      )
+      .unwrap();
+      engine.load_bundle(&files, "app.js").unwrap();
+      assert_eq!(files["app.js"].contains(".commonjs.exports?."), production);
+      let default = if realm == Realm::Main {
+        "[object Object]"
+      } else {
+        "FIRST"
+      };
+      assert_eq!(
+        engine.eval("result", "test").unwrap(),
+        format!(
+          "1,,GOT1,1,1,1,1,1,1,|2,LATE,GOT2,2,2,2,2,2,2,LATE||DASH|true|2|OWNBASE|||1|default,module.exports,count,next,self,owner,a-b,got,late|true|false|2,GOT2,{default},2DASHfunction,9|EARLYundefined|EARLYLATER|FIRST|SECOND|2"
+        ),
+        "production={production}"
+      );
+    }
+  }
+}
+
+#[test]
 fn live_imports_typescript_and_dependencies() {
   let dir = tempfile::tempdir().unwrap();
   fs::create_dir_all(dir.path().join("node_modules/counter")).unwrap();
