@@ -60,6 +60,8 @@ fn main() {
         check = true;
       } else if arg == "--perf-hub" {
         perf_hub = true;
+      } else if arg == "--headless" {
+        omapp_runtime::desktop::set_headless();
       } else if let Some(port) = arg.strip_prefix("--devtools-mcp=") {
         mcp = Some(port.parse().context("Invalid devtools MCP port")?);
         omapp_runtime::engine::enable_debugger();
@@ -68,7 +70,7 @@ fn main() {
       } else {
         anyhow::ensure!(
           directory.is_none() && !arg.starts_with('-'),
-          "Usage: omapp-runtime [directory | --bundle-fd=<descriptor>] [--check] [--perf-hub] [--devtools-mcp=<port>] [-- <arguments>]"
+          "Usage: omapp-runtime [directory | --bundle-fd=<descriptor>] [--check] [--headless] [--perf-hub] [--devtools-mcp=<port>] [-- <arguments>]"
         );
         directory = Some(std::path::PathBuf::from(&os));
       }

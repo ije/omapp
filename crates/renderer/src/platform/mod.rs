@@ -3,7 +3,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::*;
 #[cfg(target_os = "macos")]
-pub use macos::{PACE_HIDDEN, WindowControl, control_size};
+pub use macos::{WindowControl, control_size};
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -32,6 +32,9 @@ pub(crate) use threads::{
 
 use crate::{Color, Event, Pixels, Point, Rect, Size, px};
 use std::time::Duration;
+
+/// Hidden windows get frames too, for automation and headless runs.
+pub static PACE_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Cancels its callback when dropped, unless detached.
 pub struct Timer {

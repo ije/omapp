@@ -1874,6 +1874,32 @@ fn hidden_windows_get_animation_frames_for_automation() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn headless_windows_stay_hidden_and_act_shown() {
+  run_hidden(
+    r#"
+        // HEADLESS starts the runtime with --headless.
+        app.removeAllListeners('browser-window-focus');
+        const shown = new BrowserWindow({ width: 200, height: 100 });
+        const events = [];
+        for (const name of ['show', 'hide', 'focus', 'blur']) shown.on(name, () => events.push(name));
+        await shown.loadFile('app:///page.html');
+        const page = await shown.webContents.executeJavaScript("new Promise(resolve => { let count = 0; const next = () => ++count === 10 ? resolve([document.visibilityState, document.hasFocus(), count].join()) : requestAnimationFrame(next); next(); setTimeout(() => resolve('frames: ' + count), 4000) })");
+        if (page !== 'visible,true,10') fail('page: ' + page);
+        if (!shown.isVisible() || !shown.isFocused() || win.isVisible()) fail('main sees ' + [shown.isVisible(), shown.isFocused(), win.isVisible()]);
+        const real = JSON.parse(await MCP('windows')).find(item => item.id === shown.id).state;
+        if (real.visible || real.focused) fail('the window shows');
+        const hidden = new Promise(resolve => shown.once('blur', resolve));
+        shown.hide();
+        await hidden;
+        if (shown.isVisible() || events.join() !== 'focus,hide,blur') fail('events: ' + events);
+        shown.destroy();
+        "#,
+    &[("page.html", "<!doctype html><body>text</body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn a_no_drag_box_under_tabs_keeps_their_presses() {
   run_hidden(
     r#"

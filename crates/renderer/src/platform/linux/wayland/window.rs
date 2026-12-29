@@ -77,6 +77,14 @@ struct Pace {
   started: Cell<Option<Instant>>,
 }
 
+impl Pace {
+  // Whether frames run: the window is shown and configured, or hidden windows get frames too.
+  fn live(&self) -> bool {
+    self.shown.get() && self.configured.get()
+      || crate::PACE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+  }
+}
+
 // Dropping them destroys the roles before their surface.
 struct Roles {
   surface: WlSurface,
@@ -278,8 +286,7 @@ impl Surface {
 
   fn kick(&self) {
     let pace = &self.pace;
-    let ready = pace.wants.get() && pace.configured.get() && pace.shown.get();
-    if !ready || pace.waiting.get() > 1 || pace.queued.replace(true) {
+    if !pace.wants.get() || !pace.live() || pace.waiting.get() > 1 || pace.queued.replace(true) {
       return;
     }
     let me = self.me.clone();
@@ -294,7 +301,7 @@ impl Surface {
   fn tick(&self) {
     let pace = &self.pace;
     // A hidden window gets frames again from `kick` once it is shown and configured.
-    if pace.outstanding.get() || !pace.shown.get() || !pace.configured.get() {
+    if pace.outstanding.get() || !pace.live() {
       return;
     }
     let now = Instant::now();

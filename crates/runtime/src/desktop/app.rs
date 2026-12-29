@@ -1208,6 +1208,9 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
     (bundle, None)
   };
   let dev = input.is_some();
+  if descriptor.is_some() && std::env::var_os("OMAPP_RUST_HEADLESS").is_some() {
+    super::set_headless();
+  }
   let desktop = Desktop::rust(bundle, setup)?;
   if let Some(input) = input {
     desktop.reload_from(input);

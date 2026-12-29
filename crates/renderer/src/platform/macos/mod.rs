@@ -26,7 +26,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSData, NSString, NSURL, NSUserDefaults};
 use std::cell::{Cell, RefCell};
 
-use super::{native_sync, park_render};
+use super::{PACE_HIDDEN, native_sync, park_render};
 pub use controls::control_size;
 pub(crate) use glass::available as supports_glass;
 pub(crate) use metal::{Atlas, Present, prewarm};
@@ -35,9 +35,6 @@ pub(crate) use threads::{native_after, native_post};
 
 pub(crate) use window::Window;
 pub use window::WindowControl;
-
-/// Windows that no screen shows get display ticks too, for automation.
-pub static PACE_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn on_main() -> bool {
   MainThreadMarker::new().is_some()

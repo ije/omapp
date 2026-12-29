@@ -307,8 +307,14 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
         arguments.is_null() || arguments.is_string(),
         "Invalid activation policy"
       );
+      // A headless app keeps its policy, so it gets no Dock icon.
       #[cfg(target_os = "macos")]
-      return Ok(renderer::native::activation_policy(arguments.as_str())?.into());
+      return Ok(
+        renderer::native::activation_policy(
+          arguments.as_str().filter(|_| !crate::desktop::headless()),
+        )?
+        .into(),
+      );
     }
     "app.recentDocument" => ensure!(
       arguments.is_null() || arguments.is_string(),

@@ -39,12 +39,16 @@ fn run_cli() -> Result<i32> {
     .peekable();
   let command = args.next().unwrap_or_else(|| "--help".into());
   let help = match command.as_str() {
-    "run" => "Usage: omapp run [entry] [--] [app arguments]
+    "run" => "Usage: omapp run [entry] [options] [--] [app arguments]
 
 Compile and run the app from source with production settings. No package is written.
 The entry is a file or a folder. For a folder, or with no entry, the entry is main in
 package.json, else index.ts, index.mts, index.mjs or index.js.
-Use omapp dev to watch files, reload pages and start MCP.",
+Use omapp dev to watch files, reload pages and start MCP.
+
+Options:
+  --headless  Keep all windows hidden. Pages still render, and see their windows as shown and focused.
+  -h, --help  Show this help.",
     "dev" => "Usage: omapp dev [entry] [options] [--] [app arguments]
 
 Run the app, watch files and start the local MCP server. Its URL stays the same across restarts.
@@ -56,6 +60,8 @@ Apps with type rust in package.json use Cargo for their main executable.
 Other arguments after the entry, and all arguments after --, go to the app in process.argv.
 
 Options:
+  --headless                  Keep all windows hidden. Pages still render, and see their windows as shown and
+                              focused.
   --perf-hub                  Show FPS, frame times and resource use in each window.
   --devtools-mcp-port <port>  Port of the MCP server. Default 0 picks a free port.
   -h, --help                  Show this help.
@@ -181,6 +187,7 @@ The npm package also installs this command as oma.",
   let mut dmg = false;
   let mut notarize = None;
   let mut dev = commands::run::Dev::default();
+  let mut headless = false;
   let mut app_args = Vec::new();
   while let Some(arg) = args.next() {
     match arg.as_str() {
@@ -192,6 +199,7 @@ The npm package also installs this command as oma.",
         app_args.extend(args.by_ref());
         break;
       }
+      "--headless" if command != "build" => headless = true,
       "--perf-hub" | "---perf-hub" if command == "dev" => dev.perf_hub = true,
       "--devtools-mcp-port" if command == "dev" => {
         dev.mcp_port = args
@@ -296,6 +304,7 @@ The npm package also installs this command as oma.",
       &runtime,
       rust.as_deref(),
       (command == "dev").then_some(dev),
+      headless,
       &app_args,
     ),
     "build" => {

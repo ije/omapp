@@ -659,11 +659,13 @@ fn pace(monitor: isize) {
       loop {
         let (windows, pacers) = &mut *state;
         // Hidden and minimized windows drop out, and ask again once shown.
+        let hidden = crate::PACE_HIDDEN.load(Relaxed);
         windows.retain(|frames| {
           let hwnd = HWND(frames.hwnd as _);
           // SAFETY: plain window queries, which fail harmlessly for closed windows.
-          let (shown, minimized) = unsafe { (IsWindowVisible(hwnd), IsIconic(hwnd)) };
-          shown.as_bool() && !minimized.as_bool()
+          let (shown, minimized, open) =
+            unsafe { (IsWindowVisible(hwnd), IsIconic(hwnd), IsWindow(Some(hwnd))) };
+          shown.as_bool() && !minimized.as_bool() || hidden && open.as_bool()
         });
         // A window that moved to another monitor goes to the thread of that monitor.
         let monitors: Vec<_> = windows.iter().map(|frames| monitor_of(frames)).collect();

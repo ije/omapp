@@ -69,7 +69,8 @@ impl Desktop {
       };
       let child = options["parent"].is_u64();
       let later = child || options["focusable"] == false;
-      let show = options["show"] != false;
+      let headless = super::headless();
+      let show = options["show"] != false && !headless;
       let window_options = WindowOptions {
         #[cfg(windows)]
         accessibility: Some(std::sync::Arc::new(super::accessibility::kit::Handler {
@@ -154,7 +155,7 @@ impl Desktop {
             window.change_window(change);
           }
         }
-        if options["fullscreen"] == true {
+        if options["fullscreen"] == true && !headless {
           window.control().toggle_fullscreen();
         }
         let size = window.viewport_size();

@@ -40,6 +40,7 @@ pub fn run(
   runtime: &Path,
   rust: Option<&Path>,
   dev: Option<Dev>,
+  hidden: bool,
   args: &[String],
 ) -> Result<i32> {
   let watch = dev.is_some();
@@ -259,8 +260,12 @@ pub fn run(
           cmd
             .env("OMAPP_RUST_BUNDLE_FD", fd.to_string())
             .env("OMAPP_RUST_LIBRARIES", &runtime)
+            .env_remove("OMAPP_RUST_HEADLESS")
             .env_remove("OMAPP_RUST_PERF_HUB")
             .env_remove("OMAPP_RUST_MCP_PORT");
+          if hidden {
+            cmd.env("OMAPP_RUST_HEADLESS", "1");
+          }
           if perf_hub {
             cmd.env("OMAPP_RUST_PERF_HUB", "1");
           }
@@ -273,6 +278,7 @@ pub fn run(
         } else {
           cmd
             .arg(format!("--bundle-fd={fd}"))
+            .args(hidden.then_some("--headless"))
             .args(perf_hub.then_some("--perf-hub"))
             .args(mcp.map(|port| format!("--devtools-mcp={port}")))
             .arg("--")

@@ -164,6 +164,9 @@ impl Link {
       self.main(ToMain::Native(json!({"op":"window","args":[
           "parent", id, parent, options["modal"] == true, options["show"] != false,
       ]})));
+    } else if crate::desktop::headless() && options["show"] != false {
+      // The window stays hidden, and main sees it as shown.
+      self.main(ToMain::Native(json!({"op":"window","args":["show",id]})));
     }
     match &mut *self.pages() {
       Some(pages) => pages

@@ -28,6 +28,22 @@ use std::{
   time::{Duration, Instant},
 };
 
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+/// Keeps all windows hidden, as `omapp run --headless` does. Hidden windows still get frames, and pages and main
+/// code see them as shown and focused. Call it before the app loads.
+pub fn set_headless() {
+  HEADLESS.store(true, Ordering::Relaxed);
+  renderer::PACE_HIDDEN.store(true, Ordering::Relaxed);
+  // No Dock icon, and the app never takes the focus.
+  #[cfg(target_os = "macos")]
+  let _ = renderer::native::activation_policy(Some("prohibited"));
+}
+
+pub(crate) fn headless() -> bool {
+  HEADLESS.load(Ordering::Relaxed)
+}
+
 pub(crate) struct View {
   handle: Option<WindowId>,
   data: Weak<crate::render::ViewState>,

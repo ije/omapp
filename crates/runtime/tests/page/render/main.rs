@@ -117,6 +117,9 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
   if main.contains("DRAW_HIDDEN") {
     command.env("OMAPP_DRAW_HIDDEN", "1");
   }
+  if main.contains("HEADLESS") {
+    command.arg("--headless");
+  }
   if main.contains("FORCE_P3") {
     command.env("OMAPP_FORCE_COLOR_PROFILE", "display-p3");
   }

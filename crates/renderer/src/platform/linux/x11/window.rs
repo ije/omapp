@@ -360,7 +360,7 @@ impl Toplevel {
   }
 
   fn visible(&self) -> bool {
-    self.mapped.get() && !self.obscured.get()
+    self.mapped.get() && !self.obscured.get() || crate::PACE_HIDDEN.load(Ordering::Relaxed)
   }
 
   fn start(&self) {

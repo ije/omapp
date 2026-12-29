@@ -105,6 +105,17 @@ struct Window {
   frames: bool,
   // The last `setBounds()` that the native window applied.
   sized: u64,
+  // Main code showed the window of a headless app.
+  shown: bool,
+}
+
+impl Window {
+  // The window of a headless app stays hidden. Main code sees it as shown and focused once it showed the window.
+  fn seen(&self, state: &mut renderer::WindowState, focused: &mut bool) {
+    if super::headless() {
+      (state.visible, *focused) = (self.shown, self.shown);
+    }
+  }
 }
 
 #[cfg(target_os = "linux")]
@@ -176,8 +187,11 @@ impl Main {
 
   pub(crate) fn state(&self, id: u64) -> Option<(renderer::WindowState, bool)> {
     let windows = self.windows.borrow();
-    let (_, control) = windows.get(&id)?.native.as_ref()?;
-    Some((control.state()?, control.is_active()))
+    let window = windows.get(&id)?;
+    let (_, control) = window.native.as_ref()?;
+    let (mut state, mut focused) = (control.state()?, control.is_active());
+    window.seen(&mut state, &mut focused);
+    Some((state, focused))
   }
 
   // Starts each window on a page thread of its own.
@@ -433,8 +447,11 @@ impl Main {
     for id in changed {
       let state = self.windows.borrow().get(&id).and_then(|window| {
         let (_, control) = window.native.as_ref()?;
-        let state = control.state();
-        let focused = control.is_active();
+        let mut state = control.state();
+        let mut focused = control.is_active();
+        if let Some(state) = &mut state {
+          window.seen(state, &mut focused);
+        }
         #[cfg(target_os = "linux")]
         if let (Some(adapter), Some(state)) = (&window.accessibility, state) {
           let mut adapter = adapter.borrow_mut();
@@ -691,6 +708,27 @@ impl Main {
         });
       (window.clone(), parent)
     };
+    let headless = super::headless();
+    if headless {
+      let shown = match action {
+        "show" | "focus" | "showInactive" => Some(true),
+        "parent" if args[4] == true => Some(true),
+        "hide" => Some(false),
+        _ => None,
+      };
+      if let Some(shown) = shown
+        && let Some(window) = self.windows.borrow_mut().get_mut(&id)
+      {
+        window.shown = shown;
+        self.changed.borrow_mut().push(id);
+      }
+      if matches!(
+        action,
+        "show" | "focus" | "showInactive" | "restore" | "minimize" | "fullscreen"
+      ) {
+        return;
+      }
+    }
     // A state event read before the native window applies new bounds must not bring back the old ones. The
     // main queue runs this after the change.
     let sized = || {
@@ -795,7 +833,7 @@ impl Main {
             .and_then(|control| control.raw_window_handle().ok()),
           args[3] == true,
         ));
-        if args[4] != true {
+        if args[4] != true || headless {
           return;
         }
         WindowChange::Show(true)

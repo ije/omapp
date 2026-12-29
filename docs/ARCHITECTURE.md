@@ -472,6 +472,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - With MCP on, or with `OMAPP_DEBUG_JS=1`, scripts have debug code: LightJS can stop at each statement. This code uses the JIT too, but not while the debugger can stop: with a breakpoint, a pause on exceptions, a `debugger` statement in a script, or a step. [inspector.rs](../crates/runtime/src/engine/inspector.rs) answers the part of the Web Inspector protocol that the devtools library sends.
 - `OMAPP_TRACE_THROWS=1` prints each JavaScript exception with the functions, scripts, lines and columns of its place, also when a script catches it.
 - `oma dev --perf-hub` shows FPS, frame times and resource use in each window.
+- `oma dev --headless` and `oma run --headless` keep all windows hidden, to test an app without windows on the screen. The pages still lay out and get frames, and `capturePage()` and the MCP `screenshot` tool draw them. Pages are focused and `visible`, and main code sees a window as shown and focused after it shows the window. Calls that show, focus, minimize, restore or make a window fullscreen change no native window, and on macOS the app has no Dock icon. Dialogs, menus and notifications still show. Linux still needs a display server, like Xvfb.
 
 The runtime loads the devtools library for MCP and the optional display. Production packages omit the library.
 

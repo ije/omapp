@@ -80,16 +80,15 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
   );
   crate::engine::inspector::set_pause_handler(paused);
   #[cfg(target_os = "macos")]
-  renderer::PACE_HIDDEN.store(
-    std::env::var_os("OMAPP_DRAW_HIDDEN").is_some_and(|s| s == "1"),
-    std::sync::atomic::Ordering::Relaxed,
-  );
+  if std::env::var_os("OMAPP_DRAW_HIDDEN").is_some_and(|s| s == "1") {
+    renderer::PACE_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+  }
   let _ = LIBRARY.set(functions);
   Ok(())
 }
 
 pub(crate) fn emulate_focus() -> bool {
-  LIBRARY.get().is_some_and(|library| library.emulate_focus)
+  crate::desktop::headless() || LIBRARY.get().is_some_and(|library| library.emulate_focus)
 }
 
 pub(crate) fn enabled() -> bool {
