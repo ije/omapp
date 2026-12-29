@@ -3,7 +3,7 @@
 # Set OMAPP_LIGHTJS_DIR to build from another checkout.
 set -euo pipefail
 
-commit=352e62d449368473f9207f69af86bafe31d5cf20
+commit=ee024beddbafd6984881c60196e5b492ceb278ed
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/target/lightjs
 
 [[ $(git -C "$root" --git-dir=.git rev-parse HEAD 2>/dev/null) != "$commit" ]] || exit 0
