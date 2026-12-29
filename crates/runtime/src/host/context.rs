@@ -1515,6 +1515,60 @@ mod tests {
     assert!(used < 30_000, "{used}");
   }
 
+  // No sweep is forced, so the nodes go only because the engine reports their dead wrappers.
+  #[test]
+  fn a_collection_releases_the_nodes_of_dead_wrappers_only() {
+    let api = LightJs::load().unwrap();
+    let host = page_host(1, "<body><div id=live></div><div id=list></div></body>");
+    let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
+    let used = || {
+      let store = host.borrow().store.clone();
+      let store = store.borrow();
+      store.pages[&1].doc.nodes.len() - store.pages[&1].state.tree.free_count()
+    };
+    let collect = || {
+      for _ in 0..3 {
+        page.collect_garbage();
+        page.tick().unwrap();
+      }
+    };
+    collect();
+    let before = used();
+    // Wrap 1000 live nodes and 2000 nodes of a list, then keep one node inside a removed row.
+    page.eval("document.getElementById('live').innerHTML = '<p><b>a</b></p>'.repeat(250); document.getElementById('list').innerHTML = '<p><i>b</i></p>'.repeat(1000); globalThis.live = document.querySelectorAll('#live *').length + document.querySelectorAll('#list *').length", "test").unwrap();
+    page.eval("(() => { const list = document.getElementById('list'), mark = document.querySelectorAll('#live b')[7]; mark.tag = 'mark'; globalThis.kept = list.childNodes[5].firstChild; for (const row of [...list.childNodes]) row.remove() })()", "test").unwrap();
+    collect();
+    let held = used();
+    assert!(
+      (before + 753..before + 753 + 100).contains(&held),
+      "{before} {held}"
+    );
+    assert_eq!(
+      page.eval("[live, kept.textContent, kept.parentNode.localName, kept.parentNode.parentNode, document.querySelectorAll('#live b')[7].tag, document.getElementById('live').textContent.length].join()", "test").unwrap(),
+      "2500,b,p,,mark,250"
+    );
+    page.eval("kept = null", "test").unwrap();
+    collect();
+    assert!(
+      (before + 750..before + 750 + 100).contains(&used()),
+      "{before} {}",
+      used()
+    );
+    // The IDs come back for new nodes, which stay while their wrappers live.
+    page.eval("globalThis.again = Array.from({ length: 3000 }, (_, i) => { const node = document.createElement('u'); node.title = i; return node })", "test").unwrap();
+    collect();
+    assert_eq!(
+      page
+        .eval(
+          "again.every((node, i) => node.title === '' + i && node.isConnected === false)",
+          "test"
+        )
+        .unwrap(),
+      "true"
+    );
+    assert!(used() >= before + 3750);
+  }
+
   #[test]
   fn resize_observers_see_style_changes_after_the_next_layout() {
     let api = LightJs::load().unwrap();

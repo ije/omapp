@@ -231,8 +231,9 @@ pub(crate) enum Helper {
   Clone,
   Decode,
   Encode,
+  WatchRef,
 }
-const HELPERS: usize = Helper::Encode as usize + 1;
+const HELPERS: usize = Helper::WatchRef as usize + 1;
 
 struct Realm {
   ctx: Ptr,

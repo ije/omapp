@@ -219,21 +219,25 @@ const foreignSpaces = {
   'xmlns:': 'http://www.w3.org/2000/xmlns/',
   xmlns: 'http://www.w3.org/2000/xmlns/'
 };
-let sweepAt = 0,
-  cursor = 0,
-  canary = new WeakRef({});
+let sweepAt = 0;
 internal.__omappDomSweep = (force = false) => {
   scheduled = false;
   flush();
   if (force && !size && codes.length > 1024) codes = new Int32Array(1024);
+  // The engine reports each dead wrapper once, so a collection costs nothing for the others.
+  const dead = [];
+  for (let id; (id = watchRef()) !== undefined;) {
+    const rec = records[id];
+    // The node can have a new wrapper.
+    if (rec?.ref?.deref()) continue;
+    if (rec) rec.ref = null;
+    dead.push(id);
+  }
   // Release removed, unwrapped trees next turn so row churn cannot fill the arena between sweeps.
-  const collected = !canary.deref(),
-    timed = force || collected || performance.now() >= sweepAt,
-    dead = [];
-  if (!timed && !detached) return;
+  const timed = force || performance.now() >= sweepAt;
+  if (!timed && !detached && !dead.length) return;
   const loose = detached;
   detached = false;
-  if (collected) canary = new WeakRef({});
   if (timed) {
     sweepAt = performance.now() + 250;
     // A collected observer that the page never disconnected must not keep DOM changes on the observed path.
@@ -251,19 +255,6 @@ internal.__omappDomSweep = (force = false) => {
       cssSettle(animation, false);
       cssAnimations.delete(serial);
     }
-  }
-  if (force || collected) cursor = 0;
-  for (let budget = force || collected ? wrapped.length : timed ? 4096 : 0; budget-- && wrapped.length;) {
-    if (cursor >= wrapped.length) cursor = 0;
-    const rec = wrapped[cursor];
-    if (rec.ref?.deref()) {
-      cursor++;
-      continue;
-    }
-    dead.push(rec.id);
-    rec.ref = null;
-    wrapped[cursor] = wrapped[wrapped.length - 1];
-    wrapped.pop();
   }
   if (!dead.length && !registered.length && !changed && !loose) return;
   changed = false;

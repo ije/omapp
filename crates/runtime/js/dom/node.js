@@ -10,8 +10,7 @@ class Node {
     this._nodes = this._elements = this._lists = this._held = null;
     this._parent = null;
     this._slot = 0;
-    rec.ref = new WeakRef(this);
-    wrapped.push(rec);
+    watchRef((rec.ref = new WeakRef(this)), id);
     registered.push(id);
     this._nodeType = types[tag] ?? 1;
     this._nodeName =

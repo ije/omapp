@@ -11,8 +11,7 @@ const definitionOf = rec => {
     builtin = is && definitions.get('\0' + is);
   return builtin && defined.get(builtin).local === rec.tag ? builtin : undefined;
 };
-const wrapped = [],
-  names = new Map(),
+const names = new Map(),
   types = { __proto__: null, '#document': 9, '#text': 3, '#comment': 8, '#fragment': 11, '#doctype': 10 },
   events = new WeakMap(),
   registered = [],

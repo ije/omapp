@@ -694,7 +694,7 @@
     dialogs(askMain);
     const parts = {
       __omappDOM: call, __omappScripts: !disabled.has('jsExecute'), __omappRemoteScripts: !disabled.has('httpImport'), __omappEventState: pollWeb.eventState, __omappFiles: workers.codec.files,
-      __omappBlobs: pollWeb.blobs, __omappDrain: codec.drain, __omappMedia: !disabled.has('media'), __omappTerminal: { session: sessionId, call: terminalCall },
+      __omappBlobs: pollWeb.blobs, __omappDrain: codec.drain, __omappWatchRef: codec.watchRef, __omappMedia: !disabled.has('media'), __omappTerminal: { session: sessionId, call: terminalCall },
     };
     // `send` dispatches an event to the global object. An exception in an `error` listener must not report itself again.
     internal.__omappReporter = send => {

@@ -467,6 +467,8 @@ pub(crate) fn install(api: &LightJs, ctx: Ptr, services: &[(&str, Callback)]) {
     // UTF-8 without a call to Rust. They return undefined for what only `decode` and `encodeInto` can do.
     ("decodeText", super::Helper::Decode),
     ("encodeText", super::Helper::Encode),
+    // Reports a number after a collection found the target of a `WeakRef` dead. The DOM finds its dead wrappers with it.
+    ("watchRef", super::Helper::WatchRef),
   ] {
     api.set(ctx, object, name, api.helper_function(ctx, helper));
   }
