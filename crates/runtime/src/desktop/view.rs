@@ -909,6 +909,10 @@ impl renderer::View for PageView {
         }
       });
     }
+    // The next frame is a whole interval away, so a collection fits after the tasks of this one.
+    crate::engine::SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+    let desktop = self.input.desktop.clone();
+    cx.defer(move |_| Desktop::slack(&desktop));
     let Some(changed) = self.page.drawn(snapshots, window) else {
       return;
     };

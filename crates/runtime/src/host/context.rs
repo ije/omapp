@@ -469,6 +469,9 @@ impl JsContext {
           .parse::<f64>()
           .map_or(-1, |next| next.ceil() as i64);
       }
+      if delay != 0 {
+        api.slack();
+      }
       engine::idle(true);
       let got = wait(api.wait(delay));
       if api.shrink_if_due() {

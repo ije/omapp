@@ -370,6 +370,8 @@ impl Watch {
 static WATCHED: Mutex<Vec<std::sync::Weak<Watch>>> = Mutex::new(Vec::new());
 static WATCHDOG: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 static ASLEEP: AtomicBool = AtomicBool::new(false);
+// Set by the first frame of a page. Until then nothing collects in `slack`, so the launch is not slower.
+pub(crate) static SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn watch(watch: &Arc<Watch>) {
   let mut watched = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1005,6 +1007,21 @@ impl LightJs {
     // The callbacks of a FinalizationRegistry wait for the loop.
     if self.next_event() == 0. {
       Waker::current().wake();
+    }
+  }
+
+  // Call this where a collection delays nothing: after a frame is shown, and before the loop waits with no frame
+  // scheduled. The engine collects there if it has enough garbage, so fewer collections stop a task.
+  pub(crate) fn slack(&self) {
+    if !SHOWN.load(Relaxed) {
+      return;
+    }
+    self.arena.settle();
+    if unsafe { ljs::ljs_slack(self.root) } != 0 {
+      self.release_memory();
+      if self.next_event() == 0. {
+        Waker::current().wake();
+      }
     }
   }
 

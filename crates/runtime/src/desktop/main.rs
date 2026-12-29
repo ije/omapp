@@ -990,6 +990,7 @@ impl Main {
     crate::engine::idle(false);
     let result = self.turn();
     self.driving.set(false);
+    let waits = !matches!(result, Ok(Some(0)) | Err(_));
     match result {
       Ok(Some(delay)) => {
         let at = Instant::now() + Duration::from_millis(delay);
@@ -1022,6 +1023,9 @@ impl Main {
       && self.shrink.get().is_none_or(|armed| at < armed)
     {
       self.shrink_when_quiet(at);
+    }
+    if waits && !renderer::work_waiting() {
+      self.api.slack();
     }
     crate::engine::idle(true);
   }

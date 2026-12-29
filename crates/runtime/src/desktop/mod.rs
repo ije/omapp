@@ -1340,6 +1340,7 @@ impl Desktop {
     {
       shrink_when_quiet(runtime.clone(), cx, at, None);
     }
+    let waits = !matches!(result, Ok(Some(0)) | Err(_));
     match result {
       Ok(Some(delay)) => {
         let wait = Duration::from_millis(delay);
@@ -1365,7 +1366,29 @@ impl Desktop {
         runtime.borrow_mut().fail();
       }
     }
+    // A wait comes now. A collection before it must not delay a frame that is scheduled.
+    if waits {
+      let handles: Vec<_> = (runtime.borrow().views.values())
+        .filter_map(|view| view.handle)
+        .collect();
+      if (handles.into_iter())
+        .all(|handle| cx.update_window(handle, |window, _| window.wants_frame()) == Some(false))
+      {
+        Self::slack(&runtime);
+      }
+    }
     crate::engine::idle(true);
+  }
+
+  // Lets the engine collect if no frame, input or task waits for this thread.
+  pub(crate) fn slack(runtime: &Rc<RefCell<Self>>) {
+    if renderer::work_waiting() {
+      return;
+    }
+    let Ok(api) = runtime.try_borrow().map(|app| app.api.clone()) else {
+      return;
+    };
+    api.slack();
   }
 
   fn fail(&mut self) {

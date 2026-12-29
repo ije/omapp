@@ -1482,7 +1482,7 @@ impl Window {
     self.platform.end_live()
   }
 
-  pub(crate) fn wants_frame(&self) -> bool {
+  pub fn wants_frame(&self) -> bool {
     self.dirty
       || self.patch
       || self.wanted
