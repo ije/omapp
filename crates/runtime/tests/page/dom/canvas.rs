@@ -184,7 +184,7 @@ fn shadow_cycles_child_access_release_and_retired_images() {
     .call(
       Role::Renderer(1),
       "dom.release",
-      serde_json::json!([[], []]),
+      serde_json::json!([[], [], 0]),
     )
     .unwrap();
   assert_eq!(freed[0], serde_json::json!([canvas]));

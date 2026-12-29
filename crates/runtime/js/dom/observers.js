@@ -219,7 +219,8 @@ const foreignSpaces = {
   'xmlns:': 'http://www.w3.org/2000/xmlns/',
   xmlns: 'http://www.w3.org/2000/xmlns/'
 };
-let sweepAt = 0;
+let sweepAt = 0,
+  returned = 0;
 internal.__omappDomSweep = (force = false) => {
   scheduled = false;
   flush();
@@ -228,6 +229,7 @@ internal.__omappDomSweep = (force = false) => {
   const dead = [];
   for (let id; (id = watchRef()) !== undefined;) {
     const rec = records[id];
+    returned++;
     // The node can have a new wrapper.
     if (rec?.ref?.deref()) continue;
     if (rec) rec.ref = null;
@@ -258,7 +260,9 @@ internal.__omappDomSweep = (force = false) => {
   }
   if (!dead.length && !registered.length && !changed && !loose) return;
   changed = false;
-  for (const id of call('dom.release', dead, registered.splice(0))[1]) {
+  const gone = returned;
+  returned = 0;
+  for (const id of call('dom.release', dead, registered.splice(0), gone)[1]) {
     const rec = records[id];
     if (!rec) continue;
     records[id] = undefined;

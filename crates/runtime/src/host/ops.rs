@@ -998,9 +998,12 @@ fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
     let tree = &mut store.page_state_mut(id)?.tree;
     Some((tree.take_created(), tree.take_pixels()))
   });
-  let (nodes, pixels) = created.unwrap_or_default();
-  if nodes > 0 {
-    binding.api.charge(ctx, nodes);
+  let ([created, returned], pixels) = created.unwrap_or_default();
+  if created > 0 {
+    binding.api.charge(ctx, created as isize);
+  }
+  if returned > 0 {
+    binding.api.charge(ctx, -(returned as isize));
   }
   if pixels > 0 {
     binding.api.add_memory(pixels);

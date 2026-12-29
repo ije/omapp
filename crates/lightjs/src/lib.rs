@@ -180,7 +180,7 @@ unsafe extern "C" {
     context: *mut c_void,
   );
   pub fn ljs_gc(script: *mut ljs_script);
-  pub fn ljs_charge(script: *mut ljs_script, bytes: usize);
+  pub fn ljs_charge(script: *mut ljs_script, bytes: isize);
   pub fn ljs_released(script: *mut ljs_script) -> *mut c_void;
   pub fn ljs_heap_bytes(script: *mut ljs_script) -> usize;
 

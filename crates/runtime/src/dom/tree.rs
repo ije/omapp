@@ -2,11 +2,15 @@ use super::{Document, Node};
 
 type Composed = rustc_hash::FxHashMap<usize, Vec<usize>>;
 
+// The bytes that a wrapper can keep of a node out of the document: its slot, strings and attributes.
+pub(crate) const HELD_NODE: usize = 1024;
+
 #[derive(Default)]
 pub struct Tree {
   pub(crate) free: std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
   pub(crate) removed: Vec<usize>,
   pub(crate) created: usize,
+  pub(crate) returned: usize,
   pub(crate) pixels: usize,
   // Removed nodes since the last release.
   pub(crate) waiting: usize,
@@ -185,13 +189,17 @@ impl Tree {
     dead
   }
 
-  // Counts the bytes of garbage that only the page's GC can free, until `take_created`.
-  pub(crate) fn note_created(&mut self, bytes: usize) {
-    self.created += bytes;
+  // Counts the bytes that wrappers of nodes can hold and those that they gave back, until `take_created`.
+  pub(crate) fn note_created(&mut self, created: usize, returned: usize) {
+    self.created += created * HELD_NODE;
+    self.returned += returned * HELD_NODE;
   }
 
-  pub(crate) fn take_created(&mut self) -> usize {
-    std::mem::take(&mut self.created)
+  pub(crate) fn take_created(&mut self) -> [usize; 2] {
+    [
+      std::mem::take(&mut self.created),
+      std::mem::take(&mut self.returned),
+    ]
   }
 
   // The same for pixels, which can grow while scripts allocate little.

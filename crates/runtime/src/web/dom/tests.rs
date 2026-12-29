@@ -1030,8 +1030,9 @@ fn removed_nodes_that_wrappers_hold_count_as_garbage_for_the_gc() {
     state.release(doc);
     state.tree.take_created()
   };
-  assert_eq!(remove(&mut doc, &mut state, false), 0);
-  assert_eq!(remove(&mut doc, &mut state, true), 2 * 16384);
+  let held = 2 * crate::dom::tree::HELD_NODE;
+  assert_eq!(remove(&mut doc, &mut state, false), [0, 0]);
+  assert_eq!(remove(&mut doc, &mut state, true), [held, held]);
 }
 
 #[test]

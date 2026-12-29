@@ -639,8 +639,8 @@ impl LightJs {
     self.add(ctx, Data::External(bytes, size, release, owner))
   }
 
-  // Native memory that small wrappers of the realm hold, so its next GC starts sooner.
-  pub(crate) fn charge(&self, ctx: Ptr, bytes: usize) {
+  // Native memory that small wrappers of the realm hold, so its next GC starts sooner. Freed bytes are negative.
+  pub(crate) fn charge(&self, ctx: Ptr, bytes: isize) {
     unsafe { lightjs::ljs_charge(ctx.cast(), bytes) };
   }
 

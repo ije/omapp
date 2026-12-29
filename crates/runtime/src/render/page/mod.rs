@@ -271,9 +271,9 @@ impl PageState {
       .filter(|&id| id != 0)
       .collect();
     freed.extend(pseudos);
-    // Removed nodes that wrappers hold wait for a full GC, so they count as garbage for it.
+    // Removed nodes that wrappers hold wait for a full GC. They count as garbage for it, not as live memory.
     let held = std::mem::take(&mut self.tree.waiting).saturating_sub(freed.len());
-    self.tree.note_created(held * 16384);
+    self.tree.note_created(held, held);
     renderer::count!(Released, freed.len());
     renderer::count!(Collections, !freed.is_empty());
     let retired = self.media.retired.len();
