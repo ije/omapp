@@ -480,7 +480,7 @@ fn incremental_styles_follow_class_changes() {
 fn incremental_styles_follow_added_rules_and_places() {
   #[cfg_attr(not(debug_assertions), allow(unused_variables))]
   let (host, engine) = engine("<html><head><style>li:last-child{padding-left:1px} li:nth-child(odd){padding-right:2px}
-                li+li{padding-top:3px} ul:has(.hit) b{color:red}</style><style>@import 'tailwindcss';</style></head>
+                li+li{padding-top:3px} ul:has(.hit) b{color:red}</style><style>.flex{display:flex} .pt-3{padding-top:3px}</style></head>
                 <body><ul id=list><li id=one class=late><b>1</b></li><li><b>2</b></li><li><b>3</b></li></ul>
                 <p id=leaf class='flex late'>x</p></body></html>");
   let read = "for(const e of document.querySelectorAll('*'))getComputedStyle(e).color;";
@@ -503,7 +503,7 @@ fn incremental_styles_follow_added_rules_and_places() {
       "css(one,'marginTop')==='4px'&&getComputedStyle(leaf,'::before').color==='rgb(3, 3, 3)'",
     ),
     (
-      "leaf.classList.add('pt-[3px]')",
+      "leaf.classList.add('pt-3')",
       "css(leaf,'paddingTop')==='3px'",
     ),
     (

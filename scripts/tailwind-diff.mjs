@@ -5,9 +5,9 @@
 //
 // `classes.txt` has one class on each line, or is `all` for each class that Tailwind lists, and a modifier of
 // each class with modifiers. Imports of other packages in `app.css`, like `tw-animate-css`, are
-// put inline first. omapp's side comes from the ignored `dump` test of `style/tailwind/tests.rs`. The script
-// prints the differences of the utilities, their order, the theme variables, `@property`, keyframes, the base
-// styles and the author CSS (with `@apply`).
+// put inline first. omapp's side comes from the ignored `dump` test of `crates/cli/src/bundler/tailwind/dump.rs`.
+// The script prints the differences of the utilities, their order, the theme variables, `@property`, keyframes,
+// the base styles and the author CSS (with `@apply`).
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
@@ -159,7 +159,7 @@ const order = system.getClassOrder([...theirs.keys()]).sort((a, b) => (a[1] < b[
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tailwind-diff-'))
 fs.writeFileSync(path.join(tmp, 'list.txt'), list.join('\n'))
 fs.writeFileSync(path.join(tmp, 'app.css'), css)
-execFileSync('cargo', ['test', '-q', '-p', 'omapp-runtime', '--lib', 'style::tailwind::tests::dump', '--', '--ignored', '--exact'], {
+execFileSync('cargo', ['test', '-q', '-p', 'omapp-cli', '--bin', 'omapp', 'bundler::tailwind::dump::dump', '--', '--ignored', '--exact'], {
   cwd: root,
   stdio: ['ignore', 'ignore', 'inherit'],
   env: { ...process.env, TW_LIST: path.join(tmp, 'list.txt'), TW_CSS: path.join(tmp, 'app.css'), TW_OUT: path.join(tmp, 'out.json') },

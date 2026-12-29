@@ -1,4 +1,3 @@
-use crate::css::properties::Style;
 use crate::css::selector::OWNER;
 use crate::css::selector::SimpleSelector;
 use crate::css::value::counter::CounterStyles;
@@ -61,7 +60,6 @@ pub(crate) struct StyleScope {
   pub(crate) nodes: Vec<Option<Box<MatchedRules>>>,
   pub(crate) lists: RuleLists,
   pub(crate) keys: Vec<u128>,
-  pub(crate) block: Option<u64>,
   pub(crate) sequence: u64,
   pub(crate) named: bool,
   // The `@scope` root of each rule in one, by order.
@@ -82,12 +80,7 @@ pub(crate) type Collected<'a> = (
 );
 
 impl StyleScope {
-  pub(crate) fn push(
-    &mut self,
-    rules: Vec<Collected>,
-    tailwind: Option<&FxHashMap<usize, u64>>,
-    matches: &mut crate::dom::SelectorCache,
-  ) {
+  pub(crate) fn push(&mut self, rules: Vec<Collected>, matches: &mut crate::dom::SelectorCache) {
     self.shares.clear();
     let mut lists = Vec::new();
     for (selectors, body, layer, container, media, root) in rules {
@@ -95,14 +88,8 @@ impl StyleScope {
       if let Some(root) = root {
         self.roots.insert(order, root.clone());
       }
-      let key = tailwind.and_then(|keys| keys.get(&(Rc::as_ptr(selectors) as usize)));
-      self.keys.push(match key {
-        Some(key) => u128::from(*self.block.get_or_insert(self.sequence)) << 64 | u128::from(*key),
-        None => {
-          self.sequence += 1;
-          u128::from(self.sequence) << 64
-        }
-      });
+      self.sequence += 1;
+      self.keys.push(u128::from(self.sequence) << 64);
       let elements = selectors
         .iter()
         .enumerate()
@@ -211,104 +198,6 @@ impl StyleScope {
     }
   }
 
-  // Add the rules of new Tailwind chunks. `None` means that the scope cannot take them. `Some(true)` means
-  // that only the nodes marked dirty can match them.
-  pub(crate) fn insert(
-    &mut self,
-    update: &crate::style::tailwind::Update,
-    added: &Collect,
-    doc: &Document,
-    matches: &mut SelectorCache,
-    values: &mut rustc_hash::FxHashMap<StyleKey, Vec<Rc<CachedStyle>>>,
-  ) -> Option<bool> {
-    let block = self.block;
-    let generated = move |key: &u128| Some((key >> 64) as u64) == block && *key as u64 != 0;
-    // The rule can be deleted: its class went from the page.
-    let layer = self.rules[self.keys.iter().position(generated)?].2.kept();
-    for (old, new) in &update.added {
-      let index = self
-        .sheets
-        .iter()
-        .position(|sheet| Rc::ptr_eq(sheet, old))?;
-      self.sheets.splice(index..=index, new.iter().cloned());
-    }
-    if !update.moved.is_empty() {
-      let moved: rustc_hash::FxHashSet<_> = update.moved.iter().copied().collect();
-      for (order, (selectors, ..)) in self.rules.iter().enumerate() {
-        let list = Rc::as_ptr(selectors) as usize;
-        if generated(&self.keys[order])
-          && moved.contains(&list)
-          && let Some(&key) = update.keys.get(&list)
-        {
-          self.keys[order] = self.keys[order] >> 64 << 64 | u128::from(key);
-        }
-      }
-    }
-    // No node holds the classes of removed rules, so their places stay empty. A scope with more empty places
-    // than rules is built again.
-    if !update.removed.is_empty() {
-      let removed: rustc_hash::FxHashSet<_> = update.removed.iter().copied().collect();
-      let deleted: Vec<_> = (self.rules.iter().enumerate())
-        .map(|(order, (selectors, ..))| {
-          generated(&self.keys[order]) && removed.contains(&(Rc::as_ptr(selectors) as usize))
-        })
-        .collect();
-      let dead = (self.rules.iter().zip(&deleted))
-        .filter(|(rule, deleted)| **deleted || rule.2.origin == DELETED)
-        .count();
-      if dead > 4096 && dead * 2 > self.rules.len() {
-        return None;
-      }
-      self.delete(deleted, matches, values);
-    }
-    // A new header of Tailwind brings its `:root` variables in the layer and order of the first one.
-    let mut theme = None;
-    let mut rules = Vec::with_capacity(added.rules.len());
-    for (selectors, body, _, container, media, root) in &added.rules {
-      let layer = match update.keys.contains_key(&(Rc::as_ptr(*selectors) as usize)) {
-        true => layer,
-        false => {
-          let order =
-            (self.rules.iter()).position(|rule| Rc::as_ptr(&rule.0) as usize == update.theme)?;
-          theme = Some(self.keys[order]);
-          self.rules[order].2.kept()
-        }
-      };
-      rules.push((
-        *selectors,
-        *body,
-        layer,
-        container.clone(),
-        media.clone(),
-        *root,
-      ));
-    }
-    let start = self.rules.len();
-    self.push(rules, Some(update.keys), matches);
-    if let Some(key) = theme {
-      for order in start..self.rules.len() {
-        if !generated(&self.keys[order]) {
-          self.keys[order] = key;
-        }
-      }
-    }
-    self.blocks.extend(added.blocks.iter().cloned());
-    // Author keyframes and properties come after Tailwind's, so they win.
-    for (name, frames) in &added.keyframes {
-      self
-        .keyframes
-        .entry(name.clone())
-        .or_insert_with(|| frames.clone());
-    }
-    for (prop, property) in &added.properties {
-      self
-        .properties
-        .entry(*prop)
-        .or_insert_with(|| property.clone());
-    }
-    Some(self.rematch(start, doc, matches, Some((update.compiled, update.holders))))
-  }
-
   // Forget the rules marked in `deleted`, and keep their places so the orders of the others stay. The nodes
   // that matched them get dirty marks.
   pub(crate) fn delete(
@@ -383,14 +272,12 @@ impl StyleScope {
   }
 
   // Forget the matched rules of the nodes that the rules from `start` can match, and mark them dirty. False
-  // means that the rules can also reach other nodes, so only a full pass finds them all. When all the rules are
-  // keyed by classes that a Tailwind update compiled first, only the nodes that hold them can match.
+  // means that the rules can also reach other nodes, so only a full pass finds them all.
   pub(crate) fn rematch(
     &mut self,
     start: usize,
     doc: &Document,
     matches: &mut crate::dom::SelectorCache,
-    compiled: Option<(&rustc_hash::FxHashSet<Box<str>>, &[usize])>,
   ) -> bool {
     let added = self.pseudos.iter().filter(|pseudo| pseudo.2 >= start);
     let passed = added
@@ -413,7 +300,7 @@ impl StyleScope {
         }
         continue;
       }
-      // Like the `:root,:host` rule of a Tailwind header.
+      // Like the `:root,:host` rule of a theme.
       match &selector.simple[..] {
         [SimpleSelector::Root] if selector.previous.is_none() => roots = true,
         [SimpleSelector::Pseudo(name, ..)] if selector.previous.is_none() && name == "host" => {
@@ -437,17 +324,6 @@ impl StyleScope {
       self.nodes.clear();
       return false;
     }
-    let holders = compiled
-      .filter(|(compiled, _)| {
-        sets.iter().all(|names| {
-          names
-            .iter()
-            .enumerate()
-            .all(|(kind, names)| names.is_empty() || kind == 1)
-            && names[1].iter().all(|class| compiled.contains(&**class))
-        })
-      })
-      .map(|(_, holders)| holders);
     let mut pair = String::new();
     let lower = crate::css::selector::lowercase;
     let mut reached = |names: &[rustc_hash::FxHashSet<std::borrow::Cow<str>>; 5], id: usize| {
@@ -475,15 +351,11 @@ impl StyleScope {
           })
         || !ids.is_empty() && (node.attrs.get("id")).is_some_and(|id| ids.contains(id.as_str()))
     };
-    let all: Box<dyn Iterator<Item = usize>> = match holders {
-      Some(holders) => Box::new(holders.iter().copied()),
-      None => Box::new(0..doc.nodes.len()),
-    };
     let upper = sets[1].iter().any(|names| !names.is_empty());
     let (mut found, mut stack) = (Vec::new(), Vec::new());
     // With `deep`, a node below many reached ancestors is walked once.
     let mut walked = vec![false; if upper && deep { doc.nodes.len() } else { 0 }];
-    for id in all {
+    for id in 0..doc.nodes.len() {
       if reached(&sets[0], id) {
         found.push(id);
       }
@@ -644,13 +516,7 @@ impl<'a> Collect<'a> {
           ));
         }
       }
-      // Tailwind writes the used keyframes of `@theme` blocks to its header.
-      Rule::Theme(..)
-      | Rule::CustomVariant(..)
-      | Rule::VariantBlock(..)
-      | Rule::Utility(..)
-      | Rule::FontFace(_)
-      | Rule::Tailwind(_) => {}
+      Rule::FontFace(_) => {}
       Rule::CounterStyle(name, values) => {
         self.counter_styles.insert(name.clone(), values.resolve());
       }
@@ -803,7 +669,7 @@ impl<'a> Collect<'a> {
 
 impl StyleCache {
   // Chooses the scope of each tree of the walk: an equal one, one patched with the changed rules, or a new one.
-  // Returns the ids of the chosen scopes, the `color-scheme` of the page and the Tailwind theme of the document.
+  // Returns the ids of the chosen scopes and the `color-scheme` of the page.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn choose_scopes(
     &mut self,
@@ -815,7 +681,7 @@ impl StyleCache {
     fast: &mut bool,
     [width, height]: [f32; 2],
     native_theme: u32,
-  ) -> (Vec<usize>, Option<Rc<str>>, Option<Rc<Style>>) {
+  ) -> (Vec<usize>, Option<Rc<str>>) {
     let blank = || Collect::new(width, height, native_theme);
     let user = |sheet: &Rc<Stylesheet>| {
       inserted
@@ -823,7 +689,6 @@ impl StyleCache {
         .any(|(inserted, user)| *user && Rc::ptr_eq(inserted, sheet))
     };
     let mut scheme = None;
-    let mut theme = None;
     let mut chosen = Vec::with_capacity(walk.trees.len());
     let mut lists: FxHashMap<Vec<usize>, usize> = FxHashMap::default();
     let (mut sheets, mut list) = (Vec::new(), Vec::new());
@@ -944,82 +809,6 @@ impl StyleCache {
         continue;
       }
       let mut collected = blank();
-      let tailwind = self.tailwind.update(&mut sheets, doc, &walk.walk);
-      if let Some(update) = &tailwind
-        && !update.added.is_empty()
-      {
-        let mut added = blank();
-        for rule in &update.rules {
-          added.rule(rule, None, None);
-        }
-        let old: Vec<_> = update.added.iter().map(|(old, _)| old).collect();
-        let count = self.scopes.len();
-        let (matches, styled, values) = (&mut self.matches, &mut self.styled, &mut self.values);
-        // New keyframes restyle the nodes whose animations name them.
-        let names = |style: &Style| {
-          [Prop::ANIMATION, Prop::ANIMATION_NAME]
-            .into_iter()
-            .filter_map(|prop| style.get(prop))
-            .any(|value| {
-              added
-                .keyframes
-                .keys()
-                .any(|name| value.contains(name.as_str()))
-            })
-        };
-        let animates = |value: &CachedStyle| {
-          names(&value.style)
-            || (value.extras.as_ref())
-              .and_then(|extras| extras.generated.as_ref())
-              .is_some_and(|pseudos| pseudos.iter().any(names))
-        };
-        if !added.keyframes.is_empty() {
-          values.retain(|_, list| {
-            list.retain(|value| !animates(value));
-            !list.is_empty()
-          });
-        }
-        self.scopes.retain_mut(|scope| {
-          if lists.values().any(|&id| id == scope.id)
-            || !scope
-              .sheets
-              .iter()
-              .any(|sheet| old.iter().any(|old| Rc::ptr_eq(sheet, old)))
-          {
-            return true;
-          }
-          let local = scope.insert(update, &added, doc, matches, values);
-          if !added.keyframes.is_empty() {
-            for (id, node) in scope.nodes.iter_mut().enumerate() {
-              if let Some(node) = node
-                && node
-                  .cached
-                  .as_ref()
-                  .is_some_and(|cached| animates(&cached.value))
-              {
-                node.cached = None;
-                matches.mark(id);
-              }
-            }
-          }
-          // The dirty marks stand for the new rules in the last stored pass.
-          match styled.as_mut().filter(|_| local == Some(true)) {
-            Some(styled) => {
-              for old in styled.scopes.iter_mut().filter(|old| old.1 == scope.id) {
-                old.2 = scope.rules.len();
-              }
-            }
-            None => *fast = false,
-          }
-          local.is_some()
-        });
-        if self.scopes.len() < count {
-          self.matches.forget_selectors();
-        }
-      }
-      if tree == 0 {
-        theme = tailwind.as_ref().map(|update| update.root.clone());
-      }
       // Collect built-in sheets last so author sheets define layer order. Keep built-in rules first within
       // each layer.
       let builtin = usize::from(cfg!(target_os = "macos"));
@@ -1122,12 +911,6 @@ impl StyleCache {
           let mut keys = Vec::new();
           let mut inserted = Vec::new();
           let mut pending = Vec::new();
-          let block = cached.block;
-          let generated =
-            |key: u128| block.is_some_and(|block| (key >> 64) as u64 == block && key as u64 != 0);
-          // Another Tailwind configuration makes all its utilities again, with keys of their own.
-          room &=
-            !(cached.keys.iter().zip(&deleted)).any(|(key, deleted)| *deleted && generated(*key));
           if same {
             let mut olds = author.iter().copied();
             let mut previous = cached
@@ -1146,7 +929,7 @@ impl StyleCache {
               let next = cached.keys[olds.next().unwrap_or_default()];
               if !pending.is_empty() {
                 let step = ((next - previous) / (pending.len() as u128 + 1)).min(1 << 20);
-                room &= step > 0 && !generated(previous) && !generated(next);
+                room &= step > 0;
                 for (index, rule) in pending.drain(..).enumerate() {
                   keys.push(previous + step * (index as u128 + 1));
                   inserted.push(rule);
@@ -1157,12 +940,12 @@ impl StyleCache {
           }
           if room {
             let start = cached.rules.len();
-            cached.push(inserted, None, &mut self.matches);
+            cached.push(inserted, &mut self.matches);
             for (order, key) in (start..).zip(keys) {
               cached.keys[order] = key;
             }
-            cached.push(pending, None, &mut self.matches);
-            let local = cached.rematch(start, doc, &mut self.matches, None);
+            cached.push(pending, &mut self.matches);
+            let local = cached.rematch(start, doc, &mut self.matches);
             let Collect {
               mut keyframes,
               tries,
@@ -1312,11 +1095,7 @@ impl StyleCache {
           functions: Rc::new(functions),
           ..Default::default()
         };
-        scope.push(
-          rules,
-          tailwind.as_ref().map(|update| update.keys),
-          &mut self.matches,
-        );
+        scope.push(rules, &mut self.matches);
         self.scopes.push(scope);
         self.scopes.len() - 1
       };
@@ -1328,7 +1107,7 @@ impl StyleCache {
       lists.insert(list.clone(), scoped.id);
       chosen.push(scoped.id);
     }
-    (chosen, scheme, theme)
+    (chosen, scheme)
   }
 }
 

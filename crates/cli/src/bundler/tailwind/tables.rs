@@ -13,20 +13,15 @@ pub(super) struct Text {
   pub(super) spec_lines: Vec<u16>,
 }
 
-pub(super) static TEXT: LazyLock<Text> = LazyLock::new(|| {
-  let mut parts = packed!("tailwind").split('\0');
-  let mut part = || parts.next().unwrap();
-  let (properties, order, statics, specs) = (part(), part(), part(), part());
-  Text {
-    properties,
-    order,
-    statics,
-    specs,
-    theme: part(),
-    preflight: part(),
-    static_lines: starts(statics),
-    spec_lines: starts(specs),
-  }
+pub(super) static TEXT: LazyLock<Text> = LazyLock::new(|| Text {
+  properties: super::text::PROPERTIES,
+  order: super::text::ORDER,
+  statics: super::text::STATIC,
+  specs: super::text::SPECS,
+  theme: include_str!("theme.css"),
+  preflight: include_str!("preflight.css"),
+  static_lines: starts(super::text::STATIC),
+  spec_lines: starts(super::text::SPECS),
 });
 
 pub(super) static DEFAULTS: LazyLock<FxHashMap<&str, &str>> = LazyLock::new(|| {
@@ -51,10 +46,6 @@ pub(super) static PROPERTY_NAMES: LazyLock<FxHashMap<&str, &str>> = LazyLock::ne
     })
     .collect()
 });
-
-thread_local! {
-    pub(super) static BASE: Rc<Stylesheet> = Rc::new(Stylesheet::parse(&format!("@layer base{{{}}}", TEXT.preflight)));
-}
 
 pub(super) const KEYFRAMES: &[(&str, &str)] = &[
   ("spin", "to{transform:rotate(360deg)}"),

@@ -12,6 +12,14 @@ fn linked_css(page: &str) -> String {
     .unwrap_or_default()
 }
 
+// A build whose app folder is `root`, where Tailwind looks for classes.
+fn rooted(root: &Path) -> Rc<Shared> {
+  Rc::new(Shared {
+    root: root.canonicalize().unwrap(),
+    ..Shared::default()
+  })
+}
+
 mod cache;
 mod html_css;
 mod modules;

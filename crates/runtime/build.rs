@@ -3,8 +3,6 @@
 mod entities;
 #[path = "../../scripts/napi_exports.rs"]
 mod napi_exports;
-#[path = "src/style/tailwind/text.rs"]
-mod tailwind;
 
 #[path = "build/electron_platform.rs"]
 mod electron_platform;
@@ -139,9 +137,6 @@ fn main() {
     "js",
     "build",
     "src/dom/html/entities.rs",
-    "src/style/tailwind/text.rs",
-    "src/style/tailwind/theme.css",
-    "src/style/tailwind/preflight.css",
     "src/style/ua.css",
   ] {
     println!("cargo:rerun-if-changed={}", root.join(file).display());
@@ -149,19 +144,6 @@ fn main() {
   let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
   pack(out.join("entities"), entities::ENTITIES.as_bytes());
   pack(out.join("ua.css"), read("src/style/ua.css").as_bytes());
-  pack(
-    out.join("tailwind"),
-    [
-      tailwind::PROPERTIES,
-      tailwind::ORDER,
-      tailwind::STATIC,
-      tailwind::SPECS,
-      &read("src/style/tailwind/theme.css"),
-      &read("src/style/tailwind/preflight.css"),
-    ]
-    .join("\0")
-    .as_bytes(),
-  );
   let platform = electron_platform::Platform::new(&target);
   fs::write(out.join("electron_platform.rs"), platform.native_dispatch()).unwrap();
   let mut jobs = Vec::new();

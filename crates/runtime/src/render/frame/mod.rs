@@ -587,16 +587,11 @@ impl ViewState {
       &mut restore,
     );
     changes::remeasure(&fcx, dom, &styles, &changed, &mut info, &mut fresh);
-    let mut warnings = if development && !dom.styles.linted {
+    let warnings = if development && !dom.styles.linted {
       lint::lint(&doc, dom, &styles, &changed, self.id)
     } else {
       Vec::new()
     };
-    for error in crate::css::sheet::parser::ERRORS.take() {
-      if dom.styles.warned.insert(error.clone()) {
-        warnings.push(error);
-      }
-    }
     let viewport = page::viewport(&doc, dom, &styles, html, body, background);
     if !dom.layout.container_pass {
       let mut moved = 0.;

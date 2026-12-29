@@ -1077,9 +1077,11 @@ fn invalid_declarations_are_dropped_at_parse_time() {
 #[test]
 fn integer_and_number_math_folds_to_plain_numbers() {
   let doc = Document::parse(
-        "<html><style>@import 'tailwindcss'; #v{--n:3; z-index:calc(var(--n) * -1); flex-shrink:calc(var(--n) / 2)}</style><body>
-        <div id=a class='-z-10 -order-1 relative -col-start-1 -row-end-2'></div>
-        <div id=b class='z-[calc(1+1)] opacity-[calc(0.25*2)] grow-[calc(1+1)]'></div>
+        "<html><style>#v{--n:3; z-index:calc(var(--n) * -1); flex-shrink:calc(var(--n) / 2)}
+        #a{position:relative; z-index:calc(10 * -1); order:calc(1 * -1); grid-column-start:calc(1 * -1); grid-row-end:calc(2 * -1)}
+        #b{z-index:calc(1 + 1); flex-grow:calc(1 + 1); opacity:calc(0.25 * 2)}</style><body>
+        <div id=a></div>
+        <div id=b></div>
         <div id=v></div></body></html>",
     );
   let computed = compute_styles(
@@ -1120,14 +1122,14 @@ fn integer_and_number_math_folds_to_plain_numbers() {
 #[test]
 fn grid_column_and_mask_shorthands_expand_to_longhands() {
   let doc = Document::parse(
-        "<html><style>@import 'tailwindcss';
+        "<html><style>#t{grid-column-start:2} @media (width >= 48rem){#t{grid-column:1 / -1}}
         #a{display:grid;grid-template-columns:1fr 1fr} #a{grid-template:'x y' 10px / 100px 1fr}
         #b{grid-row-start:2} #b{grid-row:5 / 6} #c{grid-area:main}
         #d{column-count:2;column-rule-style:solid} #d{columns:3;column-rule:2px dotted red}
         #e{mask:url(m.png) no-repeat center / 10px} #f{grid:auto-flow dense 20px / 1fr 1fr}
         #g{grid-row:span 2} #h{grid-column:1 / 3;grid-column-end:4}</style><body>
         <div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div><div id=g></div><div id=h></div>
-        <div class='grid grid-cols-3'><i id=t class='col-start-2 md:col-span-full'></i></div></body></html>",
+        <div style='display:grid;grid-template-columns:repeat(3, minmax(0, 1fr))'><i id=t></i></div></body></html>",
     );
   let computed = compute_styles(
     &doc,

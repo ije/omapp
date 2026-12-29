@@ -3513,6 +3513,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span",
  "oxc_transformer",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "sha2",

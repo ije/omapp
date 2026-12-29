@@ -158,16 +158,6 @@ pub(crate) struct Layer {
 
 pub(crate) const DELETED: u8 = u8::MAX;
 
-impl Layer {
-  // The layer of a rule of the author, also when the rule is deleted.
-  pub(crate) fn kept(self) -> Self {
-    Self {
-      origin: AUTHOR,
-      ..self
-    }
-  }
-}
-
 pub(crate) const UNLAYERED: u32 = u32::MAX;
 
 // Folds the declared longhands of `white-space`, `text-wrap` and `font-synthesis` into the stored shorthands,

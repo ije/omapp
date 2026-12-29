@@ -1,6 +1,6 @@
+use super::tables::{DEFAULTS, INLINE, KEPT};
 use super::utility::Modifier;
 use super::*;
-use crate::style::tailwind::tables::{DEFAULTS, INLINE, KEPT};
 
 impl Config {
   pub(super) fn removed(&self, name: &str) -> bool {
@@ -852,7 +852,7 @@ pub(super) fn with_alpha(color: &str, alpha: &str) -> String {
 pub(super) fn dead(list: &str) -> bool {
   let bytes = list.as_bytes();
   // Only `::` and `:after`, `:before` and `:first-…` can start a pseudo-element.
-  if !memchr::memchr_iter(b':', bytes).any(|at| {
+  if !(0..bytes.len()).filter(|&at| bytes[at] == b':').any(|at| {
     (at == 0 || bytes[at - 1] != b'\\')
       && matches!(
         bytes.get(at + 1),

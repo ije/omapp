@@ -39,7 +39,6 @@ pub(crate) struct NodePass<'a> {
   pub(crate) shadows: &'a Shadows,
   pub(crate) previous: Option<&'a ComputedStyles>,
   pub(crate) registry: &'a Rc<Registry>,
-  pub(crate) theme: Option<Rc<Style>>,
   pub(crate) text_system: Option<&'a renderer::TextSystem>,
   pub(crate) viewport: [f32; 2],
   pub(crate) scale: f32,
@@ -57,7 +56,7 @@ impl NodePass<'_> {
     out: &mut ComputedStyles,
     orphans: &mut Vec<usize>,
   ) -> (Vec<(usize, usize)>, bool) {
-    let (doc, context, walk, scopes, shadows, previous, registry, theme) = (
+    let (doc, context, walk, scopes, shadows, previous, registry) = (
       self.doc,
       self.context,
       self.walk,
@@ -65,7 +64,6 @@ impl NodePass<'_> {
       self.shadows,
       self.previous,
       self.registry,
-      &self.theme,
     );
     let ([width, height], native_theme, fast, stored) =
       (self.viewport, self.native_theme, self.fast, self.stored);
@@ -1112,10 +1110,7 @@ impl NodePass<'_> {
       }
       let mut key = key.unwrap();
       let mut extra = Extras::default();
-      let mut style = match &theme {
-        Some(theme) if id == 0 => (**theme).clone(),
-        _ => Style::new(),
-      };
+      let mut style = Style::new();
       if let Some(parent) = parent_style {
         style.extend(
           parent

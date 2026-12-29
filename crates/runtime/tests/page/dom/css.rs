@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn utility_classes_follow_dom_changes() {
+fn class_rules_follow_dom_changes() {
   let (host, engine) = css_page(
-    "<html><head><style>@import 'tailwindcss';</style></head><body><div id='dot' class='h-4 w-4 flex'></div></body></html>",
+    "<html><head><style>:root,:host{--spacing:0.25rem} .flex{display:flex} .h-4{height:calc(var(--spacing) * 4)} .h-8{height:calc(var(--spacing) * 8)} .w-4{width:calc(var(--spacing) * 4)} .w-8{width:calc(var(--spacing) * 8)} .bg-\\[\\#123456\\]{background-color:#123456}</style></head><body><div id='dot' class='h-4 w-4 flex'></div></body></html>",
   );
   engine.eval("const dot = document.getElementById('dot'); dot.setAttribute('class', 'h-' + 8 + ' w-' + 8 + ' bg-[#123456]');", "test").unwrap();
   {
@@ -37,9 +37,9 @@ fn utility_classes_follow_dom_changes() {
 }
 
 #[test]
-fn utility_classes_of_subtrees_that_join_later_apply() {
+fn class_rules_of_subtrees_that_join_later_apply() {
   let (_, engine) = css_page(
-    "<html><head><style>@import 'tailwindcss';</style></head><body><div id='a'></div></body></html>",
+    "<html><head><style>.pt-7{padding-top:28px} .pb-5{padding-bottom:20px}</style></head><body><div id='a'></div></body></html>",
   );
   engine.eval(r#"
         const a = document.getElementById('a');
@@ -1252,17 +1252,17 @@ fn typed_om_reads_and_writes_styles() {
 }
 
 #[test]
-fn author_layers_before_the_import_are_kept_per_tree() {
+fn layer_order_is_kept_per_tree() {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(1, Page {
-        doc: Document::parse("<html><style>@import 'tailwindcss';</style><body><p class='text-blue-500'></p><div id=host></div></body></html>"),
+        doc: Document::parse("<html><style>@layer theme, base, components, utilities; @layer theme { :root, :host { --color-blue-500: oklch(62.3% 0.214 259.815) } } @layer utilities { .text-blue-500 { color: var(--color-blue-500) } }</style><body><p class='text-blue-500'></p><div id=host></div></body></html>"),
         dirty: false, ..Default::default()
     });
   let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval(r#"
         if (getComputedStyle(document.querySelector('p')).color !== 'oklch(0.623 0.214 259.815)') throw Error('light tree');
         const root = document.getElementById('host').attachShadow({ mode: 'open' });
-        root.innerHTML = "<style>@layer reset; @import 'tailwindcss';</style><style>@layer reset { p { color: red } }</style><p class='text-blue-500'></p>";
+        root.innerHTML = "<style>@layer reset; @layer theme, base, components, utilities; @layer theme { :root, :host { --color-blue-500: oklch(62.3% 0.214 259.815) } } @layer utilities { .text-blue-500 { color: var(--color-blue-500) } }</style><style>@layer reset { p { color: red } }</style><p class='text-blue-500'></p>";
         const color = getComputedStyle(root.querySelector('p')).color;
         if (color !== 'oklch(0.623 0.214 259.815)') throw Error('shadow tree: ' + color);
     "#, "test").unwrap();

@@ -88,7 +88,6 @@ pub(crate) struct StyleCache {
   pub(crate) tables: FxHashMap<usize, CollapsedTable>,
   // Parents of table parts that are outside a table, so they can hold an anonymous table.
   pub(crate) orphans: Vec<usize>,
-  pub(crate) tailwind: crate::style::tailwind::Compiler,
   // Retain source lists used as pointer keys to prevent address reuse.
   pub(crate) inheritable: FxHashMap<*const Vec<(Prop, Rc<str>)>, Inheritable>,
   pub(crate) scripted: Registry,
@@ -117,8 +116,6 @@ pub(crate) struct Environment {
   pub(crate) native_theme: u32,
   pub(crate) registry: Rc<Registry>,
   pub(crate) scheme: Option<Rc<str>>,
-  // The Tailwind theme, whose variables the document node has.
-  pub(crate) theme: Option<Rc<Style>>,
   pub(crate) counter_styles: Rc<crate::css::value::counter::TreeStyles>,
   pub(crate) functions: Rc<crate::style::vars::Functions>,
 }
@@ -505,7 +502,7 @@ fn choose<'a>(
       !queries.is_empty()
     });
   }
-  let (chosen, scheme, theme) = style_cache.choose_scopes(
+  let (chosen, scheme) = style_cache.choose_scopes(
     doc,
     &walk,
     cache,
@@ -523,7 +520,6 @@ fn choose<'a>(
     fast,
     chosen,
     scheme,
-    theme,
   }
 }
 
@@ -535,7 +531,6 @@ struct Chosen<'a> {
   fast: bool,
   chosen: Vec<usize>,
   scheme: Option<Rc<str>>,
-  theme: Option<Rc<Style>>,
 }
 
 // Chooses the scopes of the page without styling it, so the `@font-face` rules of its sheets can load first.
@@ -573,7 +568,6 @@ pub(crate) fn compute_styles(
     mut fast,
     chosen,
     scheme,
-    theme,
   } = choose(doc, width, height, text_system, cache, style_cache, context);
   let partial = context.is_some_and(|context| !context.path.is_empty());
   style_cache.animating = partial || context.is_some_and(|context| !context.animated.is_empty());
@@ -682,25 +676,6 @@ pub(crate) fn compute_styles(
     style_cache.environment.scheme = scheme.clone();
     style_cache.uncache();
   }
-  let same = match (&theme, &style_cache.environment.theme) {
-    (Some(new), Some(old)) => Rc::ptr_eq(new, old) || **new == **old,
-    (new, old) => new.is_none() && old.is_none(),
-  };
-  // Only the document node takes the theme. Its children read it through their variables.
-  if !same {
-    style_cache.environment.theme = theme.clone();
-    if let Some(styled) = &mut style_cache.styled {
-      styled.environment.theme = theme.clone();
-    }
-    for scope in &mut style_cache.scopes {
-      if let Some(Some(node)) = scope.nodes.get_mut(0) {
-        node.cached = None;
-      }
-    }
-    let tag = style_cache.tags.get(doc.nodes[0].tag.as_str()).copied();
-    style_cache.values.retain(|key, _| Some(key.tag) != tag);
-    style_cache.matches.mark(0);
-  }
   let environment = style_cache.environment.clone();
   let registry = environment.registry.clone();
   let mut used: Vec<(usize, usize, usize)> = walk
@@ -788,7 +763,6 @@ pub(crate) fn compute_styles(
     shadows: &shadows,
     previous,
     registry: &registry,
-    theme,
     text_system,
     viewport: [width, height],
     scale,
@@ -984,7 +958,6 @@ fn check_incremental(
   out: &ComputedStyles,
 ) {
   style_cache.incremental += 1;
-  let seen = style_cache.tailwind.seen();
   let mut fresh = StyleCache {
     cssom: style_cache.cssom.clone(),
     constructed: style_cache.constructed.clone(),
@@ -993,7 +966,6 @@ fn check_incremental(
     scroll_states: style_cache.scroll_states.clone(),
     anchored: style_cache.anchored.clone(),
     scripted: style_cache.scripted.clone(),
-    tailwind: std::mem::take(&mut style_cache.tailwind),
     unshared: true,
     ..Default::default()
   };
@@ -1006,8 +978,6 @@ fn check_incremental(
     &mut fresh,
     context
   ));
-  style_cache.tailwind = fresh.tailwind;
-  style_cache.tailwind.keep_seen(seen);
   let groups = |a: Option<&Shadowed>, b: Option<&Shadowed>| match (a, b) {
     (Some(a), Some(b)) => {
       a.len() == b.len()

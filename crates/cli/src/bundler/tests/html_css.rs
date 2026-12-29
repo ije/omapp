@@ -265,11 +265,8 @@ fn glass_classes_work_with_nested_css_and_no_glass_import() {
       format!("<link rel='stylesheet' href='./style.css'><button class='{classes}'></button>"),
     )
     .unwrap();
-    let source = Rc::<Shared>::default().html(&path).unwrap();
-    assert_eq!(
-      linked_css(&source).contains("@import \"tailwindcss\";"),
-      tailwind
-    );
+    let source = rooted(dir.path()).html(&path).unwrap();
+    assert_eq!(linked_css(&source).contains(".px-4{"), tailwind);
     let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
       .pop()
       .unwrap();
@@ -354,7 +351,7 @@ fn unknown_classes_in_apply_fail_the_build() {
 }
 
 #[test]
-fn tailwind_import_survives_nested_css_without_a_package() {
+fn tailwind_compiles_nested_css_without_a_package() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(
     dir.path().join("base.css"),
@@ -374,13 +371,18 @@ fn tailwind_import_survives_nested_css_without_a_package() {
   .unwrap();
   let files: Rc<RefCell<BTreeSet<PathBuf>>> = Rc::default();
   let shared = Rc::new(Shared {
+    root: dir.path().canonicalize().unwrap(),
     files: Rc::clone(&files),
     ..Shared::default()
   });
   let source = shared.html(&path).unwrap();
-  assert!(linked_css(&source).contains("@import \"tailwindcss\";"));
-  assert!(!source.contains(".h-4"));
-  assert_eq!(files.borrow().len(), 2);
+  let css = linked_css(&source);
+  assert!(!css.contains("@import") && !css.contains("@theme"), "{css}");
+  assert!(css.contains(".h-4{"));
+  // `omapp dev` also watches the page, where Tailwind found the classes, and the folder for new files.
+  let root = dir.path().canonicalize().unwrap();
+  let watched = ["base.css", "style.css", "index.html", "*"].map(|name| root.join(name));
+  assert_eq!(*files.borrow(), BTreeSet::from(watched));
   let doc = omapp_runtime::bundle::page(&source);
   let style = omapp_runtime::style::styles(&doc, 800., 600.)
     .pop()
@@ -396,7 +398,7 @@ fn tailwind_import_survives_nested_css_without_a_package() {
 }
 
 #[test]
-fn tailwind_parts_keep_their_imports() {
+fn tailwind_parts_compile_alone() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(
         dir.path().join("style.css"),
@@ -409,10 +411,12 @@ fn tailwind_parts_keep_their_imports() {
     "<link rel='stylesheet' href='./style.css'><ul class='flex'></ul>",
   )
   .unwrap();
-  let source = Rc::<Shared>::default().html(&path).unwrap();
+  let source = rooted(dir.path()).html(&path).unwrap();
   let css = linked_css(&source);
-  assert!(css.contains("@import \"tailwindcss/theme.css\" layer(theme);"));
-  assert!(css.contains("@import \"tailwindcss/utilities\" layer(utilities);"));
+  assert!(
+    css.contains("@layer utilities{.flex{display:flex;}}"),
+    "{css}"
+  );
   let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()
     .unwrap();
@@ -437,10 +441,15 @@ fn tailwind_import_options_reach_imported_files() {
     "index.html",
     "<link rel='stylesheet' href='./style.css'><p class='tw:bg-brand flex'></p>",
   );
-  let source = Rc::<Shared>::default().html(&path).unwrap();
+  let source = rooted(dir.path()).html(&path).unwrap();
   let css = linked_css(&source);
-  assert!(css.contains("@import \"tailwindcss\" prefix(tw) important theme(static) layer(app);"));
-  assert!(css.contains("@theme prefix(tw)  static  {"), "{css}");
+  assert!(
+    css.contains(
+      "@layer app.utilities{.tw\\:bg-brand{background-color:var(--tw-color-brand) !important;}}"
+    ),
+    "{css}"
+  );
+  assert!(css.contains("--tw-color-red-500:"), "{css}");
   assert!(css.contains("--at: '@theme'"));
   let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()
@@ -472,7 +481,7 @@ fn referenced_tailwind_files_give_no_rules() {
       "index.html",
       "<link rel='stylesheet' href='./style.css'><p class='box on on:bg-brand off:hidden border-old p-2'></p>",
     );
-    let source = Rc::<Shared>::default().html(&path).unwrap();
+    let source = rooted(dir.path()).html(&path).unwrap();
     let css = linked_css(&source);
     assert!(!css.contains("9px"), "{css}");
     let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
@@ -1223,7 +1232,7 @@ fn referenced_legacy_variant_definitions_apply() {
     "index.html",
     "<link rel='stylesheet' href='./style.css'><p class='pin pin:hidden'></p>",
   );
-  let source = Rc::<Shared>::default().html(&path).unwrap();
+  let source = rooted(dir.path()).html(&path).unwrap();
   assert!(!linked_css(&source).contains("9px"));
   let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()

@@ -1,6 +1,7 @@
 use super::*;
 use crate::css::{
-  properties::MARGIN, properties::PADDING, properties::Registry, sheet::Edit, sheet::MediaQuery,
+  properties::MARGIN, properties::PADDING, properties::Prop, properties::Registry,
+  sheet::Declarations, sheet::Edit, sheet::MediaQuery, sheet::Rule, sheet::Stylesheet,
   sheet::declarations, sheet::declare, sheet::parser::supports_condition, value::Filter,
   value::counter::counter_text, value::grammar::fold, value::grammar::supports,
   value::grammar::syntax_matches, value::length, value::resolved::resolved,
@@ -15,9 +16,9 @@ mod cascade;
 mod containers;
 mod glass;
 mod incremental;
+mod rules;
 mod shadow;
 mod tables;
-mod tailwind;
 mod text;
 mod values;
 

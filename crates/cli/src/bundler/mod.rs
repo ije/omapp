@@ -100,6 +100,8 @@ struct Shared {
   threads: usize,
   // The platform of a cross build. Native addons must be prebuilt for it.
   cross: Option<crate::build_target::BuildTarget>,
+  // The classes that Tailwind found in the source files, by the sources of the stylesheet.
+  scans: RefCell<HashMap<tailwind::Sources, Rc<tailwind::Scan>>>,
 }
 
 struct TsConfig {
@@ -364,6 +366,54 @@ impl Shared {
         self.made_up.set(count + 1);
         format!("{fallback}{count}.{extension}")
       })
+  }
+
+  // The classes and the variables in the source files of a Tailwind stylesheet. `omapp dev` watches the files.
+  fn scan(&self, sources: &tailwind::Sources) -> Rc<tailwind::Scan> {
+    if let Some(scan) = self.scans.borrow().get(sources) {
+      return scan.clone();
+    }
+    let mut found: [rustc_hash::FxHashSet<&str>; 2] = Default::default();
+    let mut read = Vec::new();
+    for path in tailwind::files(&self.root, sources) {
+      if path.ends_with("*") {
+        self.files.borrow_mut().insert(path);
+        continue;
+      }
+      let stamp = fs::metadata(&path)
+        .ok()
+        .and_then(|file| Some((file.modified().ok()?, file.len())));
+      let cache = self.cache.as_ref().zip(stamp);
+      let cached = cache.and_then(|(cache, stamp)| {
+        let words = cache.words.borrow();
+        let (time, size, words) = words.get(&path)?;
+        ((*time, *size) == stamp).then(|| words.clone())
+      });
+      let words = cached.unwrap_or_else(|| {
+        let words = tailwind::words(&path);
+        if let Some((cache, (time, size))) = cache {
+          let entry = (time, size, words.clone());
+          cache.words.borrow_mut().insert(path.clone(), entry);
+        }
+        words
+      });
+      read.push(words);
+      self.files.borrow_mut().insert(path);
+    }
+    let mut scan = tailwind::Scan::default();
+    for words in &read {
+      for (found, list) in found.iter_mut().zip([&words.0, &words.1]) {
+        found.extend(list.iter().map(|word| &**word));
+      }
+    }
+    let [classes, vars] = found.map(|found| found.into_iter().map(Box::from).collect());
+    (scan.classes, scan.vars) = (classes, vars);
+    let scan = Rc::new(scan);
+    self
+      .scans
+      .borrow_mut()
+      .insert(sources.clone(), scan.clone());
+    scan
   }
 
   // The URL of a style sheet that a `<link>` can load at runtime. Its file in the bundle is `sheet-` and its
@@ -996,6 +1046,8 @@ pub struct Cache {
   disk: RefCell<Option<(PathBuf, u64)>>,
   // The graphs to write at the next flush, with their files.
   dirty: RefCell<HashMap<(Realm, PathBuf), PathBuf>>,
+  // The words that Tailwind found in each source file, with the time and the size of the file.
+  words: RefCell<HashMap<PathBuf, (std::time::SystemTime, u64, tailwind::Words)>>,
 }
 
 impl Drop for Cache {
@@ -2005,6 +2057,7 @@ mod emit;
 mod html;
 mod module;
 mod resolve;
+mod tailwind;
 mod visit;
 
 #[cfg(test)]

@@ -1,10 +1,28 @@
 use super::*;
 
+// The classes that the CSS build generates, in its layers.
+const UTILITIES: &str = "@layer theme,base,components,utilities;
+  @layer theme{:root,:host{--color-blue-500:oklch(62.3% 0.214 259.815);--color-white:#fff;--radius-lg:0.5rem;}}
+  @layer utilities{
+    .rounded-lg{border-radius:var(--radius-lg);}
+    .bg-white{background-color:var(--color-white);}
+    .bg-glass-blue-500{-macos-glass-tint-color:var(--color-blue-500);}
+    :where(.bg-glass-blue-500){appearance:none;background-color:transparent;border:0;}
+    :where(.bg-glass-blue-500:not(.bg-glass-clear)){-macos-glass:regular;}
+  }";
+
 #[test]
-fn glass_variants_follow_native_support_and_cached_states() {
+fn glass_media_rules_follow_native_support_and_cached_states() {
   let supported = renderer::supports_glass();
   let mut doc = Document::parse(
-    "<style>@import 'tailwindcss';</style><button class='bg-glass not-supports-bg-glass:bg-[#123456] supports-bg-glass:w-[31px] not-supports-bg-glass:w-[47px] h-[11px] md:supports-bg-glass:hover:h-[33px] md:not-supports-bg-glass:hover:h-[49px]'></button>",
+    "<style>@layer theme,base,components,utilities;@layer utilities{
+      .box{height:11px;}
+      @media not (-macos-glass){.box{width:47px;}}
+      @media not (-macos-glass){.box{background-color:#123456;}}
+      @media (-macos-glass){.box{width:31px;}}
+      @media (width >= 48rem){@media not (-macos-glass){@media (hover: hover){.box:hover{height:49px;}}}}
+      @media (width >= 48rem){@media (-macos-glass){@media (hover: hover){.box:hover{height:33px;}}}}
+    }</style><button class='bg-glass box'></button>",
   );
   let button = element(&doc, "button");
   let mut sheets = HashMap::new();
@@ -105,26 +123,59 @@ fn glass_properties_are_known_declarations() {
 }
 
 #[test]
-fn glass_tints_follow_theme_changes_and_color_utilities() {
+fn glass_tints_follow_variable_changes_and_layered_rules() {
   let mut doc = Document::parse(
     r#"<style>
-            @import 'tailwindcss';
-            @theme { --color-brand: #123456; }
-            @theme inline { --color-accent: var(--accent); }
+            @layer theme,base,components,utilities;
+            @property --tw-border-style{syntax:"*";inherits:false;initial-value:solid}
+            @layer theme{:root,:host{--color-brand:#123456;--color-white:#fff;}}
+            @layer base{button{color:inherit;}}
+            @layer utilities{
+                .appearance-auto{appearance:auto;}
+                .border-2{border-style:var(--tw-border-style);border-width:2px;}
+                .bg-white{background-color:var(--color-white);}
+                .tint-fixed{-macos-glass-tint-color:#123abc;}
+                :where(.tint-fixed){appearance:none;background-color:transparent;border:0;}
+                :where(.tint-fixed:not(.bg-glass-clear)){-macos-glass:regular;}
+                .tint-accent{-macos-glass-tint-color:var(--accent);}
+                :where(.tint-accent){appearance:none;background-color:transparent;border:0;}
+                :where(.tint-accent:not(.bg-glass-clear)){-macos-glass:regular;}
+                .tint-brand{-macos-glass-tint-color:var(--color-brand);}
+                :where(.tint-brand){appearance:none;background-color:transparent;border:0;}
+                :where(.tint-brand:not(.bg-glass-clear)){-macos-glass:regular;}
+                .tint-half{-macos-glass-tint-color:color-mix(in oklab, var(--color-brand) 50%, transparent);}
+                :where(.tint-half){appearance:none;background-color:transparent;border:0;}
+                :where(.tint-half:not(.bg-glass-clear)){-macos-glass:regular;}
+                .tint-current{-macos-glass-tint-color:color-mix(in oklab, currentcolor 50%, transparent);}
+                :where(.tint-current){appearance:none;background-color:transparent;border:0;}
+                :where(.tint-current:not(.bg-glass-clear)){-macos-glass:regular;}
+                @media (hover: hover){.hover-tint:hover{-macos-glass-tint-color:var(--color-brand);}}
+                @media (hover: hover){:where(.hover-tint:hover){appearance:none;background-color:transparent;border:0;}}
+                @media (hover: hover){:where(.hover-tint:hover:not(.bg-glass-clear)){-macos-glass:regular;}}
+            }
             .theme { --accent: #112233; color: #fedcba; }
             .theme.dark { --color-brand: #abcdef; --accent: #654321; }
-            #applied { @apply bg-glass-brand/50; }
-            #reset { @apply bg-glass-brand/50 bg-white border-2 appearance-auto; }
+            #applied {
+                -macos-glass-tint-color:color-mix(in oklab, var(--color-brand) 50%, transparent);
+                :where(&){appearance:none;background-color:transparent;border:0;}
+                :where(&:not(.bg-glass-clear)){-macos-glass:regular;}
+            }
+            #reset {
+                appearance:auto;border-style:var(--tw-border-style);border-width:2px;background-color:var(--color-white);
+                -macos-glass-tint-color:color-mix(in oklab, var(--color-brand) 50%, transparent);
+                :where(&){appearance:none;background-color:transparent;border:0;}
+                :where(&:not(.bg-glass-clear)){-macos-glass:regular;}
+            }
         </style><section class=theme>
-            <button id=brand class='bg-glass-brand'></button>
-            <button id=alpha class='bg-glass-brand/50'></button>
-            <button id=inline class='bg-glass-accent'></button>
-            <button id=current class='bg-glass-current/50'></button>
+            <button id=brand class=tint-brand></button>
+            <button id=alpha class=tint-half></button>
+            <button id=inline class=tint-accent></button>
+            <button id=current class=tint-current></button>
             <button id=applied></button>
             <button id=reset></button>
-            <button id=explicit class='bg-glass-brand bg-white border-2 appearance-auto'></button>
-            <button id=variant class='bg-glass-[#123abc] hover:bg-glass-brand'></button>
-            <button id=hoveronly class='hover:bg-glass-brand bg-glass-interactive'></button>
+            <button id=explicit class='tint-brand bg-white border-2 appearance-auto'></button>
+            <button id=variant class='tint-fixed hover-tint'></button>
+            <button id=hoveronly class='hover-tint bg-glass-interactive'></button>
             <button id=legacy class='bg-glass-blue'></button>
         </section>"#,
   );
@@ -165,15 +216,10 @@ fn glass_tints_follow_theme_changes_and_color_utilities() {
         Some(expected),
         "{selector}, dark={dark}"
       );
-      assert_eq!(
-        values.get(Prop::MACOS_GLASS),
-        cfg!(target_os = "macos").then_some("regular")
-      );
-      if cfg!(target_os = "macos") {
-        assert_eq!(values.get(Prop::BACKGROUND_COLOR), Some("transparent"));
-        assert_eq!(values.get(Prop::APPEARANCE), Some("none"));
-        assert_eq!(values.get(Prop::BORDER_TOP_WIDTH), Some("0"));
-      }
+      assert_eq!(values.get(Prop::MACOS_GLASS), Some("regular"));
+      assert_eq!(values.get(Prop::BACKGROUND_COLOR), Some("transparent"));
+      assert_eq!(values.get(Prop::APPEARANCE), Some("none"));
+      assert_eq!(values.get(Prop::BORDER_TOP_WIDTH), Some("0"));
     }
     assert!(!cached.values[element(&doc, "#legacy")].contains(Prop::MACOS_GLASS_TINT_COLOR));
     assert!(!cached.values[element(&doc, "#legacy")].contains(Prop::MACOS_GLASS));
@@ -185,21 +231,22 @@ fn glass_tints_follow_theme_changes_and_color_utilities() {
     }
     assert_eq!(
       cached.values[hoveronly].get(Prop::MACOS_GLASS),
-      (cfg!(target_os = "macos") && dark).then_some("regular")
+      dark.then_some("regular")
     );
   }
 }
 
 #[test]
-fn glass_classes_are_builtin_and_independent_of_tailwind() {
-  for imports in [
+fn glass_classes_are_builtin_and_independent_of_other_sheets() {
+  for sheets in [
     "",
-    "@import 'tailwindcss';",
-    "span{color:red}</style><style>@import 'tailwindcss';",
-    "@import 'tailwindcss';</style><style>span{color:red}",
+    UTILITIES,
+    &format!("span{{color:red}}</style><style>{UTILITIES}"),
+    &format!("{UTILITIES}</style><style>span{{color:red}}"),
   ] {
+    let tinted = !sheets.is_empty();
     let doc = Document::parse(&format!(
-      "<style>{imports}</style><button class='bg-glass bg-glass-interactive bg-glass-blue-500'><span>Save</span></button><div class=bg-glass-clear></div><button id=utility class='bg-glass bg-white rounded-lg'></button><button id=tinted class='bg-glass-blue-500 bg-glass-interactive'></button><button id=modifier class=bg-glass-interactive></button>"
+      "<style>{sheets}</style><button class='bg-glass bg-glass-interactive bg-glass-blue-500'><span>Save</span></button><div class=bg-glass-clear></div><button id=utility class='bg-glass bg-white rounded-lg'></button><button id=tinted class='bg-glass-blue-500 bg-glass-interactive'></button><button id=modifier class=bg-glass-interactive></button>"
     ));
     let values = compute_styles(
       &doc,
@@ -214,20 +261,21 @@ fn glass_classes_are_builtin_and_independent_of_tailwind() {
     let active = cfg!(target_os = "macos");
     assert_eq!(
       values[element(&doc, "#tinted")].get(Prop::MACOS_GLASS),
-      (active && imports.contains("tailwindcss")).then_some("regular")
+      tinted.then_some("regular")
     );
     assert!(!values[element(&doc, "#modifier")].contains(Prop::MACOS_GLASS));
     let button = &values[element(&doc, "button")];
-    assert_eq!(button.get(Prop::MACOS_GLASS), active.then_some("regular"));
+    assert_eq!(
+      button.get(Prop::MACOS_GLASS),
+      (active || tinted).then_some("regular")
+    );
     assert_eq!(
       button.get(Prop::MACOS_GLASS_INTERACTIVE),
       active.then_some("true")
     );
     assert_eq!(
       button.get(Prop::MACOS_GLASS_TINT_COLOR).and_then(color),
-      imports
-        .contains("tailwindcss")
-        .then(|| color("oklch(62.3% 0.214 259.815)").unwrap())
+      tinted.then(|| color("oklch(62.3% 0.214 259.815)").unwrap())
     );
     assert_eq!(
       values[element(&doc, "div")].get(Prop::MACOS_GLASS),
@@ -246,7 +294,7 @@ fn glass_classes_are_builtin_and_independent_of_tailwind() {
       assert_eq!(button.get(Prop::BORDER_TOP_WIDTH), Some("0"));
       assert_eq!(button.get(Prop::BORDER_TOP_LEFT_RADIUS).unwrap_or("0"), "0");
     }
-    if imports.contains("tailwindcss") {
+    if tinted {
       let utility = &values[element(&doc, "#utility")];
       assert_eq!(utility.get(Prop::BACKGROUND_COLOR), Some("#fff"));
       assert_eq!(utility.get(Prop::BORDER_TOP_LEFT_RADIUS), Some("0.5rem"));
@@ -256,9 +304,9 @@ fn glass_classes_are_builtin_and_independent_of_tailwind() {
 
 #[test]
 fn glass_classes_follow_cascade_and_cached_changes() {
-  let mut doc = Document::parse(
-    "<style>@import 'tailwindcss';@layer components{.component{appearance:auto;background-color:red}}#override{-macos-glass:clear;-macos-glass-tint-color:var(--tint);background-color:red}</style><button id=changing></button><button id=override class='bg-glass bg-glass-blue-500' style='--tint:#123456'></button><button id=utility class='bg-glass rounded-lg bg-white'></button><button id=component class='bg-glass component'></button>",
-  );
+  let mut doc = Document::parse(&format!(
+    "<style>{UTILITIES}@layer components{{.component{{appearance:auto;background-color:red}}}}#override{{-macos-glass:clear;-macos-glass-tint-color:var(--tint);background-color:red}}</style><button id=changing></button><button id=override class='bg-glass bg-glass-blue-500' style='--tint:#123456'></button><button id=utility class='bg-glass rounded-lg bg-white'></button><button id=component class='bg-glass component'></button>"
+  ));
   let changing = element(&doc, "#changing");
   let overridden = element(&doc, "#override");
   let utility = element(&doc, "#utility");
@@ -302,7 +350,9 @@ fn glass_classes_follow_cascade_and_cached_changes() {
     assert_eq!(cached.values, fresh.values);
     assert_eq!(
       cached.values[changing].get(Prop::MACOS_GLASS),
-      effect.filter(|_| cfg!(target_os = "macos"))
+      effect.filter(|&effect| {
+        cfg!(target_os = "macos") || effect == "regular" && class.contains("bg-glass-blue-500")
+      })
     );
     assert_eq!(
       cached.values[changing].get(Prop::MACOS_GLASS_INTERACTIVE),

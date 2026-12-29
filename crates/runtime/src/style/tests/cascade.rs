@@ -179,10 +179,9 @@ fn nested_layers_media_and_supports_keep_cascade_order() {
 fn tokenized_at_rules_keep_scope_and_accept_css_escapes() {
   let doc = Document::parse(
     r#"<style>
-                @IMPORT url(tailwindcss);
-                @THEME { --color-brand: #123456; }
+                :root,:host { --color-brand: #123456; }
                 .box/**/.active {
-                    @APPLY bg-brand p-[calc(1px_+_2px)];
+                    background-color: var(--color-brand); padding: calc(1px + 2px);
                     COLOR: red !/**/IMPORTANT;
                     @MEDIA SCREEN/**/and (MIN-WIDTH: 500px) {
                         width: 10px;

@@ -1,11 +1,11 @@
-use super::*;
-use crate::style::tailwind::tables::{
+use super::tables::{
   BACKDROP, Bare, EDGES, FILTER, MASK, ROOT, SHADOW, Spec, TEXT, TRANSFORM, Typed, find,
 };
-use crate::style::tailwind::value::{
+use super::value::{
   arbitrary, call, calls, dead, decode, direction, infer, integer, math, named_value, nest,
   quarter, shadow_color, split, statements, valid, with_alpha, zero,
 };
+use super::*;
 
 pub(super) type Branch = (Vec<String>, Vec<String>);
 
@@ -618,7 +618,7 @@ impl Config {
           None => color(spec.keys)?,
         };
         let mut body = Body::fill(spec.css, &color);
-        if root == "bg-glass" && cfg!(target_os = "macos") {
+        if root == "bg-glass" && self.glass {
           body = body
             .nest(
               &[],

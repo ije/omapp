@@ -32,17 +32,13 @@ thread_local! {
     // The CSS that parsing dropped, with the page that the thread parsed for: `PAGE`, or `u64::MAX` when unknown.
     pub(crate) static DROPPED: std::cell::RefCell<std::collections::BTreeSet<(u64, String)>> = Default::default();
     pub(crate) static PAGE: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
-    // Mistakes that Tailwind reports as errors. Every app prints them, also a packaged one.
-    pub(crate) static ERRORS: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
 }
 
 #[derive(Default)]
 struct Rules {
   parent: Option<SelectorList>,
-  top_level: bool,
   declarations_only: bool,
   descriptors: bool,
-  theme: bool,
   // In an `@scope` rule, the selector that keeps a rule in the scope, and the one of its limit.
   scope: Option<String>,
   suffix: String,
@@ -61,10 +57,7 @@ impl Stylesheet {
   pub(crate) fn parse(source: &str) -> Self {
     let mut input = Parser::new(source);
     input.set_nested_block_limit(128);
-    let mut parser = Rules {
-      top_level: true,
-      ..Rules::default()
-    };
+    let mut parser = Rules { ..Rules::default() };
     Self(
       StyleSheetParser::new(&mut input, &mut parser)
         .filter_map(|item| match item.ok()? {
@@ -130,7 +123,6 @@ impl Rules {
   }
 
   fn items(&mut self, input: &mut Parser<'_>) -> Vec<Rule> {
-    let theme = self.theme;
     let mut rules = Vec::new();
     for item in RuleBodyParser::new(input, self) {
       let declaration = match item {
@@ -139,19 +131,7 @@ impl Rules {
           continue;
         }
         Ok(Item::Declaration(declaration)) => declaration,
-        Ok(Item::Scope(..) | Item::Starting) => continue,
-        // `--color-*: initial` is no declaration for the tokenizer, so it comes as an error.
-        Err((_, source, _)) if theme => match source.split_once(':') {
-          Some((name, value))
-            if name.trim().starts_with("--")
-              && name.trim().ends_with("-*")
-              && value.trim().trim_end_matches(';').trim() == "initial" =>
-          {
-            Declaration::Property(name.trim().into(), "initial".into())
-          }
-          _ => continue,
-        },
-        Err(_) => continue,
+        Ok(Item::Scope(..) | Item::Starting) | Err(_) => continue,
       };
       if let Some(Rule::Declarations(values)) = rules.last_mut() {
         values.0.push(declaration);
@@ -244,7 +224,6 @@ impl<'i> DeclarationParser<'i> for Rules {
     }
     if !custom
       && !self.descriptors
-      && !self.theme
       && invalid(&name, value.strip_suffix(" !important").unwrap_or(&value))
     {
       DROPPED.with_borrow_mut(|dropped| {
@@ -254,7 +233,7 @@ impl<'i> DeclarationParser<'i> for Rules {
       });
       return Err(ParseError::unexpected_token());
     }
-    Ok(Item::Declaration(Declaration::Property(name, value)))
+    Ok(Item::Declaration(Declaration(name, value)))
   }
 }
 
@@ -314,7 +293,7 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
     }
     let shared = valid.get(&key[exact..]).copied();
     let result = shared.unwrap_or_else(|| {
-      !["env(", "attr(", "theme(", "--spacing(", "--alpha("]
+      !["env(", "attr("]
         .iter()
         .any(|function| plain.contains(function))
         && supports(name, plain) == Some(false)
@@ -413,36 +392,6 @@ impl<'i> AtRuleParser<'i> for Rules {
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
   ) -> Result<Item, ParseError<()>> {
-    if name.eq_ignore_ascii_case("import") && self.top_level {
-      let url = input.expect_url_or_string()?.clone();
-      let name = url.strip_suffix(".css").unwrap_or(&url);
-      if !matches!(
-        name,
-        "tailwindcss"
-          | "tailwindcss/index"
-          | "tailwindcss/preflight"
-          | "tailwindcss/theme"
-          | "tailwindcss/utilities"
-      ) {
-        return Err(ParseError::unexpected_token());
-      }
-      let options = text(input)?;
-      return Ok(Item::Rule(Rule::Tailwind(format!(
-        "import \"{name}\" {options}"
-      ))));
-    }
-    if (name.eq_ignore_ascii_case("reference") || name.eq_ignore_ascii_case("source"))
-      && self.top_level
-    {
-      let options = text(input)?;
-      let name = name.to_ascii_lowercase();
-      return Ok(Item::Rule(Rule::Tailwind(format!("{name} {options}"))));
-    }
-    if name.eq_ignore_ascii_case("tailwind") && self.parent.is_none() {
-      input.expect_ident_matching("utilities")?;
-      while input.next().is_ok() {}
-      return Ok(Item::Rule(Rule::Tailwind("tailwind utilities".into())));
-    }
     if (name.eq_ignore_ascii_case("keyframes") || name.eq_ignore_ascii_case("-webkit-keyframes"))
       && !self.declarations_only
     {
@@ -450,35 +399,7 @@ impl<'i> AtRuleParser<'i> for Rules {
       input.expect_exhausted()?;
       return Ok(Item::Rule(Rule::Keyframes(name, Vec::new())));
     }
-    let custom = name.eq_ignore_ascii_case("custom-variant") && self.top_level;
-    if custom || name.eq_ignore_ascii_case("variant") && !self.declarations_only {
-      let text = text(input)?;
-      let end = text
-        .find(|c: char| c == '(' || c.is_whitespace())
-        .unwrap_or(text.len());
-      let (name, template) = (&text[..end], text[end..].trim());
-      return Ok(Item::Rule(match template.strip_prefix('(') {
-        Some(template) if self.top_level => Rule::CustomVariant(
-          name.to_owned(),
-          template
-            .strip_suffix(')')
-            .unwrap_or(template)
-            .trim()
-            .to_owned(),
-        ),
-        _ if custom && !template.is_empty() => return Err(ParseError::unexpected_token()),
-        _ if custom => Rule::CustomVariant(text, String::new()),
-        _ => Rule::VariantBlock(text, String::new()),
-      }));
-    }
-    if name.eq_ignore_ascii_case("theme") && self.parent.is_none() {
-      return Ok(Item::Rule(Rule::Theme(text(input)?, Vec::new())));
-    }
-    if name.eq_ignore_ascii_case("property")
-      && self.parent.is_none()
-      && !self.declarations_only
-      && !self.theme
-    {
+    if name.eq_ignore_ascii_case("property") && self.parent.is_none() && !self.declarations_only {
       let name = input.expect_ident_cloned()?.to_string();
       input.expect_exhausted()?;
       if !name.starts_with("--") {
@@ -486,7 +407,7 @@ impl<'i> AtRuleParser<'i> for Rules {
       }
       return Ok(Item::Rule(Rule::Property(name, String::new(), false, None)));
     }
-    if name.eq_ignore_ascii_case("scope") && !self.declarations_only && !self.theme {
+    if name.eq_ignore_ascii_case("scope") && !self.declarations_only {
       let group = |input: &mut Parser<'i>| -> Result<String, ParseError<()>> {
         input.expect_parenthesis_block()?;
         let mut text = String::new();
@@ -503,22 +424,17 @@ impl<'i> AtRuleParser<'i> for Rules {
       input.expect_exhausted()?;
       return Ok(Item::Scope(start, end));
     }
-    if name.eq_ignore_ascii_case("starting-style") && !self.declarations_only && !self.theme {
+    if name.eq_ignore_ascii_case("starting-style") && !self.declarations_only {
       input.expect_exhausted()?;
       return Ok(Item::Starting);
     }
-    if name.eq_ignore_ascii_case("font-face")
-      && self.parent.is_none()
-      && !self.declarations_only
-      && !self.theme
-    {
+    if name.eq_ignore_ascii_case("font-face") && self.parent.is_none() && !self.declarations_only {
       input.expect_exhausted()?;
       return Ok(Item::Rule(Rule::FontFace(Declarations::default())));
     }
     if name.eq_ignore_ascii_case("counter-style")
       && self.parent.is_none()
       && !self.declarations_only
-      && !self.theme
     {
       let name = input.expect_ident()?.to_string();
       input.expect_exhausted()?;
@@ -546,10 +462,7 @@ impl<'i> AtRuleParser<'i> for Rules {
         Declarations::default(),
       )));
     }
-    if name.eq_ignore_ascii_case("position-try")
-      && self.parent.is_none()
-      && !self.declarations_only
-      && !self.theme
+    if name.eq_ignore_ascii_case("position-try") && self.parent.is_none() && !self.declarations_only
     {
       let name = input.expect_ident_cloned()?.to_string();
       input.expect_exhausted()?;
@@ -576,20 +489,6 @@ impl<'i> AtRuleParser<'i> for Rules {
         params,
         returns,
         String::new(),
-      )));
-    }
-    if name.eq_ignore_ascii_case("utility") && self.top_level {
-      let mut name = text(input)?;
-      name.retain(|c| !c.is_whitespace());
-      return Ok(Item::Rule(Rule::Utility(name, String::new())));
-    }
-    if name.eq_ignore_ascii_case("apply") && self.parse_declarations() {
-      // Class names keep adjacent tokens as written, like `py-1.5`.
-      return Ok(Item::Declaration(Declaration::Apply(
-        components(&text(input)?, ' ')
-          .into_iter()
-          .map(str::to_owned)
-          .collect(),
       )));
     }
     if name.eq_ignore_ascii_case("layer") && !self.declarations_only {
@@ -761,18 +660,6 @@ impl<'i> AtRuleParser<'i> for Rules {
       };
       return Ok(Item::Rule(Rule::Media(queries, Vec::new())));
     }
-    if name.eq_ignore_ascii_case("plugin") || name.eq_ignore_ascii_case("config") {
-      let text = text(input).unwrap_or_default();
-      ERRORS.with_borrow_mut(|errors| {
-        if errors.len() < 256 {
-          errors.insert(format!(
-            "Tailwind `@{} {text}` is not supported: omapp does not run JavaScript plugins and configs, so the rule is ignored.",
-            name.to_ascii_lowercase()
-          ));
-        }
-      });
-      return Err(ParseError::unexpected_token());
-    }
     if !name.eq_ignore_ascii_case("charset") {
       DROPPED.with_borrow_mut(|dropped| {
         if dropped.len() < 256 {
@@ -785,9 +672,8 @@ impl<'i> AtRuleParser<'i> for Rules {
 
   fn rule_without_block(&mut self, item: Item, _: &ParserState) -> Result<Item, ()> {
     match item {
-      Item::Rule(Rule::Tailwind(_)) | Item::Declaration(_) => Ok(item),
+      Item::Declaration(_) => Ok(item),
       Item::Rule(Rule::Layer(ref names, _)) if !names.is_empty() => Ok(item),
-      Item::Rule(Rule::CustomVariant(_, ref template)) if !template.is_empty() => Ok(item),
       _ => Err(()),
     }
   }
@@ -866,14 +752,6 @@ impl<'i> AtRuleParser<'i> for Rules {
       Item::Rule(Rule::Supports(condition, supported, _)) => {
         Rule::Supports(condition, supported, nested(input))
       }
-      Item::Rule(Rule::Theme(options, _)) => Rule::Theme(
-        options,
-        Rules {
-          theme: true,
-          ..Rules::default()
-        }
-        .body(input),
-      ),
       Item::Rule(Rule::PositionTry(name, _)) => Rule::PositionTry(
         name,
         Declarations::position_try(Declarations::parse_input(input, false)),
@@ -885,7 +763,8 @@ impl<'i> AtRuleParser<'i> for Rules {
       Item::Rule(Rule::Property(name, ..)) => {
         let (mut syntax, mut inherits, mut initial) = (None, None, None);
         for declaration in Declarations::parse_input(input, true).0 {
-          if let Declaration::Property(key, value) = declaration {
+          let Declaration(key, value) = declaration;
+          {
             match key.as_str() {
               "syntax" => syntax = Some(value.trim_matches(['"', '\'']).to_owned()),
               "inherits" => {
@@ -919,22 +798,6 @@ impl<'i> AtRuleParser<'i> for Rules {
         source(input, &mut body, "/**/")?;
         Rule::Function(name, params, returns, body)
       }
-      Item::Rule(Rule::Utility(name, _)) => {
-        let mut body = String::new();
-        source(input, &mut body, "/**/")?;
-        Rule::Utility(name, body)
-      }
-      // Like Tailwind, a top-level `@variant` block with `@slot` is a definition too.
-      Item::Rule(Rule::CustomVariant(name, template) | Rule::VariantBlock(name, template))
-        if template.is_empty() =>
-      {
-        let mut body = String::new();
-        source(input, &mut body, "/**/")?;
-        match self.top_level && body.contains("@slot") {
-          true => Rule::CustomVariant(name, body),
-          false => Rule::VariantBlock(name, body),
-        }
-      }
       Item::Rule(Rule::Keyframes(name, _)) => Rule::Keyframes(
         name,
         StyleSheetParser::new(input, &mut Keyframes)
@@ -953,11 +816,11 @@ impl<'i> AtRuleParser<'i> for Rules {
 
 impl<'i> RuleBodyItemParser<'i, Item, ()> for Rules {
   fn parse_declarations(&self) -> bool {
-    self.declarations_only || self.theme || self.parent.is_some()
+    self.declarations_only || self.parent.is_some()
   }
 
   fn parse_qualified(&self) -> bool {
-    !self.declarations_only && !self.theme
+    !self.declarations_only
   }
 }
 
@@ -2171,35 +2034,17 @@ mod tests {
   }
 
   #[test]
-  fn tailwind_plugins_and_configs_are_errors() {
-    ERRORS.take();
-    let sheet = Stylesheet::parse(
-      "@plugin \"@tailwindcss/typography\"; @config './tailwind.config.js'; @plugin 'x' { a: b } p{}",
-    );
-    assert_eq!(sheet.0.len(), 1);
-    let errors: Vec<_> = ERRORS.take().into_iter().collect();
-    assert_eq!(errors.len(), 3, "{errors:?}");
-    assert!(
-      errors[1].starts_with("Tailwind `@plugin \"@tailwindcss/typography\"` is not supported")
-    );
-    assert!(!DROPPED.take().iter().any(|(_, name)| name == "plugin"));
-  }
-
-  #[test]
   fn custom_properties_keep_their_text_and_reject_bad_tokens() {
     let values = Declarations::parse("--a: { b }  /* c */ d; --e: url(f g)").0;
     assert_eq!(
       values,
-      [Declaration::Property(
-        "--a".into(),
-        "{ b }  /* c */ d".into()
-      )]
+      [Declaration("--a".into(), "{ b }  /* c */ d".into())]
     );
   }
 
   #[test]
   fn hostile_style_sheets_never_panic() {
-    // Pieces of valid sheets, so the random text reaches deep into rules, at-rules, values and Tailwind.
+    // Pieces of valid sheets, so the random text reaches deep into rules, at-rules, and values.
     let pieces = [
       "a",
       "b ",
@@ -2245,12 +2090,7 @@ mod tests {
       "@page",
       "@namespace svg url(x)",
       "@starting-style",
-      "@theme",
-      "@apply",
-      "@variant dark",
-      "@custom-variant v (&:x)",
-      "@utility u",
-      "@tailwind",
+      "@unknown u (&:x)",
       "--v: ",
       "var(--v, ",
       "calc(1px + ",

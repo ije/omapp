@@ -95,7 +95,7 @@ pub(super) fn css(
     let mut pos = 0;
     let mut quote = 0;
     let mut depth = 0;
-    let mut found = None;
+    let (mut found, mut source) = (None, None);
     while pos < bytes.len() {
       let byte = bytes[pos];
       if quote != 0 {
@@ -124,7 +124,7 @@ pub(super) fn css(
           .get(..7)
           .is_some_and(|name| name.eq_ignore_ascii_case(b"@import"))
       {
-        found = Some(pos);
+        found = Some((pos, 7));
         break;
       } else if depth == 0 && byte == b'@' {
         let word = |name: &[u8]| {
@@ -135,6 +135,32 @@ pub(super) fn css(
               .get(pos + name.len())
               .is_some_and(|&next| next.is_ascii_alphanumeric() || next == b'-')
         };
+        // Tailwind's `@reference` is an import with the `reference` option.
+        if word(b"@reference") {
+          found = Some((pos, 10));
+          break;
+        }
+        // Tailwind reads the paths of `@source` from the folder of the file.
+        if word(b"@source")
+          && let Some(end) = rest[pos..].find(';')
+        {
+          let text = rest[pos + 7..pos + end].trim();
+          let (not, text) = match text.strip_prefix("not ") {
+            Some(text) => ("not ", text.trim()),
+            None => ("", text),
+          };
+          if text.len() > 2 && text.starts_with(['"', '\'']) && text.ends_with(&text[..1]) {
+            source = Some((
+              pos,
+              pos + end,
+              format!(
+                "@source {not}\"{}\"",
+                absolute(path.parent().unwrap(), &text[1..text.len() - 1])
+              ),
+            ));
+            break;
+          }
+        }
         if word(b"@plugin") || word(b"@config") {
           let end = rest[pos..]
             .find([';', '{'])
@@ -148,11 +174,17 @@ pub(super) fn css(
       }
       pos += 1;
     }
-    let Some(start) = found else {
+    if let Some((start, end, text)) = source {
+      result.push_str(&rest[..start]);
+      result.push_str(&text);
+      rest = &rest[end..];
+      continue;
+    }
+    let Some((start, length)) = found else {
       break;
     };
     result.push_str(&rest[..start]);
-    rest = &rest[start + 7..];
+    rest = &rest[start + length..];
     let end = rest.find(';').context("CSS @import needs a semicolon")?;
     let spec = rest[..end].trim();
     let (spec, options) = match spec.strip_prefix("url(") {
@@ -192,8 +224,27 @@ pub(super) fn css(
         )
       })
     {
+      // The folder of `source("…")` is from the folder of the file.
+      let mut options = options.to_owned();
+      if let Some(start) = options.find("source(")
+        && let Some(end) = options[start..].find(')')
+      {
+        let folder = options[start + 7..start + end].trim();
+        if folder.len() > 2 && folder.starts_with(['"', '\'']) {
+          let folder = absolute(path.parent().unwrap(), &folder[1..folder.len() - 1]);
+          options.replace_range(start + 7..start + end, &format!("\"{folder}\""));
+        }
+      }
       let space = if options.is_empty() { "" } else { " " };
-      let _ = write!(result, "@import \"{name}\"{space}{options};");
+      let import = format!("@import \"{name}\"{space}{options};");
+      let reference = length == 10
+        || options
+          .split_ascii_whitespace()
+          .any(|word| word == "reference");
+      result.push_str(&match reference {
+        true => configuration(&import, ""),
+        false => import,
+      });
       rest = &rest[end + 1..];
       continue;
     }
@@ -238,7 +289,7 @@ pub(super) fn css(
     };
     // Tailwind's options apply to the theme and the Tailwind imports of the file.
     let (mut theme, mut tailwind, mut media) = (String::new(), String::new(), String::new());
-    let (mut words, mut reference) = (Vec::new(), false);
+    let (mut words, mut reference) = (Vec::new(), length == 10);
     let (mut start, mut depth) = (0, 0);
     for (index, c) in options.char_indices() {
       depth += i32::from(c == '(') - i32::from(c == ')');
@@ -283,6 +334,7 @@ pub(super) fn css(
     }
     if reference {
       // A referenced file gives its theme, utilities and variants, and no rules.
+      result.push_str("@reference \"\";");
       result.push_str(&configuration(&imported, &theme));
       rest = &rest[end + 1..];
       continue;
@@ -320,16 +372,30 @@ pub(super) fn css(
     path.display()
   );
   stack.pop();
-  if stack.is_empty() {
-    let errors = omapp_runtime::style::tailwind_errors(&result);
-    ensure!(
-      errors.is_empty(),
-      "{}: {}",
-      errors.join("\n"),
-      path.display()
-    );
+  let glass = match &shared.cross {
+    Some(target) => target.platform == "macos",
+    None => cfg!(target_os = "macos"),
+  };
+  if stack.is_empty()
+    && let Some(compiled) = super::tailwind::compile(&result, glass, |sources| shared.scan(sources))
+      .map_err(|error| anyhow::anyhow!("{error}: {}", path.display()))?
+  {
+    result = compiled;
   }
   Ok(result)
+}
+
+// A path of a stylesheet from its folder, without `.` and `..` parts. It can be a glob.
+fn absolute(directory: &Path, path: &str) -> String {
+  let mut result = PathBuf::new();
+  for part in directory.join(path).components() {
+    match part {
+      std::path::Component::ParentDir => _ = result.pop(),
+      std::path::Component::CurDir => {}
+      part => result.push(part),
+    }
+  }
+  result.to_string_lossy().replace('\\', "/")
 }
 
 // The rules of a stylesheet that configure Tailwind, with the theme as a reference.

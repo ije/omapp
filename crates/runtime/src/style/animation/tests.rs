@@ -1727,9 +1727,19 @@ fn script_animations_that_set_display_show_hidden_boxes() {
 }
 
 #[test]
-fn tailwind_transform_lists_transition_smoothly() {
+fn transform_lists_from_variables_transition_smoothly() {
   let mut doc = Document::parse(
-    "<style>@import 'tailwindcss';</style><div class='transition-transform duration-1000 ease-linear rotate-x-12'></div>",
+    r#"<style>
+      @property --tw-rotate-x{syntax:"*";inherits:false;}
+      @property --tw-rotate-y{syntax:"*";inherits:false;}
+      @property --tw-rotate-z{syntax:"*";inherits:false;}
+      @property --tw-skew-x{syntax:"*";inherits:false;}
+      @property --tw-skew-y{syntax:"*";inherits:false;}
+      .rotate-x-12{--tw-rotate-x:rotateX(12deg);transform:var(--tw-rotate-x,) var(--tw-rotate-y,) var(--tw-rotate-z,) var(--tw-skew-x,) var(--tw-skew-y,);}
+      .-skew-x-6{--tw-skew-x:skewX(calc(6deg * -1));transform:var(--tw-rotate-x,) var(--tw-rotate-y,) var(--tw-rotate-z,) var(--tw-skew-x,) var(--tw-skew-y,);}
+      .skew-x-6{--tw-skew-x:skewX(6deg);transform:var(--tw-rotate-x,) var(--tw-rotate-y,) var(--tw-rotate-z,) var(--tw-skew-x,) var(--tw-skew-y,);}
+      .move{transition-property:transform, translate, scale, rotate;transition-timing-function:linear;transition-duration:1000ms;}
+    </style><div class='move rotate-x-12'></div>"#,
   );
   let div = node(&doc, "div");
   let start = Instant::now();
@@ -1737,10 +1747,9 @@ fn tailwind_transform_lists_transition_smoothly() {
   let mut motion = Motion::default();
   step(&mut motion, &doc, &computed_styles(&doc), at(0.));
   let mut transform = |class: &str, seconds: [f64; 2]| {
-    doc.nodes[div].attrs.insert(
-      "class".into(),
-      format!("transition-transform duration-1000 ease-linear {class}"),
-    );
+    doc.nodes[div]
+      .attrs
+      .insert("class".into(), format!("move {class}"));
     let styles = computed_styles(&doc);
     step(&mut motion, &doc, &styles, at(seconds[0]));
     let (animated, ..) = step(&mut motion, &doc, &styles, at(seconds[1]));

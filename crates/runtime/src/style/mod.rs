@@ -1,7 +1,5 @@
-use crate::css::selector::SelectorList;
 use crate::css::{
-  properties::Prop, properties::Style, sheet::Declaration, sheet::Declarations, sheet::Rule,
-  sheet::Stylesheet, value::color::color, value::tokens::components, value::units::Lengths,
+  properties::Style, value::color::color, value::tokens::components, value::units::Lengths,
 };
 use crate::dom::Document;
 use bbtree::unsync::BBTreeMap;
@@ -14,7 +12,6 @@ pub mod css;
 mod fonts;
 mod keyframes;
 mod page;
-pub(crate) mod tailwind;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -39,8 +36,6 @@ pub(crate) use text::{
   starts_word, stretch, styled_run, text_run, text_transform, word_break,
 };
 pub(crate) use used::{dark, drawable_canvas};
-
-pub use tailwind::errors as tailwind_errors;
 
 pub fn styles(doc: &Document, width: f32, height: f32) -> Vec<BBTreeMap<String, String>> {
   let out = compute_styles(

@@ -350,7 +350,7 @@ fn inert_nodes_and_modal_dialogs_take_no_hits_focus_or_selection() {
         check('tab skips inert and hidden nodes', () => { const order = []; for (let n = 0; n < 3; n++) { __omappDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); } return order.join() === 'fb,u,out'; });
         check('inert text is not selected', () => { getSelection().selectAllChildren($('t')); return String(getSelection()) === ''; });
         check('other text is selected', () => { getSelection().selectAllChildren($('free')); return String(getSelection()) === 'free text'; });
-        check('tailwind variant and attribute', () => $('t').matches('[inert] *') && $('wrap').inert);
+        check('inert selector and attribute', () => $('t').matches('[inert] *') && $('wrap').inert);
         "#,
   );
   let id = |name: &str| -> usize {

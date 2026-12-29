@@ -16,7 +16,7 @@ thread_local! {
     pub(crate) static UA_SHEET: Rc<Stylesheet> = Rc::new(Stylesheet::parse(ua()));
     pub(crate) static FULLSCREEN_SHEET: Rc<Stylesheet> = Rc::new(Stylesheet::parse(&format!("{}{FULLSCREEN_UA}", ua())));
     #[cfg(target_os = "macos")]
-    pub(crate) static GLASS_SHEET: Rc<Stylesheet> = Rc::new(Stylesheet::parse(include_str!("tailwind/liquid-glass.css")));
+    pub(crate) static GLASS_SHEET: Rc<Stylesheet> = Rc::new(Stylesheet::parse(include_str!("glass.css")));
 }
 
 pub(crate) const SVG: [Prop; 44] = [

@@ -1,6 +1,5 @@
-// Tables that build.rs packs. The runtime reads them through `tables::TEXT`, except the shared value
-// constants at the end.
-#![cfg_attr(not(test), allow(dead_code))]
+// The tables of the utilities. The compiler reads them through `tables::TEXT`, except the shared value constants
+// at the end.
 
 macro_rules! shadow {
     () => {

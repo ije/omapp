@@ -14,11 +14,9 @@ pub(crate) type Declared = (Prop, Rc<str>, bool, u16);
 #[derive(Clone, Debug, Default, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Declarations(pub(crate) Vec<Declaration>);
 
+// The name and the value of a declaration.
 #[derive(Clone, Debug, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
-pub(crate) enum Declaration {
-  Property(String, String),
-  Apply(Vec<String>),
-}
+pub(crate) struct Declaration(pub(crate) String, pub(crate) String);
 
 // A keyframe selector: 1 + the index of its timeline range name in `RANGES`, or 0 without one, and the offset.
 pub(crate) type Offset = (u8, f32);
@@ -47,15 +45,8 @@ pub(crate) enum Rule {
   Layer(Vec<String>, Vec<Rule>),
   Supports(String, bool, Vec<Rule>),
   Declarations(Declarations),
-  Theme(String, Vec<Rule>),
-  // A `@custom-variant` definition: a selector template, or a block with `@slot`.
-  CustomVariant(String, String),
-  // A `@variant` block: the name and the body without braces.
-  VariantBlock(String, String),
-  Utility(String, String),
   FontFace(Declarations),
   CounterStyle(String, Declarations),
-  Tailwind(String),
   Keyframes(String, Vec<(Offset, Declarations)>),
   Container(Option<String>, bool, MediaQuery, Vec<Rule>),
   Property(String, String, bool, Option<String>),
@@ -85,9 +76,7 @@ pub(crate) enum MediaQuery {
 pub(crate) fn declare(source: &str) -> Vec<[String; 3]> {
   let mut result = Vec::new();
   for declaration in Declarations::parse(source).0 {
-    let Declaration::Property(name, value) = declaration else {
-      continue;
-    };
+    let Declaration(name, value) = declaration;
     let (value, important) = match value.strip_suffix("!important") {
       Some(value) => (value.trim_end(), "important"),
       None => (value.as_str(), ""),
@@ -173,7 +162,6 @@ impl Rule {
       Self::Layer(..)
       | Self::Keyframes(..)
       | Self::Property(..)
-      | Self::Theme(..)
       | Self::Function(..)
       | Self::PositionTry(..) => false,
       Self::Style(_, children)
@@ -216,11 +204,6 @@ impl Rule {
         query.source(),
         children.iter().map(Self::source).collect::<String>()
       ),
-      Self::Theme(options, children) => format!(
-        "@theme {options}{{{}}}",
-        children.iter().map(Self::source).collect::<String>()
-      ),
-      Self::Utility(name, body) => format!("@utility {name}{{{body}}}"),
       Self::Function(name, params, returns, body) => {
         let returns = match returns.is_empty() {
           true => String::new(),
@@ -233,11 +216,6 @@ impl Rule {
       }
       Self::FontFace(values) => format!("@font-face{{{}}}", values.source()),
       Self::CounterStyle(name, values) => format!("@counter-style {name}{{{}}}", values.source()),
-      Self::VariantBlock(name, body) => format!("@variant {name}{{{body}}}"),
-      Self::CustomVariant(name, body) if body.contains("@slot") => {
-        format!("@custom-variant {name}{{{body}}}")
-      }
-      Self::CustomVariant(name, template) => format!("@custom-variant {name} ({template});"),
       Self::Property(name, syntax, inherits, initial) => format!(
         "@property {name}{{syntax:{};inherits:{inherits};{}}}",
         serde_json::to_string(syntax).unwrap_or_default(),
@@ -245,7 +223,6 @@ impl Rule {
           .as_ref()
           .map_or(String::new(), |value| format!("initial-value:{value}"))
       ),
-      Self::Tailwind(text) => format!("@{text};"),
       Self::Keyframes(name, frames) => format!(
         "@keyframes {name}{{{}}}",
         frames
@@ -307,9 +284,7 @@ impl Declarations {
   pub(crate) fn resolved(&self, inline: bool) -> Vec<Declared> {
     let mut result = Vec::new();
     for (position, declaration) in self.0.iter().enumerate() {
-      let Declaration::Property(key, value) = declaration else {
-        continue;
-      };
+      let Declaration(key, value) = declaration;
       let important = value.ends_with("!important");
       let plain = value.trim_end_matches("!important").trim();
       let mut expanded = Vec::new();
@@ -344,12 +319,9 @@ impl Declarations {
 
   /// Keeps what an `@position-try` rule takes.
   pub(crate) fn position_try(mut values: Self) -> Self {
-    values.0.retain(|declaration| match declaration {
-      Declaration::Property(name, value) => {
-        !value.ends_with("!important")
-          && Prop::find(name).is_some_and(|prop| anchor::DESCRIPTORS.contains(prop))
-      }
-      Declaration::Apply(_) => false,
+    values.0.retain(|Declaration(name, value)| {
+      !value.ends_with("!important")
+        && Prop::find(name).is_some_and(|prop| anchor::DESCRIPTORS.contains(prop))
     });
     values
   }
@@ -358,10 +330,7 @@ impl Declarations {
     self
       .0
       .iter()
-      .map(|declaration| match declaration {
-        Declaration::Property(key, value) => format!("{key}:{value};"),
-        Declaration::Apply(classes) => format!("@apply {};", classes.join(" ")),
-      })
+      .map(|Declaration(key, value)| format!("{key}:{value};"))
       .collect()
   }
 }
@@ -385,15 +354,12 @@ impl Rule {
       values
         .0
         .iter()
-        .filter_map(|declaration| {
-          let Declaration::Property(name, value) = declaration else {
-            return None;
-          };
+        .map(|Declaration(name, value)| {
           let (value, important) = match value.strip_suffix("!important") {
             Some(value) => (value.trim_end(), "important"),
             None => (value.as_str(), ""),
           };
-          Some(json!([name, value, important]))
+          json!([name, value, important])
         })
         .collect::<Vec<_>>()
     };
@@ -456,20 +422,10 @@ impl Rule {
       Self::Property(name, syntax, inherits, initial) => {
         json!(["property", name, syntax, inherits, initial])
       }
-      Self::Tailwind(text) if text.starts_with("import") => {
-        json!(["import", text.split('"').nth(1)])
-      }
       Self::Function(name, params, returns, body) => {
         json!(["function", name, params, returns, body])
       }
-      Self::Tailwind(_) | Self::CounterStyle(..) => json!(["other", self.source()]),
-      Self::Declarations(_)
-      | Self::Theme(..)
-      | Self::CustomVariant(..)
-      | Self::VariantBlock(..)
-      | Self::Utility(..) => {
-        json!(["other", self.source()])
-      }
+      Self::CounterStyle(..) | Self::Declarations(_) => json!(["other", self.source()]),
     }
   }
 }

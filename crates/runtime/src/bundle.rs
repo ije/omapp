@@ -1034,10 +1034,9 @@ mod tests {
   #[test]
   fn binary_trees_preserve_cascade_resize_and_dom_mutations() {
     let html = r#"<html><head><style id="sheet">
-            @import 'tailwindcss';
-            @theme { --color-mint-500: #123456; }
+            :root,:host { --color-mint-500: #123456; }
             .card, #card { --space: 3px; padding:var(--space); color:blue;
-                &&.active { @apply bg-mint-500; }
+                &&.active { background-color:var(--color-mint-500); }
                 @media (min-width:600px) and (min-height:200px) {
                     width:calc(50vw - 1px);
                     > .label { color:red; }
@@ -1047,7 +1046,7 @@ mod tests {
             @media print, (max-height:200px) { .label { margin:4px; } }
             @supports (display:unsupported) { #card { height:999px; } }
             [style*=height] > .label { margin-left:2px; }
-        </style></head><body><div id="card" class="card active" style="height:30px !important; @apply p-4;"><span class="label">你好 &amp; hello</span></div></body></html>"#;
+        </style></head><body><div id="card" class="card active" style="height:30px !important; padding:1rem;"><span class="label">你好 &amp; hello</span></div></body></html>"#;
     let dir = tempfile::tempdir().unwrap();
     let files = BBTreeMap::from([
       ("app.js".into(), "$omappDefine({id:0});".into()),

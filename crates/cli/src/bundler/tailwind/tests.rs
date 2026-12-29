@@ -1,41 +1,71 @@
-use super::super::{StyleCache, compute_styles};
-use crate::css::{properties::Prop, value::length};
-use crate::dom::Document;
-use std::{collections::HashMap, fmt::Write, rc::Rc};
+use super::{Scan, compile, scan::extract};
+use omapp_runtime::{
+  css::value::{color::color, length},
+  dom::Document,
+};
+use std::{fmt::Write, rc::Rc};
 
-fn computed(source: &str, hovered: Option<&str>) -> (Document, super::super::ComputedStyles) {
-  let mut doc = Document::parse(source);
-  if let Some(selector) = hovered {
-    let id = (0..doc.nodes.len())
-      .find(|&id| crate::dom::matches(&doc, id, selector))
-      .unwrap();
-    doc.nodes[id].state = crate::css::selector::HOVER;
+type Style = bbtree::unsync::BBTreeMap<String, String>;
+
+// The classes and the variables in a text, as the bundler finds them in the source files.
+fn scan(text: &str) -> Rc<Scan> {
+  let mut scan = Scan::default();
+  extract(text, &mut |word, var| match var {
+    true => scan.vars.push(word.into()),
+    false => scan.classes.push(word.into()),
+  });
+  Rc::new(scan)
+}
+
+// Liquid Glass is for macOS apps.
+const GLASS: bool = cfg!(target_os = "macos");
+
+// The CSS that Tailwind makes for a stylesheet in a project whose source files hold `text`.
+fn css(author: &str, text: &str) -> String {
+  (compile(author, GLASS, |_| scan(text)).unwrap()).unwrap_or_else(|| author.to_owned())
+}
+
+// The mistakes that Tailwind reports for a stylesheet.
+fn errors(author: &str, text: &str) -> Vec<String> {
+  match compile(author, GLASS, |_| scan(text)) {
+    Ok(_) => Vec::new(),
+    Err(errors) => errors.lines().map(str::to_owned).collect(),
   }
-  let styles = compute_styles(
-    &doc,
-    800.,
-    600.,
-    None,
-    &mut HashMap::new(),
-    &mut StyleCache::default(),
-    None,
-  );
+}
+
+// Styles a page like the bundler: Tailwind compiles each `<style>` with the classes of the page.
+fn computed(source: &str) -> (Document, Vec<Style>) {
+  let mut page = String::new();
+  let mut rest = source;
+  while let Some(start) = rest.find("<style>") {
+    let end = rest[start..]
+      .find("</style>")
+      .map_or(rest.len(), |end| start + end);
+    page.push_str(&rest[..start + 7]);
+    page.push_str(&css(&rest[start + 7..end], source));
+    rest = &rest[end..];
+  }
+  page.push_str(rest);
+  let doc = Document::parse(&page);
+  let styles = omapp_runtime::style::styles(&doc, 800., 600.);
   (doc, styles)
 }
 
 fn id(doc: &Document, selector: &str) -> usize {
   (0..doc.nodes.len())
-    .find(|&id| crate::dom::matches(doc, id, selector))
+    .find(|&id| omapp_runtime::dom::matches(doc, id, selector))
     .unwrap()
 }
 
+fn px(value: &str) -> f32 {
+  length(value, 0., 16., 800., 600.)
+}
+
+// The rules of each class, as Tailwind writes them for a stylesheet with the theme, the utilities and `author`.
 fn generated(author: &str, classes: &[&str]) -> Vec<String> {
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(&format!(
-    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';{author}"
-  )))];
-  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
-  let config = compiler.0.last().unwrap();
+  let source = format!("@import 'tailwindcss/theme';@import 'tailwindcss/utilities';{author}");
+  let source = super::uncomment(&source);
+  let config = super::Config::new(&super::statements(&source), GLASS).unwrap();
   classes
     .iter()
     .map(|class| {
@@ -62,129 +92,6 @@ fn generated(author: &str, classes: &[&str]) -> Vec<String> {
     .collect()
 }
 
-#[test]
-fn changed_sheets_reuse_the_rules_they_keep() {
-  let mut compiler = super::Compiler::default();
-  let (doc, walk) = (Document::parse(""), Default::default());
-  let theme = Rc::new(super::Stylesheet::parse("@import 'tailwindcss';"));
-  let author = Rc::new(super::Stylesheet::parse(".a{@apply p-1}.b{color:red}"));
-  let mut sheets = vec![theme.clone(), author.clone()];
-  compiler.update(&mut sheets, &doc, &walk);
-  let before = sheets.last().unwrap().clone();
-  assert!(!Rc::ptr_eq(&before, &author));
-  // Like a script that inserts a rule: the old rules stay, in a new sheet.
-  let mut rules = author.0.clone();
-  rules.extend(super::Stylesheet::parse(".c{@apply m-1}").0);
-  let mut sheets = vec![theme, Rc::new(super::Stylesheet(rules))];
-  compiler.update(&mut sheets, &doc, &walk);
-  let after = sheets.last().unwrap();
-  assert_eq!(after.0.len(), 3);
-  for (old, new) in before.0.iter().zip(&after.0) {
-    assert!(Rc::ptr_eq(old, new));
-  }
-  assert!(
-    after.0[2].source().contains("margin"),
-    "{}",
-    after.0[2].source()
-  );
-}
-
-// Writes the compiled classes of the file `TW_LIST` to `TW_OUT`, in the order of their rules.
-#[test]
-#[ignore]
-fn dump() {
-  let read = |name: &str| std::fs::read_to_string(std::env::var(name).unwrap()).unwrap();
-  let (list, author) = (read("TW_LIST"), read("TW_CSS"));
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(&author))];
-  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
-  let config = compiler.0.last().unwrap();
-  let start = std::time::Instant::now();
-  let compiled: Vec<_> = list
-    .lines()
-    .filter_map(|class| config.compile(class, &super::value::escape(class), config.important))
-    .collect();
-  println!("{} classes in {:?}", compiled.len(), start.elapsed());
-  let mut parts: Vec<_> = compiled
-    .into_iter()
-    .flat_map(super::Compiled::parts)
-    .collect();
-  parts.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-  let classes: Vec<_> = parts
-    .iter()
-    .map(|(sort, rules)| [sort.name.clone(), super::css(rules)])
-    .collect();
-  let names = list.lines().collect::<Vec<_>>().join(" ");
-  let names = names.replace('&', "&amp;").replace('"', "&quot;");
-  let doc = Document::parse(&format!("<p class=\"{names}\">"));
-  let mut walk = crate::dom::Walk::default();
-  walk.update(&doc, &Default::default(), None);
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(&author))];
-  super::Compiler::default().update(&mut sheets, &doc, &walk);
-  // Nested style rules keep their resolved selectors, or `&` for the parent, so they go out flat.
-  fn flat(rule: &super::Rule, parent: &str, at: &str, out: &mut String) {
-    use super::Rule;
-    let (head, children) = match rule {
-      Rule::Style(selectors, children) => {
-        let list: Vec<_> = selectors.iter().map(|selector| selector.source()).collect();
-        let outer = match parent.contains(',') {
-          true => format!(":is({parent})"),
-          false => parent.to_owned(),
-        };
-        let mut head = String::new();
-        for char in list.join(",").chars() {
-          match char == '&' && !parent.is_empty() && !head.ends_with('\\') {
-            true => head.push_str(&outer),
-            false => head.push(char),
-          }
-        }
-        (head, children)
-      }
-      Rule::Media(queries, children) => {
-        let list: Vec<_> = queries.iter().map(|query| query.source()).collect();
-        (format!("@media {}", list.join(",")), children)
-      }
-      Rule::Supports(condition, _, children) => (format!("@supports {condition}"), children),
-      Rule::Layer(names, children) if !children.is_empty() => {
-        (format!("@layer {}", names.join(",")), children)
-      }
-      _ => {
-        return write!(
-          out,
-          "{at}{}{}",
-          rule.source(),
-          "}".repeat(at.matches('{').count())
-        )
-        .unwrap();
-      }
-    };
-    let close = "}".repeat(at.matches('{').count());
-    let (parent, inner) = match rule {
-      Rule::Style(..) => (head.as_str(), at.to_owned()),
-      _ => (parent, format!("{at}{head}{{")),
-    };
-    for child in children {
-      match (child, rule) {
-        (Rule::Declarations(..), Rule::Style(..)) => {
-          write!(out, "{at}{head}{{{}}}{close}", child.source()).unwrap()
-        }
-        (Rule::Declarations(..), _) => {
-          write!(out, "{at}{head}{{{parent}{{{}}}}}{close}", child.source()).unwrap()
-        }
-        _ => flat(child, parent, &inner, out),
-      }
-    }
-  }
-  let mut page = String::new();
-  for rule in sheets.iter().flat_map(|sheet| &sheet.0) {
-    if matches!(**rule, super::Rule::Layer(..)) || !super::configures(rule) {
-      flat(rule, "", "", &mut page);
-    }
-  }
-  let out = serde_json::json!({ "classes": classes, "css": page });
-  std::fs::write(std::env::var("TW_OUT").unwrap(), out.to_string()).unwrap();
-}
-
 fn assert_generated(author: &str, expected: &[(&str, impl AsRef<str>)]) {
   let classes: Vec<_> = expected.iter().map(|(class, _)| *class).collect();
   for ((class, css), actual) in expected.iter().zip(generated(author, &classes)) {
@@ -192,9 +99,48 @@ fn assert_generated(author: &str, expected: &[(&str, impl AsRef<str>)]) {
   }
 }
 
+// Prints the CSS of the stylesheet in the file `TW_CSS` for the source text in the file `TW_TEXT`.
+#[test]
+#[ignore]
+fn print() {
+  let read = |name: &str| std::fs::read_to_string(std::env::var(name).unwrap()).unwrap();
+  println!("{}", css(&read("TW_CSS"), &read("TW_TEXT")));
+}
+
+#[test]
+fn stylesheets_compile_with_the_classes_of_the_sources() {
+  let out = css(
+    "@import 'tailwindcss/theme' layer(theme);@import 'tailwindcss/utilities' layer(utilities);\
+     .a{@apply p-2 hover:m-1}",
+    "<p class='flex md:p-4 hover:underline w-[10px] bg-(--x) nope'>",
+  );
+  assert_eq!(
+    out,
+    "@layer properties;@layer theme,base,components,utilities;\
+     @layer theme{:root,:host{--spacing:0.25rem;}}@layer utilities{.flex{display:flex;}\
+     .w-\\[10px\\]{width:10px;}.bg-\\(--x\\){background-color:var(--x);}\
+     @media (hover: hover){.hover\\:underline:hover{text-decoration-line:underline;}}\
+     @media (width >= 48rem){.md\\:p-4{padding:calc(var(--spacing) * 4);}}}\
+     .a{padding:calc(var(--spacing) * 2);@media (hover: hover){&:hover{margin:var(--spacing);}}}"
+  );
+  let (doc, styles) = computed(
+    "<style>@import 'tailwindcss';.a{@apply p-2 hover:m-1}</style><p class='flex text-red-500 a'>x</p>",
+  );
+  let p = &styles[id(&doc, "p")];
+  assert_eq!(p["display"], "flex");
+  assert_eq!(px(&p["padding-left"]), 8.);
+  assert_eq!(p["color"], "oklch(63.7% 0.237 25.331)");
+  assert_eq!(
+    errors("@import 'tailwindcss';.a{@apply nope}", ""),
+    ["Cannot apply unknown utility class `nope`"]
+  );
+  // A stylesheet without Tailwind stays as it is.
+  assert_eq!(css(".a{@apply nope}", ""), ".a{@apply nope}");
+}
+
 fn glass_css(selector: &str, color: &str, media: Option<&str>) -> String {
   let mut rules = vec![format!("{selector}{{-macos-glass-tint-color:{color};}}")];
-  if cfg!(target_os = "macos") {
+  if GLASS {
     rules.extend([
       format!(":where({selector}){{appearance:none;background-color:transparent;border:0;}}"),
       format!(":where({selector}:not(.bg-glass-clear)){{-macos-glass:regular;}}"),
@@ -216,29 +162,18 @@ fn custom_utility_bodies_with_strings_and_unicode_do_not_panic() {
         @utility tab-* { font-family: \")\" --value( \"(\" ) é; tab-size: --value(integer); }
         @utility open-* { content: --value(; }</style>
         <body><p class='tab-7 open-1'>a</p></body></html>",
-    None,
   );
-  let p = &styles.values[id(&doc, "p")];
+  let p = &styles[id(&doc, "p")];
   assert_eq!(&p["tab-size"], "7");
   assert_eq!(
-    p.get(Prop::FONT_FAMILY).map(|f| f.contains("--value")),
+    p.get("font-family").map(|f| f.contains("--value")),
     Some(false)
   );
 }
 
 #[test]
 fn apply_mistakes_and_limits_are_errors() {
-  let errors = |css: &str, classes: &str| {
-    crate::css::sheet::parser::ERRORS.take();
-    computed(
-      &format!("<style>@import 'tailwindcss';{css}</style><p class='{classes}'></p>"),
-      None,
-    );
-    crate::css::sheet::parser::ERRORS
-      .take()
-      .into_iter()
-      .collect::<Vec<_>>()
-  };
+  let errors = |css: &str, classes: &str| errors(&format!("@import 'tailwindcss';{css}"), classes);
   assert_eq!(
     errors(".a { @apply p-2 nope; }", "p-2"),
     ["Cannot apply unknown utility class `nope`"]
@@ -251,23 +186,26 @@ fn apply_mistakes_and_limits_are_errors() {
     errors("@utility c { color: red; @apply c; }", "c"),
     ["You cannot `@apply` the `c` utility here because it creates a circular dependency."]
   );
+  // A scanned word past the limits is skipped, because it is often not a class.
   let deep = "hover:".repeat(17) + "p-2";
+  assert!(errors("", &deep).is_empty());
+  assert!(!css("@import 'tailwindcss';", &deep).contains(":hover"));
   assert_eq!(
-    errors("", &deep),
+    errors(&format!(".a {{ @apply {deep}; }}"), ""),
     [format!(
-      "Tailwind class `{deep}` is ignored: its CSS is past the size limits."
+      "Tailwind `@apply {deep}` is ignored: its CSS is past the size limits."
     )]
   );
   let parts: String = (0..70)
     .map(|i| format!("@utility v{i} {{ --v: {}; }}", "x".repeat(1000)))
     .collect();
   let names: Vec<_> = (0..70).map(|i| format!("v{i}")).collect();
+  let big = format!("{parts} @utility big {{ @apply {}; }}", names.join(" "));
+  assert!(errors(&big, "big").is_empty());
+  assert!(!css(&format!("@import 'tailwindcss';{big}"), "big").contains(".big{"));
   assert_eq!(
-    errors(
-      &format!("{parts} @utility big {{ @apply {}; }}", names.join(" ")),
-      "big"
-    ),
-    ["Tailwind class `big` is ignored: its CSS is past the size limits."]
+    errors(&format!("{big} .a {{ @apply big; }}"), ""),
+    ["Tailwind `@apply big` is ignored: its CSS is past the size limits."]
   );
   assert!(errors(".a { @apply p-2 hover:m-1; }", "p-2 m-1 hover:p-3").is_empty());
 }
@@ -387,17 +325,23 @@ fn hostile_candidates_never_panic() {
   let mut count = 0;
   for css in generated(author, &classes) {
     count += usize::from(!css.is_empty());
-    let sheet = super::Stylesheet::parse(&format!("{css}.sentinel{{color:red}}"));
-    assert!(
-      sheet
-        .0
-        .last()
-        .is_some_and(|rule| rule.source() == ".sentinel{color:red;}"),
+    // The engine still reads the rule behind each class.
+    let doc = Document::parse(&format!(
+      "<style>{css}.sentinel{{color:red}}</style><p class=sentinel></p>"
+    ));
+    let styles = omapp_runtime::style::styles(&doc, 800., 600.);
+    assert_eq!(
+      styles[id(&doc, "p")].get("color").map(String::as_str),
+      Some("red"),
       "{css}"
     );
   }
   assert!(count > 100);
-  let mut html = format!("<html><style>@import 'tailwindcss';{author}</style><body>");
+  let css = css(
+    &format!("@import 'tailwindcss';{author}"),
+    &format!("{} pl-[29px] text-[rgb(0,0,255)]", classes.join(" ")),
+  );
+  let mut html = format!("<html><style>{css}</style><body>");
   for class in &classes {
     let _ = write!(
       html,
@@ -409,9 +353,10 @@ fn hostile_candidates_never_panic() {
     );
   }
   html.push_str("<b class='pl-[29px] text-[rgb(0,0,255)]'></b></body></html>");
-  let (doc, styles) = computed(&html, None);
-  let b = &styles.values[id(&doc, "b")];
-  assert_eq!(length(&b["padding-left"], 0., 16., 800., 600.), 29.);
+  let doc = Document::parse(&html);
+  let styles = omapp_runtime::style::styles(&doc, 800., 600.);
+  let b = &styles[id(&doc, "b")];
+  assert_eq!(px(&b["padding-left"]), 29.);
   assert_eq!(&b["color"], "rgb(0,0,255)");
 }
 
@@ -471,13 +416,11 @@ fn old_start_and_end_fractions_have_no_spaces() {
 
 #[test]
 fn core_and_custom_rules_of_a_class_sort_apart() {
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(
+  let config = super::Config::new(&super::statements(
     "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';
       @utility delay-* { animation-delay: calc(--value(integer) * 1ms); animation-delay: --value([*]); }",
-  ))];
-  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
-  let config = compiler.0.last().unwrap();
+  ), GLASS)
+  .unwrap();
   let mut parts: Vec<_> = ["delay-150", "delay-(--d)", "delay-75"]
     .iter()
     .flat_map(|class| {
@@ -585,26 +528,14 @@ fn invalid_arbitrary_values_stay_out_of_the_sheet() {
     "bg-[url(]",
     "[color:red;padding-left:11px]",
   ] {
-    let (doc, styles) = computed(
-      &format!(
-        "<html><style>@import 'tailwindcss';</style><body><a class='{bad}'></a><b class='pl-[29px] text-[rgb(0,0,255)] p-4'></b></body></html>"
-      ),
-      None,
-    );
-    let b = &styles.values[id(&doc, "b")];
-    assert_eq!(length(&b["padding-left"], 0., 16., 800., 600.), 29.);
-    assert_eq!(length(&b["padding-top"], 0., 16., 800., 600.), 16.);
+    let (doc, styles) = computed(&format!(
+      "<html><style>@import 'tailwindcss';</style><body><a class='{bad}'></a><b class='pl-[29px] text-[rgb(0,0,255)] p-4'></b></body></html>"
+    ));
+    let b = &styles[id(&doc, "b")];
+    assert_eq!(px(&b["padding-left"]), 29.);
+    assert_eq!(px(&b["padding-top"]), 16.);
     assert_eq!(&b["color"], "rgb(0,0,255)");
-    assert_eq!(
-      length(
-        &styles.values[id(&doc, "a")]["padding-left"],
-        0.,
-        16.,
-        800.,
-        600.
-      ),
-      0.
-    );
+    assert_eq!(px(&styles[id(&doc, "a")]["padding-left"]), 0.);
   }
 }
 
@@ -661,309 +592,10 @@ fn css_variable_shorthand_works_for_values_hints_and_modifiers() {
   );
   let (doc, styles) = computed(
     "<html><style>@import 'tailwindcss';</style><body><div style='--w: 77px; --brand: #123456' class='w-(--w) bg-(--brand)'></div></body></html>",
-    None,
   );
-  let div = &styles.values[id(&doc, "div")];
-  assert_eq!(length(&div["width"], 0., 16., 800., 600.), 77.);
+  let div = &styles[id(&doc, "div")];
+  assert_eq!(px(&div["width"]), 77.);
   assert_eq!(&div["background-color"], "#123456");
-}
-
-#[test]
-fn new_classes_join_the_scope_in_tailwind_order() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><p class='px-2'>a</p><b class='pt-1'>b</b></body></html>",
-  );
-  let mut cache = StyleCache::default();
-  let mut sheets = HashMap::new();
-  let mut pass = |doc: &Document| {
-    let styles = compute_styles(doc, 800., 600., None, &mut sheets, &mut cache, None);
-    cache.finish();
-    styles
-  };
-  pass(&doc);
-  let p = id(&doc, "p");
-  let b = id(&doc, "b");
-  doc.nodes[p].attrs.set("class", "px-2 p-4 hover:p-8");
-  let styles = pass(&doc);
-  let left = |styles: &super::super::ComputedStyles, node: usize| {
-    length(&styles.values[node]["padding-left"], 0., 16., 800., 600.)
-  };
-  assert_eq!(left(&styles, p), 8.);
-  assert_eq!(
-    length(&styles.values[p]["padding-top"], 0., 16., 800., 600.),
-    16.
-  );
-  doc.nodes[b].attrs.set("class", "pt-1 p-[3px]");
-  let styles = pass(&doc);
-  assert_eq!(
-    length(&styles.values[b]["padding-top"], 0., 16., 800., 600.),
-    4.
-  );
-  assert_eq!(left(&styles, b), 3.);
-  assert_eq!(left(&styles, p), 8.);
-}
-
-#[cfg(debug_assertions)]
-// Styles `doc` from the last pass, and gives the number of passes that started from the last one.
-fn restyle(
-  doc: &Document,
-  cache: &mut StyleCache,
-  last: &mut Option<Rc<super::super::ComputedStyles>>,
-) -> u64 {
-  let context = super::super::StyleContext {
-    previous: last.take(),
-    ..Default::default()
-  };
-  let styles = compute_styles(
-    doc,
-    800.,
-    600.,
-    None,
-    &mut HashMap::new(),
-    cache,
-    Some(&context),
-  );
-  cache.finish();
-  *last = Some(Rc::new(styles));
-  cache.incremental
-}
-
-#[test]
-#[cfg(debug_assertions)]
-fn classes_added_one_by_one_at_one_place_keep_the_scope() {
-  let others: String = (0..150)
-    .map(|i| format!("<i class='m-{i} p-{i}'></i>"))
-    .collect();
-  let mut doc = Document::parse(&format!(
-    "<html><style>@import 'tailwindcss';</style><body>{others}<p></p></body></html>"
-  ));
-  let (mut cache, mut last) = (StyleCache::default(), None);
-  restyle(&doc, &mut cache, &mut last);
-  let p = id(&doc, "p");
-  // `w-screen` comes after all `w-[…]` classes in Tailwind's order, so it wins over them.
-  let mut classes = String::from("w-screen");
-  doc.nodes[p].attrs.set("class", &classes);
-  restyle(&doc, &mut cache, &mut last);
-  let base = restyle(&doc, &mut cache, &mut last);
-  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
-  for (step, width) in (1..=60).chain((200..240).rev()).enumerate() {
-    let _ = write!(classes, " w-[{width}px]");
-    doc.nodes[p].attrs.set("class", &classes);
-    let fast = restyle(&doc, &mut cache, &mut last) - base;
-    let styles = last.as_ref().unwrap();
-    assert_eq!(
-      length(&styles.values[p]["width"], 0., 16., 800., 600.),
-      800.
-    );
-    assert_eq!(fast, step as u64 + 1, "a full pass at step {step}");
-  }
-  assert_eq!(
-    cache
-      .scopes
-      .iter()
-      .map(|scope| scope.id)
-      .collect::<Vec<_>>(),
-    scopes
-  );
-}
-
-#[test]
-#[cfg(debug_assertions)]
-fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><b style='animation:spin 1s'></b><p></p></body></html>",
-  );
-  let (mut cache, mut last) = (StyleCache::default(), None);
-  restyle(&doc, &mut cache, &mut last);
-  let [p, b] = ["p", "b"].map(|tag| id(&doc, tag));
-  assert!(last.as_ref().unwrap().extras(b).animations.is_none());
-  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
-  let mut classes = String::new();
-  let mut full = Vec::new();
-  for class in [
-    "shadow",
-    "translate-x-2",
-    "ring",
-    "animate-spin",
-    "inset-ring",
-    "bg-red-500",
-    "text-sky-700",
-  ] {
-    classes = format!("{classes} {class}");
-    doc.nodes[p].attrs.set("class", &classes);
-    let before = cache.incremental;
-    restyle(&doc, &mut cache, &mut last);
-    if cache.incremental == before {
-      full.push(class);
-    }
-    assert_eq!(
-      cache
-        .scopes
-        .iter()
-        .map(|scope| scope.id)
-        .collect::<Vec<_>>(),
-      scopes,
-      "{class}"
-    );
-  }
-  assert!(full.is_empty(), "{full:?}");
-  let styles = last.as_ref().unwrap();
-  let p = &styles.values[p];
-  assert_eq!(&p["background-color"], "oklch(63.7% 0.237 25.331)");
-  let shadow = &p["box-shadow"];
-  assert!(
-    shadow.contains("inset 0 0 0 1px") && shadow.contains("0 0 0 calc(1px + 0px)"),
-    "{shadow}"
-  );
-  assert_eq!(&p["translate"], "calc(0.25rem * 2) 0");
-  assert!(p["animation"].contains("spin"), "{}", &p["animation"]);
-  // A node whose animation named the keyframes before they came takes them.
-  assert!(styles.extras(b).animations.is_some());
-}
-
-#[test]
-#[cfg(debug_assertions)]
-fn child_and_descendant_variants_go_without_a_full_pass() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><ul><li><b></b></li><li></li></ul><p><b></b></p></body></html>",
-  );
-  let (mut cache, mut last) = (StyleCache::default(), None);
-  restyle(&doc, &mut cache, &mut last);
-  let [ul, li, p] = ["ul", "li", "p"].map(|tag| id(&doc, tag));
-  let b = doc.nodes[li].children[0];
-  let mut full = Vec::new();
-  for (node, class) in [(ul, "*:p-2"), (ul, "*:p-2 **:m-3"), (p, "*:[b]:m-1")] {
-    doc.nodes[node].attrs.set("class", class);
-    let before = cache.incremental;
-    restyle(&doc, &mut cache, &mut last);
-    if cache.incremental == before {
-      full.push(class);
-    }
-  }
-  assert!(full.is_empty(), "{full:?}");
-  let styles = last.as_ref().unwrap();
-  assert_eq!(&styles.values[li]["padding-top"], "calc(0.25rem * 2)");
-  assert_eq!(&styles.values[b]["margin-top"], "calc(0.25rem * 3)");
-  assert_eq!(
-    &styles.values[doc.nodes[p].children[0]]["margin-top"],
-    "0.25rem"
-  );
-}
-
-// Run with `--release --ignored --nocapture`: the time of a pass that compiles a new class, against a pass that
-// takes a class that is compiled already.
-#[test]
-#[ignore]
-fn bench_first_compile_of_a_class() {
-  let others: String = (0..300)
-    .map(|i| format!("<i class='p-{}'></i>", i % 12))
-    .collect();
-  let mut doc = Document::parse(&format!(
-    "<html><style>@import 'tailwindcss';</style><body>{others}<p></p></body></html>"
-  ));
-  let p = id(&doc, "p");
-  let (mut cache, mut sheets, mut last) = (StyleCache::default(), HashMap::new(), None);
-  let mut pass = |doc: &Document| {
-    let context = super::super::StyleContext {
-      previous: last.take(),
-      ..Default::default()
-    };
-    let at = std::time::Instant::now();
-    let styles = compute_styles(
-      doc,
-      800.,
-      600.,
-      None,
-      &mut sheets,
-      &mut cache,
-      Some(&context),
-    );
-    cache.finish();
-    last = Some(Rc::new(styles));
-    at.elapsed().as_secs_f64() * 1e6
-  };
-  pass(&doc);
-  let (mut new, mut known) = (0., 0.);
-  for i in 0..1000 {
-    for (class, total) in [
-      (format!("w-[{}px]", 1000 + i), &mut new),
-      ("w-4".into(), &mut known),
-    ] {
-      doc.nodes[p].attrs.set("class", &class);
-      *total += pass(&doc);
-    }
-  }
-  println!(
-    "one new class {:.1} us, one known class {:.1} us",
-    new / 1000.,
-    known / 1000.
-  );
-  // 200 new classes in one pass, against 200 known ones.
-  let nodes: Vec<usize> = (0..doc.nodes.len())
-    .filter(|&id| doc.nodes[id].tag == "i")
-    .take(200)
-    .collect();
-  let (mut new, mut known) = (0., 0.);
-  for round in 0..20 {
-    for (at, &node) in nodes.iter().enumerate() {
-      doc.nodes[node]
-        .attrs
-        .set("class", &format!("h-[{}px]", 5000 + round * 200 + at));
-    }
-    new += pass(&doc);
-    for &node in &nodes {
-      doc.nodes[node].attrs.set("class", "h-4");
-    }
-    known += pass(&doc);
-  }
-  println!(
-    "200 new classes {:.1} us, 200 known classes {:.1} us",
-    new / 20.,
-    known / 20.
-  );
-}
-
-#[test]
-#[cfg(debug_assertions)]
-fn classes_that_no_node_holds_go_without_a_full_pass() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><i class='m-1 w-[7px]'></i><p></p></body></html>",
-  );
-  let (mut cache, mut last) = (StyleCache::default(), None);
-  restyle(&doc, &mut cache, &mut last);
-  let [p, i] = ["p", "i"].map(|tag| id(&doc, tag));
-  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
-  let base = cache.incremental;
-  for step in 1..=1200 {
-    doc.nodes[p]
-      .attrs
-      .set("class", &format!("w-[{step}px] m-1"));
-    let fast = restyle(&doc, &mut cache, &mut last) - base;
-    let styles = last.as_ref().unwrap();
-    assert_eq!(
-      length(&styles.values[p]["width"], 0., 16., 800., 600.),
-      step as f32
-    );
-    assert_eq!(fast, step, "a full pass at step {step}");
-  }
-  let config = cache.tailwind.0.last().unwrap();
-  assert!(config.sorted.len() < 1100 && config.classes.len() < 1100);
-  assert!(
-    config
-      .sorted
-      .iter()
-      .any(|(sort, ..)| sort.name == "w-[7px]")
-  );
-  assert_eq!(
-    cache
-      .scopes
-      .iter()
-      .map(|scope| scope.id)
-      .collect::<Vec<_>>(),
-    scopes
-  );
-  let styles = last.as_ref().unwrap();
-  assert_eq!(length(&styles.values[i]["width"], 0., 16., 800., 600.), 7.);
 }
 
 #[test]
@@ -981,10 +613,7 @@ fn utilities_of_many_properties_sort_like_tailwind() {
     peer-checked:flex placeholder:text-gray-400 first:mt-0 hover:bg-red-600 focus:ring-2 motion-safe:transition \
     max-md:hidden sm:p-4 md:flex lg:grid-cols-3 dark:bg-black print:hidden";
   let expected: Vec<_> = expected.split_ascii_whitespace().collect();
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse("@import 'tailwindcss';"))];
-  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
-  let config = compiler.0.last().unwrap();
+  let config = super::Config::new(&super::statements("@import 'tailwindcss';"), GLASS).unwrap();
   let mut seed = 3u64;
   let mut sorts: Vec<_> = (expected.iter().rev())
     .map(|class| {
@@ -1011,39 +640,12 @@ fn utilities_of_many_properties_sort_like_tailwind() {
 }
 
 #[test]
-fn new_classes_restyle_their_holders_and_the_nodes_their_rules_reach() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><p class='px-2'>a</p><b>b<i>c</i></b></body></html>",
-  );
-  let mut cache = StyleCache::default();
-  let mut sheets = HashMap::new();
-  let mut pass = |doc: &Document| {
-    let styles = compute_styles(doc, 800., 600., None, &mut sheets, &mut cache, None);
-    cache.finish();
-    styles
-  };
-  pass(&doc);
-  let [p, b, i] = ["p", "b", "i"].map(|tag| id(&doc, tag));
-  let top = |styles: &super::super::ComputedStyles, node: usize| {
-    (styles.values[node].get(Prop::PADDING_TOP)).map(|value| length(value, 0., 16., 800., 600.))
-  };
-  doc.nodes[p].attrs.set("class", "px-2 pt-4");
-  let styles = pass(&doc);
-  assert_eq!(top(&styles, p), Some(16.));
-  // The rule of `[&_i]:pt-2` is keyed by the tag of its subject, which doesn't hold the class.
-  doc.nodes[b].attrs.set("class", "[&_i]:pt-2");
-  let styles = pass(&doc);
-  assert_eq!((top(&styles, b), top(&styles, i)), (Some(0.), Some(8.)));
-}
-
-#[test]
 fn utilities_and_variants_sort_like_tailwind() {
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(
-    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';",
-  ))];
-  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
-  let config = compiler.0.last().unwrap();
+  let config = super::Config::new(
+    &super::statements("@import 'tailwindcss/theme';@import 'tailwindcss/utilities';"),
+    GLASS,
+  )
+  .unwrap();
   for chain in [
     "z-9 z-10",
     "p-2 p-10",
@@ -1074,53 +676,26 @@ fn utilities_and_variants_sort_like_tailwind() {
 }
 
 #[test]
-fn configs_are_kept_per_theme() {
-  let document = Rc::new(super::Stylesheet::parse(
-    "@import 'tailwindcss'; @theme { --color-brand: #123456; }",
-  ));
-  let shadow = Rc::new(super::Stylesheet::parse("@import 'tailwindcss';"));
-  let doc = Document::parse("<p class='bg-brand p-3'></p>");
-  let order = walk(&doc);
-  let mut compiler = super::Compiler::default();
-  for _ in 0..3 {
-    for sheet in [&document, &shadow] {
-      let update = compiler
-        .update(&mut vec![sheet.clone()], &doc, &order)
-        .unwrap();
-      assert!(update.added.is_empty());
-    }
-  }
-  assert_eq!(compiler.0.len(), 2);
-  assert!(
-    compiler
-      .0
-      .iter()
-      .all(|config| config.classes.contains_key("p-3"))
-  );
-}
-
-#[test]
 fn relative_and_descendant_variants_match() {
   let (doc, styles) = computed(
         "<html><style>@import 'tailwindcss';</style><body>
         <button class='has-[>svg]:px-3 [&>svg]:size-4 *:p-1 **:m-2 [&_i]:inline'><svg></svg><span><i></i></span></button>
         <a class='has-[>svg]:px-3'><span></span></a>
         </body></html>",
-        None,
-    );
-  let button = &styles.values[id(&doc, "button")];
-  assert_eq!(length(&button["padding-left"], 0., 16., 800., 600.), 12.);
+  );
+  let button = &styles[id(&doc, "button")];
+  assert_eq!(px(&button["padding-left"]), 12.);
   assert_eq!(
-    styles.values[id(&doc, "a")]
-      .get(Prop::PADDING_LEFT)
-      .map(|left| length(left, 0., 16., 800., 600.)),
+    styles[id(&doc, "a")]
+      .get("padding-left")
+      .map(|left| px(left)),
     Some(0.)
   );
-  let svg = &styles.values[id(&doc, "svg")];
-  assert_eq!(length(&svg["width"], 0., 16., 800., 600.), 16.);
-  assert_eq!(length(&svg["padding-top"], 0., 16., 800., 600.), 4.);
-  let i = &styles.values[id(&doc, "i")];
-  assert_eq!(length(&i["margin-top"], 0., 16., 800., 600.), 8.);
+  let svg = &styles[id(&doc, "svg")];
+  assert_eq!(px(&svg["width"]), 16.);
+  assert_eq!(px(&svg["padding-top"]), 4.);
+  let i = &styles[id(&doc, "i")];
+  assert_eq!(px(&i["margin-top"]), 8.);
   assert_eq!(&i["display"], "inline");
 }
 
@@ -1297,96 +872,70 @@ fn css_functions_resolve_in_values_and_author_css() {
         "<html><style>@import 'tailwindcss';
         p { width: --spacing(4); color: --alpha(#ff0000 / 50%); height: theme(spacing.2); margin-left: --theme(--spacing); }</style>
         <body><p>a</p></body></html>",
-        None,
-    );
-  let p = &styles.values[id(&doc, "p")];
-  assert_eq!(length(&p["width"], 0., 16., 800., 600.), 16.);
-  assert_eq!(length(&p["height"], 0., 16., 800., 600.), 8.);
-  assert_eq!(length(&p["margin-left"], 0., 16., 800., 600.), 4.);
+  );
+  let p = &styles[id(&doc, "p")];
+  assert_eq!(px(&p["width"]), 16.);
+  assert_eq!(px(&p["height"]), 8.);
+  assert_eq!(px(&p["margin-left"]), 4.);
   assert_eq!(&p["color"], "oklab(0.627955 0.224863 0.125846 / 0.5)");
 }
 
 #[test]
 fn apply_expands_in_nested_at_rules_and_utilities() {
-  let source = "<html><style>@import 'tailwindcss';
+  let author = "@import 'tailwindcss';
         .med { @media (width >= 600px) { @apply pt-7 text-[#ff0000]; } }
         .sup { @supports (display: grid) { @apply pt-6; } }
         .hov { &:hover { @apply pt-8; } }
-        @utility btn { @apply px-4 hover:text-[#00ff00]; border-top-width: 3px; }</style>
-        <body><p class='med'>a</p><b class='sup'>b</b><i class='hov'>c</i><a class='btn'>d</a></body></html>";
-  let (doc, styles) = computed(source, None);
-  let top = |selector| {
-    length(
-      &styles.values[id(&doc, selector)]["padding-top"],
-      0.,
-      16.,
-      800.,
-      600.,
-    )
-  };
+        @utility btn { @apply px-4 hover:text-[#00ff00]; border-top-width: 3px; }";
+  let (doc, styles) = computed(&format!(
+    "<html><style>{author}</style>
+        <body><p class='med'>a</p><b class='sup'>b</b><i class='hov'>c</i><a class='btn'>d</a></body></html>"
+  ));
+  let top = |selector| px(&styles[id(&doc, selector)]["padding-top"]);
   assert_eq!(top("p"), 28.);
-  assert_eq!(&styles.values[id(&doc, "p")]["color"], "#ff0000");
+  assert_eq!(&styles[id(&doc, "p")]["color"], "#ff0000");
   assert_eq!(top("b"), 24.);
-  let a = &styles.values[id(&doc, "a")];
-  assert_eq!(length(&a["padding-left"], 0., 16., 800., 600.), 16.);
-  assert_eq!(length(&a["border-top-width"], 0., 16., 800., 600.), 3.);
-  assert_ne!(a.get(Prop::COLOR), Some("#00ff00"));
-  let (doc, styles) = computed(source, Some("a"));
-  assert_eq!(&styles.values[id(&doc, "a")]["color"], "#00ff00");
-  let (doc, styles) = computed(source, Some("i"));
-  assert_eq!(
-    length(
-      &styles.values[id(&doc, "i")]["padding-top"],
-      0.,
-      16.,
-      800.,
-      600.
-    ),
-    32.
-  );
+  assert_eq!(top("i"), 0.);
+  let a = &styles[id(&doc, "a")];
+  assert_eq!(px(&a["padding-left"]), 16.);
+  assert_eq!(px(&a["border-top-width"]), 3.);
+  assert_ne!(a.get("color").map(String::as_str), Some("#00ff00"));
+  let css = css(author, "btn");
+  for rule in [
+    "@media (hover: hover){.btn:hover{color:#00ff00;}}",
+    ".hov{&:hover{padding-top:calc(var(--spacing) * 8);}}",
+  ] {
+    assert!(css.contains(rule), "{rule} in {css}");
+  }
 }
 
 #[test]
 fn block_variants_variant_rules_and_reference() {
-  let source = "<html class='dark'><style>@import 'tailwindcss';
+  let author = "@import 'tailwindcss';
         @custom-variant hocus { &:hover { @slot; } &:focus { @slot; } }
         @custom-variant theme-dark { &:where(.dark, .dark *) { @media (width >= 1px) { @slot; } } }
         .x { color: #000001; @variant theme-dark { color: #000002; } }
-        .y { @variant hocus { color: #000003; } }</style>
-        <style>@reference 'tailwindcss'; .z { @apply pt-2; }</style>
-        <body><p class='x theme-dark:pt-3'>a</p><a class='y hocus:pt-4'>b</a><b class='z'>c</b></body></html>";
-  let (doc, styles) = computed(source, None);
-  let p = &styles.values[id(&doc, "p")];
+        .y { @variant hocus { color: #000003; } }";
+  let (doc, styles) = computed(&format!(
+    "<html class='dark'><style>{author}</style>
+        <style>@reference 'tailwindcss'; .z {{ @apply pt-2; }}</style>
+        <body><p class='x theme-dark:pt-3'>a</p><a class='y hocus:pt-4'>b</a><b class='z'>c</b></body></html>"
+  ));
+  let p = &styles[id(&doc, "p")];
   assert_eq!(&p["color"], "#000002");
-  assert_eq!(length(&p["padding-top"], 0., 16., 800., 600.), 12.);
-  assert_eq!(
-    length(
-      &styles.values[id(&doc, "b")]["padding-top"],
-      0.,
-      16.,
-      800.,
-      600.
-    ),
-    8.
-  );
-  let (doc, styles) = computed(source, Some("a"));
-  let a = &styles.values[id(&doc, "a")];
-  assert_eq!(&a["color"], "#000003");
-  assert_eq!(length(&a["padding-top"], 0., 16., 800., 600.), 16.);
+  assert_eq!(px(&p["padding-top"]), 12.);
+  assert_eq!(px(&styles[id(&doc, "b")]["padding-top"]), 8.);
+  let css = css(author, "hocus:pt-4");
+  for rule in [
+    ".hocus\\:pt-4:hover{padding-top:calc(var(--spacing) * 4);}.hocus\\:pt-4:focus{padding-top:calc(var(--spacing) * 4);}",
+    ".y{&:hover{ color: #000003; }&:focus{ color: #000003; }}",
+  ] {
+    assert!(css.contains(rule), "{rule} in {css}");
+  }
   let (doc, styles) = computed(
     "<html><style>@reference 'tailwindcss'; .z { @apply pt-2; }</style><body><b class='z pt-9'>c</b></body></html>",
-    None,
   );
-  assert_eq!(
-    length(
-      &styles.values[id(&doc, "b")]["padding-top"],
-      0.,
-      16.,
-      800.,
-      600.
-    ),
-    8.
-  );
+  assert_eq!(px(&styles[id(&doc, "b")]["padding-top"]), 8.);
 }
 
 #[test]
@@ -1423,38 +972,14 @@ fn theme_namespaces_clear_with_initial() {
 #[test]
 fn theme_variables_used_outside_utilities_are_defined() {
   let (doc, styles) = computed(
-        "<html><style>@import 'tailwindcss';</style><body>
+    "<html><style>@import 'tailwindcss';</style><body>
         <p style='color: var(--color-teal-700)'>a</p><svg><rect fill='var(--color-lime-300)'></rect></svg>
         </body></html>",
-        None,
-    );
-  let root = &styles.vars[id(&doc, "html")];
-  let get = |name| root.iter().find(|(prop, _)| *prop == Prop::new(name));
-  assert!(get("--color-teal-700").is_some());
-  assert!(get("--color-lime-300").is_some());
-  assert_eq!(get("--color-indigo-600"), None);
-}
-
-#[test]
-fn attribute_variables_are_read_again_by_a_new_theme() {
-  let doc = Document::parse(
-    "<p style='color: var(--color-brand)'>a</p><b style='color: var(--color-brand)'>b</b>",
   );
-  let walk = walk(&doc);
-  let mut compiler = super::Compiler::default();
-  let defined = |compiler: &mut super::Compiler, theme: &str| {
-    let source = format!("@import 'tailwindcss';{theme}");
-    let mut sheets = vec![Rc::new(super::Stylesheet::parse(&source))];
-    compiler.update(&mut sheets, &doc, &walk);
-    compiler
-      .0
-      .last()
-      .unwrap()
-      .vars
-      .contains_key("--color-brand")
-  };
-  assert!(!defined(&mut compiler, ""));
-  assert!(defined(&mut compiler, "@theme{--color-brand:red}"));
+  let root = &styles[id(&doc, "html")];
+  assert!(root.contains_key("--color-teal-700"));
+  assert!(root.contains_key("--color-lime-300"));
+  assert_eq!(root.get("--color-indigo-600"), None);
 }
 
 #[test]
@@ -1604,129 +1129,87 @@ fn bg_glass_tint_uses_tailwind_colors_modifiers_and_variants() {
 }
 
 #[test]
-fn bg_glass_material_tracks_tailwind_changes_in_cached_styles() {
-  let mut doc = Document::parse(
-    "<style id=utilities>@import 'tailwindcss';</style><style>.applied{@apply bg-glass-blue-500}</style><button id=direct class=bg-glass-blue-500></button><button id=applied class=applied></button><button id=base class=bg-glass></button>",
-  );
-  let sheet = id(&doc, "#utilities");
-  let nodes = [id(&doc, "#direct"), id(&doc, "#applied")];
-  let mut sheets = HashMap::new();
-  let mut cache = StyleCache::default();
-  for (imported, disabled) in [
-    (true, false),
-    (true, true),
-    (true, false),
-    (false, false),
-    (true, false),
-  ] {
-    doc.nodes[sheet].stylesheet = Some(Rc::new(super::Stylesheet::parse(if imported {
-      "@import 'tailwindcss';"
-    } else {
-      ""
-    })));
-    if disabled {
-      doc.nodes[sheet].attrs.set("disabled", "");
-    } else {
-      doc.nodes[sheet].attrs.remove("disabled");
-    }
-    let cached = compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
-    let fresh = compute_styles(
-      &doc,
-      800.,
-      600.,
-      None,
-      &mut sheets,
-      &mut StyleCache::default(),
-      None,
-    );
-    assert_eq!(cached.values, fresh.values);
-    let active = cfg!(target_os = "macos") && imported && !disabled;
-    for node in nodes {
+fn bg_glass_material_comes_from_classes_and_apply() {
+  for imported in [true, false] {
+    let (doc, styles) = computed(&format!(
+      "<style>{}.applied{{@apply bg-glass-blue-500}}</style><button id=direct class=bg-glass-blue-500></button><button id=applied class=applied></button><button id=base class=bg-glass></button>",
+      if imported {
+        "@import 'tailwindcss';"
+      } else {
+        ""
+      }
+    ));
+    let active = cfg!(target_os = "macos") && imported;
+    for node in ["#direct", "#applied"] {
+      let style = &styles[id(&doc, node)];
       assert_eq!(
-        cached.values[node].get(Prop::MACOS_GLASS),
-        active.then_some("regular")
+        style.get("-macos-glass").map(String::as_str),
+        active.then_some("regular"),
+        "{node}"
       );
       assert_eq!(
-        cached.values[node].contains(Prop::MACOS_GLASS_TINT_COLOR),
-        imported && !disabled
+        style.contains_key("-macos-glass-tint-color"),
+        imported,
+        "{node}"
       );
       if active {
-        assert_eq!(cached.values[node].get(Prop::APPEARANCE), Some("none"));
+        assert_eq!(&style["appearance"], "none", "{node}");
       }
     }
     assert_eq!(
-      cached.values[id(&doc, "#base")].get(Prop::MACOS_GLASS),
+      styles[id(&doc, "#base")]
+        .get("-macos-glass")
+        .map(String::as_str),
       cfg!(target_os = "macos").then_some("regular")
     );
-    cache.finish();
   }
 }
 
 #[test]
 fn bg_glass_tint_tracks_runtime_theme_overrides_and_apply() {
-  let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';
+  let author = "@import 'tailwindcss';
         @theme { --color-brand:#123456; --color-blue-500:#112233; }
         @theme inline { --color-inline:var(--brand); }
         :root{--brand:#345678}
         .night{--color-blue-500:#abcdef;--color-brand:#abcdef;--brand:#fedcba}
-        .applied{@apply bg-brand/50 bg-glass-brand/50}
-        </style><body>
+        .applied{@apply bg-brand/50 bg-glass-brand/50}";
+  for (class, shade, brand, inline) in [
+    ("", "#112233", "#123456", "#345678"),
+    ("night", "#abcdef", "#abcdef", "#fedcba"),
+  ] {
+    let (doc, styles) = computed(&format!(
+      "<html class='{class}'><style>{author}</style><body>
         <p id=shade class='bg-blue-500 bg-glass-blue-500'></p>
         <p id=custom class='bg-brand bg-glass-brand'></p>
         <p id=inline class='bg-inline bg-glass-inline'></p>
         <p id=applied class=applied></p>
         <p id=hover class='bg-blue-500 hover:bg-brand bg-glass-blue-500 hover:bg-glass-brand'></p>
-        </body></html>",
-  );
-  let root = id(&doc, "html");
-  let hovered = id(&doc, "#hover");
-  let nodes =
-    ["#shade", "#custom", "#inline", "#applied", "#hover"].map(|selector| id(&doc, selector));
-  let mut sheets = HashMap::new();
-  let mut cache = StyleCache::default();
-  for night in [false, true, false] {
-    doc.nodes[root]
-      .attrs
-      .set("class", if night { "night" } else { "" });
-    doc.nodes[hovered].state = if night {
-      crate::css::selector::HOVER
-    } else {
-      0
-    };
-    let styles = compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
-    let fresh = compute_styles(
-      &doc,
-      800.,
-      600.,
-      None,
-      &mut sheets,
-      &mut StyleCache::default(),
-      None,
-    );
-    assert_eq!(styles.values, fresh.values);
-    for node in nodes {
-      assert_eq!(
-        styles.values[node].get(Prop::MACOS_GLASS_TINT_COLOR),
-        styles.values[node].get(Prop::BACKGROUND_COLOR)
-      );
+        </body></html>"
+    ));
+    for (node, expected) in [
+      ("#shade", Some(shade)),
+      ("#custom", Some(brand)),
+      ("#inline", Some(inline)),
+      ("#applied", None),
+      ("#hover", Some(shade)),
+    ] {
+      let style = &styles[id(&doc, node)];
+      let tint = &style["-macos-glass-tint-color"];
+      assert_eq!(tint, &style["background-color"], "{node}");
+      if let Some(expected) = expected {
+        assert_eq!(tint, expected, "{node}");
+      }
     }
-    for (node, expected) in nodes.into_iter().zip([
-      if night { "#abcdef" } else { "#112233" },
-      if night { "#abcdef" } else { "#123456" },
-      if night { "#fedcba" } else { "#345678" },
-    ]) {
-      assert_eq!(
-        styles.values[node].get(Prop::MACOS_GLASS_TINT_COLOR),
-        Some(expected)
-      );
-    }
-    let applied = &styles.values[nodes[3]];
-    assert_eq!(
-      super::super::color(applied.get(Prop::MACOS_GLASS_TINT_COLOR).unwrap()),
-      Some((if night { 0xabcdef } else { 0x123456 }, 128))
-    );
-    cache.finish();
+    let applied = &styles[id(&doc, "#applied")];
+    let rgb = u32::from_str_radix(&brand[1..], 16).unwrap();
+    assert_eq!(color(&applied["-macos-glass-tint-color"]), Some((rgb, 128)));
+  }
+  let css = css(author, "hover:bg-brand hover:bg-glass-brand");
+  for rule in [
+    "@media (hover: hover){.hover\\:bg-brand:hover{background-color:var(--color-brand);}}",
+    "@media (hover: hover){.hover\\:bg-glass-brand:hover{-macos-glass-tint-color:var(--color-brand);}}",
+  ] {
+    assert!(css.contains(rule), "{rule} in {css}");
   }
 }
 
@@ -1840,9 +1323,8 @@ fn outline_hidden_only_draws_in_forced_colors() {
   );
   let (doc, styles) = computed(
     "<html><style>@import 'tailwindcss';</style><body><p class='outline-2 outline-hidden'>a</p></body></html>",
-    None,
   );
-  assert_eq!(&styles.values[id(&doc, "p")]["outline-style"], "none");
+  assert_eq!(&styles[id(&doc, "p")]["outline-style"], "none");
 }
 
 #[test]
@@ -1891,90 +1373,49 @@ fn pseudo_element_variants_match_tailwind() {
 }
 
 #[test]
-#[ignore]
-fn bench() {
-  for count in [500, 7500] {
-    let html = format!(
-      "<html><style>@import 'tailwindcss';</style><body>{}<div id=t></div><style id=s>.a{{color:red}}</style></body></html>",
-      (0..count)
-        .map(|i| format!("<i class='p-[{}px]'></i>", i + 100000))
-        .collect::<String>()
-    );
-    let mut doc = Document::parse(&html);
-    let mut cache = StyleCache::default();
-    let mut sheets = HashMap::new();
-    let mut pass = |doc: &Document| {
-      compute_styles(doc, 800., 600., None, &mut sheets, &mut cache, None);
-      cache.finish();
-    };
-    pass(&doc);
-    let target = id(&doc, "#t");
-    let start = std::time::Instant::now();
-    for i in 0..10 {
-      doc.nodes[target]
-        .attrs
-        .set("class", &format!("w-[{}px]", i + 50000));
-      pass(&doc);
-    }
-    let class = start.elapsed() / 10;
-    let start = std::time::Instant::now();
-    for i in 0..10 {
-      doc.nodes[target]
-        .attrs
-        .set("style", &format!("width:{}px", i + 1));
-      pass(&doc);
-    }
-    let inline = start.elapsed() / 10;
-    let style = id(&doc, "style#s");
-    let text = doc.nodes[style].children.first().copied().unwrap_or(style);
-    let start = std::time::Instant::now();
-    for i in 0..10 {
-      doc.nodes[text].text = format!(".b{i}{{color:red}}");
-      pass(&doc);
-    }
-    let style = start.elapsed() / 10;
-    println!(
-      "{count} utilities: new class {class:?}, inline style {inline:?}, <style> text {style:?}"
-    );
-  }
-}
-
-#[test]
 fn custom_variants_follow_classes() {
   for (class, expected) in [("dark", "#111111"), ("light", "#222222")] {
-    let (doc, styles) = computed(
-      &format!(
-        "<html class='{class}'><style>@import 'tailwindcss';
+    let (doc, styles) = computed(&format!(
+      "<html class='{class}'><style>@import 'tailwindcss';
                 @custom-variant dark (&:is(.dark *, .dark));
                 @custom-variant light (&:is(.light *));</style>
                 <body><p class='dark:text-[#111111] light:text-[#222222]'>x</p></body></html>"
-      ),
-      None,
-    );
-    assert_eq!(&styles.values[id(&doc, "p")]["color"], expected);
+    ));
+    assert_eq!(&styles[id(&doc, "p")]["color"], expected);
   }
 }
 
 #[test]
 fn variants_reach_pseudo_elements_attributes_and_descendants() {
   let (doc, styles) = computed(
-        "<html><style>@import 'tailwindcss';</style><body>
+    "<html><style>@import 'tailwindcss';</style><body>
         <div data-state='open' class=\"after:block after:w-[3px] after:content-[''] data-[state=open]:bg-[#123456] [&_svg]:size-4 bg-[#ff0000]/50\"><svg></svg></div>
         </body></html>",
-        None,
-    );
-  let div = id(&doc, "div");
-  assert_eq!(&styles.values[div]["background-color"], "#123456");
-  assert_eq!(&styles.generated(div).unwrap()[1]["width"], "3px");
-  assert_eq!(&styles.generated(div).unwrap()[1]["display"], "block");
-  let svg = &styles.values[id(&doc, "svg")];
-  assert_eq!(length(&svg["width"], 0., 16., 800., 600.), 16.);
+  );
+  assert_eq!(&styles[id(&doc, "div")]["background-color"], "#123456");
+  assert_eq!(px(&styles[id(&doc, "svg")]["width"]), 16.);
+  assert_generated(
+    "",
+    &[
+      (
+        "after:block",
+        ".after\\:block::after{content:var(--tw-content);display:block;}",
+      ),
+      (
+        "after:w-[3px]",
+        ".after\\:w-\\[3px\\]::after{content:var(--tw-content);width:3px;}",
+      ),
+      (
+        "after:content-['']",
+        ".after\\:content-\\[\\'\\'\\]::after{--tw-content:'';content:var(--tw-content);}",
+      ),
+    ],
+  );
   let (doc, styles) = computed(
     "<html><style>@import 'tailwindcss';</style><body><div class='bg-[#ff0000]/50'></div></body></html>",
-    None,
   );
   assert_eq!(
-    &styles.values[id(&doc, "div")]["background-color"],
+    &styles[id(&doc, "div")]["background-color"],
     "oklab(0.627955 0.224863 0.125846 / 0.5)"
   );
 }
@@ -1984,28 +1425,33 @@ fn utilities_sit_between_base_layer_and_author_rules() {
   let (doc, styles) = computed(
         "<html><style>@import 'tailwindcss'; @layer base { p { color: red; padding: 1px } } b { color: blue }</style>
         <body><p class='text-[#00ff00] p-2'>p</p><b class='text-[#00ff00]'>b</b></body></html>",
-        None,
     );
-  let p = &styles.values[id(&doc, "p")];
+  let p = &styles[id(&doc, "p")];
   assert_eq!(&p["color"], "#00ff00");
-  assert_eq!(length(&p["padding-top"], 0., 16., 800., 600.), 8.);
-  assert_eq!(&styles.values[id(&doc, "b")]["color"], "blue");
+  assert_eq!(px(&p["padding-top"]), 8.);
+  assert_eq!(&styles[id(&doc, "b")]["color"], "blue");
 }
 
 #[test]
 fn apply_expands_variants_into_author_rules() {
-  let source = "<html><style>@import 'tailwindcss';
+  let author = "@import 'tailwindcss';
         .link { @apply underline hover:text-[#123456]; }
-        .card { &.open { @apply p-2; } }</style>
-        <body><a class='link'>a</a><div class='card open'></div></body></html>";
-  let (doc, styles) = computed(source, None);
-  let link = &styles.values[id(&doc, "a")];
+        .card { &.open { @apply p-2; } }";
+  let (doc, styles) = computed(&format!(
+    "<html><style>{author}</style>
+        <body><a class='link'>a</a><div class='card open'></div></body></html>"
+  ));
+  let link = &styles[id(&doc, "a")];
   assert_eq!(&link["text-decoration-line"], "underline");
-  assert_ne!(link.get(Prop::COLOR), Some("#123456"));
-  let card = &styles.values[id(&doc, "div")];
-  assert_eq!(length(&card["padding-left"], 0., 16., 800., 600.), 8.);
-  let (doc, styles) = computed(source, Some("a"));
-  assert_eq!(&styles.values[id(&doc, "a")]["color"], "#123456");
+  assert_ne!(link.get("color").map(String::as_str), Some("#123456"));
+  assert_eq!(px(&styles[id(&doc, "div")]["padding-left"]), 8.);
+  let css = css(author, "");
+  assert!(
+    css.contains(
+      ".link{text-decoration-line:underline;@media (hover: hover){&:hover{color:#123456;}}}"
+    ),
+    "{css}"
+  );
 }
 
 #[test]
@@ -2017,63 +1463,38 @@ fn custom_utilities_resolve_values_from_inline_theme() {
         @utility fade-in-* { --tw-enter-opacity: calc(--value(number)/100); --tw-enter-opacity: --value(--percentage-*,[*]); }
         @utility running { animation-play-state: running; }</style>
         <body><p class='fade-in-95 running animate-in'>a</p><b class='fade-in-[0.3] fade-in'>b</b></body></html>",
-        None,
-    );
-  let p = &styles.values[id(&doc, "p")];
+  );
+  let p = &styles[id(&doc, "p")];
   assert_eq!(&p["--tw-enter-opacity"], ".95");
   assert_eq!(&p["animation-play-state"], "running");
   assert_eq!(&p["animation"], "enter 1s ease");
-  let b = &styles.vars[id(&doc, "b")];
-  let opacity = Prop::new("--tw-enter-opacity");
-  assert_eq!(
-    b.iter()
-      .find(|(prop, _)| *prop == opacity)
-      .map(|(_, value)| &**value),
-    Some("0.3")
-  );
+  let b = &styles[id(&doc, "b")];
+  assert_eq!(&b["--tw-enter-opacity"], "0.3");
 }
 
 #[test]
 fn preflight_resets_elements_unless_left_out() {
   let body = "<body><h1>a</h1><ul><li>b</li></ul><img><button>c</button><a href='#'>d</a><div hidden class='flex'></div></body></html>";
-  let (doc, styles) = computed(
-    &format!(
-      "<html><style>@import 'tailwindcss'; @layer base {{ h1 {{ font-size: var(--text-2xl) }} }}</style>{body}"
-    ),
-    None,
-  );
-  let style = |selector| &styles.values[id(&doc, selector)];
-  assert_eq!(
-    length(&style("body")["margin-top"], 0., 16., 800., 600.),
-    0.
-  );
+  let (doc, styles) = computed(&format!(
+    "<html><style>@import 'tailwindcss'; @layer base {{ h1 {{ font-size: var(--text-2xl) }} }}</style>{body}"
+  ));
+  let style = |selector| &styles[id(&doc, selector)];
+  assert_eq!(px(&style("body")["margin-top"]), 0.);
   assert_eq!(&style("h1")["font-size"], "24px");
-  assert_eq!(style("h1").get(Prop::FONT_WEIGHT), None);
+  assert_eq!(style("h1").get("font-weight"), None);
   assert_eq!(&style("ul")["list-style-type"], "none");
   assert_eq!(&style("img")["display"], "block");
   assert_eq!(&style("button")["background-color"], "transparent");
   assert_eq!(style("a")["color"], style("body")["color"]);
   assert_eq!(&style("div")["display"], "none");
   assert!(style("html")["font-family"].starts_with("-apple-system"));
-  let (doc, styles) = computed(
-    &format!(
-      "<html><style>@layer theme, base, components, utilities;
+  let (doc, styles) = computed(&format!(
+    "<html><style>@layer theme, base, components, utilities;
         @import 'tailwindcss/theme.css' layer(theme);
         @import 'tailwindcss/utilities.css' layer(utilities);</style>{body}"
-    ),
-    None,
-  );
-  assert_eq!(
-    length(
-      &styles.values[id(&doc, "body")]["margin-top"],
-      0.,
-      16.,
-      800.,
-      600.
-    ),
-    8.
-  );
-  assert_eq!(&styles.values[id(&doc, "ul")]["list-style-type"], "disc");
+  ));
+  assert_eq!(px(&styles[id(&doc, "body")]["margin-top"]), 8.);
+  assert_eq!(&styles[id(&doc, "ul")]["list-style-type"], "disc");
 }
 
 #[test]
@@ -2082,25 +1503,16 @@ fn gradients_and_divides_reach_computed_styles() {
     "<html><style>@import 'tailwindcss';</style><body>
         <div class='bg-gradient-to-br from-violet-600 to-fuchsia-500'></div>
         <ul class='divide-y divide-gray-100'><li>a</li><li>b</li></ul></body></html>",
-    None,
   );
   assert_eq!(
-    &styles.values[id(&doc, "div")]["background-image"],
+    &styles[id(&doc, "div")]["background-image"],
     "linear-gradient(to bottom right in oklab, oklch(0.541 0.281 293.009) 0%, oklch(0.667 0.295 322.15) 100%)"
   );
-  let width = |selector, side| {
-    length(
-      &styles.values[id(&doc, selector)][side],
-      0.,
-      16.,
-      800.,
-      600.,
-    )
-  };
+  let width = |selector, side| px(&styles[id(&doc, selector)][side]);
   assert_eq!(width("li", "border-bottom-width"), 1.);
   assert_eq!(width("li", "border-top-width"), 0.);
   assert_eq!(width("li:last-child", "border-bottom-width"), 0.);
-  let li = &styles.values[id(&doc, "li")];
+  let li = &styles[id(&doc, "li")];
   assert_eq!(&li["border-bottom-style"], "solid");
   assert_eq!(&li["border-bottom-color"], "oklch(96.7% 0.003 264.542)");
 }
@@ -2110,19 +1522,19 @@ fn tw_properties_get_initial_values_without_leaking() {
   let (doc, styles) = computed(
         "<html><style>@import 'tailwindcss';</style><body><i class='ring-2 shadow-(--nope)'></i>
         <b class=\"shadow-sm translate-x-4 before:content-['x'] before:ring-2\"></b><p>x</p></body></html>",
-        None,
-    );
-  let ring = "0 0 #0000, 0 0 #0000, 0 0 #0000,  0 0 0 calc(2px + 0px) #000000, 0 0 #0000";
-  assert_eq!(&styles.values[id(&doc, "i")]["box-shadow"], ring);
-  let b = id(&doc, "b");
-  assert_eq!(&styles.generated(b).unwrap()[0]["box-shadow"], ring);
-  assert_eq!(&styles.values[b]["translate"], "calc(0.25rem * 4) 0");
-  let vars = &styles.vars[id(&doc, "p")];
-  assert!(
-    vars
-      .iter()
-      .all(|(prop, _)| !prop.name().starts_with("--tw-"))
   );
+  let ring = "0 0 #0000, 0 0 #0000, 0 0 #0000,  0 0 0 calc(2px + 0px) #000000, 0 0 #0000";
+  assert_eq!(&styles[id(&doc, "i")]["box-shadow"], ring);
+  assert_generated(
+    "",
+    &[(
+      "before:ring-2",
+      ".before\\:ring-2::before{content:var(--tw-content);--tw-ring-shadow:var(--tw-ring-inset,) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);}",
+    )],
+  );
+  assert_eq!(&styles[id(&doc, "b")]["translate"], "calc(0.25rem * 4) 0");
+  let vars = &styles[id(&doc, "p")];
+  assert!(vars.keys().all(|name| !name.starts_with("--tw-")));
 }
 
 #[test]
@@ -2130,23 +1542,11 @@ fn relative_has_selectors_match_and_invalid_candidates_emit_nothing() {
   let (doc, styles) = computed(
         "<html><style>@import 'tailwindcss';</style><body>
         <div class='has-[>img]:p-2'><img></div><p class='p-1/2 -bg-red-500 [>img]:p-2'><img></p></body></html>",
-        None,
-    );
-  let padding = |selector| {
-    length(
-      &styles.values[id(&doc, selector)]["padding-top"],
-      0.,
-      16.,
-      800.,
-      600.,
-    )
-  };
+  );
+  let padding = |selector| px(&styles[id(&doc, selector)]["padding-top"]);
   assert_eq!(padding("div"), 8.);
   assert_eq!(padding("p"), 0.);
-  assert_eq!(
-    styles.values[id(&doc, "p")].get(Prop::BACKGROUND_COLOR),
-    None
-  );
+  assert_eq!(styles[id(&doc, "p")].get("background-color"), None);
 }
 
 #[test]
@@ -2220,183 +1620,11 @@ fn fanned_out_utilities_expand_once_and_stay_bounded() {
 }
 
 #[test]
-fn inserts_at_one_spot_keep_the_generated_sheets() {
-  let mut doc = Document::parse("<p class='w-[000px] w-[999px]'></p>");
-  let p = id(&doc, "p");
-  let order = walk(&doc);
-  let base = Rc::new(super::Stylesheet::parse(
-    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities' layer(utilities);",
-  ));
-  let mut compiler = super::Compiler::default();
-  compiler.update(&mut vec![base.clone()], &doc, &order);
-  for step in 1..=40 {
-    doc.nodes[p]
-      .attrs
-      .set("class", &format!("w-[000px] w-[999px] w-[{step:03}px]"));
-    let update = compiler
-      .update(&mut vec![base.clone()], &doc, &order)
-      .unwrap();
-    assert_eq!(update.rules.len(), 1, "step {step}");
-  }
-}
-
-#[test]
-fn removed_classes_leave_no_rules_in_the_chunks() {
-  let mut doc = Document::parse("<p></p>");
-  let p = id(&doc, "p");
-  let order = walk(&doc);
-  let base = Rc::new(super::Stylesheet::parse(
-    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities' layer(utilities);",
-  ));
-  let mut compiler = super::Compiler::default();
-  let classes = |prefix: &str, count: usize| {
-    (0..count)
-      .map(|i| format!("{prefix}-[{i}px]"))
-      .collect::<Vec<_>>()
-      .join(" ")
-  };
-  // The first set fills many chunks. The second one is large enough to remove the first.
-  for class in [classes("w", 1100), classes("m", 2200)] {
-    doc.nodes[p].attrs.set("class", &class);
-    compiler.update(&mut vec![base.clone()], &doc, &order);
-  }
-  let config = compiler.0.pop().unwrap();
-  assert_eq!(config.sorted.len(), 2200);
-  let mut low = 0;
-  for (high, sheet) in &config.chunks {
-    let [start, end] = [low, *high].map(|key| config.sorted.partition_point(|entry| entry.1 < key));
-    let count: usize = config.sorted[start..end]
-      .iter()
-      .map(|entry| entry.2.len())
-      .sum();
-    assert!(matches!(&*sheet.0[0], super::Rule::Layer(_, rules) if rules.len() == count));
-    low = *high;
-  }
-}
-
-#[test]
-fn classes_added_after_removed_ones_stay_below_author_rules() {
-  let mut doc =
-    Document::parse("<style>@import 'tailwindcss'; b { line-height: 3 }</style><p></p><b></b>");
-  let [p, b] = ["p", "b"].map(|tag| id(&doc, tag));
-  let (mut sheets, mut cache) = (HashMap::new(), StyleCache::default());
-  let mut compute = |doc: &Document| {
-    let styles = compute_styles(doc, 800., 600., None, &mut sheets, &mut cache, None);
-    cache.finish();
-    styles.values[b].get(Prop::LINE_HEIGHT).map(str::to_owned)
-  };
-  // The second set is large enough to remove the first.
-  for (prefix, count) in [("w", 1100), ("m", 2200)] {
-    let classes: Vec<_> = (0..count).map(|i| format!("{prefix}-[{i}px]")).collect();
-    doc.nodes[p].attrs.set("class", &classes.join(" "));
-    compute(&doc);
-  }
-  doc.nodes[b].attrs.set("class", "leading-none");
-  assert_eq!(compute(&doc).as_deref(), Some("3"));
-}
-
-#[test]
-fn incremental_inserts_match_a_fresh_compile() {
-  let classes: Vec<_> = (0..300)
-    .map(|i| match i / 100 {
-      0 => format!("w-{i}"),
-      1 => format!("m-[{}px]", i % 100),
-      _ => format!("min-[{}px]:p-1", i % 100),
-    })
-    .collect();
-  let html = "<p></p>".repeat(classes.len());
-  let base = Rc::new(super::Stylesheet::parse(
-    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities' layer(utilities);",
-  ));
-  let compile = |order: &[usize], fresh: bool| {
-    let mut doc = Document::parse(&html);
-    let nodes: Vec<_> = (0..doc.nodes.len())
-      .filter(|&id| doc.nodes[id].tag == "p")
-      .collect();
-    let all = walk(&doc);
-    let mut compiler = super::Compiler::default();
-    compiler.update(&mut vec![base.clone()], &doc, &all);
-    let mut rest = order;
-    for step in 0.. {
-      if rest.is_empty() {
-        break;
-      }
-      // Single inserts take the midpoint path, and batches of more than 16 the merge path.
-      let size = match (fresh, step % 8) {
-        (true, _) => rest.len(),
-        (_, 7) => rest.len().min(20),
-        _ => 1,
-      };
-      let (batch, tail) = rest.split_at(size);
-      rest = tail;
-      for &index in batch {
-        doc.nodes[nodes[index]].attrs.set("class", &classes[index]);
-      }
-      compiler.update(&mut vec![base.clone()], &doc, &all);
-    }
-    let config = compiler.0.pop().unwrap();
-    assert!(config.sorted.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1));
-    let mut low = 0;
-    for (high, sheet) in &config.chunks {
-      let [start, end] =
-        [low, *high].map(|key| config.sorted.partition_point(|entry| entry.1 < key));
-      let count: usize = config.sorted[start..end]
-        .iter()
-        .map(|entry| entry.2.len())
-        .sum();
-      assert!(matches!(&*sheet.0[0], super::Rule::Layer(_, rules) if rules.len() == count));
-      low = *high;
-    }
-    for (_, key, rules) in &config.sorted {
-      for rule in rules {
-        super::selectors(rule, &mut |list| {
-          assert_eq!(config.keys[&(Rc::as_ptr(list) as usize)] >> 8, *key);
-        });
-      }
-    }
-    let css: Vec<_> = config
-      .chunks
-      .iter()
-      .flat_map(|(_, sheet)| match &*sheet.0[0] {
-        super::Rule::Layer(_, rules) => rules.iter().map(|rule| rule.source()),
-        _ => unreachable!(),
-      })
-      .collect();
-    (
-      config
-        .sorted
-        .iter()
-        .map(|(sort, ..)| sort.name.clone())
-        .collect::<Vec<_>>(),
-      css,
-    )
-  };
-  let ascending: Vec<_> = (0..classes.len()).collect();
-  let fresh = compile(&ascending, true);
-  let mut seed = 7u64;
-  let mut shuffled = ascending.clone();
-  for index in (1..shuffled.len()).rev() {
-    seed = seed
-      .wrapping_mul(6364136223846793005)
-      .wrapping_add(1442695040888963407);
-    shuffled.swap(index, (seed >> 33) as usize % (index + 1));
-  }
-  for order in [
-    ascending.clone(),
-    ascending.iter().rev().copied().collect(),
-    shuffled,
-  ] {
-    assert_eq!(compile(&order, false), fresh);
-  }
-}
-
-#[test]
 fn standalone_pages_get_their_theme_base_and_classes() {
-  let css = super::page_css(
+  let css = css(
     "@import 'tailwindcss';@theme{--color-box:#1d1d20}.caret{rotate:90deg}",
     "<p class=\"flex bg-box\">const flex = `hover:text-red-500 px-[3px]`</p>",
   );
-  println!("{css}");
   for part in [
     "--color-box:#1d1d20",
     ".flex{display:flex",
@@ -2510,13 +1738,11 @@ fn custom_utilities_extend_builtins_and_take_ratios_like_tailwind() {
 
 #[test]
 fn apply_keeps_decimal_classes_like_tailwind() {
-  let (doc, styles) = computed(
-    "<style>@import 'tailwindcss';.b{@apply py-1.5 px-0.5}</style><div class=b></div>",
-    None,
-  );
-  let b = &styles.values[id(&doc, ".b")];
-  assert_eq!(length(&b["padding-top"], 0., 16., 800., 600.), 6.);
-  assert_eq!(length(&b["padding-left"], 0., 16., 800., 600.), 2.);
+  let (doc, styles) =
+    computed("<style>@import 'tailwindcss';.b{@apply py-1.5 px-0.5}</style><div class=b></div>");
+  let b = &styles[id(&doc, ".b")];
+  assert_eq!(px(&b["padding-top"]), 6.);
+  assert_eq!(px(&b["padding-left"]), 2.);
 }
 
 #[test]
@@ -2527,11 +1753,10 @@ fn author_layers_named_before_the_import_keep_their_order() {
         @import 'tailwindcss/utilities.css' layer(utilities);
         @layer mui { .m { padding: 40px; color: red } }
         @layer reset { .m { color: blue } }</style><p class='m p-2'></p>",
-    None,
   );
-  let style = &styles.values[id(&doc, "p")];
+  let style = &styles[id(&doc, "p")];
   assert_eq!(&style["color"], "red");
-  assert_eq!(length(&style["padding-left"], 0., 16., 800., 600.), 8.);
+  assert_eq!(px(&style["padding-left"]), 8.);
 }
 
 #[test]
@@ -2580,37 +1805,27 @@ fn every_theme_namespace_names_utilities() {
 // shows the same rules, variables and keyframes as Tailwind 4.3.4 for these classes.
 #[test]
 fn tw_animate_and_shadcn_files_work() {
-  let css = format!(
+  let author = format!(
     "@import 'tailwindcss';{}{}",
     include_str!("fixtures/tw-animate.css"),
     include_str!("fixtures/shadcn.css")
   );
-  assert_eq!(super::errors(&css), Vec::<String>::new());
-  let (doc, styles) = computed(
-    &format!(
-      "<style>{css}</style><p data-state='open' class='data-open:animate-in fade-in-0 zoom-in-95 duration-300 data-open:p-3'></p>
+  assert_eq!(errors(&author, ""), Vec::<String>::new());
+  let (doc, styles) = computed(&format!(
+    "<style>{author}</style><p data-state='open' class='data-open:animate-in fade-in-0 zoom-in-95 duration-300 data-open:p-3'></p>
       <b data-closed class='data-closed:animate-out fade-out-0 animate-accordion-down'></b><i class='no-scrollbar shimmer'></i>"
-    ),
-    None,
-  );
-  let [p, b, i] = ["p", "b", "i"].map(|tag| &styles.values[id(&doc, tag)]);
-  let [p_vars, b_vars] = ["p", "b"].map(|tag| &styles.vars[id(&doc, tag)]);
-  let var = |vars: &[(Prop, std::rc::Rc<str>)], name: &str| {
-    vars
-      .iter()
-      .find(|(prop, _)| *prop == Prop::new(name))
-      .map(|(_, value)| value.to_string())
-  };
+  ));
+  let [p, b, i] = ["p", "b", "i"].map(|tag| &styles[id(&doc, tag)]);
   assert!(p["animation"].starts_with("enter "), "{}", &p["animation"]);
-  assert_eq!(length(&p["padding-left"], 0., 16., 800., 600.), 12.);
-  assert_eq!(var(p_vars, "--tw-enter-opacity").as_deref(), Some("0"));
-  assert_eq!(var(p_vars, "--tw-enter-scale").as_deref(), Some(".95"));
+  assert_eq!(px(&p["padding-left"]), 12.);
+  assert_eq!(&p["--tw-enter-opacity"], "0");
+  assert_eq!(&p["--tw-enter-scale"], ".95");
   assert!(b["animation"].starts_with("exit "), "{}", &b["animation"]);
-  assert_eq!(var(b_vars, "--tw-exit-opacity").as_deref(), Some("0"));
+  assert_eq!(&b["--tw-exit-opacity"], "0");
   assert_eq!(&i["scrollbar-width"], "none");
   assert!(i["animation"].contains("tw-shimmer"), "{}", &i["animation"]);
-  let page = super::page_css(
-    &css,
+  let page = css(
+    &author,
     "animate-in animate-out animate-accordion-down shimmer",
   );
   for (part, used) in [
@@ -2629,7 +1844,7 @@ fn tw_animate_and_shadcn_files_work() {
 
 #[test]
 fn source_inline_classes_are_made_without_nodes() {
-  let css = super::page_css(
+  let css = css(
     "@import 'tailwindcss/theme'; @import 'tailwindcss/utilities'; @source inline(\"underline {hover:,}bg-red-{50,{100..300..100}}\");
     @source not inline('bg-red-200');",
     "",
@@ -2656,25 +1871,21 @@ fn import_options_set_prefix_importance_and_exclusions() {
         @source not inline('tw:p-{2,4} tw:m-{0..10..5}');
         #a { color: blue; margin: theme(spacing.4); border-color: var(--tw-color-brand) }</style>
         <p id='a' class='tw:text-brand tw:m-5 tw:p-2 p-8 flex tw:group'><b class='tw:group-first:p-[3px] tw:ring-2'></b></p>",
-        None,
-    );
-  let p = &styles.values[id(&doc, "p")];
+  );
+  let p = &styles[id(&doc, "p")];
   assert_eq!(&p["color"], "red");
   assert_eq!(&p["border-top-color"], "red");
-  assert_eq!(length(&p["margin-left"], 0., 16., 800., 600.), 16.);
-  assert_eq!(p.get(Prop::PADDING_LEFT).unwrap_or("0"), "0");
-  let b = &styles.values[id(&doc, "b")];
+  assert_eq!(px(&p["margin-left"]), 16.);
+  assert_eq!(p.get("padding-left").map_or("0", String::as_str), "0");
+  let b = &styles[id(&doc, "b")];
   assert_eq!(&b["padding-left"], "3px");
   assert!(b["box-shadow"].contains("calc(2px"), "{}", &b["box-shadow"]);
   for (layer, color) in [("", "red"), (" layer(utilities)", "blue")] {
-    let (doc, styles) = computed(
-            &format!(
-                "<style>@import 'tailwindcss/theme' layer(theme); @import 'tailwindcss/utilities'{layer};
+    let (doc, styles) = computed(&format!(
+      "<style>@import 'tailwindcss/theme' layer(theme); @import 'tailwindcss/utilities'{layer};
                 @layer x {{ p {{ color: blue }} }} @layer utilities;</style><p class='text-[red]'></p>"
-            ),
-            None,
-        );
-    assert_eq!(&styles.values[id(&doc, "p")]["color"], color, "{layer}");
+    ));
+    assert_eq!(&styles[id(&doc, "p")]["color"], color, "{layer}");
   }
 }
 
@@ -2716,19 +1927,18 @@ fn applied_media_rules_stay_before_later_declarations() {
         .a { @apply sm:p-8; padding: 1px; } .b { padding: 1px; @apply sm:p-8; }
         @media (width >= theme(--breakpoint-sm)) { .a { color: red } }
         @media (width >= theme(--breakpoint-2xl)) { .b { color: red } }</style><p class='a'></p><b class='b'></b>",
-        None,
-    );
-  let (a, b) = (&styles.values[id(&doc, "p")], &styles.values[id(&doc, "b")]);
+  );
+  let (a, b) = (&styles[id(&doc, "p")], &styles[id(&doc, "b")]);
   assert_eq!(&a["padding-left"], "1px");
-  assert_eq!(length(&b["padding-left"], 0., 16., 800., 600.), 32.);
+  assert_eq!(px(&b["padding-left"]), 32.);
   assert_eq!(&a["color"], "red");
-  assert_ne!(b.get(Prop::COLOR), Some("red"));
+  assert_ne!(b.get("color").map(String::as_str), Some("red"));
 }
 
 #[test]
 fn theme_calls_in_queries_put_the_value() {
   // From Tailwind 4.3.5: `--theme()` in a query is the value, because `var()` doesn't work there.
-  let css = super::page_css(
+  let css = css(
     "@import 'tailwindcss/theme';@theme { --breakpoint-tablet: 50rem; --x: var(--y); }
     @media (width >= --theme(--breakpoint-tablet)) { .a { color: red } }
     @media (width >= --theme(--nope, 10px)) { .b { color: red } }
@@ -2739,11 +1949,11 @@ fn theme_calls_in_queries_put_the_value() {
     "",
   );
   for query in [
-    "@media (width >= 50rem){.a",
-    "@media (width >= 10px){.b",
-    "@media (width >= var(--y)){.c",
-    "@container card (width >= 40rem){.d",
-    "@supports (width: 50rem) {.e",
+    "@media (width >= 50rem){ .a",
+    "@media (width >= 10px){ .b",
+    "@media (width >= var(--y)){ .c",
+    "@container card (width >= 40rem){ .d",
+    "@supports (width: 50rem){ .e",
     "@media (width >= 64rem){",
   ] {
     assert!(css.contains(query), "{query} in {css}");
@@ -2768,7 +1978,7 @@ fn classes_register_the_property_groups_of_tailwind() {
     ("blur-sm", filter),
     ("shadow-lg", shadow),
   ] {
-    let css = super::page_css(
+    let css = css(
       "@import 'tailwindcss/theme';@import 'tailwindcss/utilities';",
       class,
     );
@@ -2842,9 +2052,7 @@ fn brace_patterns_expand_like_tailwind() {
 
 #[test]
 fn theme_writes_only_used_variables_and_keyframes() {
-  let doc = Document::parse("<p class='animate-x bg-b'>");
-  let mut compiler = super::Compiler::default();
-  let mut sheets = vec![Rc::new(super::Stylesheet::parse(
+  let css = css(
     "@import 'tailwindcss';
     @theme { --color-a: red; --color-unused: red; --animate-x: x 1s;
       @keyframes x { to { opacity: 0 } } @keyframes y { to { opacity: 0 } } @keyframes z { to { opacity: 0 } } }
@@ -2852,86 +2060,32 @@ fn theme_writes_only_used_variables_and_keyframes() {
     @theme static { --color-s: red; }
     @utility u { animation: z 1s; color: var(--color-unused); }
     .q { color: var(--color-a); animation: y 1s; }",
-  ))];
-  compiler.update(&mut sheets, &doc, &walk(&doc));
-  let config = compiler.0.last().unwrap();
-  let vars: Vec<_> = (config.vars.keys())
+    "<p class='animate-x bg-b'>",
+  );
+  let theme = css.split_once(":root,:host{").unwrap().1;
+  let vars: Vec<_> = (theme[..theme.find('}').unwrap()].split(';'))
+    .filter_map(|variable| Some(variable.split_once(':')?.0))
     .filter(|name| name.starts_with("--color-") || name.starts_with("--animate-"))
     .collect();
   assert_eq!(vars, ["--animate-x", "--color-a", "--color-c", "--color-s"]);
-  assert_eq!(config.keyframes.iter().collect::<Vec<_>>(), ["x", "y"]);
-  let header = &config.headers[0];
-  let frames = header
-    .0
-    .iter()
-    .filter(|rule| matches!(***rule, super::Rule::Keyframes(..)));
-  assert_eq!(frames.count(), 2);
+  let frames: Vec<_> = (css.split("@keyframes ").skip(1))
+    .map(|rule| &rule[..rule.find('{').unwrap()])
+    .collect();
+  assert_eq!(frames, ["x", "y"]);
 }
 
 #[test]
 fn theme_variables_are_in_the_root_unless_referenced() {
   for import in ["", " theme(inline)", " theme(static inline)"] {
-    let (doc, styles) = computed(
-            &format!("<style>@import 'tailwindcss'{import}; :root {{ --bg: red }}
+    let (doc, styles) = computed(&format!(
+      "<style>@import 'tailwindcss'{import}; :root {{ --bg: red }}
             @theme inline {{ --color-bg: var(--bg); }} @theme reference {{ --color-no: blue; }}
-            p {{ color: var(--color-bg); background: var(--color-no, lime); border-color: var(--color-red-500) }}</style><p></p>"),
-            None,
-        );
-    let p = &styles.values[id(&doc, "p")];
+            p {{ color: var(--color-bg); background: var(--color-no, lime); border-color: var(--color-red-500) }}</style><p></p>"
+    ));
+    let p = &styles[id(&doc, "p")];
     assert_eq!(&p["color"], "red");
     assert_eq!(&p["background-color"], "lime");
     assert!(p["border-top-color"].starts_with("oklch"), "{import}");
-  }
-}
-
-#[test]
-fn changed_configurations_restyle_like_a_fresh_page() {
-  let page = |config: &str, class: &str| {
-    format!(
-      "<style>@import 'tailwindcss';</style><style id='s'>{config}</style><p class='{class}'></p>"
-    )
-  };
-  let mut doc = Document::parse(&page("/**/", "p-4"));
-  let (mut cache, mut sheets) = (StyleCache::default(), HashMap::new());
-  let (text, p) = (doc.nodes[id(&doc, "#s")].children[0], id(&doc, "p"));
-  let mut previous = None;
-  for (config, class) in [
-    ("", "p-4 zz"),
-    ("@theme{--spacing:10px}", "p-4 zz"),
-    ("@utility zz{margin-left:2px}", "p-4 zz"),
-    ("@utility zz{margin-left:2px}", "p-4 zz m-3"),
-    (
-      "@layer base{.zz{padding:0}}@theme{--color-zz:lime}",
-      "bg-zz m-3",
-    ),
-    ("", "bg-zz m-5"),
-  ] {
-    doc.nodes[text].text = format!("/**/{config}");
-    doc.nodes[p].attrs.set("class", class);
-    let context = super::super::StyleContext {
-      previous: previous.take(),
-      ..Default::default()
-    };
-    let styles = compute_styles(
-      &doc,
-      800.,
-      600.,
-      None,
-      &mut sheets,
-      &mut cache,
-      Some(&context),
-    );
-    cache.finish();
-    let (fresh, full) = computed(&page(config, class), None);
-    let fresh = &full.values[id(&fresh, "p")];
-    for key in ["padding-left", "margin-left", "background-color"] {
-      assert_eq!(
-        styles.values[p].get(Prop::new(key)),
-        fresh.get(Prop::new(key)),
-        "{config} {key}"
-      );
-    }
-    previous = Some(Rc::new(styles));
   }
 }
 
@@ -2948,48 +2102,290 @@ fn packed_tables_match_the_source() {
 
 #[test]
 fn variant_blocks_and_definitions_parse_apart() {
-  use crate::css::sheet::Rule;
-  let sheet = super::Stylesheet::parse(
-    "@custom-variant a (&:hover); @custom-variant b { &:focus { @slot; } }
-        @custom-variant c { color: red } @variant d { color: red; @slot; } @variant e { color: red }
-        @layer l { @variant f { @slot; } }",
-  );
-  let kind = |rule: &Rule| match rule {
-    Rule::CustomVariant(name, _) => format!("custom {name}"),
-    Rule::VariantBlock(name, _) => format!("block {name}"),
-    Rule::Layer(_, children) => {
-      format!("layer {:?}", children.first().map(|rule| rule.source()))
-    }
-    _ => "other".to_owned(),
-  };
-  let kinds: Vec<_> = sheet.0.iter().map(|rule| kind(rule)).collect();
+  let author = "@reference 'tailwindcss'; @custom-variant a (&:hover); @custom-variant b { &:focus { @slot; } }
+        @custom-variant c { color: red } @variant d { color: red; @slot; } @variant print { color: red }
+        @layer l { @variant dark { @slot; } }";
+  let config = super::Config::new(&super::statements(author), GLASS).unwrap();
+  let variants: Vec<_> = (config.variants.iter())
+    .map(|(name, body)| (name.as_str(), body.as_str()))
+    .collect();
   assert_eq!(
-    kinds,
+    variants,
     [
-      "custom a",
-      "custom b",
-      // Tailwind makes this a definition, but it stays a block, as before.
-      "block c",
-      "custom d",
-      "block e",
-      "layer Some(\"@variant f{ @slot; }\")",
+      ("a", "&:hover"),
+      ("b", "&:focus { @slot; }"),
+      ("c", "color: red"),
+      ("d", "color: red; @slot;"),
     ]
   );
-  let sources: Vec<_> = sheet.0.iter().map(|rule| rule.source()).collect();
-  assert_eq!(
-    sources[..5],
-    [
-      "@custom-variant a (&:hover);",
-      "@custom-variant b{ &:focus { @slot; } }",
-      "@variant c{ color: red }",
-      "@custom-variant d{ color: red; @slot; }",
-      "@variant e{ color: red }",
-    ]
+  // The other blocks are rules. They hold what the variant matches.
+  let css = css(author, "");
+  assert!(
+    css.starts_with("@media print{ color: red ;}@layer l{@media (prefers-color-scheme: dark){"),
+    "{css}"
   );
 }
 
-fn walk(doc: &Document) -> crate::dom::Walk {
-  let mut walk = crate::dom::Walk::default();
-  walk.update(doc, &Default::default(), None);
-  walk
+// A page with its stylesheet compiled for the classes of the page.
+fn page(author: &str, html: &str) -> Document {
+  Document::parse(&format!("<style>{}</style>{html}", css(author, html)))
+}
+
+#[test]
+fn theme_colors_and_apply_reach_the_page() {
+  let doc = page(
+    r#"@import "tailwindcss";
+      .select2-dropdown { @apply rounded-b-lg shadow-md; }
+      @theme { --color-mint-500: oklch(0.72 0.11 178); }"#,
+    r#"<div class="select2-dropdown bg-mint-500 text-mint-500 border-mint-500"></div>"#,
+  );
+  let style = omapp_runtime::style::styles(&doc, 800., 600.)
+    .pop()
+    .unwrap();
+  for property in ["background-color", "color", "border-top-color"] {
+    assert_eq!(style[property], "oklch(0.72 0.11 178)");
+    assert!(color(&style[property]).is_some());
+  }
+  assert_eq!(px(&style["border-bottom-left-radius"]), 8.);
+  assert_eq!(px(&style["border-bottom-right-radius"]), 8.);
+  assert!(!style.contains_key("border-top-left-radius"));
+  assert!(
+    style["box-shadow"].contains("0 4px 6px -1px"),
+    "{}",
+    style["box-shadow"]
+  );
+}
+
+#[test]
+fn theme_tokens_apply_order_and_scoped_overrides() {
+  let doc = page(
+    r#"@import "tailwindcss";
+      @theme {
+        --color-mint-500: oklch(0.72 0.11 178);
+        --color-accent: var(--color-mint-500);
+        --spacing: 5px;
+        --spacing-card: 23px;
+        --radius-lg: 10px;
+        --text-title: 2rem;
+        --font-body: Helvetica;
+        --font-weight-heavy: 850;
+        --shadow-card: 0 2px 4px rgba(0, 0, 0, 0.25);
+        --breakpoint-wide: 50rem;
+      }
+      .box {
+        @apply rounded-b-lg bg-accent p-4;
+        padding-left: 3px;
+        @apply pl-2;
+        color: blue !important;
+        @apply text-mint-500;
+        &.selected { --color-accent: #123456; }
+      }"#,
+    r#"<div class="box selected w-card -mt-card -mb-2 text-title font-body font-heavy shadow-card wide:w-8"></div>"#,
+  );
+  let style = omapp_runtime::style::styles(&doc, 799., 600.)
+    .pop()
+    .unwrap();
+  let px = |key: &str| length(&style[key], 799., 32., 799., 600.);
+  assert_eq!(style["background-color"], "#123456");
+  assert_eq!(style["color"], "blue");
+  assert_eq!(style["border-bottom-left-radius"], "10px");
+  assert_eq!(length(&style["font-size"], 0., 16., 799., 600.), 32.);
+  assert_eq!(style["font-family"], "Helvetica");
+  assert_eq!(style["font-weight"], "850");
+  let sides = ["top", "right", "bottom", "left"];
+  assert_eq!(
+    sides.map(|side| px(&format!("padding-{side}"))),
+    [20., 20., 20., 10.]
+  );
+  assert_eq!(
+    sides.map(|side| px(&format!("margin-{side}"))),
+    [-23., 0., -10., 0.]
+  );
+  assert_eq!(px("width"), 23.);
+  assert!(style["box-shadow"].contains("0 2px 4px rgba(0, 0, 0, 0.25)"));
+  let wide = omapp_runtime::style::styles(&doc, 800., 600.)
+    .pop()
+    .unwrap();
+  assert_eq!(length(&wide["width"], 800., 32., 800., 600.), 40.);
+}
+
+#[test]
+fn import_is_opt_in_and_preserves_following_rules() {
+  let html = "<div class='box h-4 w-4 flex'></div>";
+  for import in [
+    "",
+    "/* @import \"tailwindcss\"; */",
+    "p { content: '@import \"tailwindcss\";' }",
+  ] {
+    let author = format!("{import} .box {{ color: blue }}");
+    assert_eq!(css(&author, html), author);
+  }
+  for import in ["@import \"tailwindcss\";", "@import 'tailwindcss';"] {
+    let doc = page(&format!("{import} .box {{ color: blue }}"), html);
+    let style = omapp_runtime::style::styles(&doc, 800., 600.)
+      .pop()
+      .unwrap();
+    assert_eq!(px(&style["height"]), 16.);
+    assert_eq!(px(&style["width"]), 16.);
+    assert_eq!(style["display"], "flex");
+    assert_eq!(style["color"], "blue");
+  }
+}
+
+#[test]
+fn classes_have_stable_order_and_respond_to_width() {
+  for classes in [
+    "p-8 px-4 pl-2 gap-4 gap-x-2 size-8 w-4 sm:w-8 md:w-12 lg:w-16",
+    "lg:w-16 md:w-12 sm:w-8 w-4 size-8 gap-x-2 gap-4 pl-2 px-4 p-8",
+  ] {
+    let doc = page(
+      "@import 'tailwindcss';",
+      &format!("<div class='{classes}'></div>"),
+    );
+    for (width, expected) in [(639., 16.), (640., 32.), (768., 48.), (1024., 64.)] {
+      let style = omapp_runtime::style::styles(&doc, width, 600.)
+        .pop()
+        .unwrap();
+      let px = |key: &str| length(&style[key], 0., 16., width, 600.);
+      assert_eq!(px("width"), expected);
+      assert_eq!(px("height"), 32.);
+      assert_eq!(
+        ["top", "right", "bottom", "left"].map(|side| px(&format!("padding-{side}"))),
+        [32., 16., 32., 8.]
+      );
+      assert_eq!(px("row-gap"), 16.);
+      assert_eq!(px("column-gap"), 8.);
+    }
+  }
+}
+
+#[test]
+fn sizes_colors_and_unknown_classes() {
+  let doc = page(
+    "@import 'tailwindcss';",
+    "<div class='grid grid-cols-2 min-h-screen max-w-full w-1/2 h-[30px] -mt-2 mx-auto border-2 border-[#123456] rounded-xl bg-[#abcdef] text-lg font-semibold hover:hidden w-NaN w-1/0 p--4 custom'></div>",
+  );
+  let style = omapp_runtime::style::styles(&doc, 800., 600.)
+    .pop()
+    .unwrap();
+  let px = |key: &str| length(&style[key], 800., 16., 800., 600.);
+  assert_eq!(style["display"], "grid");
+  assert_eq!(style["grid-template-columns"], "repeat(2, minmax(0, 1fr))");
+  assert_eq!(style["min-height"], "100vh");
+  assert_eq!(style["max-width"], "100%");
+  assert_eq!(px("width"), 400.);
+  assert_eq!(style["height"], "30px");
+  assert_eq!(px("margin-top"), -8.);
+  assert_eq!(style["margin-left"], "auto");
+  assert_eq!(style["margin-right"], "auto");
+  assert_eq!(style["border-left-width"], "2px");
+  assert_eq!(style["border-bottom-color"], "#123456");
+  assert_eq!(px("border-bottom-left-radius"), 12.);
+  assert_eq!(style["background-color"], "#abcdef");
+  assert_eq!(px("font-size"), 18.);
+  assert_eq!(style["font-weight"], "600");
+  assert_eq!(style["padding-top"], "0");
+}
+
+#[test]
+fn at_rules_in_any_case_and_css_escapes_compile() {
+  let doc = page(
+    r#"@IMPORT "tailwindcss";
+      @THEME { --color-brand: #123456; }
+      .box/**/.active {
+        @APPLY bg-brand p-[calc(1px_+_2px)];
+        COLOR: red !/**/IMPORTANT;
+        @MEDIA SCREEN/**/and (MIN-WIDTH: 500px) {
+          width: 10px;
+          > span { height: 20px; }
+        }
+        color: blue;
+      }
+      @unknown { .box { width: 999px; } }
+      .box/**/span { height: 999px; }
+      @m\65 dia (max-width: 499px) { .box { width: 5px; } }"#,
+    r#"<div class="box active"><span></span></div>"#,
+  );
+  for (width, expected) in [(400., "5px"), (800., "10px")] {
+    let styles = omapp_runtime::style::styles(&doc, width, 600.);
+    let style = &styles[id(&doc, ".box")];
+    assert_eq!(style["color"], "red");
+    assert_eq!(style["width"], expected);
+    assert_eq!(style["background-color"], "#123456");
+    for side in ["top", "right", "bottom", "left"] {
+      assert_eq!(px(&style[&format!("padding-{side}")]), 3.);
+    }
+    assert_eq!(
+      styles[id(&doc, "span")].contains_key("height"),
+      width >= 500.
+    );
+  }
+}
+
+#[test]
+fn glass_tints_follow_theme_variables_and_color_utilities() {
+  for dark in [false, true] {
+    let doc = page(
+      r#"@import 'tailwindcss';
+        @theme { --color-brand: #123456; }
+        @theme inline { --color-accent: var(--accent); }
+        .theme { --accent: #112233; color: #fedcba; }
+        .theme.dark { --color-brand: #abcdef; --accent: #654321; }
+        #applied { @apply bg-glass-brand/50; }
+        #reset { @apply bg-glass-brand/50 bg-white border-2 appearance-auto; }"#,
+      &format!(
+        "<section class='theme {}'>
+          <button id=brand class='bg-glass-brand'></button>
+          <button id=alpha class='bg-glass-brand/50'></button>
+          <button id=inline class='bg-glass-accent'></button>
+          <button id=current class='bg-glass-current/50'></button>
+          <button id=applied></button>
+          <button id=reset></button>
+          <button id=explicit class='bg-glass-brand bg-white border-2 appearance-auto'></button>
+          <button id=variant class='bg-glass-[#123abc] hover:bg-glass-brand'></button>
+          <button id=hoveronly class='hover:bg-glass-brand bg-glass-interactive'></button>
+          <button id=legacy class='bg-glass-blue'></button>
+        </section>",
+        if dark { "dark" } else { "" }
+      ),
+    );
+    let styles = omapp_runtime::style::styles(&doc, 800., 600.);
+    let brand = if dark { 0xabcdef } else { 0x123456 };
+    for (selector, expected) in [
+      ("#brand", (brand, 255)),
+      ("#alpha", (brand, 128)),
+      ("#inline", (if dark { 0x654321 } else { 0x112233 }, 255)),
+      ("#current", (0xfedcba, 128)),
+      ("#applied", (brand, 128)),
+      ("#variant", (0x123abc, 255)),
+    ] {
+      let style = &styles[id(&doc, selector)];
+      assert_eq!(
+        style
+          .get("-macos-glass-tint-color")
+          .and_then(|value| color(value)),
+        Some(expected),
+        "{selector}, dark={dark}"
+      );
+      assert_eq!(
+        style.get("-macos-glass").map(String::as_str),
+        GLASS.then_some("regular")
+      );
+      if GLASS {
+        assert_eq!(style["background-color"], "transparent");
+        assert_eq!(style["appearance"], "none");
+        assert_eq!(style["border-top-width"], "0");
+      }
+    }
+    let legacy = &styles[id(&doc, "#legacy")];
+    assert!(!legacy.contains_key("-macos-glass-tint-color"));
+    assert!(!legacy.contains_key("-macos-glass"));
+    for selector in ["#reset", "#explicit"] {
+      let style = &styles[id(&doc, selector)];
+      assert_eq!(style["background-color"], "#fff");
+      assert_eq!(style["border-top-width"], "2px");
+      assert_eq!(style["appearance"], "auto");
+    }
+    assert!(!styles[id(&doc, "#hoveronly")].contains_key("-macos-glass"));
+  }
 }

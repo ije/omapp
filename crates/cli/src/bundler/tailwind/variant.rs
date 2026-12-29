@@ -1,10 +1,10 @@
-use super::*;
-use crate::style::tailwind::tables::VARIANTS;
-use crate::style::tailwind::utility::Modifier;
-use crate::style::tailwind::value::{
+use super::tables::VARIANTS;
+use super::utility::Modifier;
+use super::value::{
   arbitrary, attribute, calls, escape, integer, named_value, negate, nest, quote, split,
   statements, universal,
 };
+use super::*;
 
 impl Config {
   pub(super) fn variant(&self, name: &str, depth: u8) -> Option<(Rank, Variant)> {

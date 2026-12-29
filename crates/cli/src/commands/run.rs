@@ -445,6 +445,13 @@ pub fn run(
                 || path.ends_with("Cargo.toml")
                 || path.ends_with("Cargo.lock"))
           };
+          // A file of no build that gets new content, like a log, starts no build.
+          let data = matches!(
+            event.kind,
+            notify::EventKind::Modify(
+              notify::event::ModifyKind::Data(_) | notify::event::ModifyKind::Metadata(_)
+            )
+          );
           if event.paths.iter().any(|path| {
             cargo(path)
               || files
@@ -452,10 +459,11 @@ pub fn run(
                 .next()
                 .is_some_and(|file| file.starts_with(path))
               || failed
-              // A new file in a folder that a glob or the public folder reads.
+              // A new file in a folder that a glob, the public folder or Tailwind reads.
               || path
                 .parent()
                 .is_some_and(|folder| files.contains(&folder.join("*")))
+                && !data
           }) {
             changed = Some(Instant::now());
             fresh = true;

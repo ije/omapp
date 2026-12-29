@@ -28,14 +28,12 @@ pub(crate) fn font_lists(doc: &Document) -> Vec<Vec<String>> {
       | Rule::Media(_, rules)
       | Rule::Layer(_, rules)
       | Rule::Supports(_, _, rules)
-      | Rule::Theme(_, rules)
       | Rule::Container(_, _, _, rules)
       | Rule::Starting(rules) => pending.extend(rules),
       Rule::Declarations(values) => {
         for declaration in &values.0 {
-          if let Declaration::Property(name, value) = declaration
-            && (name == "font-family" || name.starts_with("--font"))
-          {
+          let Declaration(name, value) = declaration;
+          if name == "font-family" || name.starts_with("--font") {
             lists.push(
               components(value, ',')
                 .iter()

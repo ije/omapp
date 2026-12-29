@@ -2,7 +2,7 @@
 
 Create a TypeScript app with Vanilla, React, Preact + Signals, Vue, Svelte or Solid.
 Every template uses Tailwind CSS and follows the system's light or dark appearance.
-Omapp handles the utilities without a separate build step.
+Omapp compiles the utilities when it bundles the app, with no Tailwind package or plugin.
 
 ```sh
 npm create omapp my-app
