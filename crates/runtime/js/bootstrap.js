@@ -35,7 +35,7 @@
     return false;
   };
   // A replacer makes JSON.stringify slow. Pack only arguments with bytes.
-  const call = (op, ...args) => {
+  const send = ([op, ...args]) => {
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
       if (arg === null || typeof arg !== 'object' || arg instanceof ArrayBuffer || ArrayBuffer.isView(arg) && !(arg instanceof DataView)) continue;
@@ -44,6 +44,24 @@
       return native(0, op, request.json, request.buffers);
     }
     return native(op, ...args);
+  };
+  const flat = (a, b, c) => (typeof a !== 'object' || a === null) && (typeof b !== 'object' || b === null) && (typeof c !== 'object' || c === null);
+  const add = (list, value) => { list[list.length] = value; };
+  // The arguments are the operation and its values. LightJS makes no arguments object for a function of this form, see
+  // `native` in prelude.js.
+  const call = function() {
+    const count = arguments.length;
+    let value;
+    if (count === 4 && flat(arguments[1], arguments[2], arguments[3])) value = native(arguments[0], arguments[1], arguments[2], arguments[3]);
+    else if (count === 1) value = native(arguments[0]);
+    else if (count === 3 && flat(arguments[1], arguments[2])) value = native(arguments[0], arguments[1], arguments[2]);
+    else if (count === 2 && flat(arguments[1])) value = native(arguments[0], arguments[1]);
+    else {
+      const args = [];
+      for (let i = 0; i < count; i++) add(args, arguments[i]);
+      value = send(args);
+    }
+    return value;
   };
   Object.defineProperty(internal, '__omappBridgeDeliver', { value: (...message) => { internal.__omappBridgeReceive(...message); internal.__omappBridgeDrain(); internal.__omappSettle(); } });
   const inspector = globalThis.__omappInspect, { inspect, formatWithOptions } = inspector;
@@ -1552,7 +1570,7 @@
       for (const key in unappliedPreferences) if (preferences[key] !== undefined && preferences[key] !== unappliedPreferences[key]) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
-      if (preferences.additionalArguments?.length) options.arguments = Array.from(preferences.additionalArguments, String);
+      if (preferences.additionalArguments?.length) options['arguments'] = Array.from(preferences.additionalArguments, String);
       if (preferences.webviewTag === true) options.webviewTag = true;
       if (/^app:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice('app:///'.length);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);

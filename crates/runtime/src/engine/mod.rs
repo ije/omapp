@@ -1257,6 +1257,40 @@ mod tests {
     api.busy.set(api.busy.get() + Duration::from_millis(ms));
   }
 
+  // The three functions that each host call of a page goes through take any arguments. LightJS reads `arguments` in place
+  // only in a function without parameters that has simple statements and ends without a tail call. Any other form, or a
+  // property named `arguments` or `caller` in the same script, costs an array or an object per call and nothing else
+  // shows it. So this reads the scripts as the runtime has them, after the build shortened them.
+  #[test]
+  fn wrappers_of_host_calls_keep_the_form_that_needs_no_arguments_object() {
+    for (script, head) in [
+      (include_str!("prelude.js"), "native = id => function() {"),
+      (js!("bootstrap.js"), "call=function(){"),
+      (js!("dom.js"), "call=function(){"),
+    ] {
+      let (_, rest) = script.split_once(head).expect("A wrapper has parameters");
+      let mut depth = 1;
+      let end = rest.find(|char| {
+        depth += i32::from(char == '{') - i32::from(char == '}');
+        depth == 0
+      });
+      let body = &rest[..end.unwrap()];
+      assert!(body.contains("arguments.length") && body.contains("arguments[3]"));
+      for other in ["...", "typeof", "switch", "=>", "function", "?", "break"] {
+        assert!(!body.contains(other), "{other} in {body}");
+      }
+      let (_, result) = body.rsplit_once("return ").unwrap();
+      let result = result.trim().trim_end_matches(';');
+      assert!(
+        result.chars().all(char::is_alphanumeric),
+        "A tail call in {body}"
+      );
+      assert_eq!(body.matches("return").count(), 1);
+      let script = script.replace("...arguments", "");
+      assert!(!script.contains(".arguments") && !script.contains(".caller"));
+    }
+  }
+
   #[test]
   fn lone_surrogates_become_replacements() {
     let mut json = r#"["a\ud83d","\\ud83d","\n\udfff","\u001f"]"#.to_owned();

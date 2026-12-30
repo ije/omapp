@@ -261,21 +261,18 @@ const op = (code, a, b = 0, c = 0) => {
 };
 let pickFiles,
   openSelect;
-const call = (name, ...args) => {
+const touch = () => {
+  stale = true;
+  staleAt = geometry[2];
+  version++;
+};
+const before = (name, value) => {
   flush();
   if (name === 'dom.html') {
     changed = true;
     shape++;
   }
-  if (name === 'dom.scroll') {
-    const offset = host(name, ...args);
-    if (offset === null) return null;
-    scrolled = true;
-    scrollsRead = -1;
-    scrolledAt = geometry[2];
-    version++;
-    return offset;
-  } else if (
+  if (
     name === 'dom.html' ||
     name === 'dom.focus' ||
     name === 'dom.target' ||
@@ -284,23 +281,43 @@ const call = (name, ...args) => {
     name === 'dom.imageDensity' ||
     name === 'dom.sheet' ||
     name === 'dom.adopt' ||
-    (name === 'dom.constructed' && args[0]) ||
+    (name === 'dom.constructed' && value) ||
     name === 'dom.popoverSource'
-  ) {
-    stale = true;
-    staleAt = geometry[2];
+  )
+    touch();
+};
+const after = name => {
+  if (name === 'dom.scroll') {
+    scrolled = true;
+    scrollsRead = -1;
+    scrolledAt = geometry[2];
     version++;
   } else if (name === 'dom.hover' || name === 'dom.active') {
     // A state that no style reads changes no geometry.
-    const used = host(name, ...args);
-    if (used) {
-      stale = true;
-      staleAt = geometry[2];
-      version++;
-    }
-    return used;
+    touch();
   }
-  return host(name, ...args);
+};
+const add = (list, value) => {
+    list[list.length] = value;
+  },
+  spread = args => host(...args);
+// The arguments are the operation and its values. LightJS makes no arguments object for a function of this form, see
+// `native` in prelude.js.
+const call = function () {
+  const count = arguments.length;
+  let value;
+  before(arguments[0], arguments[1]);
+  if (count === 4) value = host(arguments[0], arguments[1], arguments[2], arguments[3]);
+  else if (count === 3) value = host(arguments[0], arguments[1], arguments[2]);
+  else if (count === 2) value = host(arguments[0], arguments[1]);
+  else if (count === 1) value = host(arguments[0]);
+  else {
+    const args = [];
+    for (let i = 0; i < count; i++) add(args, arguments[i]);
+    value = spread(args);
+  }
+  if (value) after(arguments[0]);
+  return value;
 };
 // Asks a permission handler of main. Without one this returns `true`, else a promise.
 const permissionAnswers = new Map();
