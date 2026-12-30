@@ -839,7 +839,7 @@ mod tests {
     let main = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
     let handles: Callback = |api, ctx, args| {
       let items: Vec<_> = args.iter().map(|&value| api.hold(ctx, value)).collect();
-      Ok(api.array(ctx, &items))
+      Ok(api.array(ctx, items))
     };
     (main.engine)
       .install(true, false, &[("testNative", handles)])

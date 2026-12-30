@@ -900,5 +900,5 @@ pub(crate) fn parts<const STANDARD: bool>(
     *item = value::number(at as f64);
   }
   items[0] = api.make_text(ctx, &url.href);
-  Ok(api.array(ctx, &items))
+  Ok(api.array(ctx, items))
 }

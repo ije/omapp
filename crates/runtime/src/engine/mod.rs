@@ -729,6 +729,8 @@ impl LightJs {
       };
       return resume(&value, out);
     }
+    // `enter` copied older text, so the arguments are the only borrowed text.
+    debug_assert!(!self.arena.has_borrowed());
     let mark = self.arena.mark();
     let ctx = realm.cast();
     let mut few = [std::ptr::null_mut(); 8];
@@ -762,7 +764,7 @@ impl LightJs {
       true => (self.helper(ctx, Helper::Open, &[result])).unwrap_or(value::UNDEFINED),
       false => result,
     };
-    self.arena.settle();
+    self.arena.settle_protected();
     let mut kept = Vec::new();
     let value = self.lower(ctx, result, &mut kept);
     let status = resume(&value, out);

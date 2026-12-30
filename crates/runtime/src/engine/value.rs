@@ -31,6 +31,8 @@ pub(crate) enum Data {
   // The engine took the memory.
   Taken,
   Array(Vec<Ptr>),
+  // An array of Rust without handles and buffers, as the engine takes it, and what it points to.
+  Ready(ljs_value, #[allow(dead_code)] Vec<Kept>),
   // A value that the realm keeps, and its word in the engine.
   Held {
     id: ljs_ref,
@@ -91,6 +93,18 @@ pub(crate) fn holds_handle(value: Ptr) -> bool {
 pub(crate) struct Arena {
   slots: RefCell<Vec<Ptr>>,
   borrowed: RefCell<Vec<Ptr>>,
+  // Slots for the next values, so that a call allocates none.
+  free: RefCell<Vec<Ptr>>,
+}
+
+const FREE_SLOTS: usize = 64;
+
+impl Drop for Arena {
+  fn drop(&mut self) {
+    for slot in self.free.get_mut().drain(..) {
+      drop(unsafe { Box::from_raw(slot.cast::<Slot>()) });
+    }
+  }
 }
 
 impl Arena {
@@ -100,12 +114,19 @@ impl Arena {
 
   pub(crate) fn add(&self, realm: *mut ljs_script, data: Data) -> Ptr {
     let borrowed = matches!(data, Data::Borrowed(..));
-    let value = Box::into_raw(Box::new(Slot {
+    let new = Slot {
       refs: Cell::new(1),
       realm,
       data: RefCell::new(data),
-    }))
-    .cast();
+    };
+    let value = match self.free.borrow_mut().pop() {
+      Some(slot) => {
+        // SAFETY: nothing else knows a free slot, and its data is `Taken`.
+        unsafe { slot.cast::<Slot>().write(new) };
+        slot
+      }
+      None => Box::into_raw(Box::new(new)).cast(),
+    };
     self.slots.borrow_mut().push(value);
     if borrowed {
       self.borrowed.borrow_mut().push(value);
@@ -115,7 +136,24 @@ impl Arena {
 
   // The engine is about to run, so borrowed text is copied.
   pub(crate) fn settle(&self) {
+    self.copy_borrowed(0);
+  }
+
+  // The same at the end of a native call. The text of a slot without another owner goes with the slot, right after the
+  // engine took the result.
+  pub(crate) fn settle_protected(&self) {
+    self.copy_borrowed(1);
+  }
+
+  pub(crate) fn has_borrowed(&self) -> bool {
+    !self.borrowed.borrow().is_empty()
+  }
+
+  fn copy_borrowed(&self, owners: u32) {
     for value in self.borrowed.borrow_mut().drain(..) {
+      if slot(value).unwrap().refs.get() <= owners {
+        continue;
+      }
       let mut data = slot(value).unwrap().data.borrow_mut();
       if let Data::Borrowed(text, length, ascii) = *data {
         let text = unsafe { std::slice::from_raw_parts(text, length) }.to_vec();
@@ -131,17 +169,9 @@ impl Arena {
 impl LightJs {
   // Drops the slots after `mark` that nothing protects.
   pub(crate) fn unwind(&self, mark: usize) {
-    if self.arena.mark() <= mark {
-      return;
-    }
-    let slots = self.arena.slots.borrow_mut().split_off(mark);
-    self
-      .arena
-      .borrowed
-      .borrow_mut()
-      .retain(|value| !slots.contains(value));
-    for value in slots {
-      self.unprotect(value);
+    while self.arena.mark() > mark {
+      let value = self.arena.slots.borrow_mut().pop();
+      self.unprotect(value.unwrap());
     }
   }
 
@@ -164,9 +194,22 @@ impl LightJs {
     if item.refs.get() > 1 {
       return item.refs.set(item.refs.get() - 1);
     }
-    let item = unsafe { Box::from_raw(value.cast::<Slot>()) };
-    match item.data.into_inner() {
-      Data::Held { id, .. } if self.live(item.realm) => unsafe { ljs::ljs_drop(item.realm, id) },
+    let (realm, data) = (item.realm, item.data.replace(Data::Taken));
+    if matches!(data, Data::Borrowed(..)) {
+      let mut borrowed = self.arena.borrowed.borrow_mut();
+      if let Some(index) = borrowed.iter().rposition(|&other| other == value) {
+        borrowed.swap_remove(index);
+      }
+    }
+    let mut free = self.arena.free.borrow_mut();
+    if free.len() < FREE_SLOTS {
+      free.push(value);
+    } else {
+      drop(unsafe { Box::from_raw(value.cast::<Slot>()) });
+    }
+    drop(free);
+    match data {
+      Data::Held { id, .. } if self.live(realm) => unsafe { ljs::ljs_drop(realm, id) },
       Data::External(bytes, _, release, owner) => unsafe { release(bytes, owner) },
       Data::Array(items) => items.into_iter().for_each(|item| self.unprotect(item)),
       _ => {}
@@ -294,6 +337,7 @@ impl LightJs {
         kept.push(Kept::Items(items));
         value
       }
+      Data::Ready(value, _) => *value,
       Data::Held { id, .. } => {
         // A reference belongs to its realm.
         debug_assert!(slot.realm == realm.cast(), "A value crossed realms");
@@ -333,6 +377,7 @@ impl LightJs {
   }
 }
 
+// What an `ljs_value` points to.
 pub(crate) enum Kept {
   #[allow(dead_code)]
   Items(Vec<ljs_value>),
@@ -428,6 +473,51 @@ pub(crate) fn utf8(text: &[u8]) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  // Text that a script passed, without the engine.
+  fn borrowed(engine: &LightJs, text: &'static str) -> Ptr {
+    let data = Data::Borrowed(text.as_ptr(), text.len(), true);
+    engine.arena.add(std::ptr::null_mut(), data)
+  }
+
+  #[test]
+  fn text_that_outlives_a_native_call_is_copied() {
+    let engine = LightJs::load().unwrap();
+    let mark = engine.arena.mark();
+    let (gone, kept) = (borrowed(&engine, "gone"), borrowed(&engine, "kept"));
+    engine.protect(kept);
+    engine.arena.settle_protected();
+    let data = |value| slot(value).unwrap().data.borrow();
+    assert!(matches!(*data(gone), Data::Borrowed(..)));
+    assert!(matches!(&*data(kept), Data::Text(text) if text == "kept"));
+    engine.unwind(mark);
+    assert!(!engine.arena.has_borrowed());
+    assert_eq!(engine.utf8_text(kept).unwrap(), "kept");
+    engine.unprotect(kept);
+  }
+
+  #[test]
+  fn protected_text_is_copied_after_its_scope_ended() {
+    let engine = LightJs::load().unwrap();
+    let mark = engine.arena.mark();
+    let kept = borrowed(&engine, "kept");
+    engine.protect(kept);
+    engine.unwind(mark);
+    engine.arena.settle();
+    assert!(matches!(&*slot(kept).unwrap().data.borrow(), Data::Text(text) if text == "kept"));
+    engine.unprotect(kept);
+  }
+
+  #[test]
+  fn a_new_value_takes_a_free_slot() {
+    let engine = LightJs::load().unwrap();
+    let mark = engine.arena.mark();
+    let first = borrowed(&engine, "first");
+    engine.unwind(mark);
+    assert_eq!(borrowed(&engine, "second"), first);
+    engine.unwind(mark);
+    assert!(!engine.arena.has_borrowed());
+  }
 
   #[test]
   fn numbers_and_constants_are_no_addresses() {

@@ -230,7 +230,7 @@ fn missing_module(api: &Rc<LightJs>, ctx: Ptr, _: &[Ptr]) -> Result<Ptr> {
   let urls: Vec<_> = (missing.into_iter())
     .map(|url| api.add(ctx, Data::Text(url)))
     .collect();
-  Ok(api.array(ctx, &urls))
+  Ok(api.array(ctx, urls))
 }
 
 // Adds the source of a module. Without a source, returns whether the realm has the module.
@@ -432,6 +432,10 @@ impl LightJs {
     .unwrap_or_else(|| self.plain(ctx, array));
     match &*value::slot(array)?.data.borrow() {
       Data::Array(items) => Some(items.clone()),
+      Data::Ready(array, _) => {
+        let array = self.lift(ctx.cast(), array);
+        self.items(ctx, array)
+      }
       _ => None,
     }
   }
@@ -547,11 +551,12 @@ impl LightJs {
   }
 
   // An array. Items that are handles need the realm to put their values in it.
-  pub(crate) fn array(&self, ctx: Ptr, items: &[Ptr]) -> Ptr {
-    for &item in items {
+  pub(crate) fn array(&self, ctx: Ptr, items: impl Into<Vec<Ptr>>) -> Ptr {
+    let items = items.into();
+    for &item in &items {
       self.protect(item);
     }
-    self.add(ctx, Data::Array(items.to_vec()))
+    self.add(ctx, Data::Array(items))
   }
 
   // The type of a value: 0 undefined, 1 null, 2 boolean, 3 number, 4 string, 5 object, 6 symbol, 7 BigInt.

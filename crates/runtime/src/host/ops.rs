@@ -376,7 +376,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
         .collect::<Result<_>>()?,
       _ => Vec::new(),
     };
-    Ok(api.array(into, &items))
+    Ok(api.array(into, items))
   };
   let arguments = [
     api.make_text(destination, &binding.role.to_string()),
@@ -404,7 +404,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
         string(item(1)),
         copies(destination, item(2), ctx)?,
       ];
-      api.array(ctx, &answer)
+      api.array(ctx, answer)
     }
     _ => value::NULL,
   }))

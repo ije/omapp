@@ -1,10 +1,11 @@
 use super::{
   Helper, LightJs, Ptr,
-  value::{self, Data, NULL},
+  value::{self, Data, Kept, NULL},
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
+use lightjs::{self as ljs, ljs_value};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
@@ -284,12 +285,55 @@ fn argument(api: &LightJs, ctx: Ptr, value: Value, buffers: &mut [Bytes]) -> Ptr
   match value {
     Value::Array(items) if items.iter().all(|item| marker(item).is_some()) => {
       let items: Vec<Ptr> = items.iter().filter_map(marker).map(bytes).collect();
-      api.array(ctx, &items)
+      api.array(ctx, items)
     }
     value => match marker(&value) {
       Some(index) => bytes(index),
       None => result(api, ctx, value.into()),
     },
+  }
+}
+
+// Whether `ready` can take the value: short arrays without objects. The engine makes longer ones faster from JSON.
+fn is_plain(value: &Value, depth: usize) -> bool {
+  match value {
+    Value::Array(items) => {
+      depth < 4 && items.len() <= 32 && items.iter().all(|item| is_plain(item, depth + 1))
+    }
+    value => !value.is_object(),
+  }
+}
+
+// The value as the engine takes it. `kept` gets the items and texts that it points to.
+fn ready(value: Value, kept: &mut Vec<Kept>) -> ljs_value {
+  let (kind, number) = match value {
+    Value::Null => (ljs::NULL, 0.),
+    Value::Bool(value) => (ljs::BOOLEAN, f64::from(value)),
+    Value::Number(value) => (ljs::NUMBER, value.as_f64().unwrap_or(f64::NAN)),
+    Value::String(text) => {
+      let value = ljs_value {
+        data: text.as_ptr().cast(),
+        length: text.len(),
+        ..ljs_value::new(ljs::STRING)
+      };
+      kept.push(Kept::Text(text));
+      return value;
+    }
+    Value::Array(items) => {
+      let items: Vec<_> = items.into_iter().map(|item| ready(item, kept)).collect();
+      let value = ljs_value {
+        data: items.as_ptr().cast(),
+        length: items.len(),
+        ..ljs_value::new(ljs::ARRAY)
+      };
+      kept.push(Kept::Items(items));
+      return value;
+    }
+    Value::Object(_) => unreachable!("`is_plain` takes no objects"),
+  };
+  ljs_value {
+    number,
+    ..ljs_value::new(kind)
   }
 }
 
@@ -319,6 +363,11 @@ pub(crate) fn result(api: &LightJs, ctx: Ptr, payload: Payload) -> Ptr {
     Value::Bool(value) => value::boolean(value),
     Value::Number(value) => value::number(value.as_f64().unwrap_or(f64::NAN)),
     Value::String(text) => api.add(ctx, Data::Text(text)),
+    value @ Value::Array(_) if is_plain(&value, 0) => {
+      let mut kept = Vec::new();
+      let array = ready(value, &mut kept);
+      api.add(ctx, Data::Ready(array, kept))
+    }
     Value::Array(values)
       if values.len() <= 32
         && values.iter().all(|value| match value {
@@ -330,7 +379,7 @@ pub(crate) fn result(api: &LightJs, ctx: Ptr, payload: Payload) -> Ptr {
         .into_iter()
         .map(|value| argument(api, ctx, value, &mut buffers))
         .collect();
-      api.array(ctx, &items)
+      api.array(ctx, items)
     }
     value => {
       if let Some(bytes) = marker(&value).and_then(|index| buffers.get_mut(index as usize)) {
@@ -351,7 +400,7 @@ pub(crate) fn result(api: &LightJs, ctx: Ptr, payload: Payload) -> Ptr {
         .into_iter()
         .map(|bytes| buffer_object(api, ctx, bytes))
         .collect();
-      let (text, buffers) = (api.add(ctx, Data::Text(text)), api.array(ctx, &buffers));
+      let (text, buffers) = (api.add(ctx, Data::Text(text)), api.array(ctx, buffers));
       (api.helper(ctx, Helper::Payload, &[text, buffers])).unwrap_or(NULL)
     }
   }

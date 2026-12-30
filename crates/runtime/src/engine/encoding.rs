@@ -148,7 +148,7 @@ fn encode_into(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
   let (read, written) = encode_text(&text, out);
   Ok(api.array(
     ctx,
-    &[value::number(read as f64), value::number(written as f64)],
+    [value::number(read as f64), value::number(written as f64)],
   ))
 }
 
@@ -307,7 +307,7 @@ fn decode(api: &Rc<LightJs>, ctx: Ptr, args: &[Ptr]) -> Result<Ptr> {
     return Ok(text);
   }
   let items = [text, value::number(pending as f64)];
-  Ok(api.array(ctx, &items))
+  Ok(api.array(ctx, items))
 }
 
 fn utf8_length(api: &Rc<LightJs>, _: Ptr, args: &[Ptr]) -> Result<Ptr> {
