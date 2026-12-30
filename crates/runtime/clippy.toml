@@ -1,0 +1,2 @@
+# `Answer` is no part of the value of a `Style`, so it changes no hash and no comparison.
+ignore-interior-mutability = ["omapp_runtime::style::css::properties::Answer"]

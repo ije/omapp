@@ -610,7 +610,7 @@ pub(super) fn computed(
   }
   // Container units: the width of the nearest container, the height of the nearest size container.
   let mut sizes = [None, None];
-  let queried = state.layout.has_containers() && style.own().any(|(_, value)| value.contains("cq"));
+  let queried = state.layout.has_containers() && style.has_container_units();
   for node in std::iter::successors(doc.nodes[id].parent, |&node| doc.nodes[node].parent)
     .take_while(|_| queried)
   {

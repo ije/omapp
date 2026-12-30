@@ -1,5 +1,9 @@
 use rustc_hash::FxHashMap;
-use std::{cell::RefCell, marker::PhantomData, rc::Rc};
+use std::{
+  cell::{Cell, RefCell},
+  marker::PhantomData,
+  rc::Rc,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Prop(u32, PhantomData<*const ()>);
@@ -853,6 +857,22 @@ impl Keywords {
   }
 }
 
+// An answer about the entries of a style, found at the first question. It is no part of the value of the style.
+#[derive(Clone, Default)]
+struct Answer(Cell<Option<bool>>);
+
+impl PartialEq for Answer {
+  fn eq(&self, _: &Self) -> bool {
+    true
+  }
+}
+
+impl Eq for Answer {}
+
+impl std::hash::Hash for Answer {
+  fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Style {
   keywords: Keywords,
@@ -862,6 +882,8 @@ pub struct Style {
   before: [u16; WORDS],
   // The properties of `CURRENT` whose value is `currentcolor`, stored as the color.
   current: u16,
+  // Whether an entry can have a container unit. Each change of the entries clears it.
+  container_units: Answer,
 }
 
 // Color properties that store `currentcolor` as the color, so `inherit` must know the keyword.
@@ -1027,6 +1049,9 @@ impl Style {
     }
     let value = value.into();
     self.keywords.set(prop, Some(&value));
+    if !prop.is_custom() {
+      self.container_units = Answer::default();
+    }
     match (self.entry_index(prop), prop.is_custom()) {
       (Ok(index), true) => Rc::make_mut(&mut self.vars)[index].1 = value,
       (Err(index), true) => Rc::make_mut(&mut self.vars).insert(index, (prop, value)),
@@ -1047,6 +1072,7 @@ impl Style {
       return Some(Rc::make_mut(&mut self.vars).remove(index).1);
     }
     self.keywords.set(prop, None);
+    self.container_units = Answer::default();
     self.count(prop, -1);
     Some(self.entries.remove(index).1)
   }
@@ -1069,6 +1095,7 @@ impl Style {
 
   pub(crate) fn retain(&mut self, mut keep: impl FnMut(Prop, &mut Rc<str>) -> bool) {
     let len = self.entries.len();
+    self.container_units = Answer::default();
     self.entries.retain_mut(|(prop, value)| {
       let kept = keep(*prop, value);
       self.keywords.set(*prop, kept.then_some(value));
@@ -1089,6 +1116,14 @@ impl Style {
 
   pub(crate) fn own(&self) -> impl Iterator<Item = (Prop, &Rc<str>)> {
     self.entries.iter().map(|(prop, value)| (*prop, value))
+  }
+
+  pub(crate) fn has_container_units(&self) -> bool {
+    self.container_units.0.get().unwrap_or_else(|| {
+      let found = self.entries.iter().any(|(_, value)| value.contains("cq"));
+      self.container_units.0.set(Some(found));
+      found
+    })
   }
 
   pub(crate) fn vars(&self) -> &Vars {
@@ -1125,6 +1160,7 @@ impl Extend<(Prop, Rc<str>)> for Style {
       }
     }
     if self.entries.len() != start {
+      self.container_units = Answer::default();
       merge(&mut self.entries, start);
       self.index();
     }
@@ -1552,6 +1588,31 @@ mod tests {
     assert_eq!(original.display(), Some(Display::InlineTable));
     style.remove(Prop::POSITION);
     assert_eq!(style.position(), None);
+  }
+
+  #[test]
+  fn container_units_follow_every_style_mutation() {
+    let mut style = Style::from_iter([(Prop::WIDTH, Rc::from("1px"))]);
+    let plain = style.clone();
+    assert!(!style.has_container_units());
+    // The answer is no part of the value.
+    assert!(style == plain);
+    style.insert(Prop::WIDTH, "calc(1cqw + 1px)");
+    assert!(style.has_container_units());
+    assert!(style.clone().has_container_units());
+    style.insert(Prop::WIDTH, "2px");
+    assert!(!style.has_container_units());
+    style.extend([(Prop::HEIGHT, Rc::from("1cqh"))]);
+    assert!(style.has_container_units());
+    style.remove(Prop::HEIGHT);
+    assert!(!style.has_container_units());
+    style.retain(|_, value| {
+      *value = Rc::from("1cqi");
+      true
+    });
+    assert!(style.has_container_units());
+    style.retain(|_, _| false);
+    assert!(!style.has_container_units());
   }
 
   #[test]
