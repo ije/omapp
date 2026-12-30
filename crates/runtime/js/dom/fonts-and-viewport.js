@@ -222,9 +222,9 @@ globalThis.NodeFilter = {
   FILTER_SKIP: 3
 };
 Object.defineProperties(globalThis, {
-  innerWidth: { get: () => host('dom.viewport')[0] },
-  innerHeight: { get: () => host('dom.viewport')[1] },
-  devicePixelRatio: { get: () => host('dom.viewport')[2] }
+  innerWidth: { get: () => host('dom.window', 0) },
+  innerHeight: { get: () => host('dom.window', 1) },
+  devicePixelRatio: { get: () => host('dom.window', 2) }
 });
 class VisualViewport extends EventTarget {
   get width() {

@@ -1264,8 +1264,19 @@ impl Host {
       let mut store = self.store.try_borrow_mut().context("Host is busy")?;
       let store = &mut *store;
       let page = store.pages.get_mut(&id).context("Window is closed")?;
-      if op == "dom.viewport" {
+      if matches!(op, "dom.window" | "dom.viewport") {
         let viewport = store.viewports.get(&id).unwrap_or(&[800., 600.]);
+        let ratio = match page.state.pixel_ratio {
+          ratio if ratio > 0. => ratio,
+          _ => 1.,
+        };
+        // One number for `innerWidth`, `innerHeight` and `devicePixelRatio`, as an array costs much more.
+        if op == "dom.window" {
+          return Ok(match args[0].as_u64() {
+            Some(axis @ (0 | 1)) => json!(viewport[axis as usize].round()),
+            _ => json!(ratio),
+          });
+        }
         if let Some(axis) = args[0].as_u64() {
           let axis = usize::from(axis == 1);
           let geometry = &page.state.geometry;
@@ -1279,11 +1290,7 @@ impl Host {
         return Ok(json!([
           viewport[0].round(),
           viewport[1].round(),
-          if page.state.pixel_ratio > 0. {
-            page.state.pixel_ratio
-          } else {
-            1.
-          },
+          ratio,
           crate::native::theme_state(),
           page.state.geometry.page_bars
         ]));
