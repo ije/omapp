@@ -232,8 +232,9 @@ pub(crate) enum Helper {
   Decode,
   Encode,
   WatchRef,
+  Open,
 }
-const HELPERS: usize = Helper::WatchRef as usize + 1;
+const HELPERS: usize = Helper::Open as usize + 1;
 
 struct Realm {
   ctx: Ptr,
@@ -756,6 +757,11 @@ impl LightJs {
       };
       (self.helper(ctx, Helper::Rethrow, &[value])).unwrap_or(value::UNDEFINED)
     });
+    // Only the prelude can open the handles in an array.
+    let result = match value::holds_handle(result) {
+      true => (self.helper(ctx, Helper::Open, &[result])).unwrap_or(value::UNDEFINED),
+      false => result,
+    };
     self.arena.settle();
     let mut kept = Vec::new();
     let value = self.lower(ctx, result, &mut kept);

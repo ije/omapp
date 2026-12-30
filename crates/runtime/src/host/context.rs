@@ -835,6 +835,22 @@ mod tests {
   }
 
   #[test]
+  fn native_functions_get_each_argument_and_return_handles_in_arrays() {
+    let main = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
+    let handles: Callback = |api, ctx, args| {
+      let items: Vec<_> = args.iter().map(|&value| api.hold(ctx, value)).collect();
+      Ok(api.array(ctx, &items))
+    };
+    (main.engine)
+      .install(true, false, &[("testNative", handles)])
+      .unwrap();
+    let script = "const object = { x: 1 }; [[], [undefined], [1, undefined], [object, 'é', null], [1, 2, 3, object], \
+      [1, 2, 3, 4, object], [1, 2, 3, 4, 5, object], Array(20).fill(object)].map(args => { const result = testNative(...args); \
+      return result.length === args.length && result.every((value, index) => value === args[index]); }).join()";
+    assert_eq!(main.eval(script, "test").unwrap(), ["true"; 8].join(","));
+  }
+
+  #[test]
   fn dispatched_clicks_run_activation_behavior() {
     let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");

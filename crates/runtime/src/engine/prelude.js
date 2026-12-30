@@ -57,14 +57,35 @@
   define(Error, 'captureStackTrace', { writable: true, configurable: true, value: captureStackTrace });
   const box = value => typeof value === 'object' && value !== null ? new Box(value) : value;
   const caught = error => { host(0, new Box(error)); };
+  const result = value => typeof value === 'object' && value !== null ? open(value) : value;
+  const add = (list, value) => { list[list.length] = value; }, spread = values => apply(host, undefined, values);
+  // Rust opens the handles in an array before it returns it, so only the result itself can be a handle. The engine reads
+  // `arguments` in place, without an object, only in a function of simple statements like this one.
+  const native = id => function() {
+    const count = arguments.length;
+    let value;
+    if (count === 1) value = host(id, arguments[0]);
+    else if (count === 0) value = host(id);
+    else if (count === 4) value = host(id, arguments[0], arguments[1], arguments[2], arguments[3]);
+    else if (count === 3) value = host(id, arguments[0], arguments[1], arguments[2]);
+    else if (count === 2) value = host(id, arguments[0], arguments[1]);
+    else if (count === 5) value = host(id, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]);
+    else {
+      const values = [id];
+      for (let i = 0; i < count; i++) add(values, arguments[i]);
+      value = spread(values);
+    }
+    value = result(value);
+    return value;
+  };
   const opened = values => { for (let i = 0; i < values.length; i++) values[i] = deep(values[i]); return values; };
   return [
     // Calls with a copied result, and with a handle of the result.
     (fn, self, ...args) => { try { return apply(open(fn), open(self), opened(args)); } catch (error) { caught(error); } },
     (fn, self, ...args) => { try { return box(apply(open(fn), open(self), opened(args))); } catch (error) { caught(error); } },
     // Native functions, with copied arguments, and with `this`, `new.target` and handles of the arguments.
-    (id, name) => define(function(...args) { return deep(host(id, ...args)); }, 'name', { value: name, configurable: true }),
-    (id, name) => define(function(...args) { for (let i = 0; i < args.length; i++) args[i] = box(args[i]); return deep(host(id, ...args)); }, 'name', { value: name, configurable: true }),
+    (id, name) => define(native(id), 'name', { value: name, configurable: true }),
+    (id, name) => define(function(...args) { for (let i = 0; i < args.length; i++) args[i] = box(args[i]); return result(host(id, ...args)); }, 'name', { value: name, configurable: true }),
     // A script, which Rust gives as the result of this call.
     () => { try { return host(1); } catch (error) { caught(error); } },
     () => { try { return box(host(1)); } catch (error) { caught(error); } },
@@ -104,5 +125,6 @@
     decode,
     encode,
     watchRef,
+    value => new Box(deep(value)),
   ];
 })()

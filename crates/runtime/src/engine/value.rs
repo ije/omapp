@@ -75,6 +75,17 @@ pub(crate) fn slot<'a>(value: Ptr) -> Option<&'a Slot> {
   (value as u64 > TRUE as u64 && (value as u64) < OFFSET).then(|| unsafe { &*value.cast::<Slot>() })
 }
 
+// Whether a value is an array with a handle in it.
+pub(crate) fn holds_handle(value: Ptr) -> bool {
+  let holds = |item: &Ptr| {
+    holds_handle(*item)
+      || slot(*item).is_some_and(|slot| matches!(*slot.data.borrow(), Data::Held { .. }))
+  };
+  slot(value).is_some_and(
+    |slot| matches!(&*slot.data.borrow(), Data::Array(items) if items.iter().any(holds)),
+  )
+}
+
 // The slots of a thread's engine, in the order they were made.
 #[derive(Default)]
 pub(crate) struct Arena {
