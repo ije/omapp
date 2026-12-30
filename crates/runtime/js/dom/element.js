@@ -666,9 +666,8 @@ class Element extends Node {
       !(this instanceof HTMLWebViewElement)
     )
       throw new DOMException(`<${this.localName}> cannot have a shadow root`, 'NotSupportedError');
-    const root = docView.createDocumentFragment();
+    const root = new ShadowRoot();
     shadows++;
-    Object.setPrototypeOf(root, ShadowRoot.prototype);
     root.host = this;
     root.mode = options.mode;
     root.delegatesFocus = !!options.delegatesFocus;

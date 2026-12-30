@@ -57,7 +57,12 @@ const selectionChanged = (target = document) => {
 };
 const XHTML = 'http://www.w3.org/1999/xhtml',
   SVG = 'http://www.w3.org/2000/svg';
-const listOf = (Type, items) => Object.setPrototypeOf(items, Type.prototype);
+// A copy, as a new prototype for an object that exists makes the engine drop cached lookups.
+const listOf = (Type, items) => {
+  const list = new Type();
+  for (let i = 0; i < items.length; i++) list[i] = items[i];
+  return list;
+};
 const quote = value => '"' + String(value).replace(/["\\]/g, '\\$&') + '"';
 // The first slot of each name in a shadow tree. A change of its tree or of a slot name makes the map again.
 const slotNamed = (root, name) => {
