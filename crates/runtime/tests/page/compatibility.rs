@@ -3082,9 +3082,12 @@ fn async_atomic_waits_use_the_host_deadline() {
     "globalThis.cells = new Int32Array(new SharedArrayBuffer(4)); Atomics.waitAsync(cells, 0, 0, 60000);",
     "atomics",
   ).unwrap();
+  // After a collection the engine asks for no wake of its own.
+  engine.collect_garbage();
   assert!((30_000..=60_000).contains(&engine.tick().unwrap()));
   {
     let other = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
+    other.collect_garbage();
     assert_eq!(other.tick().unwrap(), -1);
     other
       .eval(

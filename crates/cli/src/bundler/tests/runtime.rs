@@ -411,6 +411,8 @@ fn builtin_serve_export() {
         .unwrap()
         > 0
     );
+    // After a collection the engine asks for no wake of its own.
+    engine.collect_garbage();
     assert_eq!(engine.tick().unwrap(), -1);
   }
 }

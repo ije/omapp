@@ -432,6 +432,8 @@ fn static_canvas_stops_presenting_when_idle() {
     .unwrap()
     .dirty = false;
   std::thread::sleep(Duration::from_millis(20));
+  // After a collection the engine asks for no wake of its own.
+  engine.collect_garbage();
   for _ in 0..3 {
     assert_eq!(engine.tick().unwrap(), -1);
     let host = host.borrow();

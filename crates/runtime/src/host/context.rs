@@ -1148,6 +1148,8 @@ mod tests {
       .eval("globalThis.fired=0;setTimeout(()=>fired++,0)", "test")
       .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2));
+    // After a collection the engine asks for no wake of its own.
+    engine.collect_garbage();
     assert_eq!(engine.tick().unwrap(), -1);
     assert_eq!(engine.eval("fired", "test").unwrap(), "1");
     engine

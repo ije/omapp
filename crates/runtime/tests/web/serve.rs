@@ -79,6 +79,8 @@ fn native_events_wake_the_loop_without_polling() {
   });
   let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
   engine.eval("globalThis.done='pending';const server=__omapp.serve({hostname:'127.0.0.1',port:0,fetch:async request=>new Response(await request.text()+'!')});fetch(`http://127.0.0.1:${server.port}`,{method:'POST',body:'woken'}).then(r=>r.text()).then(text=>{done=text;server.stop()},error=>done=String(error))", "wake").unwrap();
+  // After a collection the engine asks for no wake of its own.
+  engine.collect_garbage();
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
     let seen = wakes.load(Ordering::Relaxed);
@@ -106,6 +108,8 @@ fn stalled_stream_responses_wait_for_the_client_without_polling() {
   stream
     .write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n")
     .unwrap();
+  // After a collection the engine asks for no wake of its own.
+  engine.collect_garbage();
   let deadline = Instant::now() + Duration::from_secs(60);
   let (mut last, mut quiet) = (String::new(), 0);
   while quiet < 20 {
