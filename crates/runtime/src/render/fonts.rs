@@ -78,7 +78,9 @@ pub(crate) fn rules(
   [weight, style, stretch]: [Option<&str>; 3],
 ) -> renderer::FaceRules {
   let pair = |value: Option<&str>, one: &dyn Fn(&str) -> Option<f32>| {
-    let mut values = value.unwrap_or("").split_ascii_whitespace().map(one);
+    // FontFace accepts unchecked descriptors. A NaN bound makes clamp panic.
+    let finite = |part| one(part).filter(|n| n.is_finite());
+    let mut values = value.unwrap_or("").split_ascii_whitespace().map(finite);
     match (values.next().flatten(), values.next().flatten()) {
       (Some(a), Some(b)) => Some([a.min(b), a.max(b)]),
       (Some(a), None) => Some([a; 2]),
@@ -186,6 +188,25 @@ impl Drop for Fonts {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn weights_and_stretches_that_are_no_numbers_leave_the_font_to_say() {
+    for text in ["NaN", "nan", "inf"] {
+      let stretch = format!("{text}%");
+      let rules = rules(None, [Some(text), None, Some(&stretch)]);
+      assert_eq!((rules.weight, rules.stretch), (None, None), "{text}");
+    }
+    let rules = rules(None, [Some("NaN"), None, Some("NaN%")]);
+    let system = renderer::TextSystem::new();
+    let font = include_bytes!("../../tests/fonts/test.woff2");
+    let mut state = crate::render::page::PageState::default();
+    state.fonts.system = Some(std::rc::Rc::new(system));
+    state
+      .add_font("Brand", font.to_vec(), rules, usize::MAX)
+      .unwrap();
+    let system = state.fonts.system.as_ref().unwrap();
+    system.face(&renderer::Font::new("Brand"));
+  }
 
   // A window shows one page after another, so a page that goes takes its faces along.
   #[test]

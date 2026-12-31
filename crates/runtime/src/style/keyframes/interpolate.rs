@@ -1,7 +1,8 @@
 use crate::css::{
   properties::Prop, properties::Registry, properties::Style, value::calc_size, value::color::color,
   value::easing::Easing, value::easing::time, value::easing::timing_function,
-  value::grammar::matched, value::tokens::components, value::units::Lengths,
+  value::grammar::matched, value::specified::math_sum, value::tokens::components,
+  value::units::Lengths,
 };
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -622,7 +623,12 @@ impl Lerp {
           (number, _) => (number == 0.).then_some("0px"),
         },
       });
-      return Some(Self::Size(basis.into(), a?.into(), b?.into()));
+      // Flatten the previous interpolation when a transition changes target.
+      let term = |value: &str| match value.starts_with('(') {
+        true => math_sum(value, None).unwrap_or_else(|| value.into()),
+        false => value.into(),
+      };
+      return Some(Self::Size(basis.into(), term(a?), term(b?)));
     }
     if property == "transform" {
       fn primitive<'a>(name: &str, args: &'a str) -> Option<(&'static str, Vec<&'a str>)> {
@@ -951,7 +957,15 @@ impl Lerp {
         // WARNING: A unitless `0` is a number in `calc()`, and a number can't add to a length.
         let term = |value: &str| match number(value) {
           Some((_, "")) => "0px".to_owned(),
-          _ => value.strip_prefix("calc").unwrap_or(value).to_owned(),
+          _ => {
+            let value = value.strip_prefix("calc").unwrap_or(value);
+            match value.starts_with("((") {
+              true => {
+                math_sum(value, None).map_or_else(|| value.to_owned(), |sum| format!("({sum})"))
+              }
+              false => value.to_owned(),
+            }
+          }
         };
         Some(Self::Calc(term(from), term(to), integer))
       }

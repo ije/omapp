@@ -800,15 +800,19 @@ fn package_folders_css_packages_and_asset_urls() {
 fn http_imports_download_with_the_feature() {
   use std::{
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
   };
   let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-  let origin = format!("http://{}", listener.local_addr().unwrap());
-  std::thread::spawn(move || {
+  let address = listener.local_addr().unwrap();
+  let origin = format!("http://{address}");
+  let server = std::thread::spawn(move || {
     for mut socket in listener.incoming().flatten() {
       let (mut request, mut byte) = (Vec::new(), [0]);
       while !request.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
         request.push(byte[0]);
+      }
+      if request.is_empty() {
+        break;
       }
       let body = match String::from_utf8_lossy(&request)
         .split(' ')
@@ -816,7 +820,8 @@ fn http_imports_download_with_the_feature() {
         .unwrap_or("")
       {
         "/lib/a.js" => {
-          "import b from './b.js'; import c from '/c.js'; export default b + c; export const url = import.meta.url;"
+          // A computed import in a remote module must not make the build scan a local directory.
+          "import b from './b.js'; import c from '/c.js'; export default b + c; export const url = import.meta.url; export const load = name => import(`./${name}.js`);"
         }
         "/lib/b.js" => "export default 40",
         "/c.js" => "export default 2",
@@ -882,6 +887,8 @@ fn http_imports_download_with_the_feature() {
       format!("42 {origin}/lib/a.js")
     );
   }
+  drop(TcpStream::connect(address).unwrap());
+  server.join().unwrap();
 }
 
 #[test]

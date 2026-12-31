@@ -2696,6 +2696,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         _ => None,
       };
       if self.lenient
+        && !is_remote(self.path)
         && let Some((require, source)) = computed
         && let Some(pattern) = pattern(source.get_inner_expression())
         && (pattern.starts_with("./") || pattern.starts_with("../"))

@@ -300,11 +300,13 @@ impl State {
       Ok(())
   });
   api!(napi_remove_wrap(env, object: Ptr, result: *mut Ptr) {
-      check(!result.is_null(), 1)?;
       env.object(object)?;
       let id = env.js("wrap", &[object, env.number(0.0)])?;
       let id = env.api.to_f64(env.ctx, id) as u64;
-      *result = env.objects.wrapped(id, true).ok_or(1)?;
+      let data = env.objects.wrapped(id, true).ok_or(1)?;
+      if !result.is_null() {
+          *result = data;
+      }
       Ok(())
   });
   api!(napi_add_finalizer(

@@ -383,7 +383,11 @@ async fn respond(
   bail!("Too many redirects: {url}")
 }
 
-// A header value of JavaScript is Latin-1 text.
+// JavaScript maps each header byte to one Latin-1 character.
+fn header_text(value: &hyper::header::HeaderValue) -> String {
+  value.as_bytes().iter().copied().map(char::from).collect()
+}
+
 fn header_value(text: &str) -> Result<hyper::header::HeaderValue> {
   let bytes = text
     .chars()
@@ -1218,7 +1222,7 @@ impl State {
                         // The codec, whether its stream ended, whether it has more output, and whether it got input. As Chrome, the window is at most 8 MB.
                         let mut zstd = if encoded("zstd") { Some((crate::node::system::Codec::new("zstd", true, None, Some(23), None)?, false, false, false)) } else { None };
                         let headers: Vec<_> = parts.headers.iter().filter(|(name, _)| gzip.is_none() && zstd.is_none() || !matches!(name.as_str(), "content-encoding" | "content-length")).map(|(name, value)| {
-                            (name.as_str(), value.as_bytes().iter().map(|&b| char::from(b)).collect::<String>())
+                            (name.as_str(), header_text(value))
                         }).collect();
                         crate::native::devtools::update(record, |request| {
                             request.status = Some(parts.status.as_u16());

@@ -1712,7 +1712,10 @@ pub fn compile_with_options(
     env.extend(
       dotenv
         .into_iter()
-        .chain(std::env::vars())
+        .chain(
+          std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))),
+        )
         .filter(|(key, _)| public(key))
         .map(|(key, value)| (key, value.into())),
     );

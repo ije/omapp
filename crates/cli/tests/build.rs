@@ -127,6 +127,40 @@ fn a_main_in_a_folder_builds_next_to_package_json() {
   assert!(!dir.path().join("src/dist").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn build_ignores_non_unicode_environment_variables() {
+  use std::os::unix::ffi::OsStrExt;
+
+  let dir = tempfile::tempdir().unwrap();
+  let runtime = dir.path().join("runtime");
+  let entry = dir.path().join("main.js");
+  fs::write(&runtime, binary("windows", "x64")).unwrap();
+  fs::write(&entry, "console.log(import.meta.env)").unwrap();
+  let result = omapp(&entry, &runtime)
+    .args(["--target", "windows-x64"])
+    .env("PUBLIC_TEST_VALID", "keep-this-value")
+    .env(
+      "PUBLIC_TEST_INVALID",
+      std::ffi::OsStr::from_bytes(b"bad\xff"),
+    )
+    .env(
+      std::ffi::OsStr::from_bytes(b"VITE_TEST_\xff"),
+      "skip-this-value",
+    )
+    .output()
+    .unwrap();
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  let bundle = omapp_runtime::bundle::read(&dir.path().join("dist/windows-x64")).unwrap();
+  let main = std::str::from_utf8(bundle.main.as_ref().unwrap()).unwrap();
+  assert!(main.contains("keep-this-value"));
+  assert!(!main.contains("PUBLIC_TEST_INVALID") && !main.contains("skip-this-value"));
+}
+
 #[test]
 fn bundles_electron_pages_and_rejects_unsupported_exports() {
   let dir = tempfile::tempdir().unwrap();

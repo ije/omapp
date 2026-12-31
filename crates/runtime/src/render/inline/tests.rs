@@ -639,3 +639,44 @@ fn pre_line_drops_spaces_around_a_line_break_across_nodes_like_chrome() {
     );
   }
 }
+
+#[test]
+fn nested_inline_boxes_around_a_block_are_split_up_to_their_line_block() {
+  // Keep the test bounded even if a recursive walk visits each ancestor exponentially often.
+  const DEPTH: usize = 15;
+  let split = |outer: &str| {
+    let doc = Document::parse(&format!(
+      "<div style='display:{outer}'>{}<div>a</div>{}</div>",
+      "<x-a>".repeat(DEPTH),
+      "</x-a>".repeat(DEPTH)
+    ));
+    let computed = compute_styles(
+      &doc,
+      800.,
+      600.,
+      None,
+      &mut HashMap::new(),
+      &mut StyleCache::default(),
+      None,
+    );
+    let outer = element(&doc, "div");
+    let boxes: Vec<_> = std::iter::successors(Some(element(&doc, "div div")), |&id| {
+      doc.nodes[id].parent.filter(|&up| up != outer)
+    })
+    .skip(1)
+    .collect();
+    assert_eq!(boxes.len(), DEPTH);
+    let up = |id| line_block(&doc, &computed, id);
+    (
+      boxes
+        .iter()
+        .filter(|&&id| spliced(&doc, &computed, id))
+        .count(),
+      up(boxes[0]) == Some(outer),
+      up(boxes[0]) == boxes.last().copied(),
+    )
+  };
+  assert_eq!(split("block"), (DEPTH, true, false));
+  // The item of a flex box is a block, which holds the lines of the boxes in it.
+  assert_eq!(split("flex"), (DEPTH - 1, false, true));
+}

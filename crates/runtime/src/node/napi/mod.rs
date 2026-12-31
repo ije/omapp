@@ -798,17 +798,51 @@ mod tests {
     ptr::null_mut()
   }
 
-  #[test]
-  fn stale_holders_and_short_calls_are_rejected() {
+  fn environment() -> (crate::host::context::JsContext, Rc<State>) {
     let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(crate::host::Host::default()));
-    let _engine =
+    let engine =
       crate::host::context::JsContext::new(api.clone(), host.clone(), crate::engine::Role::Main)
         .unwrap();
     let root = CONTEXTS
       .with(|contexts| contexts.borrow().values().find_map(Weak::upgrade))
       .unwrap();
     let env = State::new(api, root.ctx, &std::env::temp_dir().join("addon.node")).unwrap();
+    (engine, env)
+  }
+
+  #[test]
+  fn remove_wrap_takes_a_null_result() {
+    unsafe extern "C" fn finalize(_: Env, data: Ptr, _: Ptr) {
+      unsafe { *data.cast::<bool>() = true };
+    }
+    let mut finalized = false;
+    let (_engine, env) = environment();
+    let raw = Rc::as_ptr(&env);
+    let object = env.js("object", &[]).unwrap();
+    let data = (&raw mut finalized).cast();
+    unsafe {
+      assert_eq!(
+        State::napi_wrap(
+          raw,
+          object,
+          data,
+          Some(finalize),
+          ptr::null_mut(),
+          ptr::null_mut()
+        ),
+        0
+      );
+      assert_eq!(State::napi_remove_wrap(raw, object, ptr::null_mut()), 0);
+      assert_eq!(State::napi_remove_wrap(raw, object, ptr::null_mut()), 1);
+    }
+    env.close();
+    assert!(!finalized, "A removed wrap was finalized");
+  }
+
+  #[test]
+  fn stale_holders_and_short_calls_are_rejected() {
+    let (_engine, env) = environment();
     let raw = Rc::as_ptr(&env);
     let object = env.js("object", &[]).unwrap();
     let (mut kind, mut data) = (0, ptr::null_mut());

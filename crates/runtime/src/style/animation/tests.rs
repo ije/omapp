@@ -1493,6 +1493,51 @@ fn retargeted_transitions_cancel_before_they_run_again() {
 }
 
 #[test]
+fn retargeted_math_does_not_nest_its_text() {
+  let mut doc = Document::parse(
+    "<style>div{interpolate-size:allow-keywords;width:calc(50% + 10px);height:auto;min-width:min(50%,100px);translate:calc(50% + 10px) 0;transition:all 1s linear}div.a{width:calc(20% + 40px);height:100px;min-width:min(20%,300px);translate:calc(20% + 40px) 0}</style><div></div>",
+  );
+  let div = node(&doc, "div");
+  let start = Instant::now();
+  let mut motion = Motion::default();
+  step(&mut motion, &doc, &computed_styles(&doc), start);
+  let units = super::super::Lengths::new(16., 800., 600.);
+  // At 200px the widths are 110px and 80px, and the smallest widths are 100px and 40px.
+  let (mut width, mut least) = (110., 100.);
+  for index in 0..200 {
+    let on = index % 2 == 0;
+    match on {
+      true => doc.nodes[div].attrs.insert("class".into(), "a".into()),
+      false => doc.nodes[div].attrs.remove("class"),
+    };
+    let styles = computed_styles(&doc);
+    let at = start + Duration::from_millis(index * 10);
+    step(&mut motion, &doc, &styles, at);
+    let (animated, ..) = step(&mut motion, &doc, &styles, at + Duration::from_millis(10));
+    let style = &animated[&div].0;
+    for property in ["width", "height", "min-width", "translate"] {
+      let text = &style[property];
+      let depth = text
+        .bytes()
+        .scan(0, |depth, byte| {
+          *depth += i32::from(byte == b'(') - i32::from(byte == b')');
+          Some(*depth)
+        })
+        .max();
+      assert!(depth < Some(8), "{property} {index}: {text}");
+    }
+    let next = units.resolve(&style["width"], 200.).unwrap();
+    let small = units.resolve(&style["min-width"], 200.).unwrap();
+    assert!(
+      (next - width).abs() < 1. && (small - least).abs() < 2.,
+      "{index}: {next} {small}"
+    );
+    assert!(style["width"].len() < 120, "{}", &style["width"]);
+    (width, least) = (next, small);
+  }
+}
+
+#[test]
 fn content_and_font_size_keyframes_animate() {
   let doc = Document::parse(
     "<style>@keyframes dots{33%{content:'..'}66%{content:'...'}}@keyframes grow{to{font-size:32px;line-height:40px}}i::after{content:'.';animation:dots 1s infinite}em{font-size:16px;line-height:20px;animation:grow 1s linear}</style><i></i><em></em>",

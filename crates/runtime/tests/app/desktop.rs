@@ -628,9 +628,10 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
         .find_map(|line| line.strip_prefix("x-test: "))
         .unwrap_or("none");
       let body = format!("{path}|{header}");
+      let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nx-name: caf\xe9\r\n");
       let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\naccess-control-expose-headers: *\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "access-control-allow-origin: *\r\naccess-control-expose-headers: *\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
       );
     }
@@ -648,7 +649,10 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
                 callback(path === '/block' ? { cancel: true } : path === '/old' ? { redirectURL: base + '/new' } : {});
             });
             web.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: { ...details.requestHeaders, 'X-Test': 'added' } }));
-            web.onHeadersReceived({ urls: ['*://*/new'] }, (details, callback) => callback({ responseHeaders: { ...details.responseHeaders, 'x-hook': [details.statusCode + ''] } }));
+            web.onHeadersReceived({ urls: ['*://*/new'] }, (details, callback) => {
+                const name = details.responseHeaders['x-name'][0];
+                callback({ responseHeaders: { ...details.responseHeaders, 'x-hook': [details.statusCode + ' ' + name] } });
+            });
             const result = await win.webContents.executeJavaScript(`Promise.all([
                 fetch('${base}/old').then(async response => [await response.text(), response.headers.get('x-hook'), response.redirected].join()),
                 fetch('${base}/block').then(() => 'loaded', () => 'blocked')])`);
@@ -657,7 +661,7 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
             web.onHeadersReceived(null);
             const plain = await win.webContents.executeJavaScript(`fetch('${base}/plain').then(response => response.text())`);
             const text = [result.join(), log.sort().join(), plain].join(' ');
-            if (text !== '/new|added,200,true,blocked /block:xhr:GET:true,/new:xhr:GET:true,/old:xhr:GET:true /plain|none') throw Error(text);
+            if (text !== '/new|added,200 café,true,blocked /block:xhr:GET:true,/new:xhr:GET:true,/old:xhr:GET:true /plain|none') throw Error(text);
             console.log('WEB_REQUEST_OK'); app.quit();
         });
     "#

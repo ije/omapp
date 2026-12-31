@@ -672,6 +672,7 @@ pub(super) fn create(
       container.map(f32::to_bits),
       block_size.is_some(),
       (flex_parent, grid_parent, plain),
+      (reader.place.area, reader.place.sized_area),
       columned,
       space,
       info[id].flags & !(cull::CHANGED | cull::CHILDREN_CHANGED),
@@ -1171,6 +1172,12 @@ pub(super) fn create(
     // margins.
     margin[0] = -above;
     margin[2] = -below;
+    // Like Chrome, an empty inline box with inline margins, padding or borders makes a line, so it
+    // takes the line height and its baseline.
+    let lined = extras.generated.is_none()
+      && doc.pseudo_index(id) == 0
+      && cx.empty_inline()
+      && !crate::render::inline::makes_no_line(doc, styles, id);
     if hit.is_none() {
       el = el.mt(px(margin[0])).mb(px(margin[2]));
       if extras.generated.is_none()
@@ -1180,25 +1187,23 @@ pub(super) fn create(
       {
         el.style().collapse |= renderer::Collapse::EMPTY_LINE;
       }
-      // Like Chrome, an empty inline box with inline margins, padding or borders makes a line, so it
-      // takes the line height and its baseline.
-      if extras.generated.is_none()
-        && doc.pseudo_index(id) == 0
-        && cx.empty_inline()
-        && !crate::render::inline::makes_no_line(doc, styles, id)
-      {
-        let [ascent, descent, _] = text
-          .line_metrics(text.face(&parsed.face), px(units.font.em * pixel_ratio))
-          .map(f32::from);
-        let lead = ((units.font.lh * pixel_ratio - ascent - descent) / 2.).floor();
-        let baseline = (lead + ascent) / pixel_ratio;
-        let mut mark = renderer::node()
-          .h(px(baseline))
-          .mb(px(-baseline))
-          .baseline(renderer::Baseline::Bottom);
-        mark.style().baseline_source = true;
-        el = el.min_h(px(units.font.lh + above + below)).child(mark);
+      if lined {
+        el = el.min_h(px(units.font.lh + above + below));
       }
+    }
+    // A shared style brings no children.
+    if lined {
+      let [ascent, descent, _] = text
+        .line_metrics(text.face(&parsed.face), px(units.font.em * pixel_ratio))
+        .map(f32::from);
+      let lead = ((units.font.lh * pixel_ratio - ascent - descent) / 2.).floor();
+      let baseline = (lead + ascent) / pixel_ratio;
+      let mut mark = renderer::node()
+        .h(px(baseline))
+        .mb(px(-baseline))
+        .baseline(renderer::Baseline::Bottom);
+      mark.style().baseline_source = true;
+      el = el.child(mark);
     }
     let same = border_colors.iter().all(|color| *color == border_colors[0]);
     // A border image replaces the normal border.

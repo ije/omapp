@@ -6030,6 +6030,57 @@ fn columns_without_a_height_take_the_flex_bases_of_their_items_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn percent_padding_in_flex_items_shares_no_style_with_plain_blocks() {
+  // The percentages of `b` and `d` are of the item widths, 200px, which only layout knows.
+  let page = "<body style='margin:0'><style>.w{width:300px}.f{display:flex}p{margin:0;padding:5%;font:16px/20px Helvetica}</style>\
+    <div class=w><div><p id=a>x</p></div></div>\
+    <div class='w f'><div style='flex:1'><p id=b>x</p></div><div style='width:100px'></div></div>\
+    <div class='w f'><div id=c style='flex:1'><p id=d>x</p></div><div style='width:100px'></div></div>\
+    <div class=w><div><p id=e>x</p></div></div></body>";
+  let text = run_hidden(
+    &format!(
+      "{RECTS} await load('page.html'); await draw(2); console.log('RECTS ' + await rects());"
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  for (id, rect) in [
+    ("a", "0,0,300,50"),
+    ("b", "0,0,200,40"),
+    ("d", "0,0,200,40"),
+    ("e", "0,0,300,50"),
+  ] {
+    assert_eq!(rects[id], rect, "{id} {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn empty_inline_boxes_with_equal_styles_keep_their_baselines() {
+  let line =
+    |id: &str| format!("<div class=w><span id={id}1></span><span id={id}2 class=big></span></div>");
+  let page = format!(
+    "<body style='margin:0'><style>.w{{font:16px/20px Helvetica}}span{{padding:0 4px;background:red}}.big{{font-size:40px;line-height:60px}}</style>{}{}</body>",
+    line("a"),
+    line("b")
+  );
+  let text = run_hidden(
+    &format!(
+      "{RECTS} await load('page.html'); await draw(2); console.log('RECTS ' + await rects());"
+    ),
+    &[("page.html", &page)],
+  );
+  let rects = rects(&text);
+  // The baselines of the two boxes of a line are at the same place.
+  assert_eq!(
+    [&rects["a1"], &rects["a2"]],
+    [&rects["b1"], &rects["b2"]],
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn inline_boxes_without_text_take_no_width_or_height_like_chrome() {
   // Tailwind icons like `<a class=flex><span class="w-6 h-6"></span></a>` give an empty inline box a size.
   let page = "<body style='margin:0'><style>.w{width:300px}s{width:24px;height:24px;background:black}</style>\

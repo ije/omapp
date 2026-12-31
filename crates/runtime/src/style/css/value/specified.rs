@@ -333,7 +333,7 @@ pub(crate) fn specified(name: &str, value: &str) -> String {
 
 // A math expression as Chrome's simplified text: like terms added, numbers first, then percentages, then
 // other units in alphabetical order, and other functions last. None when it isn't such a sum.
-pub(super) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
+pub(crate) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
   // The terms by unit, and the other functions with their signs and factors.
   type Terms = (Vec<(Cow<'static, str>, f64)>, Vec<(String, f64, f64)>);
   fn add(into: &mut Terms, from: Terms, scale: f64) {
@@ -440,6 +440,11 @@ pub(super) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
       .iter()
       .position(|byte| !byte.is_ascii_alphabetic())
       .unwrap_or(bytes.len());
+    // In calc-size(), keep the intrinsic size as a term until layout knows it.
+    if units.is_none() && rest[..word].eq_ignore_ascii_case("size") {
+      *rest = &rest[word..];
+      return Some((Vec::new(), vec![("size".into(), 1., 1.)]));
+    }
     let constant = match &rest[..word] {
       word if word.eq_ignore_ascii_case("e") => std::f64::consts::E,
       word if word.eq_ignore_ascii_case("pi") => std::f64::consts::PI,
@@ -505,7 +510,8 @@ pub(super) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
   }
   let mut rest = text.trim();
   let (mut terms, others) = sum(&mut rest, units)?;
-  if !rest.trim().is_empty() || terms.is_empty() {
+  // Keep function-only sums here so canonical() does not visit each nested argument twice.
+  if !rest.trim().is_empty() || terms.is_empty() && (units.is_some() || others.is_empty()) {
     return None;
   }
   // Units are unique, so the order of equal items does not matter.
@@ -533,16 +539,21 @@ pub(super) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
     if sign.abs() != 1. {
       return None;
     }
-    out.push_str(if *sign < 0. { " - " } else { " + " });
-    // Like Chrome, a scaled function is a product in parentheses.
-    if *factor != 1. {
+    if !out.is_empty() {
+      out.push_str(if *sign < 0. { " - " } else { " + " });
+    }
+    // Chrome groups a scaled function only when it belongs to a sum.
+    let group = *factor != 1. && terms.len() + others.len() > 1;
+    if group {
       out.push('(');
+    }
+    if *factor != 1. {
       write_printed(*factor, &mut out);
       out.push_str(" * ");
-      out.push_str(other);
+    }
+    out.push_str(other);
+    if group {
       out.push(')');
-    } else {
-      out.push_str(other);
     }
   }
   Some(out)

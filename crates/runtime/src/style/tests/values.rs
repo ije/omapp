@@ -3147,6 +3147,38 @@ fn if_supports_tests_values_with_conditions_and_blocks() {
 }
 
 #[test]
+fn nested_math_functions_serialize_in_linear_time() {
+  // Bound the work if a regression makes each level read its argument twice.
+  let deep = format!("{}1vw{}", "min(2vw, ".repeat(15), ")".repeat(15));
+  assert_eq!(specified("width", &deep), deep);
+  for (value, expected) in [
+    ("min(calc(min(1vw, 2vw)), 3vw)", "min(min(1vw, 2vw), 3vw)"),
+    (
+      "min(min(1vw, 2vw) / 2, 3vw)",
+      "min(0.5 * min(1vw, 2vw), 3vw)",
+    ),
+    (
+      "min(min(1vw, 2vw) / -2, 3vw)",
+      "min(-0.5 * min(1vw, 2vw), 3vw)",
+    ),
+    (
+      "min(min(1vw, 2vw) - 2 * max(1vh, 2vh), 3vw)",
+      "min(min(1vw, 2vw) - (2 * max(1vh, 2vh)), 3vw)",
+    ),
+    (
+      "min(min(1vw, 2vw) - max(1vw, 3vh), 3vw)",
+      "min(min(1vw, 2vw) - max(1vw, 3vh), 3vw)",
+    ),
+    (
+      "round(up, min(1vw, 2vw), 1em)",
+      "round(up, min(1vw, 2vw), 1em)",
+    ),
+  ] {
+    assert_eq!(specified("width", value), expected, "{value}");
+  }
+}
+
+#[test]
 fn a_font_size_with_a_division_keeps_its_math() {
   for (value, size, line) in [
     (

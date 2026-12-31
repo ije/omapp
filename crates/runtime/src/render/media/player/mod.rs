@@ -196,6 +196,8 @@ struct Decoder {
   tick: Instant,
   // The clock time of the start of the loop that the decoder reads.
   offset: f64,
+  // The media gave a frame or a sample since its start, so it can loop.
+  filled: bool,
 }
 
 fn spawn(
@@ -280,6 +282,7 @@ fn open(
     converted: f64::NEG_INFINITY,
     tick: Instant::now(),
     offset: 0.,
+    filled: false,
   };
   run(shared, decoder);
 }
@@ -310,6 +313,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     mut converted,
     mut tick,
     mut offset,
+    mut filled,
   } = decoder;
   let output = mixer().map(|mixer| (mixer.rate, mixer.channels));
   let (rate, channels) = output.unwrap_or((8000, 1));
@@ -340,12 +344,14 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       (video_done, audio_done) = (!has_video, !has_audio);
       (audio_end, last_frame, target, skipped) = (time, time - 1. / 30., Some(time), None);
       (blocked, converted, offset) = (0, f64::NEG_INFINITY, 0.);
+      // A seek to the end gives nothing, and the media still loops.
+      filled = true;
       pending.clear();
       stretch.clear();
       continue;
     }
     // Reads the start again at the end, so the loop has no gap.
-    if video_done && audio_done && target.is_none() && state.looping {
+    if video_done && audio_done && target.is_none() && state.looping && filled {
       drop(state);
       if codec.seek(0.).is_err() {
         fail("Cannot loop the media".into());
@@ -356,7 +362,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       } else {
         audio_end.max(last_frame)
       };
-      (video_done, audio_done) = (!has_video, !has_audio);
+      (video_done, audio_done, filled) = (!has_video, !has_audio, false);
       let mut state = lock(&shared.state);
       if state.generation == generation {
         state.loops.push_back(offset);
@@ -410,7 +416,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       }
       match step {
         Ok(Step::Video(time, width, height)) => {
-          blocked = 0;
+          (blocked, filled) = (0, true);
           let time = if time.is_finite() {
             time + offset
           } else {
@@ -476,6 +482,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         }
         Ok(Step::Audio(time, mut samples)) => {
           blocked = 0;
+          filled |= !samples.is_empty();
           let mut time = if time.is_finite() {
             time + offset
           } else {
@@ -625,6 +632,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         converted,
         tick,
         offset,
+        filled,
       });
       return;
     };
@@ -1108,6 +1116,28 @@ mod tests {
     assert!((0.24..=0.25).contains(&time), "{time}");
     drop(state);
     drop(player);
+  }
+
+  #[test]
+  fn loops_without_samples_end() {
+    let (mut player, shared, _) = wave_player(0);
+    player.control(1, LOOP, 1.);
+    wait(&shared, &|state| state.ready);
+    player.control(1, PLAY, 0.);
+    wait(&shared, &|state| {
+      assert!(state.loops.len() < 100, "The player loops without samples");
+      state.events.iter().any(|event| *event == json!(["ended"]))
+    });
+    // A seek to the end gives no samples either, but the media still loops.
+    let (mut player, shared, _) = wave_player(2000);
+    player.control(1, LOOP, 1.);
+    wait(&shared, &|state| state.ready);
+    player.control(1, SEEK, 0.25);
+    wait(&shared, &|state| state.ready);
+    player.control(1, PLAY, 0.);
+    wait(&shared, &|state| {
+      state.events.iter().any(|event| *event == json!(["looped"]))
+    });
   }
 
   #[test]

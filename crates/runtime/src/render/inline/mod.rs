@@ -543,14 +543,20 @@ pub(crate) fn holds_block_box(doc: &Document, styles: &ComputedStyles, id: usize
 /// container, and the blocks in it sit between those lines. An inline or out-of-flow `::before` or `::after` keeps
 /// it a block.
 pub(crate) fn spliced(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
-  holds_block_box(doc, styles, id)
-    && pseudo_blocks(styles, id).is_some()
-    && line_block(doc, styles, id).is_some_and(|block| {
-      let display = styles.values[block].display().unwrap_or(Display::Block);
-      !display.is_flex()
-        && !display.is_grid()
-        && (!display.is_table() || matches!(display, Display::TableCell | Display::TableCaption))
-    })
+  splits_around(doc, styles, id)
+    && line_block(doc, styles, id).is_some_and(|block| holds_lines(styles, block))
+}
+
+// Whether `id` is spliced when its line block holds lines.
+fn splits_around(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
+  holds_block_box(doc, styles, id) && pseudo_blocks(styles, id).is_some()
+}
+
+fn holds_lines(styles: &ComputedStyles, block: usize) -> bool {
+  let display = styles.values[block].display().unwrap_or(Display::Block);
+  !display.is_flex()
+    && !display.is_grid()
+    && (!display.is_table() || matches!(display, Display::TableCell | Display::TableCaption))
 }
 
 /// The opacity of a spliced box, which its parts take, since it has no box of its own.
@@ -627,11 +633,22 @@ pub(crate) fn pseudo_blocks(styles: &ComputedStyles, id: usize) -> Option<[bool;
 
 /// The box that holds the lines of `id`, past `display: contents` and spliced inline boxes.
 pub(crate) fn line_block(doc: &Document, styles: &ComputedStyles, id: usize) -> Option<usize> {
-  let mut up = doc.nodes[id].parent?;
-  while styles.values[up].display() == Some(Display::Contents) || spliced(doc, styles, up) {
-    up = doc.nodes[up].parent?;
+  let mut up = doc.nodes[id].parent;
+  // The outermost inline box on the way. It holds the lines when the box around it can't.
+  let mut outer = None;
+  while let Some(at) = up {
+    if splits_around(doc, styles, at) {
+      outer = up;
+    } else if styles.values[at].display() != Some(Display::Contents) {
+      return if holds_lines(styles, at) {
+        up
+      } else {
+        outer.or(up)
+      };
+    }
+    up = doc.nodes[at].parent;
   }
-  Some(up)
+  outer
 }
 
 /// Whether the lines of its block give `id` a box of its own. A plain inline box whose style they can draw is a

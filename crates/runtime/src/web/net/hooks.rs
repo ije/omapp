@@ -301,9 +301,8 @@ pub(crate) async fn received<B>(
   );
   let mut headers = serde_json::Map::new();
   for (name, value) in response.headers() {
-    let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
     if let Value::Array(values) = headers.entry(name.as_str()).or_insert_with(|| json!([])) {
-      values.push(value.into());
+      values.push(crate::web::header_text(value).into());
     }
   }
   let mut data = details(id, method, window);
@@ -324,7 +323,7 @@ pub(crate) async fn received<B>(
         value => vec![value.as_str().unwrap_or_default()],
       };
       for value in values {
-        headers.append(&name, value.parse()?);
+        headers.append(&name, crate::web::header_value(value)?);
       }
     }
   }
