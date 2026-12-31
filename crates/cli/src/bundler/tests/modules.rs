@@ -2078,3 +2078,73 @@ fn umd_packages_take_their_browser_code_in_pages() {
     assert_eq!(engine.eval("result", "test").unwrap(), want);
   }
 }
+
+#[test]
+fn optional_reads_of_a_barrel_namespace_give_the_export() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::create_dir_all(dir.path().join("node_modules/pure")).unwrap();
+  for (name, source) in [
+    ("load.js", "export const load = () => 1;"),
+    ("api.js", "export * from './load.js';"),
+    (
+      "node_modules/pure/package.json",
+      r#"{"main":"index.js","sideEffects":false}"#,
+    ),
+    ("node_modules/pure/index.js", "export {x} from './x.js';"),
+    ("node_modules/pure/x.js", "export const x = {y: 2};"),
+    (
+      "app.js",
+      "import * as api from './api.js'; import * as pure from 'pure'; globalThis.result = [api?.load?.(), api?.['load'](), typeof (api?.load), pure?.x, pure?.x.y, api?.none].map(String).join(':');",
+    ),
+  ] {
+    fs::write(dir.path().join(name), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::engine::LightJs::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::engine::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "1:1:function:[object Object]:2:undefined",
+      "production={production}"
+    );
+  }
+}
+
+#[test]
+fn classes_can_await_their_base_and_computed_keys() {
+  let dir = tempfile::tempdir().unwrap();
+  let entry = dir.path().join("app.js");
+  for source in [
+    "class Store extends (await Promise.resolve({Base: class { value = 1 }})).Base {} globalThis.result = String(new Store().value);",
+    "class Store extends (await Promise.resolve(class { value = 1 })) {} globalThis.result = String(new Store().value);",
+    "class Store { static [await Promise.resolve('value')] = 1; later = async () => await 2; } globalThis.result = String(Store.value);",
+  ] {
+    fs::write(&entry, source).unwrap();
+    for production in [false, true] {
+      let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::engine::LightJs::load().unwrap(),
+        Rc::default(),
+        omapp_runtime::engine::Role::Main,
+      )
+      .unwrap();
+      engine.load_bundle(&files, "app.js").unwrap();
+      engine.tick().unwrap();
+      assert_eq!(engine.eval("result", "test").unwrap(), "1");
+    }
+  }
+}

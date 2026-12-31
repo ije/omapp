@@ -164,15 +164,15 @@ pub(crate) fn retarget(
     if property.is_custom() && !animatable(property, registry) {
       continue;
     }
+    let old_transition = running.iter().find(|old| old.property == property);
+    if let Some(old) = old_transition.filter(|old| old.to == after) {
+      next.push(old.clone());
+      continue;
+    }
     if duration.max(0.) + delay <= 0. {
       continue;
     }
-    let old_transition = running.iter().find(|old| old.property == property);
     let (from, reverse, factor) = match old_transition {
-      Some(old) if old.to == after => {
-        next.push(old.clone());
-        continue;
-      }
       Some(old) => {
         let progress = old.progress(now);
         let current = progress.map_or_else(|| old.to.clone(), |p| old.value(p).to_string());

@@ -184,6 +184,18 @@ fn offset(value: &str) -> Option<[String; 5]> {
   (!parts.is_empty()).then_some([a, b, c, d, e])
 }
 
+// The sides of the first `/` of a part that is not in a function or a string.
+fn slash(part: &str) -> Option<(&str, &str)> {
+  if !part.contains('/') {
+    return None;
+  }
+  if let Some(rest) = part.strip_prefix('/') {
+    return Some(("", rest));
+  }
+  let first = *components(part, '/').first()?;
+  Some((first, part.get(first.len()..)?.strip_prefix('/')?))
+}
+
 pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) -> bool {
   let alias = match key {
     "overflow-inline" => "overflow-x",
@@ -221,14 +233,19 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
   }
   if key == "contain-intrinsic-size" {
     // An `auto` belongs to the length after it: `auto 10px auto 20px` is two values.
-    let split = value
-      .match_indices(' ')
-      .map(|(at, _)| at)
-      .find(|&at| !value[..at].trim().eq_ignore_ascii_case("auto"))
-      .filter(|_| !value.contains("var("));
-    let (width, height) = split.map_or((value, value), |at| value.split_at(at));
-    out.push(("contain-intrinsic-width".into(), width.trim().into()));
-    out.push(("contain-intrinsic-height".into(), height.trim().into()));
+    let parts = components(value, ' ');
+    let end = 1
+      + usize::from(
+        parts
+          .first()
+          .is_some_and(|part| part.eq_ignore_ascii_case("auto")),
+      );
+    let (width, height) = match parts.len() > end && !value.contains("var(") {
+      true => (parts[..end].join(" "), parts[end..].join(" ")),
+      false => (value.to_owned(), value.to_owned()),
+    };
+    out.push(("contain-intrinsic-width".into(), width));
+    out.push(("contain-intrinsic-height".into(), height));
     return true;
   }
   if matches!(key, "white-space" | "text-wrap" | "font-synthesis") {
@@ -777,8 +794,7 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
               return true;
             }
             after_slash = true;
-          } else if let Some((before, after)) = part.split_once('/').filter(|_| !part.contains('('))
-          {
+          } else if let Some((before, after)) = slash(part) {
             if before.is_empty() && position.is_empty() {
               return true;
             }
@@ -993,9 +1009,8 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
         let Some(size) = parts.get(index) else {
           return true;
         };
-        let (size, mut line) = size
-          .split_once('/')
-          .map_or((*size, None), |(size, line)| (size, Some(line.to_owned())));
+        let (size, mut line) =
+          slash(size).map_or((*size, None), |(size, line)| (size, Some(line.to_owned())));
         index += 1;
         if line.as_deref() == Some("") || parts.get(index) == Some(&"/") {
           index += usize::from(parts.get(index) == Some(&"/"));
@@ -1034,6 +1049,18 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
       values
     }
     6 => match parts.as_slice() {
+      [basis, factors @ ..]
+        if !factors.is_empty()
+          && basis.parse::<f32>().is_err()
+          && !super::grammar::syntax_matches("<number>", basis) =>
+      {
+        let shrink = factors.get(1).unwrap_or(&"1");
+        vec![
+          factors[0].to_string(),
+          shrink.to_string(),
+          basis.to_string(),
+        ]
+      }
       ["none"] => vec!["0".into(), "0".into(), "auto".into()],
       ["auto"] => vec!["1".into(), "1".into(), "auto".into()],
       [grow] if grow.parse::<f32>().is_ok() => {

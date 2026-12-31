@@ -596,7 +596,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
       const start = (text, bundled = false) => {
         if (this.#closed) return;
         // A worker of `node:worker_threads` also gets the environment data and its resource limits.
-        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`, url, options[audioRate]]));
+        this.#id = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment(), this._limits, options.name, !!options.stdin] : [options.workerData, null, null, `${options.name ?? ''}`, url, options[audioRate]], node === true ? options.transferList : undefined));
         workers.set(this.#id, this);
         for (const message of this.#queue.splice(0)) call('web.worker.send', this.#id, ...message);
       };
@@ -699,6 +699,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobs, take, 
     }
     _post(data, ports) { this._pending.push(new Queued(data, ports)); if (this._started) deliver(this); }
     start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) deliver(this); }
+    // The messages that the other end sent before it closed still arrive.
+    _peerClosed() { end(this); }
     // As in browsers, a closed port can't be transferred.
     close() {
       if (this._closed) return;

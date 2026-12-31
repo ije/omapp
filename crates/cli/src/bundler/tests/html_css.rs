@@ -1427,3 +1427,185 @@ fn sheets_with_made_up_names_get_their_own_files() {
     files.keys().collect::<Vec<_>>()
   );
 }
+
+#[test]
+fn css_modules_take_comments_out_first() {
+  let (text, names) = super::super::css::css_module(
+    "/* Don't wrap */ .title { x: y } /* tablet */ @media (min-width: 37.5em) { .a/* it's */.b { margin: 1px/**/2px } } /* Turn */ @keyframes spin { 12.5% { opacity: 0 } } .spin { /* turn */ animation: spin 1s; background: url(//host/*/a.png), url('/*.png') } .c { /* add */ composes: title }",
+    "h",
+  )
+  .unwrap();
+  let locals: Vec<_> = names
+    .iter()
+    .map(|(name, list)| (name.as_str(), list.len()))
+    .collect();
+  assert_eq!(
+    locals,
+    [("title", 1), ("a", 1), ("b", 1), ("spin", 1), ("c", 2)],
+    "{text}"
+  );
+  for part in [
+    "._title_h {",
+    "@media (min-width: 37.5em)",
+    "._a_h._b_h {",
+    "margin: 1px 2px",
+    "@keyframes _spin_h",
+    "12.5% {",
+    "animation: _spin_h 1s",
+    "url(//host/*/a.png), url('/*.png')",
+  ] {
+    assert!(text.contains(part), "{part} in {text}");
+  }
+}
+
+#[test]
+fn css_imports_can_have_a_semicolon_in_the_url() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().canonicalize().unwrap().join("app.css");
+  fs::write(path.with_file_name("a;b.css"), ".b { x: y }").unwrap();
+  for import in [
+    "'./a;b.css'",
+    "url(\"./a;b.css\")",
+    "url(./a;b.css)",
+    "'./a;b.css' /* don't; */",
+  ] {
+    fs::write(&path, format!("@import {import}; .a {{ x: y }}")).unwrap();
+    let text = css(&path, None, &mut Vec::new(), &Shared::default()).unwrap();
+    assert!(
+      text.contains(".b { x: y }") && text.contains(".a { x: y }"),
+      "{text}"
+    );
+  }
+  fs::write(
+    &path,
+    "@import url('ftp://fonts.test/css2?family=Inter:wght@400;700&display=swap');",
+  )
+  .unwrap();
+  let error = css(&path, None, &mut Vec::new(), &Shared::default()).unwrap_err();
+  assert!(
+    format!("{error:#}")
+      .contains("can be imported: ftp://fonts.test/css2?family=Inter:wght@400;700&display=swap"),
+    "{error:#}"
+  );
+}
+
+#[test]
+fn css_modules_compose_the_classes_of_composed_classes() {
+  use super::super::css::Composed;
+  let (_, names) = super::super::css::css_module(
+    ".base { x: y } .button { composes: base; composes: far from './far.module.css' } .primary { composes: button base } .one { composes: two } .two { composes: one }",
+    "h",
+  )
+  .unwrap();
+  let lists: Vec<_> = names
+    .iter()
+    .map(|(_, list)| {
+      let names: Vec<_> = list
+        .iter()
+        .map(|composed| match composed {
+          Composed::Name(name) | Composed::Imported(_, name) => name.as_str(),
+        })
+        .collect();
+      names.join(" ")
+    })
+    .collect();
+  assert_eq!(
+    lists,
+    [
+      "_base_h",
+      "_button_h _base_h far",
+      "_primary_h _button_h _base_h far",
+      "_one_h _two_h",
+      "_two_h _one_h",
+    ]
+  );
+}
+
+#[test]
+fn page_urls_can_have_a_query_and_percent_escapes() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  for (name, source) in [
+    ("my logo.png", "png"),
+    ("50%25.png", "png"),
+    ("my font.woff", "font"),
+    ("my theme.css", ".theme { x: y }"),
+    (
+      "style.css",
+      "@import 'my%20theme.css?v=2#x'; @font-face { font-family: a; src: url(my%20font.woff) } .styled { x: y }",
+    ),
+    ("app.js", "console.log('SCRIPT_MARKER')"),
+    (
+      "main.js",
+      "console.log(import.meta.resolve('./index.html'));",
+    ),
+    (
+      "index.html",
+      "<link rel=stylesheet href='style.css?v=2'><img src='my%20logo.png'><img src='/50%25.png'><script src='/app.js?v=2#x'></script>",
+    ),
+  ] {
+    fs::write(root.join(name), source).unwrap();
+  }
+  let files = compile(
+    &root.join("main.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    true,
+    None,
+  )
+  .unwrap();
+  assert!(files.values().any(|text| text.contains("SCRIPT_MARKER")));
+  let page = &files["index.html"];
+  assert!(linked_css(page).contains(".styled"), "{page}");
+  assert!(linked_css(page).contains(".theme"), "{page}");
+  for name in ["my logo.png", "50%25.png"] {
+    let asset = asset_name(&root, &root.join(name)).unwrap();
+    assert!(page.contains(&asset), "{name} in {page}");
+  }
+  let font = asset_name(&root, &root.join("my font.woff")).unwrap();
+  assert!(linked_css(page).contains(&font), "{page}");
+}
+
+#[test]
+fn pages_share_the_chunk_of_a_classic_script_file() {
+  let dir = tempfile::tempdir().unwrap();
+  let scripts = "<script src=vendor.js></script><script>var INLINE_MARKER</script><script src=vendor.js></script>";
+  for (name, source) in [
+    ("vendor.js", "globalThis.VENDOR_MARKER = 1;"),
+    ("a.html", scripts),
+    ("b.html", scripts),
+    (
+      "main.js",
+      "console.log(import.meta.resolve('./a.html'), import.meta.resolve('./b.html'));",
+    ),
+  ] {
+    fs::write(dir.path().join(name), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("main.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let count = |text: &str| files.values().filter(|file| file.starts_with(text)).count();
+    assert_eq!(count("globalThis.VENDOR_MARKER"), 1);
+    assert_eq!(count("var INLINE_MARKER"), 2);
+    let vendor = files
+      .iter()
+      .find(|(_, file)| file.starts_with("globalThis.VENDOR_MARKER"))
+      .unwrap()
+      .0;
+    // Each page names the chunk for both elements.
+    let uses: Vec<_> = files
+      .values()
+      .map(|file| file.matches(vendor).count())
+      .filter(|&count| count > 0)
+      .collect();
+    assert_eq!(uses, [2, 2]);
+  }
+}

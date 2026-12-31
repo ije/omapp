@@ -313,8 +313,12 @@ const watchTransition = t =>
     if (
       found.some(entry => busy(entry[5])) ||
       [...liveAnimations].some(
-        animation =>
-          effects.get(animation.effect)?.pseudo?.startsWith('::view-transition') && busy(animation.playState)
+        ref => {
+          const animation = ref.deref();
+          return (
+            effects.get(animation?.effect)?.pseudo?.startsWith('::view-transition') && busy(animation.playState)
+          );
+        }
       )
     )
       return watchTransition(t);

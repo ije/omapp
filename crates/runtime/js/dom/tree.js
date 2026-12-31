@@ -74,6 +74,10 @@ const { session: terminalSession, call: terminalCall } = globalThis.__omappTermi
   terminalViews = new WeakMap();
 delete globalThis.__omappTerminal;
 const terminalOf = node => terminalSession?.(terminalSessions.get(node));
+// Only scan inserted subtrees that can contain links or scripts.
+const markLoads = rec => {
+  for (; rec && !rec.hasLoads; rec = rec.up ?? rec.host) rec.hasLoads = true;
+};
 const load = list => {
   version++;
   shape++;
@@ -108,6 +112,7 @@ const load = list => {
     if (up) {
       rec.up = up;
       rec.i = up.kids.push(rec) - 1;
+      if (tag === 'link') markLoads(up);
     }
   });
   if (named) namedLoaded(named);

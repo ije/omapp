@@ -12,6 +12,11 @@ use anyhow::{Context, Result, bail, ensure};
 use build_target::BuildTarget;
 use std::path::PathBuf;
 
+// The text of a file with no byte order mark.
+fn unmarked(text: &str) -> &str {
+  text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 fn main() {
   // Oxc recurses once for each level of nesting in the code, also on this thread. Build threads get the same stack.
   let result = std::thread::Builder::new()
@@ -249,7 +254,7 @@ The npm package also installs this command as oma.",
   let entry = entry.unwrap_or_default();
   let entry = if entry.as_os_str().is_empty() || entry.is_dir() {
     let main = match std::fs::read_to_string(entry.join("package.json")) {
-      Ok(source) => serde_json::from_str::<serde_json::Value>(&source)
+      Ok(source) => serde_json::from_str::<serde_json::Value>(unmarked(&source))
         .context("Invalid package.json")?["main"]
         .as_str()
         .map(|main| entry.join(main)),
@@ -316,7 +321,7 @@ The npm package also installs this command as oma.",
           .filter(|folder| {
             std::fs::read_to_string(folder.join("package.json"))
               .ok()
-              .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok())
+              .and_then(|source| serde_json::from_str::<serde_json::Value>(unmarked(&source)).ok())
               .and_then(|package| Some(folder.join(package["main"].as_str()?)))
               .and_then(|main| main.canonicalize().ok())
               .is_some_and(|main| main == entry)

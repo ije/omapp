@@ -1149,7 +1149,11 @@ fn environment(value: &str) -> String {
     match (replacement, end) {
       (Some(replacement), Some(end)) => {
         out.push_str(&rest[..start]);
-        out.push_str(replacement);
+        // The parser has a limit for nested functions, so this one is not deep.
+        match replacement.contains("env(") {
+          true => out.push_str(&environment(replacement)),
+          false => out.push_str(replacement),
+        }
         rest = &body[end + 1..];
       }
       _ => {

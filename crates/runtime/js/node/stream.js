@@ -1,4 +1,4 @@
-globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder, tick, inspect) => {
+globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder, tick, inspect, webStreams) => {
   // As in Node.js, String(error) shows the code: tests match it with a RegExp.
   const kinds = new Map(), error = (Type, code, message) => {
     let Kind = kinds.get(Type);
@@ -1019,22 +1019,26 @@ globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder, tick, insp
     }
     return cleanup;
   }
-  // Web streams have no close event: watch them through a reader that is released at once.
   const webFinished = (stream, options, callback) => {
     callback = once(callback);
     let aborted = false;
     if (options.signal) {
-      const abort = () => { aborted = true; callback.call(stream, new AbortError(undefined, { cause: options.signal.reason })); };
-      if (options.signal.aborted) tick(abort); else options.signal.addEventListener('abort', abort, { once: true });
+      const signal = options.signal, abort = () => { aborted = true; callback.call(stream, new AbortError(undefined, { cause: signal.reason })); };
+      if (signal.aborted) tick(abort);
+      else {
+        signal.addEventListener('abort', abort, { once: true });
+        const original = callback;
+        callback = once((...args) => { signal.removeEventListener('abort', abort); original.apply(stream, args); });
+      }
     }
     const done = (...args) => { if (!aborted) tick(() => callback.apply(stream, args)); };
-    if (isReadableStream(stream) && !stream.locked) { const reader = stream.getReader(); reader.closed.then(() => done(), done); reader.releaseLock(); }
+    webStreams.ended(stream).then(done, done);
     return nop;
   };
   const addAbortSignal = (signal, stream) => {
     if (typeof signal !== 'object' || signal === null || !('aborted' in signal)) throw argType('signal', 'an instance of AbortSignal', signal);
     if (!isNodeStream(stream) && !isWebStream(stream)) throw argType('stream', 'an instance of ReadableStream, WritableStream, or Stream', stream);
-    const abort = () => stream.destroy(new AbortError(undefined, { cause: signal.reason }));
+    const abort = () => { const error = new AbortError(undefined, { cause: signal.reason }); if (isNodeStream(stream)) stream.destroy(error); else webStreams.error(stream, error); };
     if (signal.aborted) abort();
     else { signal.addEventListener('abort', abort, { once: true }); finished(stream, () => signal.removeEventListener('abort', abort)); }
     return stream;

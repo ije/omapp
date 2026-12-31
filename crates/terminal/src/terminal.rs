@@ -321,6 +321,9 @@ const SMALL: usize = 512 * 512;
 // The most output that waits for the answer of the app.
 const QUEUE: usize = 16 << 20;
 
+// After this many bytes, keep only the last bell, title, directory and copy.
+const EVENTS: usize = 256 << 10;
+
 struct State {
   vt: *mut Vt,
   host: Host,
@@ -356,6 +359,8 @@ struct State {
   reported: bool,
   // JSON events for the page, each with a comma after it.
   events: String,
+  // The last bell, title, directory and copy that came when `events` was full.
+  late: [String; 4],
   // The program holds the screen for a synchronized update.
   held: Option<Instant>,
   // The screen changed since the last poll.
@@ -516,11 +521,13 @@ impl State {
     // A program that does not read its input must not make the queue grow without end.
     match &self.input {
       Some((_, queued)) if queued.load(Ordering::Acquire) + bytes.len() > QUEUE => {
-        let _ = write!(
-          self.events,
-          "[\"error\",\"The program does not read its input, so {} bytes were not sent\"],",
-          bytes.len()
-        );
+        if self.events.len() < EVENTS {
+          let _ = write!(
+            self.events,
+            "[\"error\",\"The program does not read its input, so {} bytes were not sent\"],",
+            bytes.len()
+          );
+        }
       }
       Some((input, queued)) => {
         let length = bytes.len();
@@ -561,39 +568,44 @@ impl State {
     } else {
       self.send(effects.replies.concat(), reply);
     }
-    for (kind, text) in effects.events {
+    for (kind, mut text) in effects.events {
+      // A full reset removes the title and the directory without their events.
+      let kinds: &[(usize, &str)] = match kind {
+        0 => &[(0, "bell")],
+        1 => &[(1, "title")],
+        2 => &[(2, "cwd")],
+        3 => &[(1, "title"), (2, "cwd")],
+        7 => &[(3, "copy")],
+        _ => &[],
+      };
+      if kind == 2 {
+        text = path_of(&text);
+      }
+      for (slot, name) in kinds {
+        let out = if self.events.len() < EVENTS {
+          &mut self.events
+        } else {
+          self.late[*slot].clear();
+          &mut self.late[*slot]
+        };
+        let _ = write!(out, "[\"{name}\"");
+        if *slot > 0 {
+          out.push(',');
+          quote(out, &text);
+        }
+        out.push_str("],");
+      }
       match kind {
-        0 => self.events.push_str("[\"bell\"],"),
-        1 | 2 => {
-          self.events.push_str(if kind == 1 {
-            "[\"title\","
-          } else {
-            "[\"cwd\","
-          });
-          let text = if kind == 1 { text } else { path_of(&text) };
-          quote(&mut self.events, &text);
-          self.events.push_str("],");
-        }
-        // A full reset removes the title and the directory without their events.
-        3 => {
-          self.sixel_display = false;
-          self.events.push_str("[\"title\",\"\"],[\"cwd\",\"\"],");
-        }
+        3 => self.sixel_display = false,
         4 => self.forget([WORKING, BLOCKED]),
         5 => self.held = Some(Instant::now()),
         6 => self.held = None,
-        _ => {
-          self.events.push_str(if kind == 7 {
-            "[\"copy\","
-          } else {
-            "[\"link\","
-          });
+        8 => {
+          self.events.push_str("[\"link\",");
           quote(&mut self.events, &text);
-          if kind == 8 {
-            let _ = write!(self.events, ",{mods}");
-          }
-          self.events.push_str("],");
+          let _ = write!(self.events, ",{mods}],");
         }
+        _ => {}
       }
     }
     for report in effects.reports {
@@ -1143,6 +1155,9 @@ impl State {
   fn poll(&mut self) -> String {
     let mut json = String::from("[");
     json.push_str(&std::mem::take(&mut self.events));
+    for late in &mut self.late {
+      json.push_str(&std::mem::take(late));
+    }
     if std::mem::take(&mut self.reported) {
       json.push_str("[\"status\",[");
       for record in &self.records {
@@ -1377,6 +1392,7 @@ impl Terminal {
           records: Vec::new(),
           reported: false,
           events: String::new(),
+          late: Default::default(),
           held: None,
           changed: false,
           revision: 0,
@@ -1952,6 +1968,8 @@ pub unsafe extern "C" fn omapp_terminal_read(
   let (mut json, mut line, mut units) = (String::from("["), String::new(), Vec::<u16>::new());
   for y in start..end {
     let (mut len, mut width) = (0, 0);
+    // A row with many combining characters ends before its last column.
+    cells.fill(Cell::default());
     let cells_ptr = if styles {
       cells.as_mut_ptr()
     } else {

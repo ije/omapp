@@ -139,6 +139,12 @@ class CanvasRenderingContext2D extends CanvasPath {
     this._stack = [];
     if (!this._alpha) this._op(45);
   }
+  // An op with a text. The changed styles go first, because Rust takes the texts in the order of the ops.
+  _textOp(code, text, ...args) {
+    if (this._styles !== styleChanges) this._restyle();
+    this._texts.push(text);
+    this._op(code, text.length, ...args);
+  }
   _op(code, ...args) {
     if (this._styles !== styleChanges) this._restyle();
     const size = this._size;
@@ -193,6 +199,7 @@ class CanvasRenderingContext2D extends CanvasPath {
       this._pathSize = path._size;
     }
     this._paths.set(path, path._size);
+    if (this._styles !== styleChanges) this._restyle();
     this._data.push(path._ops.subarray(0, path._size));
     this._op(41, path._id, this._data.length - 1, +reset);
     return path._id;
@@ -232,9 +239,7 @@ class CanvasRenderingContext2D extends CanvasPath {
     this._state[code === 4 ? 'fillVersion' : 'strokeVersion'] = value._version;
     const image = value._image;
     image?._context?._flush?.();
-    const text = value._spec(image === this.canvas ? -1 : image?._id);
-    this._texts.push(text);
-    this._op(code, text.length);
+    this._textOp(code, value._spec(image === this.canvas ? -1 : image?._id));
     if (image instanceof ImageBitmap) bitmapDraws.add(this);
     else if (image?._context instanceof CanvasRenderingContext2D && image !== this.canvas) this._read(image._context);
     else if (image?._context && image !== this.canvas) this._flush();
@@ -280,8 +285,7 @@ class CanvasRenderingContext2D extends CanvasPath {
     if (arguments.length > 4 && arguments[4] !== undefined && !(Number.isFinite(+maxWidth) && maxWidth > 0))
       return;
     this._side();
-    this._texts.push(alone(text));
-    this._op(code, text.length, x, y, maxWidth);
+    this._textOp(code, alone(text), x, y, maxWidth);
   }
   // `start` and `end` follow `direction`, which also orders bidirectional text. With `inherit`, the first text after
   // a change reads the direction of the canvas element.
@@ -295,8 +299,7 @@ class CanvasRenderingContext2D extends CanvasPath {
     let side = state.textAlign;
     if (side === 'start' || side === 'end') side = (side === 'end') === rtl ? 'left' : 'right';
     const value = rtl ? side + ' rtl' : side;
-    this._texts.push(value);
-    this._op(7, value.length);
+    this._textOp(7, value);
     state.rtl = rtl;
     return (state.side = side);
   }
@@ -307,8 +310,7 @@ class CanvasRenderingContext2D extends CanvasPath {
       font = usedFont(state);
     if (font !== state.usedFont) {
       state.usedFont = font;
-      this._texts.push(font);
-      this._op(6, font.length);
+      this._textOp(6, font);
     }
     for (const [name, spaced] of [
       ['letterSpacing', 38],
@@ -419,9 +421,7 @@ class CanvasRenderingContext2D extends CanvasPath {
     if (!list.every(v => Number.isFinite(v) && v >= 0)) return;
     if (list.length % 2) list = [...list, ...list];
     this._state.lineDash = list;
-    const text = list.join();
-    this._texts.push(text);
-    this._op(35, text.length);
+    this._textOp(35, list.join());
   }
   getLineDash() {
     return [...this._state.lineDash];
@@ -489,6 +489,7 @@ class CanvasRenderingContext2D extends CanvasPath {
       }
       bytes = rect;
     }
+    if (this._styles !== styleChanges) this._restyle();
     this._data.push(bytes);
     this._op(26, this._data.length - 1, x + left, y + top, w, h);
   }
@@ -731,10 +732,8 @@ for (const [name, code] of [
       if (code < 6 && (value = canvasColor(this, value)) === null) return;
       if (this._state[name] === value) return;
       this._state[name] = value;
-      if (code < 9) {
-        this._texts.push(alone(value));
-        this._op(code, value.length);
-      } else this._op(code, value);
+      if (code < 9) this._textOp(code, alone(value));
+      else this._op(code, value);
     }
   });
 for (const [name, list] of [
@@ -786,8 +785,7 @@ for (const [name, code, list] of [
       value = String(value);
       if (!values.has(value) || this._state[name] === value) return;
       this._state[name] = value;
-      this._texts.push(value);
-      this._op(code, value.length);
+      this._textOp(code, value);
     }
   });
 }
@@ -891,8 +889,7 @@ for (const [name, valid] of [
       if (value === null || !valid(value)) return;
       const state = this._state;
       state[name] = value;
-      this._texts.push(state.shadowColor);
-      this._op(43, state.shadowColor.length, state.shadowBlur, state.shadowOffsetX, state.shadowOffsetY);
+      this._textOp(43, state.shadowColor, state.shadowBlur, state.shadowOffsetX, state.shadowOffsetY);
     }
   });
 // `em` is the font size of the context, as in Chrome. A `url()` filter reads the `<filter>` of the document.
@@ -912,8 +909,7 @@ Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
     )
       return;
     this._state.filter = value;
-    this._texts.push(value);
-    this._op(44, value.length, +/(\d*\.?\d+)px/.exec(this._state.font)[1]);
+    this._textOp(44, value, +/(\d*\.?\d+)px/.exec(this._state.font)[1]);
   }
 });
 for (const name of ['imageSmoothingQuality', 'lang'])

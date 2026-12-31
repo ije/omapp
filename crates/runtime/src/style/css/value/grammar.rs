@@ -137,6 +137,20 @@ fn known(name: &str, value: &str) -> Option<bool> {
     return Some(false);
   }
   let lower = value.to_ascii_lowercase();
+  // Whether no part between the separators is empty.
+  let whole = |separator: char| {
+    let mut end = None;
+    components(&lower, separator).into_iter().all(|part| {
+      let start = part.as_ptr() as usize - lower.as_ptr() as usize;
+      let gap = &lower[end.unwrap_or(0)..start];
+      let separators = usize::from(end.is_some());
+      end = Some(start + part.len());
+      gap.matches(separator).count() == separators
+    }) && end == Some(lower.len())
+  };
+  if lower.is_empty() || lower.contains(',') && !lower.contains("var(") && !whole(',') {
+    return grammar(name).map(|_| false);
+  }
   // Like Chrome, `touch-action` takes at most one keyword of each axis, and `pinch-zoom` once.
   if name == "touch-action" {
     let count = |group: &[&str]| {
@@ -252,7 +266,7 @@ fn known(name: &str, value: &str) -> Option<bool> {
   {
     // Each axis is `none`, a length, or `auto` before one of them.
     let mut axes = 0;
-    let mut tokens = lower.split_ascii_whitespace();
+    let mut tokens = components(&lower, ' ').into_iter();
     while let Some(token) = tokens.next() {
       let token = match token {
         "auto" => tokens.next().unwrap_or_default(),
@@ -363,7 +377,10 @@ fn known(name: &str, value: &str) -> Option<bool> {
         if crate::css::value::easing::time(part).is_some() || part == "auto" && times == 0 {
           times += 1;
         } else if !part.contains('(')
-          && part.parse::<f64>().is_err()
+          // Rust also reads `infinity` and `nan`.
+          && !part
+            .parse::<f64>()
+            .is_ok_and(|_| part.ends_with(|c: char| !c.is_ascii_alphabetic()))
           && !crate::css::value::easing::timing_function(part)
           && !matches!(
             part,
@@ -743,7 +760,8 @@ fn known(name: &str, value: &str) -> Option<bool> {
       "grid-row" | "grid-column" | "grid-area" => {
         let lines = components(&lower, '/');
         Some(
-          lines.len() <= if name == "grid-area" { 4 } else { 2 }
+          whole('/')
+            && lines.len() <= if name == "grid-area" { 4 } else { 2 }
             && lines.iter().all(|value| line(value)),
         )
       }
@@ -1234,6 +1252,19 @@ fn known(name: &str, value: &str) -> Option<bool> {
             && supports("font-family", &family) == Some(true),
         )
       }
+      // `none`, or a basis before or after one or two factors. A zero is a factor unless two come before it.
+      "flex" => {
+        let factor = |part: &str| is("<non-negative-number>", part);
+        let basis = |part: &str| supports("flex-basis", part) == Some(true);
+        Some(match words(&lower)[..] {
+          [one] => one == "none" || factor(one) || basis(one),
+          [a, b] if factor(a) => factor(b) || basis(b),
+          [a, b] => basis(a) && factor(b),
+          [a, b, c] if factor(a) => factor(b) && basis(c),
+          [a, b, c] => basis(a) && factor(b) && factor(c),
+          _ => false,
+        })
+      }
       "grid" | "grid-template" => {
         let halves = components(value, '/');
         if halves.is_empty() {
@@ -1417,10 +1448,24 @@ fn known(name: &str, value: &str) -> Option<bool> {
         else {
           continue;
         };
-        for (index, arg) in components(args, ',').into_iter().enumerate() {
-          let arg = arg.trim();
+        let args = components(args, ',');
+        let counts = match function {
+          "matrix" => 6..=6,
+          "matrix3d" => 16..=16,
+          "rotate3d" => 4..=4,
+          "translate3d" | "scale3d" => 3..=3,
+          "translate" | "scale" | "skew" => 1..=2,
+          _ => 1..=1,
+        };
+        if !counts.contains(&args.len()) {
+          return Some(false);
+        }
+        for (index, arg) in args.into_iter().enumerate() {
           let Some((amount, kind)) = units.math(arg, 100., &[]) else {
-            continue;
+            if arg.contains("env(") || function == "perspective" && arg == "none" {
+              continue;
+            }
+            return Some(false);
           };
           let zero = kind == Kind::Number && amount == 0.;
           let valid = match function {
@@ -1438,6 +1483,43 @@ fn known(name: &str, value: &str) -> Option<bool> {
           if !valid {
             return Some(false);
           }
+        }
+      }
+    }
+    if name.ends_with("filter") && !lower.contains("env(") {
+      for part in components(&lower, ' ') {
+        let Some((function, args)) = part.strip_suffix(')').and_then(|part| part.split_once('('))
+        else {
+          continue;
+        };
+        let args = args.trim();
+        let valid = match function {
+          "url" => true,
+          "drop-shadow" => {
+            let mut parts = components(args, ' ');
+            let length = |part: &&str| syntax_matches("<length>", part);
+            // The color comes before or after the lengths.
+            if parts.first().is_some_and(|part| !length(part)) {
+              parts.rotate_left(1);
+            }
+            let lengths = parts.iter().take_while(|part| length(part)).count();
+            (2..=3).contains(&lengths)
+              && parts
+                .get(2)
+                .is_none_or(|blur| lengths == 2 || !blur.starts_with('-'))
+              && match parts[lengths..] {
+                [] => true,
+                [color] => syntax_matches("<color>", color),
+                _ => false,
+              }
+          }
+          _ if args.is_empty() => true,
+          "blur" => syntax_matches("<non-negative-length>", args),
+          "hue-rotate" => args == "0" || syntax_matches("<angle>", args),
+          _ => syntax_matches("<non-negative-number>|<non-negative-percentage>", args),
+        };
+        if !valid {
+          return Some(false);
         }
       }
     }
@@ -2157,10 +2239,11 @@ fn matches(syntax: &str, value: &str, exact: bool) -> bool {
                                 && value.contains("light-dark(")
                     }
                     "<custom-ident>" => {
-                        !value.is_empty()
-                            && value
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                        let name = value.strip_prefix('-').unwrap_or(value);
+                        name.starts_with(|c: char| !c.is_ascii_digit())
+                            && name.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || b >= 0x80
+                            })
                     }
                     "<image>" | "<url>" => {
                         if let Some(valid) = super::image::valid(value) {

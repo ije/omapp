@@ -446,6 +446,33 @@ fn keyframes_added_or_removed_later_restart_animations() {
 }
 
 #[test]
+fn keyframes_added_or_removed_later_restart_animations_of_pseudo_elements() {
+  let doc = Document::parse(
+    "<style id=s>.a::before{content:'';animation:x 1s infinite}</style><div class=a></div>",
+  );
+  let (style, div) = (element(&doc, "#s"), element(&doc, "div"));
+  let mut sheets = HashMap::new();
+  let mut cache = StyleCache::default();
+  let animated = |cache: &mut StyleCache, sheets: &mut HashMap<Rc<str>, Rc<Stylesheet>>| {
+    let computed = compute_styles(&doc, 800., 600., None, sheets, cache, None);
+    cache.finish();
+    computed.extras(div).animations.is_some()
+  };
+  assert!(!animated(&mut cache, &mut sheets));
+  for (top, edit, expected) in [
+    ((1, true), Edit::Insert("@keyframes x{to{opacity:0}}"), true),
+    ((1, false), Edit::Delete, false),
+  ] {
+    cache
+      .edit_sheet(&doc, style, &mut sheets, Some(top), |sheet, _| {
+        sheet.edit(&[top.0], edit)
+      })
+      .unwrap();
+    assert_eq!(animated(&mut cache, &mut sheets), expected);
+  }
+}
+
+#[test]
 fn children_keep_their_styles_when_a_parent_changes_what_it_does_not_pass_on() {
   let mut doc = Document::parse(
     "<div id=a style='height:1px;color:red'><p id=b></p><p id=c style='height:inherit'></p></div>",
@@ -1561,4 +1588,65 @@ fn shared_matches_of_a_past_pass_hold_only_with_the_same_ancestors() {
       assert_eq!(cached.values, fresh.values, "{css} {step}");
     }
   }
+}
+
+#[test]
+fn inline_attr_and_sibling_functions_follow_changes_in_incremental_passes() {
+  let mut doc = Document::parse(
+    "<ul><li id=l1></li><li id=l2 style='order:sibling-index();z-index:sibling-count()'></li></ul><b id=b data-inline=1px style='width:attr(data-inline type(<length>), 7px)'></b>",
+  );
+  let [l1, l2, b] = ["#l1", "#l2", "#b"].map(|selector| element(&doc, selector));
+  let mut state = crate::render::PageState::default();
+  let mut check = |doc: &mut Document, expected: [&str; 3]| {
+    let styles = state.restyle(doc, [800., 600.]);
+    let get = |id: usize, prop: Prop| styles.values[id].get(prop).map(str::to_owned);
+    assert_eq!(
+      [
+        get(l2, Prop::ORDER),
+        get(l2, Prop::Z_INDEX),
+        get(b, Prop::WIDTH)
+      ],
+      expected.map(|value| Some(value.to_owned()))
+    );
+    state.styles.invalidate();
+  };
+  check(&mut doc, ["2", "2", "1px"]);
+  doc.nodes[b].attrs.set("data-inline", "5px");
+  check(&mut doc, ["2", "2", "5px"]);
+  let list = doc.nodes[l1].parent.unwrap();
+  doc.nodes[list].children.retain(|&id| id != l1);
+  doc.nodes[l1].parent = None;
+  check(&mut doc, ["1", "1", "5px"]);
+}
+
+#[test]
+fn script_edits_of_a_sheet_stay_while_its_media_does_not_match() {
+  let doc =
+    Document::parse("<style id=s media='(min-width: 500px)'>div{color:red}</style><div></div>");
+  let (style, div) = (element(&doc, "#s"), element(&doc, "div"));
+  let mut sheets = HashMap::new();
+  let mut cache = StyleCache::default();
+  let color = |cache: &mut StyleCache, sheets: &mut HashMap<Rc<str>, Rc<Stylesheet>>, width| {
+    let computed = compute_styles(&doc, width, 600., None, sheets, cache, None);
+    cache.finish();
+    computed.values[div].get(Prop::COLOR).map(str::to_owned)
+  };
+  assert_eq!(color(&mut cache, &mut sheets, 800.).as_deref(), Some("red"));
+  cache
+    .edit_sheet(&doc, style, &mut sheets, Some((1, true)), |sheet, _| {
+      sheet.edit(&[1], Edit::Insert("div{color:blue}"))
+    })
+    .unwrap();
+  assert_eq!(
+    color(&mut cache, &mut sheets, 800.).as_deref(),
+    Some("blue")
+  );
+  assert_ne!(
+    color(&mut cache, &mut sheets, 400.).as_deref(),
+    Some("blue")
+  );
+  assert_eq!(
+    color(&mut cache, &mut sheets, 800.).as_deref(),
+    Some("blue")
+  );
 }

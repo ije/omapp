@@ -179,6 +179,11 @@ globalThis.testStep = 'base64';
   const before = await handle.getFile(), writable = await handle.createWritable({ mode: 'exclusive' });
   await rejects(() => handle.createWritable(), 'NoModificationAllowedError');
   await writable.write('hello'); await writable.seek(1); await writable.write('A'); await writable.truncate(7); await writable.close();
+  // As in Chrome, writes without `await` queue, and the stream is not locked after each call.
+  const queued = await (await directory.getFileHandle('queued.txt', { create: true })).createWritable();
+  queued.write('ab'); queued.write('cd'); assert(!queued.locked, 'write releases its lock'); await queued.close();
+  assert(await (await (await directory.getFileHandle('queued.txt')).getFile()).text() === 'abcd', 'queued writes');
+  await directory.removeEntry('queued.txt');
   const snapshot = await handle.getFile();
   assert(await before.text() === '' && await snapshot.text() === 'hAllo\0\0', 'atomic write and file snapshot');
   const rolledBack = await handle.createWritable(); await rolledBack.write('discard'); await rolledBack.abort();

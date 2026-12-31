@@ -123,8 +123,9 @@
     }
     write(data) {
       if (this.locked) return Promise.reject(new TypeError('Stream is locked'));
-      const writer = this.getWriter();
-      return writer.write(data).finally(() => writer.releaseLock());
+      const writer = this.getWriter(), result = writer.write(data);
+      writer.releaseLock();
+      return result;
     }
     seek(position) { return this.write({ type: 'seek', position }); }
     truncate(size) { return this.write({ type: 'truncate', size }); }

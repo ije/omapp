@@ -21,7 +21,7 @@ fn css_package(directory: &Path, name: &str) -> Result<PathBuf> {
     .with_context(|| format!("Cannot resolve CSS import {name}"))?;
   let metadata: Value = fs::read_to_string(root.join("package.json"))
     .ok()
-    .and_then(|source| serde_json::from_str(&source).ok())
+    .and_then(|source| serde_json::from_str(crate::unmarked(&source)).ok())
     .unwrap_or_default();
   // Like Tailwind's resolver, `exports` uses the `style` condition, and a package without a match falls back
   // to plain paths.
@@ -84,7 +84,7 @@ pub(super) fn css(
     }
   };
   let source = urls(
-    &source,
+    crate::unmarked(&source),
     path.parent().context("Missing CSS directory")?,
     shared,
   );
@@ -185,7 +185,26 @@ pub(super) fn css(
     };
     result.push_str(&rest[..start]);
     rest = &rest[start + length..];
-    let end = rest.find(';').context("CSS @import needs a semicolon")?;
+    // A `;` in a string, in parentheses or in a comment doesn't end the rule.
+    let bytes = rest.as_bytes();
+    let (mut end, mut quote, mut depth) = (0, 0, 0);
+    while end < bytes.len() && (quote != 0 || depth > 0 || bytes[end] != b';') {
+      match bytes[end] {
+        b'\\' => end += 1,
+        byte if quote != 0 => quote = if byte == quote { 0 } else { quote },
+        byte @ (b'"' | b'\'') => quote = byte,
+        b'(' => depth += 1,
+        b')' => depth -= 1,
+        b'/' if depth == 0 && bytes.get(end + 1) == Some(&b'*') => {
+          end = rest[end + 2..]
+            .find("*/")
+            .map_or(bytes.len(), |close| end + close + 3);
+        }
+        _ => {}
+      }
+      end += 1;
+    }
+    ensure!(end < bytes.len(), "CSS @import needs a semicolon");
     let spec = rest[..end].trim();
     let (spec, options) = match spec.strip_prefix("url(") {
       Some(inner) => {
@@ -262,6 +281,11 @@ pub(super) fn css(
           || directory.join(name).is_file()
         {
           shared.local(directory, name)?
+        } else if name.contains(['%', '?', '#'])
+          && let Some(path) = super::url_file(directory, name)
+          && path.is_file()
+        {
+          path
         } else {
           css_package(directory, name)?
             .canonicalize()
@@ -559,6 +583,7 @@ pub(super) fn urls(source: &str, directory: &Path, shared: &Shared) -> String {
 }
 
 // A class of a CSS Modules file: its scoped name, a global name, or a class of another file.
+#[derive(Clone, PartialEq)]
 pub(super) enum Composed {
   Name(String),
   Imported(String, String),
@@ -583,6 +608,41 @@ pub(super) fn css_module(
     }
     text.len()
   };
+  // Comments go first, so each prelude and declaration starts with its own text.
+  let mut text = String::with_capacity(source.len());
+  let (bytes, mut copied, mut pos) = (source.as_bytes(), 0, 0);
+  while pos < bytes.len() {
+    match bytes[pos] {
+      quote @ (b'"' | b'\'') => {
+        pos += 1;
+        while pos < bytes.len() && bytes[pos] != quote {
+          pos += if bytes[pos] == b'\\' { 2 } else { 1 };
+        }
+        pos += 1;
+      }
+      // `/*` in a `url()` without quotes is part of the URL.
+      b'('
+        if pos >= 3
+          && bytes[pos - 3..pos].eq_ignore_ascii_case(b"url")
+          && !source[pos + 1..].trim_start().starts_with(['"', '\'']) =>
+      {
+        pos = source[pos..].find(')').map_or(bytes.len(), |end| pos + end);
+      }
+      b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+        text.push_str(&source[copied..pos]);
+        pos = source[pos + 2..]
+          .find("*/")
+          .map_or(bytes.len(), |end| pos + end + 4);
+        copied = pos;
+        if text.ends_with(ident) && source[pos..].starts_with(|c| ident(c) || c == '(') {
+          text.push(' ');
+        }
+      }
+      _ => pos += 1,
+    }
+  }
+  text.push_str(&source[copied..]);
+  let source = text.as_str();
   let scoped = |name: &str| format!("_{name}_{hash}");
   let mut names: Vec<(String, Vec<Composed>)> = Vec::new();
   let add = |names: &mut Vec<(String, Vec<Composed>)>, name: &str| {
@@ -608,12 +668,6 @@ pub(super) fn css_module(
   let (bytes, mut start, mut pos, mut depth) = (source.as_bytes(), 0, 0, 0);
   while pos < bytes.len() {
     match bytes[pos] {
-      b'/' if bytes.get(pos + 1) == Some(&b'*') => {
-        pos = source[pos + 2..]
-          .find("*/")
-          .map_or(bytes.len(), |end| pos + end + 4);
-        continue;
-      }
       quote @ (b'"' | b'\'') => {
         pos += 1;
         while pos < bytes.len() && bytes[pos] != quote {
@@ -797,19 +851,27 @@ pub(super) fn css_module(
     pos += 1;
   }
   result.push_str(&source[start..]);
-  // Every name in a composes list must be a class of this file.
-  for (_, list) in &names {
-    for composed in list.iter().skip(1) {
-      if let Composed::Name(name) = composed
+  // Every name in a composes list must be a class of this file, and adds the classes that this class composes.
+  let suffix = format!("_{hash}");
+  for index in 0..names.len() {
+    let mut at = 1;
+    while at < names[index].1.len() {
+      if let Composed::Name(name) = &names[index].1[at]
         && let Some(local) = name
           .strip_prefix('_')
-          .and_then(|name| name.strip_suffix(&format!("_{hash}")))
+          .and_then(|name| name.strip_suffix(&suffix))
       {
-        ensure!(
-          names.iter().any(|(other, _)| other == local),
-          "composes names {local}, which is not a class of this file"
-        );
+        let (_, composed) = names
+          .iter()
+          .find(|(other, _)| other == local)
+          .with_context(|| format!("composes names {local}, which is not a class of this file"))?;
+        for composed in composed.clone() {
+          if !names[index].1.contains(&composed) {
+            names[index].1.push(composed);
+          }
+        }
       }
+      at += 1;
     }
   }
   Ok((result, names))

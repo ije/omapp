@@ -967,16 +967,34 @@ impl NodePass<'_> {
                         });
                     // The style of a node with `attr()` or `sibling-index()` in its rules takes its attributes and
                     // place.
-                    if (!scoped.dynamic.is_empty()
-                        && matched.iter().any(|(order, ..)| scoped.dynamic.contains(order)))
-                        || source
-                            .as_deref()
-                            .is_some_and(|source| {
-                                source.contains("attr(")
-                                    || source.contains("sibling-")
-                                    || RANDOMS.load(Relaxed) && source.contains("random(")
-                                    || SIBLING_VARS.load(Relaxed) && source.contains("var(")
-                            })
+                    let dynamic = source.as_deref().filter(|source| {
+                        source.contains("attr(")
+                            || source.contains("sibling-")
+                            || RANDOMS.load(Relaxed) && source.contains("random(")
+                            || SIBLING_VARS.load(Relaxed) && source.contains("var(")
+                    });
+                    // The matches of the node know only its rules.
+                    if let Some(source) = dynamic {
+                        style_cache.placing |= source.contains("--")
+                            && (source.contains("sibling-") || source.contains("random("));
+                        for (_, args, _) in crate::css::value::tokens::calls(source, "attr(") {
+                            matches.note_attribute(args.split([' ', ',']).next().unwrap_or_default().trim());
+                        }
+                        if let Some(parent) = node.parent
+                            && let Some(kept) = scoped.nodes[id].as_mut()
+                        {
+                            matches.begin();
+                            matches.depend(parent, 2);
+                            matches.finish(id);
+                            let mut all = [&kept.dependencies[..], matches.recorded()].concat();
+                            all.sort_unstable();
+                            all.dedup();
+                            kept.dependencies = all.into();
+                        }
+                    }
+                    if dynamic.is_some()
+                        || !scoped.dynamic.is_empty()
+                            && matched.iter().any(|(order, ..)| scoped.dynamic.contains(order))
                     {
                         let siblings = node.parent.map_or(&[][..], |parent| &doc.nodes[parent].children);
                         let mut elements = siblings.iter().filter(|&&at| !doc.nodes[at].tag.starts_with('#'));
@@ -1142,11 +1160,19 @@ impl NodePass<'_> {
       let mut fallback = Vec::new();
       for (prop, (_, value)) in &cascade {
         if prop.is_custom() {
-          keyword |= &**value == "inherit" && local.binary_search(prop).is_ok();
-          if matches!(
-            &**value,
-            "inherit" | "initial" | "unset" | "revert" | "revert-layer"
-          ) {
+          // The fallback of a `var()` can also be a keyword.
+          let nested = |word: &str| {
+            value.contains('(')
+              && (value.as_bytes().windows(word.len()))
+                .any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
+          };
+          let inherits = &**value == "inherit" || nested("inherit");
+          keyword |= inherits && local.binary_search(prop).is_ok();
+          if inherits
+            || matches!(&**value, "initial" | "unset" | "revert" | "revert-layer")
+            || nested("unset")
+            || nested("revert")
+          {
             reads = None;
           }
           owned.push(*prop);

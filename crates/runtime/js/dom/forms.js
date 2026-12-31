@@ -53,6 +53,7 @@ const sanitize = (type, value, multiple) =>
             : value;
 const assign = (node, value) => {
   const old = node.value;
+  node._scripted = true;
   setValue(node, value);
   if (value !== old) {
     node._start = node._end = value.length;
@@ -65,6 +66,8 @@ const showFiles = node => {
   op(7, node._id, node.value, 0);
   revalidate(node);
 };
+// The text that a field shows. A number input hides it from `value` while it is no number.
+const shownText = node => node._value ?? node.value;
 const setValue = (node, value) => {
   node._value = value;
   op(7, node._id, value, 0);
@@ -500,6 +503,7 @@ const validity = (node, members) => {
       length = value.length,
       attr = name => node.getAttribute(name);
     flags.valueMissing = required && !value;
+    flags.badInput = type === 'number' && !value && !!node._value;
     if (value) {
       if (type === 'email')
         flags.typeMismatch = !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(part =>
@@ -512,12 +516,11 @@ const validity = (node, members) => {
             node.hasAttribute('multiple') && type === 'email' ? value.split(',') : [value]
           ).every(part => new RegExp('^(?:' + attr('pattern') + ')$', 'v').test(part));
         } catch {}
-      if (node._edited !== undefined && node.maxLength >= 0) flags.tooLong = length > node.maxLength;
-      if (node._edited !== undefined && node.minLength >= 0) flags.tooShort = length < node.minLength;
+      if (node._edited !== undefined && !node._scripted && node.maxLength >= 0) flags.tooLong = length > node.maxLength;
+      if (node._edited !== undefined && !node._scripted && node.minLength >= 0) flags.tooShort = length < node.minLength;
       const range = stepRange(node);
       if (range) {
         const [number, min, max, base, step] = range;
-        flags.badInput = type === 'number' && Number.isNaN(number);
         if (!Number.isNaN(number)) {
           flags.rangeUnderflow = number < min;
           flags.rangeOverflow = number > max;
@@ -738,7 +741,9 @@ class HTMLInputElement extends HTMLElement {
             : ''
           : type === 'range'
             ? rangeValue(this, this._value ?? this.getAttribute('value'))
-            : (this._value ?? sanitize(type, this.getAttribute('value') ?? '', this.hasAttribute('multiple')));
+            : type === 'number'
+              ? sanitize(type, this._value ?? this.getAttribute('value') ?? '')
+              : (this._value ?? sanitize(type, this.getAttribute('value') ?? '', this.hasAttribute('multiple')));
   }
   set value(value) {
     value = String(value ?? '');
@@ -844,7 +849,7 @@ class HTMLInputElement extends HTMLElement {
         `The input element's type ('${this.type}') does not support selection.`,
         'InvalidStateError'
       );
-    const length = this.value.length;
+    const length = shownText(this).length;
     end = Math.min(Number(end) >>> 0, length);
     start = Math.min(Number(start) >>> 0, end);
     direction = ['forward', 'backward'].includes(direction) ? direction : 'none';
@@ -863,7 +868,7 @@ class HTMLInputElement extends HTMLElement {
   // Chromium and WebKit focus the field in `select()`; editors rely on it to move typing into the field.
   select() {
     this.focus();
-    if (editable(this)) this.setSelectionRange(0, this.value.length, 'none', !selectable(this));
+    if (editable(this)) this.setSelectionRange(0, shownText(this).length, 'none', !selectable(this));
   }
   setRangeText(text, start = this.selectionStart, end = this.selectionEnd, mode = 'preserve') {
     if (!selectable(this))

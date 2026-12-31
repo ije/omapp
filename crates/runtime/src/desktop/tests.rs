@@ -217,6 +217,60 @@ fn loads_return_promises_and_failures_never_quit() {
 }
 
 #[test]
+fn page_scripts_reject_when_their_page_goes_away() {
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.load('<p>a</p>');globalThis.log=[];globalThis.run=code=>win.webContents.executeJavaScript(code).then(value=>log.push(value),error=>log.push(error.message))})";
+  let mut desktop = app(code, &[], std::path::PathBuf::new());
+  desktop
+    .js()
+    .eval("run('new Promise(() => {})')", "test")
+    .unwrap();
+  desktop.pump(None, None).unwrap();
+  desktop
+    .js()
+    .eval("win.reload();run('1 + 1')", "test")
+    .unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    desktop.js().eval("log.join('|')", "test").unwrap(),
+    "The page navigated before the script ended|2"
+  );
+}
+
+#[test]
+fn page_scripts_that_navigate_resolve_with_their_value() {
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('app:///page.html');globalThis.log=[];globalThis.run=code=>win.webContents.executeJavaScript(code).then(value=>log.push(value),error=>log.push(error.message))})";
+  let mut desktop = app(
+    code,
+    &[("page.html", "<p>a</p>")],
+    std::path::PathBuf::new(),
+  );
+  for (navigate, value) in [
+    ("location.search = '?a'", "?a"),
+    ("location.reload()", "undefined"),
+  ] {
+    for script in [
+      format!("globalThis.mark = 1; String({navigate})"),
+      "typeof mark".into(),
+    ] {
+      let script = serde_json::json!(script);
+      desktop
+        .js()
+        .eval(&format!("run({script})"), "test")
+        .unwrap();
+      desktop.pump(None, None).unwrap();
+    }
+    assert_eq!(
+      desktop
+        .js()
+        .eval("log.splice(0).join('|')", "test")
+        .unwrap(),
+      format!("{value}|undefined"),
+      "{navigate}"
+    );
+  }
+}
+
+#[test]
 fn fatal_errors_quit_with_a_failure_code() {
   let mut desktop = app("", &[], std::path::PathBuf::new());
   desktop.fail();
@@ -580,6 +634,42 @@ fn app_lifecycle_follows_electron() {
     let desktop = app(&code, &[], std::path::PathBuf::new());
     assert_eq!(desktop.quit, quits);
   }
+}
+
+#[test]
+fn errors_of_lifecycle_listeners_never_stop_a_quit() {
+  let code = r#"
+        const {app, BrowserWindow} = __omapp;
+        globalThis.log = [];
+        process.on('uncaughtException', error => log.push(error.message));
+        for (const name of ['before-quit', 'will-quit', 'quit']) app.on(name, () => { throw new Error(name); });
+        app.whenReady().then(() => {
+            const [first, second] = [new BrowserWindow(), new BrowserWindow()];
+            first.on('close', () => first.destroy());
+            second.on('close', () => { throw new Error('close'); });
+        });
+    "#;
+  let mut desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.js().eval("__omapp.app.quit()", "test").unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    desktop.js().eval("log.join()", "test").unwrap(),
+    "before-quit,close,will-quit,quit"
+  );
+  assert!(desktop.quit);
+}
+
+#[test]
+fn a_window_destroyed_in_a_prevented_close_quits_once() {
+  let code = "const {app,BrowserWindow}=__omapp;globalThis.log=[];for(const name of ['will-quit','quit'])app.on(name,()=>log.push(name));app.whenReady().then(()=>{const win=new BrowserWindow();win.on('close',event=>{event.preventDefault();win.destroy()})})";
+  let mut desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.js().eval("__omapp.app.quit()", "test").unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    desktop.js().eval("log.join()", "test").unwrap(),
+    "will-quit,quit"
+  );
+  assert!(desktop.quit);
 }
 
 #[test]
@@ -1594,6 +1684,24 @@ fn message_ports_cross_between_main_and_preload() {
 }
 
 #[test]
+fn message_ports_deliver_their_messages_before_they_close() {
+  let page = "<script type='preload'>const {ipcRenderer}=__omapp;globalThis.got=[];ipcRenderer.on('port',event=>{const [port]=event.ports;port.addEventListener('close',()=>got.push('close'));port.onmessage=e=>got.push(e.data)});const {port1,port2}=new MessageChannel();ipcRenderer.postMessage('give',null,[port2]);port1.postMessage('a');port1.postMessage('b');port1.close()</script>";
+  let code = "const {app,ipcMain,BrowserWindow,MessageChannelMain}=__omapp;globalThis.logs={linked:[],started:[],late:[]};const watch=(name,port)=>{port.on('message',e=>logs[name].push(e.data));port.on('close',()=>logs[name].push('close'))};ipcMain.on('give',event=>{watch('linked',event.ports[0]);event.ports[0].start()});app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('app:///page.html');const send=channel=>{channel.port1.postMessage(1);channel.port1.postMessage(2);channel.port1.close()};const link=new MessageChannelMain(),started=new MessageChannelMain(),late=new MessageChannelMain();win.webContents.postMessage('port',null,[link.port2]);send(link);watch('started',started.port2);started.port2.start();send(started);watch('late',late.port2);send(late);late.port2.start();late.port2.postMessage('nobody')})";
+  let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
+  let preload = desktop.views[&1].preload.clone().unwrap();
+  for _ in 0..4 {
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+    preload.tick().unwrap();
+  }
+  assert_eq!(
+    desktop.js().eval("JSON.stringify(logs)", "test").unwrap(),
+    r#"{"linked":["a","b","close"],"started":[1,2,"close"],"late":[1,2,"close"]}"#
+  );
+  assert_eq!(preload.eval("got.join()", "test").unwrap(), "1,2,close");
+}
+
+#[test]
 fn main_ports_close_with_their_window() {
   let page = "<script type='preload'>__omapp.ipcRenderer.on('port',event=>{globalThis.port=event.ports[0]})</script>";
   let code = "const {app,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('app:///page.html');const {port1,port2}=new MessageChannelMain();port1.on('close',()=>log.push('closed'));win.webContents.postMessage('port',null,[port2])})";
@@ -1606,6 +1714,30 @@ fn main_ports_close_with_their_window() {
   assert_eq!(preload.eval("typeof port", "test").unwrap(), "object");
   desktop.js().eval("win.destroy()", "test").unwrap();
   assert_eq!(desktop.js().eval("log.join()", "test").unwrap(), "closed");
+}
+
+#[test]
+fn main_ports_close_when_their_page_reloads() {
+  let page = "<script type='preload'>__omapp.ipcRenderer.on('port',event=>{event.ports[0].postMessage('hi')})</script>";
+  let code = "const {app,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];globalThis.give=name=>{const {port1,port2}=new MessageChannelMain();port1.on('close',()=>log.push(name+' closed'));port1.on('message',e=>log.push(name+' '+e.data));port1.start();win.webContents.postMessage('port',null,[port2])};app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('app:///page.html');give('old')})";
+  let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
+  let run = |desktop: &mut Desktop| {
+    for _ in 0..4 {
+      desktop.pump(None, None).unwrap();
+      desktop.js().tick().unwrap();
+      desktop.views[&1].preload.as_ref().unwrap().tick().unwrap();
+    }
+  };
+  run(&mut desktop);
+  desktop
+    .js()
+    .eval("win.reload();give('new')", "test")
+    .unwrap();
+  run(&mut desktop);
+  assert_eq!(
+    desktop.js().eval("log.join()", "test").unwrap(),
+    "old hi,old closed,new hi"
+  );
 }
 
 #[test]

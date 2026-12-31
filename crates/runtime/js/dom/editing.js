@@ -37,7 +37,7 @@ const editing = (rich = false) =>
     : editable(active)
       ? {
           id: active._id,
-          text: active.value,
+          text: shownText(active),
           start: active._direction === 'backward' ? (active._end ?? 0) : (active._start ?? 0),
           end: active._direction === 'backward' ? (active._start ?? 0) : (active._end ?? 0),
           marked: marked()

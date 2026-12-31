@@ -79,6 +79,8 @@ struct Shared {
   manifests: RefCell<BBTreeMap<PathBuf, Rc<Value>>>,
   workers: RefCell<BBTreeMap<(PathBuf, Realm), usize>>,
   classics: RefCell<BBTreeMap<PathBuf, usize>>,
+  // The chunks of the classic scripts that pages name with `src`.
+  page_scripts: RefCell<BBTreeMap<PathBuf, usize>>,
   scripts: RefCell<Vec<String>>,
   preload_entries: RefCell<VecDeque<(usize, Vec<Entry>)>>,
   module_chunks: RefCell<HashMap<u64, usize>>,
@@ -211,9 +213,9 @@ impl Shared {
     }
     self.files.borrow_mut().insert(file.to_owned());
     let metadata = Rc::new(
-      serde_json::from_str::<Value>(
+      serde_json::from_str::<Value>(crate::unmarked(
         &fs::read_to_string(file).with_context(|| format!("Cannot read {}", file.display()))?,
-      )
+      ))
       .with_context(|| format!("Invalid package metadata in {}", file.display()))?,
     );
     self
@@ -533,13 +535,15 @@ impl Shared {
       return None;
     }
     let file = reference.split(['?', '#']).next()?;
-    let path = match file.strip_prefix('/') {
-      Some(rest) => root.join(rest),
-      None => directory.join(file),
-    }
-    .canonicalize()
-    .ok()
-    .filter(|path| !reference.starts_with('/') || path.starts_with(root))?;
+    let (base, file) = file
+      .strip_prefix('/')
+      .map_or((directory, file), |rest| (root.as_path(), rest));
+    let path = base
+      .join(file)
+      .canonicalize()
+      .ok()
+      .or_else(|| url_file(base, file))
+      .filter(|path| !reference.starts_with('/') || path.starts_with(root))?;
     let name = self.asset_name(&path)?;
     self.files.borrow_mut().insert(path);
     Some(format!("app:///{name}"))
@@ -557,12 +561,15 @@ impl Shared {
           | std::path::Component::ParentDir
       )
     );
-    let path = match reference.strip_prefix('/') {
-      Some(rest) => root.join(rest),
-      None => directory.join(&reference),
-    };
-    let path = path
+    let (base, file) = reference
+      .strip_prefix('/')
+      .map_or((directory, reference.as_str()), |rest| {
+        (root.as_path(), rest)
+      });
+    let path = base
+      .join(file)
       .canonicalize()
+      .or_else(|error| url_file(base, file).ok_or(error))
       .with_context(|| format!("Cannot find {reference} from {}", directory.display()))?;
     ensure!(
       !rooted || path.starts_with(root),
@@ -827,7 +834,7 @@ impl Shared {
         }
         let source =
           fs::read_to_string(&path).with_context(|| format!("Cannot read {}", path.display()))?;
-        package = serde_json::from_str(&source)
+        package = serde_json::from_str(crate::unmarked(&source))
           .with_context(|| format!("Invalid package metadata in {}", path.display()))?;
         ensure!(
           package.is_object(),
@@ -1121,6 +1128,18 @@ impl Cache {
 
 // The disk cache keeps at most this many bytes. A build that adds to it removes the least recently used graphs.
 const DISK_CACHE_LIMIT: u64 = 512 << 20;
+
+// The file of a relative URL, which can have percent escapes, a query and a fragment.
+fn url_file(folder: &Path, reference: &str) -> Option<PathBuf> {
+  url::Url::from_directory_path(folder)
+    .ok()?
+    .join(reference)
+    .ok()?
+    .to_file_path()
+    .ok()?
+    .canonicalize()
+    .ok()
+}
 
 fn hash_of(value: &impl std::hash::Hash) -> u64 {
   use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -1543,8 +1562,9 @@ pub fn compile_with_options(
       .extend(cache.tsconfigs.borrow().iter().cloned());
   }
   let package = manifest.as_ref().map(fs::read_to_string).transpose()?;
+  let package = package.as_deref().map(crate::unmarked);
   let metadata: Value =
-    serde_json::from_str(package.as_deref().unwrap_or("{}")).context("Invalid package.json")?;
+    serde_json::from_str(package.unwrap_or("{}")).context("Invalid package.json")?;
   let rust = entry.extension().is_some_and(|ext| ext == "rs") && realm == Realm::Main;
   let root = if rust {
     ensure!(
@@ -1582,13 +1602,14 @@ pub fn compile_with_options(
       Some((manifest.as_ref()?.parent()?.to_owned(), keys))
     })
     .filter(|(_, keys)| !keys.is_empty());
-  let features = omapp_runtime::bundle::Features::parse(package.as_deref())?;
+  let features = omapp_runtime::bundle::Features::parse(package)?;
   if features.has(omapp_runtime::bundle::Feature::ReactCompiler)
     && let Some(react) = root.ancestors().find_map(|directory| {
       fs::read_to_string(directory.join("node_modules/react/package.json")).ok()
     })
   {
-    let react: Value = serde_json::from_str(&react).context("Invalid React package.json")?;
+    let react: Value =
+      serde_json::from_str(crate::unmarked(&react)).context("Invalid React package.json")?;
     let version = react["version"].as_str().unwrap_or_default();
     ensure!(
       version

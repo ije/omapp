@@ -249,6 +249,16 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         continue;
       }
       let (file, inline, origin) = entry;
+      let external = node.attrs.contains_key("src");
+      if external && let Some(&chunk) = shared.page_scripts.borrow().get(&file) {
+        let list = if deferred {
+          &mut scripts[0]
+        } else {
+          &mut blocking
+        };
+        list.push((index, classic_entry(chunk)));
+        continue;
+      }
       let source = match inline {
         Some(source) => source,
         None => {
@@ -314,6 +324,9 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         Position::offset(builder.into_sourcemap(), origin).to_data_url()
       });
       let chunk = shared.classic_script(source, map);
+      if external {
+        shared.page_scripts.borrow_mut().insert(file, chunk);
+      }
       let entry = classic_entry(chunk);
       if deferred {
         scripts[0].push((index, entry));

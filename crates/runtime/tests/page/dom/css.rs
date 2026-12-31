@@ -1318,6 +1318,74 @@ fn keyframes_append_rule_only_appends() {
 }
 
 #[test]
+fn links_load_when_an_ancestor_joins_the_document() {
+  let host = Rc::new(RefCell::new(Host::default()));
+  let app = omapp_runtime::bundle::AppInfo {
+    scripts: std::sync::Arc::new(std::collections::HashMap::from([(
+      "sheet-a.css".into(),
+      bytes::Bytes::from_static(b".x { width: 10px }"),
+    )])),
+    ..Default::default()
+  };
+  host.borrow_mut().app = Rc::new(app);
+  let mut page = Page {
+    doc: Document::parse(
+      "<html><body><p id=a class=x></p><template id=t><div><link rel=stylesheet href=/a.css></div><p class=x></p></template></body></html>",
+    ),
+    ..Default::default()
+  };
+  page.state.base = Some(url::Url::parse("app:///index.html").unwrap());
+  host.borrow().store.borrow_mut().pages.insert(1, page);
+  let engine = JsContext::new(LightJs::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  engine
+    .call(
+      "__omappSetLocation",
+      &[&serde_json::json!("app:///index.html").to_string()],
+    )
+    .unwrap();
+  engine.call("__omappImages", &[]).unwrap();
+  engine
+    .eval(
+      r#"globalThis.testResult = 'pending';
+      const width = node => getComputedStyle(node).width === '10px';
+      const fired = link => Promise.race([new Promise(resolve => { link.onload = () => resolve('load'); link.onerror = () => resolve('error'); }), new Promise(resolve => setTimeout(() => resolve('none'), 200))]);
+      const make = () => { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/a.css'; return link; };
+      const html = '<div><link rel=stylesheet href=/a.css></div><p class=x></p>';
+      (async () => {
+        const steps = [], a = document.getElementById('a');
+        const page = async (name, box, link = box.querySelector('link')) => { const done = fired(link); document.body.append(box); steps.push(name + ' ' + await done + ' ' + width(a)); box.remove(); if (width(a)) steps.push('kept'); };
+        const box = document.createElement('div'); box.append(document.createElement('div')); box.firstChild.append(make()); await page('nested', box);
+        await page('again', box);
+        const late = document.createElement('div'), link = document.createElement('link'); late.append(link); link.rel = 'stylesheet'; link.href = '/a.css'; await page('late href', late);
+        const parsed = document.createElement('section'); parsed.innerHTML = html; await page('parsed', parsed);
+        const fragment = document.createDocumentFragment(); fragment.append(document.createElement('div')); fragment.firstChild.append(make());
+        const inner = fragment.querySelector('link'), done = fired(inner), top = fragment.firstChild; document.body.append(fragment); steps.push('fragment ' + await done + ' ' + width(a)); top.remove();
+        const preload = document.createElement('div'); preload.append(make()); preload.firstChild.rel = 'preload'; await page('preload', preload);
+        const shadow = async (name, fill) => {
+          const outer = document.createElement('div'), host = document.createElement('div'); outer.append(host); const root = host.attachShadow({ mode: 'open' }); fill(root);
+          const done = fired(root.querySelector('link')); document.body.append(outer); steps.push(name + ' ' + await done + ' ' + width(root.querySelector('p')) + ' ' + width(a)); outer.remove();
+        };
+        await shadow('shadow html', root => root.innerHTML = html);
+        await shadow('shadow clone', root => root.append(document.getElementById('t').content.cloneNode(true)));
+        await shadow('shadow template', root => root.append(document.getElementById('t').content));
+        return steps.join('|');
+      })().then(value => testResult = value, error => testResult = String(error));"#,
+      "test",
+    )
+    .unwrap();
+  let started = std::time::Instant::now();
+  while engine.eval("testResult", "test").unwrap() == "pending" {
+    engine.tick().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+  }
+  assert_eq!(
+    engine.eval("testResult", "test").unwrap(),
+    "nested load true|again load true|late href load true|parsed load true|fragment load true|preload error false|shadow html load true false|shadow clone load true false|shadow template load true false"
+  );
+}
+
+#[test]
 fn script_links_load_bundled_sheets_and_drop_them_when_removed() {
   let host = Rc::new(RefCell::new(Host::default()));
   let app = omapp_runtime::bundle::AppInfo {
@@ -1469,4 +1537,170 @@ fn keyframe_effects_read_their_inputs_like_chrome() {
     "#,
   );
   assert_eq!(result, "ok");
+}
+
+#[test]
+fn script_animations_do_not_keep_removed_elements() {
+  let (_, engine) = css_page("<body></body>");
+  engine
+    .eval(
+      r#"globalThis.gone = []; (() => {
+        for (let i = 0; i < 20; i++) {
+          const node = document.createElement('div'); document.body.append(node);
+          const animation = node.animate({ opacity: [0, 1] }, i % 2 ? { duration: 1000, iterations: Infinity } : { duration: 1000, fill: 'forwards' });
+          if (i % 2 === 0) animation.finish();
+          gone.push(new WeakRef(node)); node.remove();
+        }
+        globalThis.kept = document.createElement('p'); document.body.append(kept);
+        kept.animate({ opacity: [0, 1] }, { duration: 1000, iterations: Infinity, id: 'k' }); kept.remove();
+        document.body.appendChild(document.createElement('i')).animate({ opacity: [0, 1] }, { duration: 1000, fill: 'forwards', id: 'i' }).finish();
+    })(); __omappAnimationFrame();"#,
+      "test",
+    )
+    .unwrap();
+  let released = (0..150).any(|_| {
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    engine.tick().unwrap();
+    engine.collect_garbage();
+    engine.call("__omappDomSweep", &["true"]).unwrap();
+    engine
+      .eval("gone.filter(ref => ref.deref()).length < 3", "test")
+      .unwrap()
+      == "true"
+  });
+  assert!(released);
+  // The element that the page holds and the one in the document keep theirs.
+  assert_eq!(
+    engine
+      .eval(
+        "document.body.append(kept); document.getAnimations().map(a => a.id + a.playState).join()",
+        "test"
+      )
+      .unwrap(),
+    "krunning,ifinished"
+  );
+}
+
+#[test]
+fn view_transitions_skip_when_the_window_hides() {
+  let (_, engine) = css_page("<body><p>x</p></body>");
+  engine
+    .eval(
+      r#"globalThis.log = [];
+        const start = name => { const t = document.startViewTransition(() => { log.push(name); }); t.ready.catch(error => log.push(name + ':' + error.name)); t.finished.then(() => log.push(name + ':finished')); };
+        start('shown'); __omappDispatch('window:visibility', [], { hidden: true });"#,
+      "test",
+    )
+    .unwrap();
+  for _ in 0..20 {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine.tick().unwrap();
+  }
+  let mut log: Vec<_> = engine
+    .eval("log.join()", "test")
+    .unwrap()
+    .split(',')
+    .map(str::to_owned)
+    .collect();
+  log.sort();
+  assert_eq!(
+    log.join(","),
+    "shown,shown:InvalidStateError,shown:finished"
+  );
+}
+
+#[test]
+fn shared_sheets_do_not_keep_removed_shadow_roots() {
+  let (host, engine) = css_page("<html><body></body></html>");
+  engine
+    .eval(
+      r#"globalThis.sheet = new CSSStyleSheet(); sheet.replaceSync('p { width: 10px }');
+        globalThis.wide = new CSSStyleSheet({ media: '(min-width: 600px)' }); wide.replaceSync('p { height: 20px }');
+        globalThis.make = () => { const host = document.createElement('div'); document.body.append(host); const root = host.attachShadow({ mode: 'open' }); root.adoptedStyleSheets = [sheet, wide]; root.innerHTML = '<p>x</p>'; return root; };
+        globalThis.kept = make().firstChild; globalThis.made = [];
+        (() => { for (let i = 0; i < 1000; i++) { const root = make(); made.push(new WeakRef(root)); root.host.remove(); } })()"#,
+      "test",
+    )
+    .unwrap();
+  let live = || -> usize {
+    engine
+      .eval("made.filter(root => root.deref()).length", "test")
+      .unwrap()
+      .parse()
+      .unwrap()
+  };
+  for _ in 0..20 {
+    engine.tick().unwrap();
+    engine.collect_garbage();
+    engine.eval("__omappDomSweep(true)", "test").unwrap();
+    if live() < 100 {
+      break;
+    }
+  }
+  assert!(live() < 100, "{} roots", live());
+  let size =
+    "(() => { const style = getComputedStyle(kept); return style.width + ' ' + style.height; })()";
+  let viewport = |width: f32| {
+    host
+      .borrow()
+      .store
+      .borrow_mut()
+      .viewports
+      .insert(1, [width, 600.]);
+    engine.eval("__omappLayout()", "test").unwrap();
+  };
+  let steps = [
+    engine.eval(size, "test").unwrap(),
+    {
+      viewport(400.);
+      engine.eval(size, "test").unwrap()
+    },
+    {
+      viewport(800.);
+      engine.eval(size, "test").unwrap()
+    },
+    engine
+      .eval(&format!("wide.disabled = true; {size}"), "test")
+      .unwrap(),
+    engine
+      .eval(
+        &format!("wide.disabled = false; kept.getRootNode().adoptedStyleSheets = [wide]; {size}"),
+        "test",
+      )
+      .unwrap(),
+  ];
+  assert!(
+    steps[0] == "10px 20px" && steps[2] == "10px 20px",
+    "{steps:?}"
+  );
+  assert!(
+    steps[1].starts_with("10px ") && steps[1] != steps[0],
+    "{steps:?}"
+  );
+  assert_eq!(steps[3], steps[1]);
+  assert!(
+    steps[4].ends_with(" 20px") && !steps[4].starts_with("10px "),
+    "{steps:?}"
+  );
+}
+
+#[test]
+fn sibling_functions_in_a_later_custom_property_reach_the_rules_before_it() {
+  // The first use in the process turns a flag on, so an error can show only when this test runs alone.
+  let (_, engine) = css_page(
+    "<html><head><style>li{order:var(--place, 7)}</style></head><body><ul><li id=l1></li><li id=l2></li><li id=l3 style='z-index:var(--place, 7)'></li></ul></body></html>",
+  );
+  engine.eval(r#"
+        const [l1, l2, l3] = ['l1', 'l2', 'l3'].map((id) => document.getElementById(id));
+        const list = l1.parentNode;
+        const check = (expected) => {
+            const values = [getComputedStyle(l2).order, getComputedStyle(l3).order, getComputedStyle(l3).zIndex].join();
+            if (values !== expected) throw Error(values + ' is not ' + expected);
+        };
+        check('7,7,7');
+        list.setAttribute('style', '--place:sibling-index()');
+        check('2,3,3');
+        l1.remove();
+        check('1,2,2');
+    "#, "test").unwrap();
 }

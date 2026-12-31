@@ -1,8 +1,11 @@
 'use strict';
 globalThis.__omappWeb = (call, codec, node, each) => {
   const internal = globalThis.__omappInternal;
-  const disturbed = globalThis.__omappStreamDisturbed;
+  const disturbed = globalThis.__omappStreamDisturbed, webStreams = globalThis.__omappWebStreams;
   delete globalThis.__omappStreamDisturbed;
+  delete globalThis.__omappWebStreams;
+  // For node:stream. The internal object can be the global object.
+  internal.__omappWebStreams = webStreams;
   const bytes = value => {
     if (value instanceof ArrayBuffer) return new Uint8Array(value);
     if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
@@ -17,6 +20,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     if (plainBuffer(value)) return new Uint8Array(value);
     throw new TypeError('Expected an ArrayBuffer or a view');
   };
+  // Ends a byte stream. As in the standard, a waiting BYOB read ends only when its request gets an answer.
+  const endBytes = controller => { controller.close(); controller.byobRequest?.respond(0); };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
   globalThis.__omappBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
   const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14 };
@@ -780,7 +785,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     stream() {
       const data = blobs.get(this); let offset = 0;
-      return new ReadableStream({ type: 'bytes', pull(controller) { if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; } if (offset === data.length) controller.close(); } });
+      return new ReadableStream({ type: 'bytes', pull(controller) { if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; } if (offset === data.length) endBytes(controller); } });
     }
     textStream() { return this.stream().pipeThrough(new TextDecoderStream()); }
   }
@@ -866,7 +871,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     const data = blobs.get(blob); let offset = 0;
     const stream = new ReadableStream({ __proto__: null, type: 'bytes', pull(controller) {
       if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; }
-      if (offset === data.length) controller.close();
+      if (offset === data.length) endBytes(controller);
     } }, { __proto__: null });
     if (data instanceof Uint8Array) memoryBodies.set(stream, data); else bodyLengths.set(stream, data.length);
     return stream;
@@ -1425,7 +1430,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         if (event.bytes) { const bytes = decodeBytes(event.bytes); state.timing.decodedBodySize += bytes.length; state.controller.deref()?.enqueue(bytes); }
         state.pullDone?.(); state.pullDone = null;
       } else {
-        if (event.kind === 'done') { timed(state.timing); state.controller?.deref()?.close(); }
+        if (event.kind === 'done') { timed(state.timing); const controller = state.controller?.deref(); if (controller) endBytes(controller); }
         // As in Chrome and Node.js, the message is the same for each network error, and the cause has the details.
         else { const error = new TypeError(node ? 'fetch failed' : 'Failed to fetch', { cause: Object.assign(new Error(event.message), event.code && { code: event.code, errno: event.errno, syscall: event.syscall }) }); if (event.blocked) blocked.add(error); state.reject(error); state.controller?.deref()?.error(error); }
         state.pullDone?.(); cleanup(event.id, state);

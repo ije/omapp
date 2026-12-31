@@ -15,6 +15,58 @@ fn custom_property_initial_uses_the_var_fallback() {
   );
 }
 
+#[test]
+fn keywords_from_var_fallbacks_act_on_the_custom_property() {
+  let mut doc = Document::parse(
+    "<style>@property --n{syntax:'*';inherits:false}@property --r{syntax:'<color>';inherits:true;initial-value:red}#p{--x:red;--n:red;--r:lime}#a{--x:var(--no,initial);color:var(--x,blue)}#b{--x:var(--no, inherit );color:var(--x,blue)}#c{--n:var(--no,inherit);color:var(--n,blue)}#d{--n:var(--no,unset);color:var(--n,blue)}#e{--r:var(--no,initial);color:var(--r)}</style><div id=p><i id=a></i><i id=b></i><i id=c></i><i id=d></i><i id=e></i></div>",
+  );
+  let all = styles(&doc, 800., 600.);
+  for (id, color) in [
+    ("#a", "blue"),
+    ("#b", "red"),
+    ("#c", "red"),
+    ("#d", "blue"),
+    ("#e", "rgb(255, 0, 0)"),
+  ] {
+    assert_eq!(all[element(&doc, id)]["color"], color, "{id}");
+  }
+  // A new value of the parent reaches the children that take it.
+  let [p, b, c] = ["#p", "#b", "#c"].map(|id| element(&doc, id));
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  for ink in ["red", "green", "yellow"] {
+    let source = format!("--x:{ink};--n:{ink}");
+    doc.nodes[p].attrs.set("style", &source);
+    let context = StyleContext {
+      previous: last.take(),
+      ..Default::default()
+    };
+    let new = compute_styles(
+      &doc,
+      800.,
+      600.,
+      None,
+      &mut HashMap::new(),
+      &mut cache,
+      Some(&context),
+    );
+    cache.finish();
+    for id in [b, c] {
+      assert_eq!(new.values[id].get(Prop::COLOR), Some(ink));
+    }
+    last = Some(Rc::new(new));
+  }
+}
+
+#[test]
+fn registered_properties_of_any_syntax_can_be_empty() {
+  let doc = Document::parse(
+    "<style>@property --x{syntax:'*';inherits:true}@property --y{syntax:'*';inherits:false;initial-value:red}#p{--x:red}#c{--x:;--y:;margin-left:1px var(--x,);width:calc(1px var(--y))}#c::before{content:'a' var(--x,'b') var(--y,'c')}</style><div id=p><div id=c></div></div>",
+  );
+  let c = &styles(&doc, 800., 600.)[element(&doc, "#c")];
+  assert_eq!(c.get("--x").map(String::as_str), Some(""));
+  assert_eq!(c.get("--y").map(String::as_str), Some(""));
+}
+
 // The values are from Chrome 156.
 #[test]
 fn if_takes_the_first_branch_whose_test_is_true() {
@@ -3092,4 +3144,213 @@ fn if_supports_tests_values_with_conditions_and_blocks() {
     supports("width", "if(supports((a:b){x{color:red}}): 1px; else: 2px)"),
     Some(false)
   );
+}
+
+#[test]
+fn a_font_size_with_a_division_keeps_its_math() {
+  for (value, size, line) in [
+    (
+      "700 calc(100vw / 40) sans-serif",
+      "calc(100vw / 40)",
+      "normal",
+    ),
+    (
+      "16px/calc(1rem * 9 / 8) serif",
+      "16px",
+      "calc(1rem * 9 / 8)",
+    ),
+    ("calc(10px/2)/1.5 serif", "calc(10px/2)", "1.5"),
+    ("16px/ 2 serif", "16px", "2"),
+    ("16px /2 serif", "16px", "2"),
+  ] {
+    let style = declarations(&format!("font:{value}"));
+    assert_eq!(style.get(Prop::FONT_SIZE), Some(size), "{value}");
+    assert_eq!(style.get(Prop::LINE_HEIGHT), Some(line), "{value}");
+  }
+}
+
+#[test]
+fn background_sizes_after_a_slash_can_be_functions() {
+  for (value, position, size) in [
+    (
+      "url(a/b.png) center/calc(50%) no-repeat",
+      "center",
+      "calc(50%)",
+    ),
+    (
+      "url(\"a)/b.png\") 50%/min(100%,20px) no-repeat",
+      "50%",
+      "min(100%,20px)",
+    ),
+    ("url(a.png) calc(10px/2)/cover", "calc(10px/2)", "cover"),
+    ("url(a.png) center/cover", "center", "cover"),
+  ] {
+    let style = declarations(&format!("background:{value};mask:{value}"));
+    for (name, expected) in [
+      (Prop::BACKGROUND_POSITION, position),
+      (Prop::BACKGROUND_SIZE, size),
+      (Prop::MASK_POSITION, position),
+      (Prop::MASK_SIZE, size),
+    ] {
+      assert_eq!(style.get(name), Some(expected), "{value}");
+    }
+  }
+}
+
+#[test]
+fn intrinsic_sizes_take_math_with_spaces() {
+  for (name, value, valid) in [
+    ("contain-intrinsic-size", "auto calc(4px * 40)", true),
+    ("contain-intrinsic-width", "calc(4px * 40)", true),
+    ("contain-intrinsic-width", "calc(4px * 40) 1px", false),
+  ] {
+    assert_eq!(supports(name, value), Some(valid), "{name}: {value}");
+  }
+  for (value, width, height) in [
+    (
+      "auto calc(4px * 40)",
+      "auto calc(4px * 40)",
+      "auto calc(4px * 40)",
+    ),
+    ("calc(1px + 2px) auto 5px", "calc(1px + 2px)", "auto 5px"),
+    ("auto 1px auto 2px", "auto 1px", "auto 2px"),
+  ] {
+    let style = declarations(&format!("contain-intrinsic-size:{value}"));
+    assert_eq!(style.get(Prop::CONTAIN_INTRINSIC_WIDTH), Some(width));
+    assert_eq!(style.get(Prop::CONTAIN_INTRINSIC_HEIGHT), Some(height));
+  }
+}
+
+#[test]
+fn a_flex_basis_can_come_before_the_factors() {
+  // `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`, where a zero is a factor unless two come before.
+  for (value, longhands) in [
+    ("auto 1", ["1", "1", "auto"]),
+    ("100px 1 0", ["1", "0", "100px"]),
+    ("content calc(2) 3", ["2", "3", "content"]),
+    ("1 auto", ["1", "1", "auto"]),
+    ("2 0 10%", ["2", "0", "10%"]),
+    ("0 0 0", ["0", "0", "0"]),
+    ("1 0", ["1", "0", "0%"]),
+  ] {
+    assert_eq!(supports("flex", value), Some(true), "{value}");
+    let style = declarations(&format!("flex:{value}"));
+    let found = [Prop::FLEX_GROW, Prop::FLEX_SHRINK, Prop::FLEX_BASIS].map(|prop| style.get(prop));
+    assert_eq!(found, longhands.map(Some), "{value}");
+  }
+  for value in [
+    "1 1 1",
+    "0 1 1",
+    "10px 20px",
+    "1 auto 1",
+    "auto auto",
+    "1 -1",
+    "-10px",
+    "none 1",
+  ] {
+    assert_eq!(supports("flex", value), Some(false), "{value}");
+  }
+}
+
+#[test]
+fn env_fallbacks_resolve_the_env_in_them() {
+  let style = declarations(
+    "padding-left: env(titlebar-area-x, env(safe-area-inset-left, 12px)); padding-top: env(a, env(b, env(c, 3px))); margin-top: env(a, max(1px, env(b, 2px)))",
+  );
+  assert_eq!(style.get(Prop::PADDING_LEFT), Some("0px"));
+  assert_eq!(style.get(Prop::PADDING_TOP), Some("3px"));
+  assert_eq!(style.get(Prop::MARGIN_TOP), Some("max(1px, 2px)"));
+}
+
+#[test]
+fn custom_idents_take_names_that_are_not_ascii() {
+  for (name, value, valid) in [
+    ("animation-name", "淡入", true),
+    ("animation-name", "-é, b_1", true),
+    ("container-name", "café", true),
+    ("view-transition-name", "é", true),
+    ("animation-name", "1a", false),
+    ("animation-name", "-1a", false),
+    ("container-name", "2", false),
+    ("animation-name", "-", false),
+  ] {
+    assert_eq!(supports(name, value), Some(valid), "{name}: {value}");
+  }
+}
+
+#[test]
+fn lists_with_an_empty_item_are_invalid() {
+  for (name, value) in [
+    ("transition", "a 1s,"),
+    ("transition", ""),
+    ("box-shadow", ","),
+    ("box-shadow", ", 0 0 1px red"),
+    ("background", ","),
+    ("background", ""),
+    ("background-size", "1px,, 2px"),
+    ("animation-name", "a, ,b"),
+    ("grid-row", "/"),
+    ("grid-row", "1 /"),
+    ("grid-area", "1 / / 2"),
+  ] {
+    assert_eq!(supports(name, value), Some(false), "{name}: {value}");
+  }
+  for (name, value) in [
+    ("transition", "a 1s, b 2s"),
+    ("transition", "a 1s, var(--b,)"),
+    ("background-image", "url(data:a,,b), url(\"c,,\")"),
+    ("font-family", "\"a,\", b"),
+    ("grid-row", "calc(4 / 2) / span 2"),
+  ] {
+    assert_eq!(supports(name, value), Some(true), "{name}: {value}");
+  }
+}
+
+#[test]
+fn transform_and_filter_functions_check_their_arguments() {
+  for (name, value, valid) in [
+    ("transform", "rotate(foo)", false),
+    ("transform", "rotate()", false),
+    ("transform", "translate(1px, 2px, 3px)", false),
+    ("transform", "translate3d(1px, 2px)", false),
+    ("transform", "matrix(1, 0, 0, 1, 0)", false),
+    ("transform", "scale(1, 2, 3)", false),
+    (
+      "transform",
+      "translate(10%, calc(1px + 2%)) rotate(0)",
+      true,
+    ),
+    ("transform", "perspective(none) scale(50%)", true),
+    (
+      "transform",
+      "matrix(1, 0, 0, 1, 0, 0) skew(1deg, 2deg)",
+      true,
+    ),
+    (
+      "transform",
+      "rotate3d(1, 0, 0, 1turn) translateX(1em)",
+      true,
+    ),
+    ("filter", "blur(4)", false),
+    ("filter", "blur(-1px)", false),
+    ("filter", "blur(1px 2px)", false),
+    ("filter", "brightness(1px)", false),
+    ("filter", "hue-rotate(5)", false),
+    ("filter", "drop-shadow(red)", false),
+    ("filter", "drop-shadow(1px red 2px)", false),
+    ("filter", "drop-shadow(1px 2px -3px)", false),
+    ("backdrop-filter", "saturate(foo)", false),
+    ("filter", "blur() blur(0) grayscale() opacity(50%)", true),
+    (
+      "filter",
+      "hue-rotate(0) hue-rotate(1turn) contrast(1.5)",
+      true,
+    ),
+    ("filter", "drop-shadow(rgb(1 2 3) 1px 2px 3px)", true),
+    ("filter", "drop-shadow(1px 2px currentColor)", true),
+    ("backdrop-filter", "blur(calc(1px * 4)) url(#a)", true),
+    ("filter", "none", true),
+  ] {
+    assert_eq!(supports(name, value), Some(valid), "{name}: {value}");
+  }
 }

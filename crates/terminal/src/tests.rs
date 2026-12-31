@@ -250,6 +250,24 @@ fn events_report_the_title_the_directory_and_the_bell() {
 }
 
 #[test]
+fn events_of_a_busy_page_have_a_limit() {
+  let test = Test::new(20, 4);
+  for _ in 0..100 {
+    test.feed(&"\x07".repeat(10_000));
+  }
+  test.feed("\x1b]2;old\x07\x1b]2;new\x07\x1b]7;file:///tmp\x07\x1b]52;c;aGk=\x07");
+  let events = test.poll();
+  assert!(events.len() < 1 << 20, "{}", events.len());
+  assert!(
+    events.ends_with(r#"["bell"],["title","new"],["cwd","/tmp"],["copy","hi"]]"#),
+    "{}",
+    &events[events.len() - 100..]
+  );
+  test.feed("\x07");
+  assert_eq!(test.poll(), r#"[["bell"]]"#);
+}
+
+#[test]
 fn copies_of_the_program_go_to_the_app() {
   let test = Test::new(20, 4);
   // OSC 52 with base64 text, and a read that gets no answer.
@@ -956,6 +974,24 @@ fn reads_give_a_range_of_rows() {
   assert_eq!(test.read(true, 0., f64::INFINITY, true), normal);
   test.feed("1mred\x1b[?1049l");
   assert_eq!(test.read(false, 0., f64::INFINITY, true), normal);
+}
+
+#[test]
+fn a_row_never_has_the_styles_of_the_row_above() {
+  let test = Test::new(10, 3);
+  let marked = format!("a{}", "\u{301}".repeat(7));
+  test.feed(&format!(
+    "\x1b[48;2;1;2;3m{}\x1b[0m{}",
+    "x".repeat(10),
+    marked.repeat(10)
+  ));
+  assert!(
+    test
+      .read(false, 0., 1., true)
+      .ends_with(",[[0,10,0,0,16843267,0]]]]")
+  );
+  let rows = test.read(false, 0., 2., true);
+  assert!(rows.ends_with(",[]]]"), "{rows}");
 }
 
 #[test]

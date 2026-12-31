@@ -6,7 +6,6 @@ use crate::css::{
   sheet::Declarations, sheet::Declared, sheet::MediaQuery, sheet::Rule, sheet::Stylesheet,
 };
 use crate::dom::{Document, SelectorCache};
-use crate::style::StyleCache;
 use crate::style::cascade::TreeWalk;
 use crate::style::cascade::container::{ContainerQuery, style_query};
 use crate::style::cascade::memo::{CachedNode, CachedStyle, Share, StyleKey};
@@ -16,6 +15,7 @@ use crate::style::cascade::shadow::{HIGHLIGHT, PART, SLOTTED, TRANSITION};
 use crate::style::ua::GLASS_SHEET;
 use crate::style::ua::{FULLSCREEN_SHEET, UA_SHEET};
 use crate::style::vars::{Function, Functions, RANDOMS, SIBLING_VARS};
+use crate::style::{Style, StyleCache};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -66,6 +66,10 @@ pub(crate) struct StyleScope {
   pub(crate) roots: FxHashMap<usize, SelectorList>,
   // The rules with `attr()` outside `content`, `sibling-index()` or `sibling-count()`.
   pub(crate) dynamic: rustc_hash::FxHashSet<usize>,
+  // A rule defines a custom property that depends on the element's position.
+  pub(crate) placing: bool,
+  // `dynamic` includes every rule with `var()`.
+  pub(crate) placed: bool,
   // Matches that nodes of a group can take, newest first. They hold while the rules stay.
   pub(crate) shares: FxHashMap<[u32; 7], Vec<Share>>,
 }
@@ -82,6 +86,9 @@ pub(crate) type Collected<'a> = (
 impl StyleScope {
   pub(crate) fn push(&mut self, rules: Vec<Collected>, matches: &mut crate::dom::SelectorCache) {
     self.shares.clear();
+    if self.rules.is_empty() {
+      self.placed = SIBLING_VARS.load(Relaxed);
+    }
     let mut lists = Vec::new();
     for (selectors, body, layer, container, media, root) in rules {
       let order = self.rules.len();
@@ -174,6 +181,9 @@ impl StyleScope {
       };
       if declared.iter().any(|(prop, value, ..)| reads(prop, value)) {
         self.dynamic.insert(order);
+        self.placing |= (declared.iter()).any(|(prop, value, ..)| {
+          prop.is_custom() && (value.contains("sibling-") || value.contains("random("))
+        });
         for (_, value, ..) in declared.iter() {
           for (_, args, _) in crate::css::value::tokens::calls(value, "attr(") {
             matches.note_attribute(args.split([' ', ',']).next().unwrap_or_default().trim());
@@ -728,7 +738,14 @@ impl StyleCache {
           }
           ancestor = doc.nodes[parent].parent;
         }
-        if ancestor.is_some() || node.attrs.contains_key("disabled") {
+        if ancestor.is_some() {
+          continue;
+        }
+        // A sheet that doesn't apply now keeps the edits of scripts.
+        if let Some(edited) = self.cssom.get_mut(&id) {
+          edited.used = self.pass;
+        }
+        if node.attrs.contains_key("disabled") {
           continue;
         }
         if let Some(media) = node
@@ -981,7 +998,13 @@ impl StyleCache {
             }
             if cached.keyframes != keyframes {
               let animated = |value: &CachedStyle| {
-                value.style.contains(Prop::ANIMATION) || value.style.contains(Prop::ANIMATION_NAME)
+                let names = |style: &Style| {
+                  style.contains(Prop::ANIMATION) || style.contains(Prop::ANIMATION_NAME)
+                };
+                names(&value.style)
+                  || (value.extras.as_ref())
+                    .and_then(|extras| extras.generated.as_ref())
+                    .is_some_and(|pseudos| pseudos.iter().any(names))
               };
               for node in cached.nodes.iter_mut().flatten() {
                 if node

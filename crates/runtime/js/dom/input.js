@@ -240,6 +240,8 @@ const hover = (target, data, between, pointerOnly = false) => {
 };
 const primary = navigator.platform.includes('Linux');
 let primaryText = '';
+// Space only clicks the element that handled its keydown.
+let spaced = null;
 let press = null,
   last = null,
   sliding = null,
@@ -385,6 +387,9 @@ const leaveFullscreen = () => {
 const showWindow = (name, ids, data) => {
   if (windowHidden === data.hidden) return true;
   windowHidden = data.hidden;
+  // A hidden page draws no frames, so the update callback would wait for them.
+  if (windowHidden && transition)
+    skipTransition(transition, new DOMException('Transition was skipped because the page is hidden', 'InvalidStateError'));
   if (!data.quiet) dispatch(document, trusted(new Event('visibilitychange', { bubbles: true })));
   return true;
 };
@@ -550,9 +555,10 @@ const terminalKey = (name, target, session, event, data) => {
     return true;
   return false;
 };
-const keyUp = (target, tag, type, event, plain) => {
+const keyUp = (target, tag, type, event, plain, armed) => {
   if (
     event.key === ' ' &&
+    armed === target &&
     plain &&
     (tag === 'button' ||
       /^(button|submit|reset|image|checkbox)$/.test(type) ||
@@ -599,7 +605,7 @@ const moveCaret = (state, target, event, mac, start, end) => {
   else if (!event.shiftKey && start !== end && horizontal && !word) next = right ? end : start;
   else if (horizontal) next = textBoundary(state.text, pos, right, word);
   else {
-    const lineStart = state.text.lastIndexOf('\n', pos - 1) + 1,
+    const lineStart = pos ? state.text.lastIndexOf('\n', pos - 1) + 1 : 0,
       column = pos - lineStart;
     const lineEnd = state.text.indexOf('\n', pos);
     if (right) {
@@ -612,6 +618,7 @@ const moveCaret = (state, target, event, mac, start, end) => {
       const previousStart = state.text.lastIndexOf('\n', lineStart - 2) + 1;
       next = lineStart === 0 ? 0 : Math.min(previousStart + column, lineStart - 1);
     }
+    if (/^[\ud800-\udbff][\udc00-\udfff]/.test(state.text.slice(next - 1, next + 1))) next--;
   }
   const anchor = event.shiftKey ? state.start : next;
   target.setSelectionRange(
@@ -692,10 +699,11 @@ const enterInInput = target => {
   }
 };
 const closeWatcher = () => {
-  const top = watchers.at(-1);
+  const top = watchers.findLast(watcher => watcher._popover || watcher.closedBy !== 'none');
+  if (!top) return false;
   if (top._popover) hidePopover(top, true, true);
-  else if (top.closedBy !== 'none' && dispatch(top, trusted(new Event('cancel', { cancelable: true }))))
-    top.close();
+  else if (dispatch(top, trusted(new Event('cancel', { cancelable: true })))) top.close();
+  return true;
 };
 const selectKey = (target, event) => {
   const list = selectedness(target, true).filter(option => !disabled(option)),
@@ -811,7 +819,12 @@ const moveFocus = event => {
       if (
         (/^\s*[+-]?\d/.test(rec.attrs.get('tabindex') ?? '') ? node.tabIndex >= 0 : tag !== 'dialog') &&
         focusable(node) &&
-        !(node.isContentEditable && node.parentElement?.isContentEditable)
+        !(node.isContentEditable && node.parentElement?.isContentEditable) &&
+        // Tab enters a radio group at the checked radio and leaves it on the next press.
+        (tag !== 'input' ||
+          node.type !== 'radio' ||
+          node === active ||
+          (radios => !radios.includes(active) && (node.checked || !radios.some(radio => radio.checked)))(group(node)))
       )
         found.push(node);
     } else if (tag[0] !== '#' && overflows(rec.id)) {
@@ -854,7 +867,7 @@ const moveFocus = event => {
   // Like Chrome, keyboard focus selects all the text of an input. A textarea keeps its selection.
   const node = list[next],
     all = node instanceof HTMLInputElement && editable(node) && node !== active;
-  if (all) node.setSelectionRange(0, node.value.length, 'none', true);
+  if (all) node.setSelectionRange(0, shownText(node).length, 'none', true);
   if (node && node !== active) mouseFocus = false;
   node?.focus();
 };
@@ -890,8 +903,11 @@ const keyEvent = (name, ids, data) => {
       ...data
     })
   );
+  const armed = spaced;
+  if (event.key === ' ') spaced = null;
   if (!dispatch(target, event)) return false;
   if (event.isComposing || event.keyCode === 229) return true;
+  if (event.key === ' ' && name === 'keydown' && active === target) spaced = target;
   // Like Chrome, keys that type a character, and Enter, fire `keypress`. Canceling it stops the text.
   if (
     name === 'keydown' &&
@@ -909,7 +925,7 @@ const keyEvent = (name, ids, data) => {
     if (terminalKey(name, target, session, event, data)) return false;
     if (name === 'keyup') return true;
   }
-  if (name === 'keyup') return keyUp(target, tag, type, event, plain);
+  if (name === 'keyup') return keyUp(target, tag, type, event, plain, armed);
   const state = editingState(),
     mac = navigator.platform.includes('Mac'),
     primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey,
@@ -939,10 +955,7 @@ const keyEvent = (name, ids, data) => {
     fireClick(target, { detail: 0 }, true);
     return false;
   }
-  if (event.key === 'Escape' && watchers.length) {
-    closeWatcher();
-    return false;
-  }
+  if (event.key === 'Escape' && closeWatcher()) return false;
   if (tag === 'select' && plain && event.key === ' ') {
     openSelect(target);
     return false;
@@ -1107,7 +1120,7 @@ const startEditDrag = (focus, offset, data) => {
   const anchor = data.shiftKey ? (internal.__omappEditing()?.start ?? offset) : offset;
   const granularity = data.shiftKey ? 1 : Math.min(3, data.detail ?? 1);
   const [start, end] =
-    granularity > 1 ? selectionExtent(focus.value, offset, granularity) : [anchor, offset];
+    granularity > 1 ? selectionExtent(shownText(focus), offset, granularity) : [anchor, offset];
   focus.setSelectionRange(
     Math.min(start, end),
     Math.max(start, end),
@@ -1285,7 +1298,7 @@ const dragSelection = data => {
     let end = textCall('dom.textIndex', host._id, data.clientX, data.clientY),
       start = offset;
     if (granularity > 1) {
-      const extent = selectionExtent(host.value, end, granularity);
+      const extent = selectionExtent(shownText(host), end, granularity);
       [start, end] = end < offset ? [endOffset, extent[0]] : [offset, Math.max(endOffset, extent[1])];
     }
     host.setSelectionRange(
@@ -1346,6 +1359,14 @@ const releaseOn = (target, button, blocked, init, data) => {
   }
 };
 const pointerEvent = (name, ids, data) => {
+  // A native menu or an open select list can take the release of a press.
+  if (
+    name === 'pointerdown' &&
+    press &&
+    !pageDrag?.store &&
+    data.buttons === [1, 4, 2, 8, 16][data.button ?? 0]
+  )
+    press = pointerCapture = sliding = null;
   const element = elementOf(ids, data);
   data = located(data);
   if (pageDrag?.store) return pageDragged(name, data);

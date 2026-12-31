@@ -1,3 +1,17 @@
+// A signal can outlive the targets of its listeners, so it holds neither them nor the listeners. This function is
+// outside `addEventListener()` because a closure there also holds the callback.
+const abortListener = (name, map, own) => () => {
+  const listeners = map.deref(),
+    item = own.deref(),
+    now = listeners?.get(name);
+  if (!item || !now?.includes(item)) return;
+  listeners.set(
+    name,
+    now.filter(other => other !== item)
+  );
+  if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
+};
+const abortGone = new FinalizationRegistry(([signal, abort]) => signal.deref()?.removeEventListener('abort', abort));
 class Node {
   constructor(id, tag) {
     if (id === null) {
@@ -115,6 +129,9 @@ class Node {
       throw new TypeError('Expected a Node');
     before ??= null;
     checkInsert(this, child, before?._m ?? null, false);
+    // Keep the option a select shows by default, so a new option inserted before it doesn't take its place.
+    if (before && (this._m.tag === 'select' || (this._m.tag === 'optgroup' && this._m.up?.tag === 'select')))
+      selectedness(this._m.tag === 'select' ? this : of(this._m.up));
     if (child.nodeType === 11) {
       const rec = this._m,
         frag = child._m,
@@ -182,7 +199,7 @@ class Node {
           run = [];
         };
         for (const kid of kids) {
-          if (kid.ref?.deref() || kid.tag === 'link' || kid.dynamicScript || kid.hasScripts) {
+          if (kid.ref?.deref() || kid.tag === 'link' || kid.dynamicScript || kid.hasLoads) {
             flush();
             this.insertBefore(of(kid), before);
             continue;
@@ -247,9 +264,6 @@ class Node {
       if (from._shadow) signal(from, child);
       rangesRemove(from, child, index(kid));
     }
-    // Keep the option a select shows by default, so a new option inserted before it doesn't take its place.
-    if (ref && (rec.tag === 'select' || (rec.tag === 'optgroup' && rec.up?.tag === 'select')))
-      selectedness(rec.tag === 'select' ? this : of(rec.up));
     op(moving && parented ? 12 : 2, this._id, child._id, ref ? ref.id : -1);
     if (ref !== kid) {
       if (kid.up) {
@@ -318,20 +332,22 @@ class Node {
       });
     if (this._m.tag === 'picture' && (kid.tag === 'img' || kid.tag === 'source'))
       for (const rec of this._m.kids) if (rec.tag === 'img') of(rec)._loadImage();
-    if (kid.tag === 'link' && kid.attrs.has('href') && child.isConnected) {
-      if (/(^|\s)(preload|modulepreload)(\s|$)/i.test(kid.attrs.get('rel') ?? ''))
-        setTimeout(() => dispatch(child, new Event('error')));
-      else child._loadSheet(true);
-    }
-    if (kid.dynamicScript || kid.hasScripts) {
-      if (!inPage(rec)) {
-        for (let parent = rec; parent && !parent.hasScripts; parent = parent.up) parent.hasScripts = true;
-      } else {
-        if (kid.dynamicScript) child._loadScript();
-        if (kid.hasScripts) find(kid, item => {
-          if (item.dynamicScript) of(item)._loadScript();
-          return false;
-        });
+    // Links and scripts load when they join the document, also below `child` and in shadow trees.
+    if (kid.tag === 'link' || kid.dynamicScript || kid.hasLoads) {
+      markLoads(rec);
+      const stack = child.isConnected ? [kid] : [];
+      while (stack.length) {
+        const item = stack.pop();
+        if (item.dynamicScript) of(item)._loadScript();
+        else if (item.tag === 'link' && item.attrs.has('href') && (item === kid || !moving)) {
+          const link = of(item);
+          if (/(^|\s)(preload|modulepreload)(\s|$)/i.test(item.attrs.get('rel') ?? ''))
+            setTimeout(() => dispatch(link, new Event('error')));
+          else link._loadSheet?.(true);
+        }
+        if (!item.hasLoads || item.tag === 'template') continue;
+        if (item.shadow) stack.push(item.shadow);
+        for (let i = item.kids.length; i--;) stack.push(item.kids[i]);
       }
     }
     return child;
@@ -515,6 +531,7 @@ class Node {
     // that `wrap` infers must match. Other nodes clone through their wrappers. Templates clone their own content.
     // Entries: source record, its wrapper, copy record, copy wrapper, whether the copy is an SVG element.
     if (deep) {
+      if (this._m.hasLoads) cloned._m.hasLoads = true;
       const nodes = [this._m, this, cloned._m, cloned, cloned instanceof SVGElement],
         starts = [],
         fast = !this._svg;
@@ -539,6 +556,7 @@ class Node {
                   (source.namespaceURI === (inferred ? SVG : XHTML) && !source._spaces && !source._shadow?.clonable))))
           ) {
             const copy = records[create(tag, tag[0] === '#' ? own(kid) : '', kid.id)];
+            if (kid.hasLoads) copy.hasLoads = true;
             if (kid.attrs?.size) {
               copy.attrs = new Attrs(kid.attrs.list.slice());
               const id = copy.attrs.get('id');
@@ -753,20 +771,11 @@ class Node {
     };
     list.push(item);
     listeners.set(name, list);
-    item.signal?.addEventListener(
-      'abort',
-      (item.abort = () => {
-        const now = listeners.get(name);
-        if (now.includes(item)) {
-          listeners.set(
-            name,
-            now.filter(other => other !== item)
-          );
-          if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
-        }
-      }),
-      { once: true }
-    );
+    if (abortSignal) {
+      item.abort = abortListener(name, new WeakRef(listeners), new WeakRef(item));
+      abortSignal.addEventListener('abort', item.abort, { once: true });
+      abortGone.register(item, [new WeakRef(abortSignal), item.abort]);
+    }
   }
   removeEventListener(name, fn, options = false) {
     name = String(name);

@@ -2574,3 +2574,139 @@ fn document_accessors_follow_the_html_standard() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn a_press_after_a_lost_release_is_a_new_press() {
+  checked_page(
+    "<body><button id=a>a</button><button id=b>b</button></body>",
+    r#"
+        const [a, b] = document.querySelectorAll('button'), log = [];
+        for (const type of ['pointerdown', 'lostpointercapture', 'click']) document.addEventListener(type, e => log.push(type + ':' + e.target.id));
+        a.addEventListener('pointerdown', e => a.setPointerCapture(e.pointerId));
+        const send = (type, node, button, buttons) => __omappDispatch(type, [node._id], { clientX: 5, clientY: 5, button, buttons });
+        // A native menu or an open select list takes the release of this press.
+        send('pointerdown', a, 2, 2); send('pointermove', a, 0, 0);
+        send('pointerdown', b, 0, 1); send('pointerup', b, 0, 0);
+        check('the next press clicks: ' + log, () => log.join() === 'pointerdown:a,lostpointercapture:a,pointerdown:b,click:b');
+        log.length = 0;
+        send('pointerdown', b, 0, 1); send('pointerdown', b, 2, 3); send('pointerup', b, 2, 1); send('pointerup', b, 0, 0);
+        check('a second button is part of the press: ' + log, () => log.join() === 'pointerdown:b,click:b');
+        "#,
+  );
+}
+
+#[test]
+fn space_clicks_only_the_control_that_took_the_keydown() {
+  checked_page(
+    "<body><button id=a>a</button><button id=b>b</button><input type=checkbox id=c></body>",
+    r#"
+        const [a, b] = document.querySelectorAll('button'), c = document.getElementById('c'), log = [];
+        document.addEventListener('click', e => log.push(e.target.id));
+        const key = type => __omappDispatch(type, [], { key: ' ', code: 'Space', keyCode: 32 });
+        a.focus(); key('keydown'); key('keyup');
+        check('a press clicks: ' + log, () => log.splice(0).join() === 'a');
+        a.addEventListener('keydown', e => e.preventDefault(), { once: true });
+        key('keydown'); key('keyup');
+        check('a canceled keydown does not click: ' + log, () => log.splice(0).join() === '');
+        a.addEventListener('keydown', () => b.focus(), { once: true });
+        key('keydown'); key('keyup');
+        check('a moved focus does not click: ' + log, () => document.activeElement === b && log.splice(0).join() === '');
+        c.focus(); key('keydown'); key('keyup');
+        check('a checkbox toggles once', () => c.checked && log.join() === 'c');
+        "#,
+  );
+}
+
+#[test]
+fn a_page_drag_ends_the_pointer_capture() {
+  checked_page(
+    "<body><div id=a draggable=true>a</div><button id=b>b</button></body>",
+    r#"
+        const a = document.getElementById('a'), b = document.getElementById('b'), log = [];
+        for (const type of ['pointercancel', 'lostpointercapture', 'pointerdown', 'click']) document.addEventListener(type, e => log.push(type + ':' + e.target.id));
+        a.addEventListener('pointerdown', e => a.setPointerCapture(e.pointerId));
+        const send = (type, node, x, buttons) => __omappDispatch(type, [node._id], { clientX: x, clientY: 5, button: 0, buttons });
+        send('pointerdown', a, 5, 1); send('pointermove', a, 6, 1); send('pointermove', a, 30, 1); send('pointermove', a, 40, 1); send('pointerup', a, 40, 0);
+        send('pointerdown', b, 40, 1); send('pointerup', b, 40, 0);
+        check('the next click goes to its target: ' + log, () => log.join() === 'pointerdown:a,pointercancel:a,lostpointercapture:a,pointerdown:b,click:b');
+        "#,
+  );
+}
+
+#[test]
+fn tab_stops_once_at_a_radio_group() {
+  checked_page(
+    "<body><input id=s><input type=radio name=g id=g1><input type=radio name=g id=g2 checked><input type=radio name=g id=g3>\
+         <input type=radio name=h id=h1><input type=radio name=h id=h2><input type=radio id=n1><input type=radio id=n2><input id=e></body>",
+    r#"
+        const $ = id => document.getElementById(id);
+        const walk = (from, shiftKey, count) => { $(from).focus(); const out = []; for (let i = 0; i < count; i++) { __omappDispatch('keydown', [], { key: 'Tab', shiftKey }); out.push(document.activeElement.id); } return out.join(); };
+        const next = walk('s', false, 5), back = walk('e', true, 5);
+        check('forward: ' + next, () => next === 'g2,h1,n1,n2,e');
+        check('backward: ' + back, () => back === 'n2,n1,h2,g2,s');
+        "#,
+  );
+}
+
+#[test]
+fn number_inputs_hide_text_that_is_no_number_like_chrome() {
+  checked_page(
+    "<body><form><input id=n type=number required></form></body>",
+    r#"
+        const n = document.getElementById('n'), log = [];
+        n.addEventListener('input', e => log.push(e.data + '=' + n.value));
+        n.focus(); __omappInput('a'); __omappInput('1'); __omappInput('e');
+        check('typing: ' + log, () => log.join() === '1=1,e=');
+        check('bad input', () => n.validity.badInput && !n.checkValidity() && Number.isNaN(n.valueAsNumber));
+        __omappInput('2');
+        check('the typed text stays: ' + n.value, () => n.value === '1e2' && n.valueAsNumber === 100 && n.checkValidity());
+        __omappInput('x-');
+        check('letters go: ' + JSON.stringify(__omappEditing().text), () => __omappEditing().text === '1e2-' && n.value === '');
+        n.value = ''; check('a script set clears the text', () => __omappEditing().text === '' && !n.validity.badInput && n.validity.valueMissing);
+        "#,
+  );
+}
+
+#[test]
+fn composed_text_and_script_values_follow_maxlength_like_chrome() {
+  checked_page(
+    "<body><form id=f><input id=a maxlength=3 minlength=2></form></body>",
+    r#"
+        const a = document.getElementById('a'), log = [];
+        a.addEventListener('compositionend', () => log.push('end:' + a.value));
+        a.focus(); __omappInput('x'); __omappInput('ni hao', null, null, true);
+        check('the composition can be longer', () => a.value === 'xni hao');
+        __omappInput('你好吗');
+        check('its commit is cut: ' + a.value, () => a.value === 'x你好' && a.checkValidity() && log.join() === 'end:x你好');
+        __omappInput('zz', null, null, true); __omappInput('再');
+        check('a full field takes nothing: ' + a.value, () => a.value === 'x你好' && log.length === 2 && __omappEditing().marked === null);
+        "#,
+  );
+}
+
+#[test]
+fn length_checks_only_see_the_edits_of_the_user() {
+  checked_page(
+    "<body><form><input id=a maxlength=5 minlength=3></form></body>",
+    r#"
+        const a = document.getElementById('a');
+        a.focus(); __omappInput('ab'); a.blur();
+        check('the user typed too little', () => a.validity.tooShort);
+        a.value = 'x'; check('a script can', () => a.checkValidity());
+        a.value = 'too long'; check('a script can write more', () => a.checkValidity());
+        "#,
+  );
+}
+
+#[test]
+fn arrow_down_leaves_an_empty_first_line_of_a_textarea() {
+  checked_page(
+    "<body><textarea id=t></textarea></body>",
+    r#"
+        const t = document.getElementById('t'), at = [], key = key => { __omappDispatch('keydown', [], { key }); at.push(t.selectionStart); };
+        t.value = '\nabc\n\ud83d\ude00'; t.focus(); t.setSelectionRange(0, 0);
+        key('ArrowDown'); t.setSelectionRange(2, 2); key('ArrowDown'); key('ArrowUp'); key('ArrowUp');
+        check('places: ' + at, () => at[0] === 1 && (at[1] === 5 || at[1] === 7) && at[3] === 0);
+        "#,
+  );
+}

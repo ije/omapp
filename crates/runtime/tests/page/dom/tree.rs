@@ -1426,3 +1426,38 @@ fn parsed_nodes_keep_their_text_and_attributes() {
     same(box.firstChild.data, 'only');
   "#, "test").unwrap();
 }
+
+#[test]
+fn a_failed_constructor_gives_an_unknown_element() {
+  checked_page(
+    "<html><body><div id='box'></div></body></html>",
+    r#"
+        const errors = [], log = [];
+        addEventListener('error', event => { errors.push(event.error.message); event.preventDefault(); });
+        customElements.define('x-fail', class extends HTMLElement { constructor() { super(); throw new Error('one'); } connectedCallback() { log.push('connected'); } });
+        customElements.define('x-button', class extends HTMLButtonElement { constructor() { super(); throw new Error('two'); } }, { extends: 'button' });
+        const made = document.createElement('x-fail');
+        check('the error is reported', () => errors.join() === 'one');
+        check('the element is unknown', () => Object.getPrototypeOf(made) === HTMLUnknownElement.prototype && made.localName === 'x-fail' && made.tagName === 'X-FAIL');
+        document.getElementById('box').append(made);
+        check('it does not upgrade later', () => made.isConnected && errors.length === 1 && !log.length);
+        const button = document.createElement('button', { is: 'x-button' });
+        check('a built-in keeps its type', () => errors.join() === 'one,two' && Object.getPrototypeOf(button) === HTMLButtonElement.prototype);
+        check('other elements still work', () => document.createElement('p') instanceof HTMLParagraphElement);
+        "#,
+  );
+}
+
+#[test]
+fn an_option_from_html_keeps_the_shown_option() {
+  checked_page(
+    "<html><body><select id='a'><option>A</option></select><select id='b'><optgroup><option>B</option></optgroup></select></body></html>",
+    r#"
+        const [a, b] = ['a', 'b'].map(id => document.getElementById(id));
+        a.insertAdjacentHTML('afterbegin', '<option>Choose</option>');
+        check('select ' + a.value, () => a.value === 'A' && a.selectedIndex === 1);
+        b.firstChild.insertAdjacentHTML('afterbegin', '<option>Choose</option>');
+        check('optgroup ' + b.value, () => b.value === 'B' && b.selectedIndex === 1);
+        "#,
+  );
+}

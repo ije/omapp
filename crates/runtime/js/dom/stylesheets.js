@@ -447,7 +447,7 @@ class StyleSheet {
         else {
           this._mediaText = value;
           this._query = null;
-          for (const root of this._owners) adopt(root);
+          readopt(this);
         }
       }
     ));
@@ -460,7 +460,7 @@ class StyleSheet {
     if (value === this._disabled) return;
     this._disabled = value;
     if (this._node) call('dom.sheet', this._node._id, 'disabled', value);
-    else for (const root of this._owners) adopt(root);
+    else readopt(this);
   }
 }
 class CSSStyleSheet extends StyleSheet {
@@ -472,7 +472,9 @@ class CSSStyleSheet extends StyleSheet {
     this._source = null;
     this._tree = [];
     this._rules = null;
+    // WeakRefs of the roots that adopt the sheet, as a sheet that components share outlives their roots.
     this._owners = new Set();
+    this._ownersLimit = 64;
     this._live = false;
     this._disabled = !!options.disabled;
     this._mediaText =
@@ -566,35 +568,57 @@ const adopt = root =>
         if (sheet._disabled) return false;
         if (!sheet._mediaText.trim()) return true;
         if (!sheet._query) {
-          const query = (sheet._query = matchMedia(sheet._mediaText));
-          query.addEventListener('change', () => {
-            if (sheet._query === query) for (const root of sheet._owners) adopt(root);
-          });
+          const query = (sheet._query = matchMedia(sheet._mediaText)),
+            ref = new WeakRef(sheet);
+          // A list with a listener stays alive, so it must not hold the sheet.
+          const changed = () => {
+            const own = ref.deref();
+            if (own?._query === query) readopt(own);
+            else query.removeEventListener('change', changed);
+          };
+          query.addEventListener('change', changed);
         }
         return sheet._query.matches;
       })
       .map(sheet => sheet._id)
   );
+const readopt = sheet => {
+  for (const ref of sheet._owners) {
+    const root = ref.deref();
+    if (root) adopt(root);
+    else sheet._owners.delete(ref);
+  }
+};
 const adoptedSheets = root => {
+  const self = new WeakRef(root);
   const apply = list => {
     for (const sheet of list)
       if (!(sheet instanceof CSSStyleSheet) || sheet._node)
         throw new DOMException('Only constructed sheets can be adopted', 'NotAllowedError');
     const previous = root._adopted ?? [];
     root._adopted = list;
-    for (const sheet of previous) if (!list.includes(sheet)) sheet._owners.delete(root);
+    for (const sheet of previous) if (!list.includes(sheet)) sheet._owners.delete(self);
     for (const sheet of list) {
-      sheet._owners.add(root);
+      const owners = sheet._owners.add(self);
+      if (owners.size > sheet._ownersLimit) {
+        for (const ref of owners) if (!ref.deref()) owners.delete(ref);
+        sheet._ownersLimit = Math.max(64, owners.size * 2);
+      }
       if (!sheet._live) {
         sheet._live = true;
         call('dom.constructed', sheet._id, 'load', sheet._source ?? sheet._data.map(ruleText).join('\n'));
       }
     }
-    for (const sheet of previous)
+    for (const sheet of previous) {
+      for (const ref of sheet._owners) {
+        if (ref.deref()) break;
+        sheet._owners.delete(ref);
+      }
       if (!sheet._owners.size && sheet._live) {
         sheet._live = false;
         call('dom.constructed', sheet._id, 'drop');
       }
+    }
     adopt(root);
   };
   const list = [];

@@ -182,10 +182,11 @@ class HTMLDialogElement extends HTMLElement {
     if (!this.open) return;
     toggled(this, 'open', 'closed');
     setTimeout(() => dispatch(this, new Event('close')), 0);
-    const previous = this._focus;
+    const previous = this._focus,
+      modal = this._modal;
     this.removeAttribute('open');
     if (result !== undefined) this.returnValue = result;
-    if (previous?.isConnected && active && this.contains(active)) previous.focus();
+    if (previous?.isConnected && (modal || (active && this.contains(active)))) previous.focus();
   }
   requestClose(result) {
     if (this.open && dispatch(this, new Event('cancel', { cancelable: true }))) this.close(result);

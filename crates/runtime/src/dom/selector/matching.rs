@@ -825,31 +825,55 @@ fn matches_with(
             memo.depend(select, 0);
             memo.depend(select, 2);
             let parent = &doc.nodes[select];
-            let mut options = Vec::new();
-            for &child in &parent.children {
-              if doc.nodes[child].tag == "optgroup" {
-                memo.depend(child, 2);
-                options.extend(&doc.nodes[child].children);
-              } else {
-                options.push(child);
-              }
-            }
-            options.retain(|&option| doc.nodes[option].tag == "option");
-            for &option in &options {
-              memo.depend(option, 0);
-              memo.depend(option, 5);
-            }
             parent.tag == "select"
               && !parent.attrs.contains_key("multiple")
               && parent
                 .attrs
                 .get("size")
                 .is_none_or(|size| size.trim().parse::<u32>().is_ok_and(|size| size <= 1))
-              && options.iter().all(|&option| !doc.nodes[option].checked())
-              && options
-                .iter()
-                .find(|&&option| !doc.nodes[option].attrs.contains_key("disabled"))
-                == Some(&id)
+              && {
+                // The default option, kept like the first submit button of `:default`.
+                let key = (1, select, None);
+                let default = match memo.nth.get(&key) {
+                  Some(default) => default.clone(),
+                  None => {
+                    let start = memo.dependencies.len();
+                    memo.depend(select, 2);
+                    let mut options = Vec::new();
+                    for &child in &parent.children {
+                      if doc.nodes[child].tag == "optgroup" {
+                        memo.depend(child, 0);
+                        memo.depend(child, 2);
+                        options.extend(&doc.nodes[child].children);
+                      } else {
+                        options.push(child);
+                      }
+                    }
+                    options.retain(|&option| doc.nodes[option].tag == "option");
+                    for &option in &options {
+                      memo.depend(option, 0);
+                      memo.depend(option, 5);
+                    }
+                    let mut dependencies = memo.dependencies.split_off(start);
+                    dependencies.sort_unstable();
+                    dependencies.dedup();
+                    let first = if options.iter().any(|&option| doc.nodes[option].checked()) {
+                      None
+                    } else {
+                      let enabled = |id: usize| !doc.nodes[id].attrs.contains_key("disabled");
+                      options.iter().find(|&&option| {
+                        enabled(option)
+                          && (doc.nodes[option].parent).is_none_or(|up| up == select || enabled(up))
+                      })
+                    };
+                    let first = first.map(|&at| (at, 0)).into_iter().collect();
+                    let default = Rc::new((first, dependencies));
+                    memo.nth.insert(key, default.clone());
+                    default
+                  }
+                };
+                default.0.contains_key(&id)
+              }
           }
           _ => false,
         }

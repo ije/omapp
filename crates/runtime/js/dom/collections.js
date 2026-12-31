@@ -203,6 +203,20 @@ class Live {
 }
 const collections = new WeakMap(),
   first = (_, found) => found[0];
+// Collected lists must not keep their roots, which can be whole documents.
+const pruneReaders = () => {
+  readers = 0;
+  for (const map of [tagReaders, classReaders, attrReaders])
+    for (const [key, roots] of map) {
+      for (const [root, set] of roots) {
+        for (const ref of set) if (!ref.deref()) set.delete(ref);
+        readers += set.size;
+        if (!set.size) roots.delete(root);
+      }
+      if (!roots.size) map.delete(key);
+    }
+  readersLimit = Math.max(1024, readers * 2);
+};
 const waitFor = (reader, { root = null, tags = [], classes = [], attrs = [] }) => {
   const ref = (reader.ref ??= new WeakRef(reader));
   for (const [map, keys] of [
@@ -219,18 +233,7 @@ const waitFor = (reader, { root = null, tags = [], classes = [], attrs = [] }) =
       set.add(ref);
       readers += set.size;
     }
-  if (readers <= readersLimit) return;
-  readers = 0;
-  for (const map of [tagReaders, classReaders, attrReaders])
-    for (const [key, roots] of map) {
-      for (const [root, set] of roots) {
-        for (const ref of set) if (!ref.deref()) set.delete(ref);
-        readers += set.size;
-        if (!set.size) roots.delete(root);
-      }
-      if (!roots.size) map.delete(key);
-    }
-  readersLimit = Math.max(1024, readers * 2);
+  if (readers > readersLimit) pruneReaders();
 };
 // The live list `key` of a node, the same one while the page holds it. It reads everything without `reads`.
 const live = (node, key, Type, read, reads, named = first, handler = Live) => {

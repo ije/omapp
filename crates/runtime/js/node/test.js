@@ -84,6 +84,8 @@ globalThis.__omappNodeTest = ({ assert, process, inspect }) => {
           else await new Promise((resolve, reject) => test.fn(context, error => error ? reject(error) : resolve()));
         } finally { current = previous; }
       });
+      // After an error the body did not open the queue, and its subtests must still end.
+      test.open();
       for (let queue; queue !== test.queue;) await (queue = test.queue);
       await guard(() => hook('after', test, context));
       if (!test.suite) for (const at of ancestors.reverse()) await guard(() => hook('afterEach', at, context));

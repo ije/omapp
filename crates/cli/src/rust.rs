@@ -16,7 +16,8 @@ pub fn project(entry: &Path) -> Result<Option<PathBuf>> {
   else {
     return Ok(None);
   };
-  let package: Value = serde_json::from_slice(&fs::read(&path)?).context("Invalid package.json")?;
+  let package: Value = serde_json::from_str(crate::unmarked(&fs::read_to_string(&path)?))
+    .context("Invalid package.json")?;
   if package["type"] != "rust" {
     return Ok(None);
   }
@@ -84,7 +85,7 @@ pub fn build(root: &Path, entry: &Path, release: bool) -> Result<PathBuf> {
       .to_owned();
   } else {
     let package = fs::read_to_string(root.join("package.json"))?;
-    name = omapp_runtime::bundle::Package::parse(Some(&package))?.name;
+    name = omapp_runtime::bundle::Package::parse(Some(crate::unmarked(&package)))?.name;
     let sdk = sdk().context("Set OMAPP_RUST_SDK to the omapp crate directory")?;
     let directory = root.join(".apps/cargo");
     fs::create_dir_all(&directory)?;

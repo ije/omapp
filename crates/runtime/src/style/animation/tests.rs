@@ -1883,6 +1883,64 @@ fn exits_keep_their_subtree_painted_until_they_end() {
 }
 
 #[test]
+fn nodes_in_a_box_that_shows_again_have_no_style_before_the_change() {
+  // CSS Transitions 2: a node that was not rendered starts from its `@starting-style`, and without one it starts no
+  // transition.
+  let mut doc = Document::parse(
+    "<style>div,p,i{display:block}div.off{display:none}p,i{transition:opacity 1s linear}p.low{opacity:0}@starting-style{i{opacity:0}}</style><div><section><p></p><i></i></section></div>",
+  );
+  let [div, p, i] = ["div", "p", "i"].map(|tag| node(&doc, tag));
+  let start = Instant::now();
+  let mut motion = Motion::default();
+  let sample = |motion: &mut Motion, doc: &Document, seconds: f64| {
+    let styles = computed_styles(doc);
+    let mut visible = vec![false; doc.nodes.len()];
+    let mut pending = vec![0];
+    while let Some(id) = pending.pop() {
+      if styles.values[id].get(Prop::DISPLAY) != Some("none") {
+        visible[id] = true;
+        pending.extend(&doc.nodes[id].children);
+      }
+    }
+    let frame = motion.update(
+      doc,
+      &styles,
+      &visible,
+      &|_, _| None,
+      &|_| f32::INFINITY,
+      start + Duration::from_secs_f64(seconds),
+      false,
+      &mut Vec::new(),
+    );
+    [p, i].map(|id| {
+      let (.., style, _) = frame.animated.iter().find(|(node, ..)| *node == id)?;
+      style
+        .get(Prop::OPACITY)
+        .map(|value| value.parse::<f64>().unwrap())
+    })
+  };
+  let half = |[p, i]: [Option<f64>; 2]| [p, i].map(|value| value.map(|v| (v * 100.).round()));
+  assert_eq!(half(sample(&mut motion, &doc, 0.)), [None, Some(0.)]);
+  assert_eq!(half(sample(&mut motion, &doc, 0.5)), [None, Some(50.)]);
+  assert_eq!(half(sample(&mut motion, &doc, 2.)), [None; 2]);
+  doc.nodes[div].attrs.insert("class".into(), "off".into());
+  sample(&mut motion, &doc, 3.);
+  doc.nodes[div].attrs.remove("class");
+  doc.nodes[p].attrs.insert("class".into(), "low".into());
+  assert_eq!(half(sample(&mut motion, &doc, 4.)), [None, Some(0.)]);
+  assert_eq!(half(sample(&mut motion, &doc, 4.5)), [None, Some(50.)]);
+  sample(&mut motion, &doc, 6.);
+  // A style that a script reads after the box shows is the one before the change.
+  doc.nodes[div].attrs.insert("class".into(), "off".into());
+  sample(&mut motion, &doc, 7.);
+  doc.nodes[div].attrs.remove("class");
+  motion.read(&doc, p, &computed_styles(&doc));
+  doc.nodes[p].attrs.remove("class");
+  assert_eq!(half(sample(&mut motion, &doc, 8.)), [Some(0.), Some(0.)]);
+  assert_eq!(half(sample(&mut motion, &doc, 8.5)), [Some(50.), Some(50.)]);
+}
+
+#[test]
 fn transition_duration_alone_transitions_all_properties() {
   let mut doc = Document::parse(
     "<style>div{opacity:1;transition-duration:1s;transition-timing-function:linear}div.on{opacity:0}p{opacity:1;transition-delay:-0.5s;transition-duration:1s;transition-timing-function:linear}p.on{opacity:0}</style><div></div><p></p>",
@@ -2152,4 +2210,48 @@ fn scroll_driven_effects_keep_their_signature_and_own_ranges() {
       animated(&next)
     );
   }
+}
+
+#[test]
+fn a_running_transition_goes_on_when_its_duration_becomes_zero() {
+  let mut doc = Document::parse(
+    "<style>div{width:0px;transition:width 1s linear}div.a{width:10px}div.b{width:10px;transition-duration:0s}div.c{width:20px;transition-duration:0s}</style><div></div>",
+  );
+  let div = node(&doc, "div");
+  let start = Instant::now();
+  let mut motion = Motion::default();
+  let mut width = |doc: &Document, seconds: f64| {
+    let at = start + Duration::from_secs_f64(seconds);
+    let (animated, ..) = step(&mut motion, doc, &computed_styles(doc), at);
+    animated
+      .get(&div)
+      .map(|(style, _)| style["width"].to_owned())
+  };
+  width(&doc, 0.);
+  doc.nodes[div].attrs.insert("class".into(), "a".into());
+  width(&doc, 0.);
+  // CSS Transitions 1, section 3: only another end value cancels or replaces a running transition.
+  doc.nodes[div].attrs.insert("class".into(), "b".into());
+  assert_eq!(width(&doc, 0.5).as_deref(), Some("5px"));
+  assert_eq!(width(&doc, 0.75).as_deref(), Some("7.5px"));
+  doc.nodes[div].attrs.insert("class".into(), "c".into());
+  assert_eq!(width(&doc, 0.8), None);
+}
+
+#[test]
+fn animation_names_can_be_words_that_rust_reads_as_numbers() {
+  // `infinity` and `nan` are numbers only in `calc()`.
+  for name in ["infinity", "inf", "nan", "-inf"] {
+    let doc = Document::parse(&format!(
+      "<style>@keyframes {name}{{to{{opacity:0}}}}div{{animation:{name} 1s 1e1}}</style><div></div>"
+    ));
+    let styles = computed_styles(&doc);
+    let extras = styles.extras(node(&doc, "div"));
+    let animations = extras.animations.as_ref().expect(name);
+    assert_eq!((animations.len(), animations[0].iterations), (1, 10.));
+  }
+  assert_eq!(
+    crate::css::value::grammar::supports("animation", "nan 1s inf"),
+    Some(false)
+  );
 }

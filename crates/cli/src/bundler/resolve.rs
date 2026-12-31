@@ -40,7 +40,7 @@ pub(super) fn tsconfig(file: &Path, depth: usize, read: &mut Vec<PathBuf>) -> Re
   let source =
     fs::read_to_string(file).with_context(|| format!("Cannot read {}", file.display()))?;
   let mut json = String::with_capacity(source.len());
-  let mut chars = source.chars().peekable();
+  let mut chars = crate::unmarked(&source).chars().peekable();
   while let Some(c) = chars.next() {
     match c {
       '"' => {
@@ -494,7 +494,7 @@ impl Builder {
           }
           "json" => {
             self.shared.files.borrow_mut().insert(path.clone());
-            let value: Value = serde_json::from_str(&fs::read_to_string(&path)?)
+            let value: Value = serde_json::from_str(crate::unmarked(&fs::read_to_string(&path)?))
               .with_context(|| format!("Invalid JSON in {}", path.display()))?;
             format!("export default JSON.parse({});", json!(value.to_string()))
           }
@@ -674,18 +674,16 @@ impl Builder {
               resolve_file(&directory.join(entry), fields, Some(&self.shared)).is_ok()
             })
         })
-        .unwrap_or("index.js")
+        .unwrap_or(".")
         .to_owned()
     };
-    let target = self.mapped(
-      resolve_file(&directory.join(entry), fields, Some(&self.shared))?,
-      require,
-    )?;
+    let target = resolve_file(&directory.join(entry), fields, Some(&self.shared))?;
     // Only package exports must stay inside their folder. App imports can reach symlinked packages.
     ensure!(
       imports || target.starts_with(&directory),
       "Package export escapes its directory"
     );
+    let target = self.mapped(target, require)?;
     self.shared.remember(
       resolution,
       (
@@ -828,7 +826,7 @@ pub(super) fn native_specifier(path: &Path) -> Result<String> {
     if !manifest.is_file() {
       continue;
     }
-    let metadata: Value = serde_json::from_str(&fs::read_to_string(manifest)?)?;
+    let metadata: Value = serde_json::from_str(crate::unmarked(&fs::read_to_string(manifest)?))?;
     if let Some(name) = metadata["name"].as_str() {
       let parts: Vec<_> = name.split('/').collect();
       ensure!(
@@ -874,6 +872,10 @@ pub(super) fn entry_fields(renderer: bool, require: bool) -> &'static [&'static 
 pub(super) const MODULE_EXTENSIONS: [&str; 9] = [
   "ts", "tsx", "mts", "js", "jsx", "mjs", "cjs", "json", "node",
 ];
+// Like esbuild, a package that also ships its TypeScript sources runs its JavaScript.
+pub(super) const PACKAGE_EXTENSIONS: [&str; 9] = [
+  "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "json", "node",
+];
 
 pub(super) fn resolve_file(
   path: &Path,
@@ -886,7 +888,12 @@ pub(super) fn resolve_file(
   let typescript = path
     .extension()
     .is_some_and(|extension| matches!(extension.to_str(), Some("js" | "jsx" | "mjs" | "cjs")));
-  for candidate in MODULE_EXTENSIONS
+  let extensions = if in_packages(path) {
+    PACKAGE_EXTENSIONS
+  } else {
+    MODULE_EXTENSIONS
+  };
+  for candidate in extensions
     .iter()
     .map(|extension| {
       let mut candidate = path.as_os_str().to_owned();
@@ -912,7 +919,7 @@ pub(super) fn resolve_file(
       Some(_) => None,
       None => fs::read_to_string(&manifest)
         .ok()
-        .and_then(|source| serde_json::from_str(&source).ok())
+        .and_then(|source| serde_json::from_str(crate::unmarked(&source)).ok())
         .map(Rc::new),
     } && let Some(entry) = fields
       .iter()
@@ -922,17 +929,8 @@ pub(super) fn resolve_file(
     {
       return Ok(target);
     }
-    for name in [
-      "index.ts",
-      "index.tsx",
-      "index.mts",
-      "index.js",
-      "index.jsx",
-      "index.mjs",
-      "index.cjs",
-      "index.node",
-    ] {
-      let candidate = path.join(name);
+    for extension in extensions {
+      let candidate = path.join(format!("index.{extension}"));
       if candidate.is_file() {
         return exact_case(&candidate, candidate.canonicalize()?);
       }

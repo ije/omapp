@@ -1123,3 +1123,24 @@ fn page_workers_load_the_dom_on_first_use() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn canvas_text_and_styles_keep_their_order_after_a_gradient_changes() {
+  let (.., result) = offscreen_page(
+    r#"
+        const draw = late => {
+          const c = document.createElement('canvas'); c.width = 60; c.height = 30;
+          const x = c.getContext('2d'), fill = x.createLinearGradient(0, 0, 60, 0), stroke = x.createLinearGradient(0, 0, 60, 0);
+          const stops = () => { for (const g of [fill, stroke]) { g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); } };
+          x.fillText('a', 0, 10);
+          if (!late) stops();
+          x.fillStyle = fill; x.strokeStyle = stroke;
+          if (late) stops();
+          x.font = '20px sans-serif'; x.fillText('Hello', 0, 25); x.strokeRect(1, 1, 50, 20);
+          return [...x.getImageData(0, 0, 60, 30).data].join();
+        };
+        same(draw(true) === draw(false), true, 'stops after the style');
+    "#,
+  );
+  assert_eq!(result, "ok");
+}

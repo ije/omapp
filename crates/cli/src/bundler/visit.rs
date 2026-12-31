@@ -426,7 +426,7 @@ impl Builder {
         }
         "css" => "export default '';".to_owned(),
         "json" => {
-          let value: Value = serde_json::from_str(&fs::read_to_string(&path)?)
+          let value: Value = serde_json::from_str(crate::unmarked(&fs::read_to_string(&path)?))
             .with_context(|| format!("Invalid JSON in {}", path.display()))?;
           // Like esbuild, each top-level key that is a name is a named export too.
           let mut code = format!(
@@ -625,8 +625,13 @@ impl Builder {
     let mut bindings = HashMap::new();
     let mut aliases = Vec::new();
     let mut defers = Vec::new();
+    // In source order, the order that the modules run in.
+    let mut deps = Vec::new();
     // Eager `import.meta.glob()` modules run before this one, like static imports.
     for (dep, name) in eager {
+      if !deps.contains(&dep) {
+        deps.push(dep);
+      }
       if !imports.iter().any(|import: &Import| import.dep == dep) {
         imports.push(Import {
           dep,
@@ -668,6 +673,10 @@ impl Builder {
           self
             .requests
             .push((folder.to_owned(), specifier.clone(), false, dep));
+          let defer = matches!(&statement, Statement::ImportDeclaration(import) if import.phase == Some(ImportPhase::Defer));
+          if !defer && !deps.contains(&dep) {
+            deps.push(dep);
+          }
           Some((dep, specifier))
         }
         None => None,
@@ -929,16 +938,6 @@ impl Builder {
         ..CodegenOptions::default()
       })
       .build(&program);
-    let mut deps = Vec::new();
-    for dep in imports
-      .iter()
-      .map(|import| import.dep)
-      .chain(stars.iter().copied())
-    {
-      if !deps.contains(&dep) {
-        deps.push(dep);
-      }
-    }
     let mut module = Module {
       code: output.code,
       deps,
@@ -1176,7 +1175,7 @@ pub(super) fn prepare<'a>(
       .map(|name| name.as_str()),
   ) {
     ensure!(
-      !name.starts_with("$omapp") && !matches!(name, "$scope" | "$out"),
+      !name.starts_with("$omapp"),
       "Reserved omapp identifier: {name}"
     );
   }
@@ -1440,7 +1439,7 @@ impl<'a> Linker<'a, '_> {
             // A computed `require()` takes only the files that it can load, and a folder by its index file.
             let module = |name: &str| {
               name.rsplit_once('.').is_some_and(|(stem, extension)| {
-                super::resolve::MODULE_EXTENSIONS.contains(&extension)
+                super::resolve::PACKAGE_EXTENSIONS.contains(&extension)
                   && !(matches!(extension, "ts" | "mts") && stem.ends_with(".d"))
               })
             };
@@ -1450,7 +1449,7 @@ impl<'a> Linker<'a, '_> {
               } else if options.require
                 && !negative
                 && glob(rest.as_bytes(), name.as_bytes())
-                && let Some(index) = super::resolve::MODULE_EXTENSIONS
+                && let Some(index) = super::resolve::PACKAGE_EXTENSIONS
                   .iter()
                   .map(|extension| path.join(format!("index.{extension}")))
                   .find(|index| index.is_file())
@@ -1495,7 +1494,7 @@ impl<'a> Linker<'a, '_> {
         let Some((stem, extension)) = key.rsplit_once('.') else {
           continue;
         };
-        let Some(rank) = super::resolve::MODULE_EXTENSIONS
+        let Some(rank) = super::resolve::PACKAGE_EXTENSIONS
           .iter()
           .position(|known| *known == extension)
         else {
@@ -2428,6 +2427,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         }
         ensure!(
           self.commonjs
+            || self.lenient
             || member.property.name != "exports"
             || !matches!(&member.object, Expression::Identifier(module) if module.name == "module"
                             && self.global(module)),

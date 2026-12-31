@@ -1,5 +1,5 @@
 use super::{Desktop, RELOADED, View, scripted, view::PageView};
-use crate::host::link::ToMain;
+use crate::host::link::{ToMain, ToPage};
 use crate::{dom::Document, engine::Role, host::context::JsContext};
 use anyhow::{Context as _, Result, bail, ensure};
 use renderer::{App, Rect, WindowChange, WindowOptions, point, px, size};
@@ -187,6 +187,7 @@ impl Desktop {
         hidden: false,
         dropped: false,
         loads: (0, None),
+        executing: Vec::new(),
       },
     );
     Ok(())
@@ -399,8 +400,18 @@ impl Desktop {
         view.hidden = (state.minimized || !state.visible || state.occluded) && !emulate;
       });
     }
-    view.preload = None;
+    if let Some(preload) = view.preload.take() {
+      let _ = preload.call_logged("__omappBridgeEnd", &[], "omapp:bridge");
+    }
     view.renderer = None;
+    // The answers of scripts that ended are in the queue already, so they come before these errors.
+    for request in &view.executing {
+      let data = r#"{"error":"The page navigated before the script ended"}"#;
+      self.link.page(ToPage::Window(
+        id,
+        serde_json::json!({"op":"window","args":["executed", id, request, data]}),
+      ));
+    }
     let preload = (trusted && scripts.iter().any(|(kind, ..)| *kind == "preload"))
       .then(|| JsContext::new(self.api.clone(), self.host.clone(), Role::Preload(id)))
       .transpose()?

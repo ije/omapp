@@ -92,7 +92,7 @@ pub fn package_app(
     .unwrap_or(&root)
     .to_owned();
   let package: serde_json::Value = match &manifest {
-    Some(manifest) => serde_json::from_str(&fs::read_to_string(manifest)?)
+    Some(manifest) => serde_json::from_str(crate::unmarked(&fs::read_to_string(manifest)?))
       .with_context(|| format!("Invalid package metadata in {}", manifest.display()))?,
     None => serde_json::Value::Null,
   };
@@ -739,7 +739,7 @@ pub fn sign_mac(
     .map(|directory| directory.join("package.json"))
     .find(|path| path.is_file());
   let package: serde_json::Value = match &manifest {
-    Some(manifest) => serde_json::from_str(&fs::read_to_string(manifest)?)?,
+    Some(manifest) => serde_json::from_str(crate::unmarked(&fs::read_to_string(manifest)?))?,
     None => serde_json::Value::Null,
   };
   let mac = &package["mac"];

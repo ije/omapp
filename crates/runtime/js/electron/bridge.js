@@ -17,7 +17,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       if(session!==undefined){if(target==='main')uncloneable();return['terminal',session];}
       if(strict)return;
       if(typeof value==='function'){let ids=functionIds.get(value);if(!ids){ids=new Map();functionIds.set(value,ids);}let id=ids.get(target),entry=functions.get(id);if(!entry){id=random();functions.set(id,entry={action:value,recipient:target,persistent,count:0,context:hooks.context?.()});ids.set(target,id);}else if(persistent)entry.persistent=true;entry.count++;return['function',id];}
-      if(value instanceof Promise)return['promise',capability(settle=>{value.then(v=>settle(true,v),e=>settle(false,e));},target,!persistent)];
+      if(value instanceof Promise)return['promise',capability(settle=>{value.then(v=>settle(true,v)).catch(e=>settle(false,e)).catch(e=>settle(false,e));},target,!persistent)];
     };
     let text;
     try{text=serialize(value,buffers,undefined,extend);}catch(error){if(error?.name==='DataCloneError')uncloneable();throw error;}
@@ -61,7 +61,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   // and the link closes with no data.
   const links=new Map();
   class MessagePortMain extends(EventEmitter??Object){
-    _peer=null;_link=null;_queue=[];_started=false;_closed=false;
+    _peer=null;_link=null;_queue=[];_started=false;_closed=false;_ending=false;
     postMessage(message,transfer=[]){
       if(this._closed)return;
       if(this._link)return send(this._link[0],'port',0,this._link[1],packet(this._link[0],message,transfer));
@@ -69,9 +69,11 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       if(this._peer&&!this._peer._closed)this._peer._receive(structuredClone(message),[...transfer]);
     }
     _receive(data,ports=[]){if(this._closed)return;this._queue.push([data,ports]);if(this._started)this._flush();}
-    _flush(){setImmediate(()=>{while(this._started&&!this._closed&&this._queue.length){const[data,ports]=this._queue.shift();this.emit('message',{data,ports});}});}
+    _flush(){setImmediate(()=>{while(this._started&&!this._closed&&this._queue.length){const[data,ports]=this._queue.shift();try{this.emit('message',{data,ports});}catch(error){report(error);}}if(this._ending&&!this._queue.length)this._end();});}
     start(){if(this._started)return;this._started=true;if(this._queue.length)this._flush();}
-    close(){if(this._closed)return;if(this._link){links.delete(this._link[1]);try{send(this._link[0],'port',0,this._link[1]);}catch{}}else this._peer?._end();this._end();}
+    close(){if(this._closed)return;if(this._link){links.delete(this._link[1]);try{send(this._link[0],'port',0,this._link[1]);}catch{}}else this._peer?._peerClosed();this._end();}
+    // The messages that the other end sent before it closed still arrive, and then `close`.
+    _peerClosed(){if(this._closed)return;this._peer=this._link=null;this._ending=true;if(!this._queue.length)this._end();}
     _end(){if(this._closed&&this._ended)return;this._closed=this._ended=true;this._queue.length=0;this.emit('close');}
   }
   class MessageChannelMain{constructor(){this.port1=new MessagePortMain();this.port2=new MessagePortMain();this.port1._peer=this.port2;this.port2._peer=this.port1;}}
@@ -131,7 +133,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     if(kind==='reply'){const done=()=>settle(sender,id,extra==='error',value);if(queue.length)enqueue(done);else done();return null;}
     if(kind==='event'){if(emitter)enqueue(()=>emit(extra,event(sender),false,...value()));return null;}
     if(kind==='post'){if(emitter)enqueue(()=>{const[message,ids]=value(),eventObject=event(sender);eventObject.ports=receivePorts(sender,ids);emit(extra,eventObject,false,message);});return null;}
-    if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data,ids=[]]=value(),ports=receivePorts(sender,ids);if(role==='main')port._receive(data,ports);else port._post(data,ports);return;}links.delete(extra);if(role==='main')port._end();else{port._remote=null;port.close();}});return null;}
+    if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data,ids=[]]=value(),ports=receivePorts(sender,ids);if(role==='main')port._receive(data,ports);else port._post(data,ports);return;}links.delete(extra);if(role==='main')port._peerClosed();else{port._remote=null;port._peerClosed();}});return null;}
     if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,true,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
     if(kind==='frame'&&role==='main'){
       try{
@@ -197,7 +199,9 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     enqueue(()=>{const result=invoke(sender,id,extra,value);if(result[0]!=='pending')reply(sender,id,result);});
     return['pending'];
   };
-  internal.__omappBridgeClosed=source=>{for(const[id,port]of links)if(port._link?.[0]===source){links.delete(id);port._end();}for(const[id,request]of pending)if(request.recipient===source){pending.delete(id);request.reject(new Error('Bridge target closed'));}for(const[id,capability]of functions)if(capability.recipient===source&&!capability.persistent)functions.delete(id);};
+  internal.__omappBridgeClosed=source=>{for(const[id,port]of links)if(port._link?.[0]===source){links.delete(id);port._peerClosed();}for(const[id,request]of pending)if(request.recipient===source){pending.delete(id);request.reject(new Error('Bridge target closed'));}for(const[id,capability]of functions)if(capability.recipient===source&&!capability.persistent)functions.delete(id);};
+  // A preload that a new page replaces closes its ports, so their ends in main do not stay.
+  internal.__omappBridgeEnd=()=>{for(const id of links.keys())try{send('main','port',0,id);}catch{}};
   let preloadExports,preloadReady;
   internal.__omappImportPreload=()=>preloadExports??(preloadExports=new Promise(resolve=>{preloadReady=resolve;}));
   // As in Electron, an exposed API is frozen deeply, but typed arrays stay writable.

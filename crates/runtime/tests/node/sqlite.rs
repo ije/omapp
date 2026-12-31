@@ -265,3 +265,47 @@ fn sqlite_functions_and_aggregates_of_javascript() {
     )
     .unwrap();
 }
+
+#[test]
+fn sqlite_backups_time_out_only_without_progress() {
+  let dir = tempfile::tempdir().unwrap();
+  let engine = JsContext::new(
+    LightJs::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  // Each look at the clock takes 10 seconds.
+  engine
+    .eval(
+      &format!(
+        r#"
+        globalThis.result = 'pending';
+        (async () => {{
+          const {{ assert, sqlite }} = __omapp, dir = {}, db = new sqlite.DatabaseSync(dir + '/a.db');
+          db.exec('CREATE TABLE t (x BLOB)'); db.exec('INSERT INTO t VALUES (zeroblob(100000))');
+          let time = 0; performance.now = () => time += 10000;
+          assert.ok(await sqlite.backup(db, dir + '/b.db', {{ rate: 1 }}) > 20);
+          const other = new sqlite.DatabaseSync(dir + '/a.db');
+          other.exec('BEGIN EXCLUSIVE');
+          await assert.rejects(sqlite.backup(db, dir + '/c.db'), /timed out/);
+          other.exec('ROLLBACK'); other.close(); db.close();
+        }})().then(() => result = 'ok', error => result = error.stack || String(error));
+    "#,
+        serde_json::to_string(dir.path()).unwrap()
+      ),
+      "sqlite-backup",
+    )
+    .unwrap();
+  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+  loop {
+    engine.tick().unwrap();
+    let result = engine.eval("result", "test").unwrap();
+    if result != "pending" {
+      assert_eq!(result, "ok");
+      break;
+    }
+    assert!(std::time::Instant::now() < deadline, "Backup did not end");
+    std::thread::sleep(std::time::Duration::from_millis(1));
+  }
+}

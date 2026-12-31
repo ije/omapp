@@ -745,6 +745,22 @@ impl Substitution<'_> {
             self.cycle = outer.min(if reached < depth { reached } else { usize::MAX });
             // A cycle is invalid at computed-value time, so a registered property in it is unset.
             value = (ok && reached > depth).then(|| out.into());
+            // A keyword from a fallback acts as a written one.
+            let word = value.as_deref().unwrap_or_default().trim();
+            let is = |keyword: &str| word.eq_ignore_ascii_case(keyword);
+            let wide = if is("inherit") {
+              Some(inherit())
+            } else if is("initial") {
+              Some(initial())
+            } else if is("unset") || is("revert") || is("revert-layer") {
+              Some(unset())
+            } else {
+              None
+            };
+            if let Some(value) = wide {
+              self.state[index] = (2, 0, value.clone());
+              return value;
+            }
           }
         }
         match (value, registered) {
@@ -754,7 +770,6 @@ impl Substitution<'_> {
               false => unset(),
             }
           }
-          (Some(value), Some(_)) if value.trim().is_empty() => unset(),
           (None, Some(_)) => unset(),
           (value, _) => value,
         }

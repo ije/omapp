@@ -133,7 +133,10 @@ impl Animation {
           let slot = if time(part).is_some() || part == "auto" {
             times += 1;
             if times == 1 { 1 } else { 2 }
-          } else if part == "infinite" || part.parse::<f64>().is_ok() {
+          } else if part == "infinite"
+            // Rust also reads `infinity` and `nan`.
+            || part.parse::<f64>().is_ok_and(|_| part.ends_with(|c: char| !c.is_ascii_alphabetic()))
+          {
             3
           } else if DIRECTIONS.contains(&part) {
             4

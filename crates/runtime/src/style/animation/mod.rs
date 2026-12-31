@@ -76,6 +76,8 @@ pub(crate) struct Motion {
   // Keep previous equal to seen except at touched indices. Updates visit only changed chunks.
   seen: super::Chunked<Rc<Style>>,
   touched: Vec<usize>,
+  // The nodes that a script read since the box around them showed again.
+  asked: Vec<usize>,
   clocks: FxHashMap<usize, Vec<Clock>>,
   transitions: FxHashMap<usize, Vec<Transition>>,
   styled: FxHashMap<usize, (Rc<Style>, Style, Rc<Style>)>,
@@ -396,7 +398,22 @@ impl Motion {
     self.touched = Vec::new();
   }
 
-  pub fn read(&mut self, id: usize, style: &Rc<Style>) {
+  // As in Chrome, the styles that a script reads are the ones before the next change.
+  pub fn read(&mut self, doc: &Document, id: usize, styles: &ComputedStyles) {
+    let style = styles.unanchored(id);
+    if self.previous.get(id).is_some_and(|old| !old.is_empty()) {
+      let mut boxes =
+        std::iter::successors(doc.nodes[id].parent, |&parent| doc.nodes[parent].parent);
+      if boxes.any(|parent| {
+        styles.values[parent].display() != Some(Display::None)
+          && (self.previous.get(parent)).is_some_and(|old| old.display() == Some(Display::None))
+      }) {
+        self.previous[id] = style.clone();
+        self.touched.push(id);
+        self.asked.push(id);
+      }
+      return;
+    }
     if self.previous.len() <= id {
       self.previous.resize_with(id + 1, Default::default);
     }
@@ -408,14 +425,14 @@ impl Motion {
 
   // As in Chrome, the page has styles before its first frame, so a change in the first animation frame
   // callbacks starts transitions.
-  pub fn seed(&mut self, styles: &ComputedStyles) {
+  pub fn seed(&mut self, doc: &Document, styles: &ComputedStyles) {
     if self.seen.len() != 0 {
       return;
     }
     for id in 0..styles.values.len() {
       let style = styles.unanchored(id);
       if TRANSITIONS.iter().any(|&prop| style.contains(prop)) {
-        self.read(id, style);
+        self.read(doc, id, styles);
       }
     }
   }
@@ -870,12 +887,42 @@ impl Motion {
     let mut visit: Vec<usize> = std::mem::take(&mut self.touched);
     visit.retain(|&id| id < styles.values.len());
     visit.extend(styles.values.differing(&self.seen).flatten());
+    // As in Chrome, nodes in a `display: none` box have no styles, so when the box shows again they have no style
+    // before the change.
+    let mut fresh = rustc_hash::FxHashSet::default();
+    let asked = std::mem::take(&mut self.asked);
+    let mut boxes: Vec<usize> = (visit.iter().copied())
+      .filter(|&id| {
+        !repass
+          && self.previous[id].display() == Some(Display::None)
+          && styles.values[id].display() != Some(Display::None)
+          && painted.get(id) == Some(&true)
+          && !(self.transitions.get(&id)).is_some_and(|list| {
+            (list.iter()).any(|transition| transition.property == Prop::DISPLAY)
+          })
+      })
+      .collect();
+    while let Some(id) = boxes.pop() {
+      for &child in styles.flat_children(doc, id) {
+        if painted.get(child) == Some(&true) {
+          boxes.push(child);
+          if !asked.contains(&child)
+            && (TRANSITIONS.iter()).any(|&prop| styles.values[child].contains(prop))
+          {
+            fresh.insert(child);
+          }
+        }
+      }
+    }
+    visit.extend(&fresh);
     visit.sort_unstable();
     visit.dedup();
     self.seen = styles.values.clone();
     for id in visit {
       let new = styles.unanchored(id);
-      if Rc::ptr_eq(&self.previous[id], new) {
+      if Rc::ptr_eq(&self.previous[id], new)
+        && !(fresh.contains(&id) && styles.extras(id).starting.is_some())
+      {
         continue;
       }
       if TRANSITIONS.iter().any(|&prop| new.contains(prop)) && new.display() == Some(Display::None)
@@ -892,7 +939,10 @@ impl Motion {
     });
     for id in exits.into_iter().chain(changed) {
       let new = styles.unanchored(id);
-      let old = std::mem::replace(&mut self.previous[id], new.clone());
+      let mut old = std::mem::replace(&mut self.previous[id], new.clone());
+      if fresh.contains(&id) {
+        old = super::empty().0;
+      }
       // A container query pass recomputes styles inside one frame, so it must not start transitions.
       if repass {
         continue;

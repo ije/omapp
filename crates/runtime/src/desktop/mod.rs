@@ -69,6 +69,8 @@ pub(crate) struct View {
   dropped: bool,
   // The count of ended loads, and the error of the last one, for the devtools `navigate` tool of a Rust main.
   loads: (u64, Option<String>),
+  // The `executeJavaScript()` requests that the page has not answered.
+  executing: Vec<serde_json::Value>,
 }
 
 // The fullscreen that the page asked for. `restore` leaves the window fullscreen mode on exit, and `seen` is set
@@ -767,6 +769,15 @@ impl Desktop {
           }
           "execute" | "executed" => {
             let request = &args[2];
+            if let Some(view) = self.views.get_mut(&id) {
+              if action == "execute" {
+                view.executing.push(request.clone());
+              } else if let Some(at) = view.executing.iter().position(|other| other == request) {
+                view.executing.swap_remove(at);
+              } else {
+                continue;
+              }
+            }
             let result = match (action, self.views[&id].renderer.as_ref()) {
                             ("executed", _) => Some(args[3].clone()),
                             (_, None) => Some(serde_json::json!({"error":"The window has no page"}).to_string().into()),
@@ -780,6 +791,11 @@ impl Desktop {
                                 .map(|error| serde_json::json!({"error":error.to_string()}).to_string().into()),
                         };
             if let Some(data) = result {
+              if action == "execute"
+                && let Some(view) = self.views.get_mut(&id)
+              {
+                view.executing.pop();
+              }
               self.link.event(
                 "executed",
                 id,

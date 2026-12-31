@@ -43,6 +43,14 @@ class Document extends Node {
       constructing = { tag };
       try {
         return new Type();
+      } catch (error) {
+        // As in the standard, a failed constructor gives an unknown element, or the plain built-in with `is`.
+        constructing = null;
+        report(error);
+        const node = is === null ? new HTMLUnknownElement(create(tag), tag) : wrap(create(tag));
+        if (is !== null) node._m.is = isValues = is;
+        node._failed = true;
+        return this === document ? node : owned(this, node);
       } finally {
         constructing = null;
       }

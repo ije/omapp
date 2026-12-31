@@ -848,3 +848,27 @@ fn webkit_any_matches_with_the_specificity_of_a_pseudo_class() {
   assert_eq!(styles_of(&doc, "div", "color").as_deref(), Some("blue"));
   assert_eq!(styles_of(&doc, "p", "color").as_deref(), Some("lime"));
 }
+
+// `cloneNode()` and `innerHTML` give a sheet as this text.
+#[test]
+fn the_text_of_a_sheet_keeps_its_rules() {
+  let css = "@scope (.card) to (.content) { img { width: 1px } :scope { height: 2px } } @layer {} @keyframes \"my name\" { to { width: 9px } } @scope { p { order: 3 } }";
+  let sheet = Stylesheet::parse(css);
+  let text = sheet.source();
+  assert_eq!(Stylesheet::parse(&text).0.len(), sheet.0.len(), "{text}");
+  assert!(
+    text.contains("@scope (.card) to (.content){") && text.contains("@scope{"),
+    "{text}"
+  );
+  assert!(matches!(&*Stylesheet::parse(&text).0[2], Rule::Keyframes(name, _) if name == "my name"));
+  let doc = Document::parse(&format!(
+    "<div><style>{text}</style><p id=p></p></div><p id=o></p><div class=card id=c><img id=a><div class=content><img id=b></div></div>"
+  ));
+  let styles = styles(&doc, 800., 600.);
+  let get = |id, name| styles[element(&doc, id)].get(name).map(String::as_str);
+  assert_eq!(get("#a", "width"), Some("1px"));
+  assert_eq!(get("#b", "width"), None);
+  assert_eq!(get("#c", "height"), Some("2px"));
+  assert_eq!(get("#p", "order"), Some("3"));
+  assert_eq!(get("#o", "order"), None);
+}

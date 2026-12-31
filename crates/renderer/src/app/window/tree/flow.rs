@@ -490,7 +490,7 @@ impl LayoutTree<'_> {
     }
     if self.slots[index].flow_state & HAS_FLOATS != 0
       && run_mode == RunMode::ComputeSize
-      && axis == taffy::RequestedAxis::Both
+      && axis != taffy::RequestedAxis::Horizontal
       && known.width.is_none()
       && sizing_mode == taffy::SizingMode::ContentSize
       && self.slots[index].taffy().flex_direction == FlexDirection::Column
@@ -577,8 +577,38 @@ impl LayoutTree<'_> {
       && self.slots[index].style.inline != Inline::Lines
       && ((self.slots[index].flow_state & HAS_FLOATS != 0) || column())
     {
-      use taffy::ResolveOrZero;
       let style = self.slots[index].taffy();
+      let [min, max] = match sizing_mode {
+        taffy::SizingMode::InherentSize => {
+          let adjust = super::adjust(style, parent_size.width).width;
+          [style.min_size.width, style.max_size.width].map(|size| {
+            size
+              .maybe_resolve(parent_size.width, calc)
+              .maybe_add(adjust)
+          })
+        }
+        taffy::SizingMode::ContentSize => [None; 2],
+      };
+      if let taffy::AvailableSpace::Definite(room) = available_space.width {
+        let [low, high] = [
+          taffy::AvailableSpace::MinContent,
+          taffy::AvailableSpace::MaxContent,
+        ]
+        .map(|width| {
+          let probe = LayoutInput {
+            available_space: taffy::Size {
+              width,
+              ..available_space
+            },
+            ..inputs
+          };
+          self.compute(node, probe, None).size.width
+        });
+        return Some(LayoutOutput::from_outer_size(taffy::Size {
+          width: high.min(room).max(low),
+          height: 0.,
+        }));
+      }
       let sides = (style.padding.resolve_or_zero(parent_size.width, calc)
         + style.border.resolve_or_zero(parent_size.width, calc))
       .horizontal_axis_sum();
@@ -623,7 +653,7 @@ impl LayoutTree<'_> {
         }
       }
       return Some(LayoutOutput::from_outer_size(taffy::Size {
-        width: widest + sides,
+        width: (widest + sides).maybe_clamp(min, max).max(sides),
         height: 0.,
       }));
     }

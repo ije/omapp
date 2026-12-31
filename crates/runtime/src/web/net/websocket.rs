@@ -275,7 +275,7 @@ impl State {
           for (name, value) in headers {
             request.headers_mut().append(
               hyper::header::HeaderName::from_bytes(name.as_bytes())?,
-              value.as_str().context("Expected a header value")?.parse()?,
+              crate::web::header_value(value.as_str().context("Expected a header value")?)?,
             );
           }
         }

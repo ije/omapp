@@ -5,9 +5,9 @@ class AnimationPlaybackEvent extends Event {
     this.timelineTime = init?.timelineTime ?? null;
   }
 }
-const liveAnimations = new Set(),
-  // The live animations of each target, so a finished animation finds the ones it replaces at once.
-  liveTargets = new Map();
+// Weak references: the target of a live animation holds it in `_animations`, where a finished animation also finds the
+// ones it replaces. So the animations of a removed element go with it.
+const liveAnimations = new Set();
 let scrollWatch = false;
 const percentOf = value =>
   value?.unit === 'percent'
@@ -56,6 +56,7 @@ class Animation extends EventTarget {
   #sent = null;
   #range = ['normal', 'normal'];
   #indexed = null;
+  #ref = new WeakRef(this);
   static {
     retimed = animation => animation.#update(false, false);
     animationOrder = animation => animation.#id;
@@ -471,21 +472,19 @@ class Animation extends EventTarget {
   #live(on) {
     const target = (on && this.#effect && effects.get(this.#effect).target) || null;
     if (this.#indexed !== target) {
-      const set = liveTargets.get(this.#indexed);
-      set?.delete(this);
-      if (set && !set.size) liveTargets.delete(this.#indexed);
+      this.#indexed?._animations.delete(this);
       this.#indexed = target;
-      if (target) (liveTargets.get(target) ?? liveTargets.set(target, new Set()).get(target)).add(this);
+      if (target) (target._animations ??= new Set()).add(this);
     }
-    if (on) liveAnimations.add(this);
-    else liveAnimations.delete(this);
+    if (on) liveAnimations.add(this.#ref);
+    else liveAnimations.delete(this.#ref);
   }
   #replaceOlder() {
     const target = effects.get(this.#effect)?.target,
       covered = new Set(),
       removed = [];
     if (!target) return;
-    for (const animation of [...(liveTargets.get(target) ?? [])]
+    for (const animation of [...(target._animations ?? [])]
       .filter(replaceable)
       .sort((a, b) => animationOrder(b) - animationOrder(a))) {
       const names = effects.get(animation.effect).frames.flatMap(frame => frame.props.map(([name]) => name));
@@ -562,8 +561,10 @@ class Animation extends EventTarget {
       addEventListener(
         'scroll',
         () => {
-          for (const animation of liveAnimations)
-            if (animation.timeline instanceof ScrollTimeline) retimed(animation);
+          for (const ref of liveAnimations) {
+            const animation = ref.deref();
+            if (animation?.timeline instanceof ScrollTimeline) retimed(animation);
+          }
         },
         { capture: true, passive: true }
       );
@@ -926,8 +927,10 @@ const cssOf = (node, subtree) => {
 };
 const animationsOf = test =>
   [...liveAnimations]
+    .map(ref => ref.deref())
     .filter(
       animation =>
+        animation &&
         (animation.playState !== 'finished' || filling(animation)) &&
         animation.effect &&
         test(effects.get(animation.effect))

@@ -364,7 +364,7 @@ async fn respond(
     } else {
       let mut request = hyper::Request::get(url.as_str());
       for (name, value) in &headers {
-        request = request.header(name, value);
+        request = request.header(name, header_value(value)?);
       }
       let response = client.request(request.body(Default::default())?).await?;
       response.map(|body| body.map_err(anyhow::Error::from).boxed_unsync())
@@ -373,14 +373,30 @@ async fn respond(
       hooks::received(&mut hook, &url, kind, "GET", None, &mut response).await?;
     }
     if response.status().is_redirection()
-      && let Some(location) = response.headers().get("location")
+      && let Some(value) = response.headers().get("location")
     {
-      url = url.join(location.to_str()?)?;
+      url = location(&url, value)?;
       continue;
     }
     return Ok((url, response));
   }
   bail!("Too many redirects: {url}")
+}
+
+// A header value of JavaScript is Latin-1 text.
+fn header_value(text: &str) -> Result<hyper::header::HeaderValue> {
+  let bytes = text
+    .chars()
+    .map(u8::try_from)
+    .collect::<Result<Vec<_>, _>>()
+    .context("Invalid header value")?;
+  Ok(hyper::header::HeaderValue::from_bytes(&bytes)?)
+}
+
+// As in Chrome, the bytes of a `Location` outside ASCII are percent-encoded.
+fn location(base: &Url, value: &hyper::header::HeaderValue) -> Result<Url> {
+  let text = percent_encoding::percent_encode(value.as_bytes(), percent_encoding::CONTROLS);
+  Ok(base.join(&text.to_string())?)
 }
 
 async fn get(client: &Getter, url: &str, limit: usize, kind: Option<&str>) -> Result<Vec<u8>> {
@@ -1142,7 +1158,7 @@ impl State {
                                 continue;
                             }
                             let mut request = hyper::Request::builder().method(method.as_bytes()).uri(url.as_str());
-                            for (name, value) in &sent { request = request.header(name, value); }
+                            for (name, value) in &sent { request = request.header(name, header_value(value)?); }
                             if url.scheme() == "http" && let Some(auth) = proxy(false, url.host_str().unwrap_or("")).and_then(|proxy| proxy.auth) { request = request.header("proxy-authorization", format!("Basic {auth}")); }
                             let streaming = upload_rx.is_some();
                             let parts = progress && !streaming && body.len() > 1 << 16;
@@ -1178,9 +1194,9 @@ impl State {
                             if !matches!(status, 301 | 302 | 303 | 307 | 308) { break response; }
                             ensure!(redirect != "error", "Redirect is not allowed");
                             if redirect == "manual" { break response; }
-                            let Some(location) = response.headers().get("location") else { break response; };
+                            let Some(value) = response.headers().get("location") else { break response; };
                             ensure!(redirects < 20, "Too many redirects");
-                            let mut next = url.join(location.to_str()?)?;
+                            let mut next = location(&url, value)?;
                             ensure!(scheme::redirects(&url, &next), "Invalid redirect scheme");
                             ensure!(next.username().is_empty() && next.password().is_none(), "Redirect credentials are not supported");
                             next.set_fragment(None);
@@ -1208,8 +1224,13 @@ impl State {
                             request.status = Some(parts.status.as_u16());
                             request.mime = parts.headers.get("content-type").and_then(|value| value.to_str().ok()).map(Into::into);
                         });
+                        // hyper keeps only a reason phrase that is not the usual one of its status.
+                        let reason: String = match parts.extensions.get::<hyper::ext::ReasonPhrase>() {
+                            Some(reason) => reason.as_bytes().iter().map(|&byte| char::from(byte)).collect(),
+                            None => parts.status.canonical_reason().unwrap_or("").into(),
+                        };
                         let metadata = json!({"kind": "headers", "status": parts.status.as_u16(),
-                            "statusText": parts.status.canonical_reason().unwrap_or(""), "headers": headers,
+                            "statusText": reason, "headers": headers,
                             "url": url.as_str(), "redirected": redirects > 0});
                         if events_tx.send(metadata.into()).await.is_err() { return Ok(()); }
                         wake.wake();

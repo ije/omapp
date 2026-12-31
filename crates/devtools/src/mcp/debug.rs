@@ -329,7 +329,7 @@ pub(super) fn state(args: &Value) -> Result<Value> {
       .filter(|property| {
         property["name"]
           .as_str()
-          .is_some_and(|name| !name.starts_with("$omapp") && name != "$out")
+          .is_some_and(|name| !name.starts_with("$omapp"))
       })
       .take(50)
       .map(|property| {

@@ -131,9 +131,13 @@ internal.__omappInput = (
     const max = target.type === 'number' ? -1 : target.maxLength,
       room = max - state.text.length + end - start;
     if (target.localName === 'input') text = text.replace(/\r\n?|\n/g, ' ');
-    if (max >= 0 && !isComposing && text.length > room) {
+    if (target.type === 'number' && !mark) {
+      text = text.replace(/[^\d+\-.eE]/g, '');
+      if (!text && !isComposing) return true;
+    }
+    if (max >= 0 && !mark && text.length > room) {
       text = text.slice(0, Math.max(0, room)).replace(/[\ud800-\udbff]$/, '');
-      if (!text) return true;
+      if (!text && !isComposing) return true;
     }
     if (options.data !== null) options.data = text;
   }

@@ -151,6 +151,7 @@ const focusDelegate = host => {
 // `:user-valid` and `:user-invalid` match with bit 256, which a change by the user and a submit of the form set.
 const interacted = node => formState(node, node._bits | 256);
 const edited = node => {
+  node._scripted = false;
   if (!node._edited) {
     node._edited = true;
     node._before = node.value;

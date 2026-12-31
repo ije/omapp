@@ -1282,6 +1282,9 @@ fn events(data: PageView) -> renderer::Node {
             };
             view.pointer.set([position.x.into(), position.y.into()]);
             if view.select.borrow().is_some() {
+                if let Event::PointerUp { button, .. } = *event {
+                    view.buttons.set(view.buttons.get() & !BUTTONS[usize::from(button as u8)]);
+                }
                 return;
             }
             let (kind, button) = match *event {

@@ -415,7 +415,7 @@ pub(super) fn bundle(
           String::new()
         };
         format!(
-          "$omappFactory=function*($out,$omappBind{params}){{'use strict';$omappBind($out,{{{getters}}});yield;\n{}\n}};",
+          "$omappFactory=function*($omappOut,$omappBind{params}){{'use strict';$omappBind($omappOut,{{{getters}}});yield;\n{}\n}};",
           module.code
         )
       };
@@ -822,9 +822,9 @@ pub(super) fn bundle(
           ",linked:false,imports:{}",
           ascii_json(&json!(imports))
         );
-        factory = format!("function($scope){{with($scope)return {factory}}}");
+        factory = format!("function($omappScope){{with($omappScope)return {factory}}}");
         if let Some((_, column)) = &mut pieces[id] {
-          *column += "function($scope){with($scope)return ".len() as u32;
+          *column += "function($omappScope){with($omappScope)return ".len() as u32;
         }
       } else if realm == Realm::Renderer && builder.shared.preload.is_some() && module.linked {
         let imports: Vec<_> = module
@@ -1100,14 +1100,22 @@ impl<'a> Slots<'a, '_> {
       Expression::Identifier(object) => namespace_id(&object.name),
       _ => None,
     };
-    match expression {
-      Expression::StaticMemberExpression(member) => {
-        Some((dep(&member.object)?, member.property.name.to_string()))
+    let named = |member: &StaticMemberExpression<'a>| {
+      Some((dep(&member.object)?, member.property.name.to_string()))
+    };
+    let computed = |member: &ComputedMemberExpression<'a>| match &member.expression {
+      Expression::StringLiteral(key) => {
+        Some((dep(&member.object)?, key.value.as_str()?.to_owned()))
       }
-      Expression::ComputedMemberExpression(member) => match &member.expression {
-        Expression::StringLiteral(key) => {
-          Some((dep(&member.object)?, key.value.as_str()?.to_owned()))
-        }
+      _ => None,
+    };
+    match expression {
+      Expression::StaticMemberExpression(member) => named(member),
+      Expression::ComputedMemberExpression(member) => computed(member),
+      // A namespace is never null, so `ns?.name` is `ns.name`.
+      Expression::ChainExpression(chain) => match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => named(member),
+        ChainElement::ComputedMemberExpression(member) => computed(member),
         _ => None,
       },
       _ => None,

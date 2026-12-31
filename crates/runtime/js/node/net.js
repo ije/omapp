@@ -315,7 +315,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each, 
         else if (typeof options.path !== 'string' || !pipe(options.path)) throw 'port' in options || 'path' in options ? invalid('options', args[0]) : invalid('options', args[0], 'must have the property "port" or "path"');
       }
       if (callback) this.once('listening', callback);
-      if (options.signal) { const signal = options.signal; if (signal.aborted) { process.nextTick(() => this.close()); return this; } signal.addEventListener('abort', () => this.close(), { once: true }); }
+      if (options.signal) { const signal = options.signal; if (signal.aborted) { process.nextTick(() => this.close()); return this; } const abort = () => this.close(); signal.addEventListener('abort', abort, { once: true }); this.once('close', () => signal.removeEventListener('abort', abort)); }
       const result = call('web.tcp.listen', { ...options, backlog, tls: this._tls, pauseOnConnect: this.pauseOnConnect });
       if (result.error) { queueMicrotask(() => this.emit('error', failure(result.error))); return this; }
       this._server = result.id; this._address = result.address.path ?? result.address; this._handle = { fd: -1, onconnection: (error, handle) => this._accept(handle) };

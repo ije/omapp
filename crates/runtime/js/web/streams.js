@@ -73,7 +73,7 @@
     return value;
   };
 
-  class RS { state = 'readable'; reader = undefined; storedError = undefined; disturbed = false; controller = undefined; api = undefined; }
+  class RS { state = 'readable'; reader = undefined; storedError = undefined; disturbed = false; controller = undefined; ended = undefined; api = undefined; }
   class Reader {
     stream = undefined; closed = undefined; requests = new Queue(); api = undefined; byob;
     constructor(byob) { this.byob = byob; }
@@ -110,6 +110,7 @@
 
   const readableClose = s => {
     s.state = 'closed';
+    s.ended?.resolve();
     const r = s.reader;
     if (!r) return;
     r.closed.resolve();
@@ -127,6 +128,7 @@
   };
   const readableError = (s, error) => {
     s.state = 'errored'; s.storedError = error;
+    s.ended?.reject(error);
     const r = s.reader;
     if (!r) return;
     r.closed.reject(error); handled(r.closed.promise);
@@ -860,7 +862,7 @@
 
   class WS {
     state = 'writable'; storedError = undefined; writer = undefined; controller = undefined; backpressure = false;
-    inFlightWrite = undefined; closeRequest = undefined; inFlightClose = undefined; pendingAbort = undefined; writeRequests = new Queue(); api = undefined;
+    inFlightWrite = undefined; closeRequest = undefined; inFlightClose = undefined; pendingAbort = undefined; writeRequests = new Queue(); ended = undefined; api = undefined;
   }
   class Writer { stream = undefined; ready = undefined; closed = undefined; api = undefined; }
   class WController {
@@ -943,6 +945,7 @@
   const rejectCloseIfNeeded = s => {
     if (s.closeRequest) { s.closeRequest.reject(s.storedError); s.closeRequest = undefined; }
     if (s.writer) s.writer.closed = rejectWith(s.writer.closed, s.storedError);
+    s.ended?.reject(s.storedError);
   };
   const updateBackpressure = (s, backpressure) => {
     const w = s.writer;
@@ -997,6 +1000,7 @@
         }
         s.state = 'closed';
         if (s.writer) s.writer.closed.resolve();
+        s.ended?.resolve();
       }, error => {
         s.inFlightClose.reject(error); s.inFlightClose = undefined;
         if (s.pendingAbort) { s.pendingAbort.reject(error); s.pendingAbort = undefined; }
@@ -1212,6 +1216,19 @@
     return ts.api;
   };
   globalThis.__omappStreamDisturbed = stream => { const s = slot(stream); return s instanceof RS && s.disturbed; };
+  // For `finished()` and `addAbortSignal()` of node:stream, also while the stream is locked.
+  globalThis.__omappWebStreams = {
+    // A promise that settles when the stream closes or errors.
+    ended(stream) {
+      const s = slot(stream);
+      if (!s.ended) {
+        s.ended = new Deferred();
+        if (s.state === 'closed') s.ended.resolve(); else if (s.state === 'errored') s.ended.reject(s.storedError);
+      }
+      return s.ended.promise;
+    },
+    error(stream, error) { const s = slot(stream); (s instanceof RS ? rcError : wcErrorIfNeeded)(s.controller, error); },
+  };
   // As in Chrome, members are enumerable and interfaces are not.
   for (const Type of [ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,

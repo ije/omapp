@@ -29,8 +29,8 @@ const define = definition => {
   else {
     const exports = definition.exports.map(item => `[${JSON.stringify(item.name)}]:{enumerable:true,get:()=>(${item.value})}`).join(',');
     const params = definition.linked === false ? '' : ',$omappImport,$omappRequire' + definition.deps.map(id => ',$omappN' + id).join('');
-    const body = `(${definition.async === 2 ? 'async ' : ''}function*($out,$omappBind${params}){'use strict';$omappBind($out,{${exports}});yield;\n${definition.code}\n})`;
-    source = definition.linked === false ? `(function($scope){with($scope){return${body}}})${debug}` : body + debug;
+    const body = `(${definition.async === 2 ? 'async ' : ''}function*($omappOut,$omappBind${params}){'use strict';$omappBind($omappOut,{${exports}});yield;\n${definition.code}\n})`;
+    source = definition.linked === false ? `(function($omappScope){with($omappScope){return${body}}})${debug}` : body + debug;
   }
   try { definition.factory = compile(source, definition.url ?? ''); } catch (error) { throw error instanceof SyntaxError ? new SyntaxError((definition.url ?? 'module ' + definition.id) + ': ' + error.message) : error; }
   delete definition.code; delete definition.map; delete definition.exports;

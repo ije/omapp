@@ -99,7 +99,12 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
     #closed = false;
     get closed() { return this.#closed; }
     get destroyed() { return this.#closed; }
-    async request(options, callback) {
+    request(options, callback) {
+      const reply = this.#request(options);
+      if (!callback) return reply;
+      reply.then(value => queueMicrotask(() => callback(null, value)), error => queueMicrotask(() => callback(error)));
+    }
+    async #request(options) {
       if (this.#closed) throw Object.assign(new Error('The client is destroyed'), { code: 'UND_ERR_DESTROYED' });
       const { origin, path = '/', method = 'GET', headers, signal, opaque, query } = options;
       const url = new URL(path, origin);
@@ -115,9 +120,7 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
       }
       const response = await fetch(url, init), result = {};
       for (const [name, value] of response.headers) result[name] = name === 'set-cookie' ? response.headers.getSetCookie() : value;
-      const reply = { statusCode: response.status, statusText: response.statusText, headers: result, trailers: {}, opaque, context: {}, body: body(response) };
-      if (callback) { callback(null, reply); return; }
-      return reply;
+      return { statusCode: response.status, statusText: response.statusText, headers: result, trailers: {}, opaque, context: {}, body: body(response) };
     }
     dispatch() { throw Object.assign(new Error('undici dispatch() is not supported'), { code: 'UND_ERR_NOT_SUPPORTED' }); }
     close(callback) { this.#closed = true; if (callback) queueMicrotask(callback); else return Promise.resolve(); }

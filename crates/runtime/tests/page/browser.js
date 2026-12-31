@@ -4,6 +4,7 @@ globalThis.browserTestsDone = false;
   const calls = [], events = [];
   let nextId = 0;
   const api = __omappBrowser((...args) => {
+    JSON.stringify(args);
     calls.push(args);
     if (args[0] === 'browser.create') return ++nextId;
     if (args[0] === 'browser.poll') return events.splice(0);
@@ -167,6 +168,18 @@ globalThis.browserTestsDone = false;
   assert(calls.length === 0 && !contents.isDevToolsOpened(), 'DevTools stay closed with devTools: false');
   other.webContents.toggleDevTools();
   assert(calls.length === 0 || calls.at(-1).join() === `browser.command,${other.webContents.id},inspector,true`, 'Only macOS opens the inspector of the web view');
+  // A preload needs macOS. A result that JSON can't write rejects the invoke() of the guest.
+  if (__omapp.process.platform === 'darwin') {
+    const guest = new api.WebContentsView({ webPreferences: { preload: 'app:///script-1.js' } }).webContents;
+    api.hooks.ipcMain = { emit() {}, _handlers: new Map([['good', () => 1], ['bad', () => ({ id: 1n })]]) };
+    calls.length = 0;
+    for (const [id, channel] of ['good', 'bad'].entries()) events.push({ view: guest.id, event: { type: 'guest-ipc', data: { host: false, channel, args: [], id } } });
+    api.poll();
+    for (let i = 0; i < 10; i++) await null;
+    const replies = calls.filter(args => args[2] === 'send').map(args => args[3].args);
+    assert(replies.length === 2 && replies[0].join() === '0,1,' && replies[1][0] === 1 && replies[1][2].startsWith("Error invoking remote method 'bad': TypeError"), 'Guest invoke replies: ' + JSON.stringify(replies));
+    guest.close();
+  }
   const adopted = new api.WebContentsView({ webContents: contents });
   assert(adopted.webContents === contents && !calls.some(args => args[0] === 'browser.create'), 'Adopt existing WebContents');
   calls.length = 0;

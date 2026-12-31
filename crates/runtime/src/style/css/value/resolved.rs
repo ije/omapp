@@ -1301,7 +1301,11 @@ pub(crate) fn longhand(value: &str, key: &str, units: &Lengths, initial: Option<
         match key {
           "duration" => time && times == 1,
           "delay" => time && times == 2,
-          "iteration-count" => *part == "infinite" || part.parse::<f32>().is_ok(),
+          "iteration-count" => {
+            *part == "infinite"
+              || (part.parse::<f32>())
+                .is_ok_and(|_| part.ends_with(|c: char| !c.is_ascii_alphabetic()))
+          }
           "direction" => matches!(
             *part,
             "normal" | "reverse" | "alternate" | "alternate-reverse"

@@ -420,7 +420,7 @@ pub(super) fn before_frame(
   viewport: [f32; 2],
 ) -> Result<Value> {
   let styles = state.restyle(doc, viewport);
-  state.styles.motion.seed(&styles);
+  state.styles.motion.seed(doc, &styles);
   Ok(Value::Null)
 }
 
@@ -457,7 +457,7 @@ pub(super) fn computed(
   let styles = state.restyle(doc, viewport);
   let pseudo = args[2].as_str().unwrap_or_default().trim_start_matches(':');
   if id < styles.values.len() {
-    state.styles.motion.read(id, styles.unanchored(id));
+    state.styles.motion.read(doc, id, &styles);
   }
   let slot = match pseudo {
     "" => Some(0),

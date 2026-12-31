@@ -394,3 +394,67 @@ return [[0,1]];
     "{seen}"
   );
 }
+
+fn collect(engine: &JsContext, live: &str) -> usize {
+  let mut left = 0;
+  for _ in 0..20 {
+    engine.tick().unwrap();
+    engine.collect_garbage();
+    engine.eval("__omappDomSweep(true)", "test").unwrap();
+    engine.tick().unwrap();
+    left = engine.eval(live, "test").unwrap().parse().unwrap();
+    if left < 50 {
+      break;
+    }
+  }
+  left
+}
+
+#[test]
+fn live_collections_free_the_trees_of_dropped_documents() {
+  omapp_runtime::host::context::expose_hooks();
+  let (engine, _) = page();
+  engine
+    .eval(
+      r#"globalThis.trees = []; globalThis.kept = document.getElementsByTagName('i');
+      (() => { for (let i = 0; i < 500; i++) { const doc = new DOMParser().parseFromString('<p class=a>x</p>', 'text/html'); if (doc.getElementsByTagName('p').length + doc.getElementsByClassName('a').length + doc.getElementsByName('n').length !== 2) throw Error('lists'); trees.push(new WeakRef(doc._m)); } if (kept.length) throw Error('kept'); })()"#,
+      "test",
+    )
+    .unwrap();
+  let left = collect(&engine, "trees.filter(tree => tree.deref()).length");
+  assert!(left < 50, "{left} trees");
+  assert_eq!(
+    engine
+      .eval(
+        "document.body.append(document.createElement('i')); kept.length",
+        "test"
+      )
+      .unwrap(),
+    "1"
+  );
+}
+
+#[test]
+fn abort_signals_do_not_keep_dropped_elements() {
+  omapp_runtime::host::context::expose_hooks();
+  let (engine, _) = page();
+  engine
+    .eval(
+      r#"globalThis.control = new AbortController(); globalThis.made = []; globalThis.calls = 0;
+      globalThis.kept = document.createElement('p'); kept.addEventListener('x', () => calls++, { signal: control.signal });
+      (() => { for (let i = 0; i < 500; i++) { const item = document.createElement('div'); item.addEventListener('x', () => item.id, { signal: control.signal }); made.push(new WeakRef(item)); } })()"#,
+      "test",
+    )
+    .unwrap();
+  let left = collect(&engine, "made.filter(item => item.deref()).length");
+  assert!(left < 50, "{left} elements");
+  assert_eq!(
+    engine
+      .eval(
+        "kept.dispatchEvent(new Event('x')); control.abort(); kept.dispatchEvent(new Event('x')); calls",
+        "test"
+      )
+      .unwrap(),
+    "1"
+  );
+}

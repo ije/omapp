@@ -417,3 +417,30 @@ fn inert_nodes_and_modal_dialogs_take_no_hits_focus_or_selection() {
         .unwrap();
   assert_eq!(fails, "");
 }
+
+#[test]
+fn escape_passes_a_dialog_that_it_cannot_close() {
+  checked_page(
+    "<body><dialog id=m><button>b</button></dialog><dialog id=p><button>c</button></dialog></body>",
+    r#"
+        const m = document.getElementById('m'), p = document.getElementById('p');
+        m.showModal(); p.show();
+        __omappDispatch('keydown', [], { key: 'Escape' });
+        check('the modal closes', () => !m.open && p.open);
+        "#,
+  );
+}
+
+#[test]
+fn a_closed_modal_restores_the_focus_after_its_focused_child_went() {
+  checked_page(
+    "<body><button id=o>o</button><button id=x>x</button><dialog id=m><button id=b>b</button></dialog></body>",
+    r#"
+        const $ = id => document.getElementById(id);
+        $('o').focus(); $('m').showModal(); $('b').remove(); $('m').close();
+        check('modal: ' + document.activeElement.localName, () => document.activeElement === $('o'));
+        $('m').innerHTML = '<button id=b>b</button>'; $('m').show(); $('x').focus(); $('m').close();
+        check('not modal: ' + document.activeElement.id, () => document.activeElement === $('x'));
+        "#,
+  );
+}

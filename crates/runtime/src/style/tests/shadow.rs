@@ -559,3 +559,38 @@ fn table_parts_take_roles_and_stay_cached() {
     "table-cell"
   );
 }
+
+#[test]
+fn media_queries_on_the_host_follow_a_resize() {
+  let mut doc = Document::parse(
+    "<x-a id=host></x-a><div id=root><style>@media (max-width: 500px){:host{color:red}:host::before{content:'x'}}</style><p></p></div>",
+  );
+  let host = element(&doc, "#host");
+  let shadows = attach(&mut doc);
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  for width in [800., 400., 800.] {
+    let context = StyleContext {
+      shadows: shadows.clone(),
+      previous: last.take(),
+      ..Default::default()
+    };
+    let out = Rc::new(compute_styles(
+      &doc,
+      width,
+      600.,
+      None,
+      &mut HashMap::new(),
+      &mut cache,
+      Some(&context),
+    ));
+    cache.finish();
+    let red = out.values[host].get(Prop::COLOR) == Some("red");
+    assert_eq!(
+      (red, out.generated(host).is_some()),
+      (width < 500., width < 500.)
+    );
+    last = Some(out);
+  }
+  #[cfg(debug_assertions)]
+  assert_eq!(cache.incremental, 2);
+}

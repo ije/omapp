@@ -529,3 +529,35 @@ fn patches_that_release_many_boxes_keep_the_slots_of_the_build() {
   tree.bury();
   assert_eq!(tree.slots.len(), 2);
 }
+
+#[test]
+fn new_orphans_and_widows_lay_out_the_text_again() {
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  let page = |kept: [u8; 2], child: Child| {
+    let mut page = node().id(0usize).child(child);
+    page.text_style().set_lines_kept(kept);
+    page.into()
+  };
+  let inputs = taffy::LayoutInput {
+    run_mode: taffy::RunMode::PerformLayout,
+    ..taffy::LayoutInput::HIDDEN
+  };
+  tree.begin(1., 0);
+  tree.commit_root(
+    page([2, 2], node().id(1usize).child("a").into()),
+    viewport,
+    1.,
+  );
+  for (kept, child) in [
+    ([3, 2], Child::Kept(1usize.into())),
+    ([3, 3], node().id(1usize).child("a").into()),
+  ] {
+    for slot in &mut tree.slots {
+      slot.cache.store(&inputs, taffy::LayoutOutput::HIDDEN);
+    }
+    tree.begin(1., 0);
+    tree.commit_root(page(kept, child), viewport, 1.);
+    assert!(tree.slots.iter().all(|slot| slot.cache.is_empty()));
+  }
+}

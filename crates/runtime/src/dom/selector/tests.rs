@@ -896,6 +896,75 @@ fn form_states_follow_fieldsets_and_pushed_bits() {
 }
 
 #[test]
+fn the_default_option_follows_changes_and_costs_each_option_a_few_reads() {
+  let options: String = (0..200).map(|n| format!("<option id=o{n}>x")).collect();
+  let mut doc = Document::parse(&format!(
+    "<style>option:checked{{color:red}}</style><select id=s><optgroup id=g>{options}</select><select size=4><option id=big></select><datalist><option id=list></datalist>",
+  ));
+  let find = |doc: &Document, id: &str| {
+    (0..doc.nodes.len())
+      .find(|&node| doc.nodes[node].attrs.get("id").is_some_and(|v| v == id))
+      .unwrap()
+  };
+  let [s, g, o0, o2, o5] = ["s", "g", "o0", "o2", "o5"].map(|id| find(&doc, id));
+  let mut sheets = HashMap::new();
+  let mut cache = crate::style::StyleCache::default();
+  for (step, expected) in ["o0", "o1", "o5", "o2", "o1", "o5", "o1", "", "o1"]
+    .into_iter()
+    .enumerate()
+  {
+    match step {
+      1 => doc.nodes[o0].attrs.set("disabled", ""),
+      2 => doc.nodes[o5].attrs.set("selected", ""),
+      3 => {
+        drop(doc.nodes[o5].attrs.remove("selected"));
+        doc.nodes[o2].state = super::super::DIRTY | super::super::CHECKED;
+      }
+      4 => doc.nodes[o2].state = 0,
+      5 => {
+        let children = &mut doc.nodes[g].children;
+        let at = children.iter().position(|&kid| kid == o5).unwrap();
+        children.remove(at);
+        children.insert(0, o5);
+      }
+      6 => doc.nodes[o5].attrs.set("disabled", ""),
+      7 => doc.nodes[s].attrs.set("multiple", ""),
+      8 => drop(doc.nodes[s].attrs.remove("multiple")),
+      _ => {}
+    }
+    assert_eq!(matched(&doc, "option:checked"), expected, "step {step}");
+    let cached =
+      crate::style::compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
+    let red: Vec<_> = (0..doc.nodes.len())
+      .filter(|&id| {
+        doc.nodes[id].tag == "option"
+          && cached.values[id]
+            .get(crate::css::properties::Prop::new("color"))
+            .is_some_and(|value| value == "red")
+      })
+      .map(|id| doc.nodes[id].attrs["id"].as_str())
+      .collect();
+    assert_eq!(red.join(","), expected, "step {step}");
+  }
+  let mut walk = crate::dom::Walk::default();
+  let mut cache = SelectorCache::default();
+  walk.update(&doc, &Default::default(), None);
+  cache.update(&doc, &walk);
+  let selector = &Selector::parse("option:checked", None)[0];
+  cache.begin();
+  cache.matches(selector, &doc, o0, None);
+  assert!(cache.recorded().len() < 20);
+}
+
+#[test]
+fn the_default_option_is_not_in_a_disabled_group() {
+  let doc = Document::parse(
+    "<select><optgroup disabled><option id=a>A</optgroup><option id=b>B</select><select><optgroup><option id=c>C</select>",
+  );
+  assert_eq!(matched(&doc, "option:checked"), "b,c");
+}
+
+#[test]
 fn interaction_states_invalidate_cached_styles() {
   let mut doc = Document::parse(
     "<style>.card:hover{color:red}.card:hover .title{font-weight:700}:focus-within>.title{background-color:blue}.title:focus{color:green}button:active{color:orange}:has(>.title:hover){padding-top:1px}</style><div class=card><span class=title>t</span><button>b</button></div>",

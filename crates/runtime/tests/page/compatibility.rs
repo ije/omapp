@@ -755,6 +755,23 @@ fn contexts() -> (Rc<RefCell<Host>>, JsContext, JsContext) {
 }
 
 #[test]
+fn exposed_promises_reject_when_their_result_cannot_be_cloned() {
+  let (host, _main, preload) = contexts();
+  preload.eval("__omapp.contextBridge.exposeInMainWorld('api',{good:Promise.resolve(1),bad:Promise.resolve(Symbol('a')),worse:Promise.reject(Symbol('b'))})", "test").unwrap();
+  let api = LightJs::load().unwrap();
+  let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
+  page.eval("globalThis.log=[];for(const name of ['good','bad','worse'])api[name].then(value=>log.push(name+' '+value),error=>log.push(name+' '+error.message))", "test").unwrap();
+  for _ in 0..3 {
+    preload.tick().unwrap();
+    page.tick().unwrap();
+  }
+  assert_eq!(
+    page.eval("log.sort().join('|')", "test").unwrap(),
+    "bad An object could not be cloned.|good 1|worse An object could not be cloned."
+  );
+}
+
+#[test]
 fn ipc_is_asynchronous_and_reports_errors_like_electron() {
   let (_host, main, preload) = contexts();
   main.eval(r#"
@@ -1892,6 +1909,34 @@ fn node_test_module() {
   );
 }
 
+#[test]
+fn node_test_hooks_that_fail_do_not_block_the_next_tests() {
+  run(
+    r#"
+        const {assert}=__omapp,{test,describe,it,beforeEach}=__omapp.module.createRequire()('node:test'),ran=[];
+        let fail=true;
+        beforeEach(()=>{if(fail)throw Error('hook');});
+        await test('a',()=>ran.push('a'));fail=false;await test('b',()=>ran.push('b'));
+        await describe('c',async()=>{it('d',()=>ran.push('d'));throw Error('suite');});
+        assert.deepStrictEqual([ran,process.exitCode],[['b','d'],1]);process.exitCode=undefined;
+    "#,
+  );
+}
+
+#[test]
+fn node_workers_take_a_transfer_list() {
+  run(
+    r#"
+        const {assert}=__omapp,{Worker,MessageChannel}=__omapp.worker_threads,{port1,port2}=new MessageChannel(),bytes=new Uint8Array([1,2]);
+        const worker=new Worker("const{port,bytes}=require('worker_threads').workerData;port.postMessage([...bytes]);port.close();",{eval:true,workerData:{port:port2,bytes},transferList:[port2,bytes.buffer]});
+        assert.deepStrictEqual(await new Promise((resolve,reject)=>{port1.once('message',resolve);worker.once('error',reject);}),[1,2]);
+        assert.ok(bytes.buffer.detached);
+        await worker.terminate();
+        assert.throws(()=>new Worker('',{eval:true,workerData:new MessageChannel().port1}),{name:'DataCloneError'});
+    "#,
+  );
+}
+
 #[cfg(unix)]
 #[test]
 fn node_files_streams_and_processes() {
@@ -1951,6 +1996,30 @@ fn node_fs_remove_keeps_files_and_directories_like_node() {
         fs.rmSync(empty,{{recursive:true}});fs.rmSync(file);assert.deepStrictEqual(fs.readdirSync(root),[]);
     "#
   ));
+}
+
+#[test]
+fn finished_and_abort_signals_follow_web_streams() {
+  run(
+    r#"
+        const {assert,stream:{finished,addAbortSignal},events}=__omapp,wait=()=>new Promise(resolve=>setTimeout(resolve,5)),boom=Error('boom');
+        const watch=(stream,options={})=>{const calls=[];finished(stream,options,(...args)=>calls.push(args));return calls;};
+        let c,d;
+        const open=new ReadableStream({start(x){c=x;}}),broken=new ReadableStream({start(x){d=x;}}),reader=open.getReader();
+        const readable=watch(open),failed=watch(broken),writable=new WritableStream(),writer=writable.getWriter(),written=watch(writable);
+        await wait();assert.deepStrictEqual([readable,failed,written],[[],[],[]]);
+        c.close();d.error(boom);await writer.close();await wait();
+        assert.deepStrictEqual([readable,failed,written],[[[undefined]],[[boom]],[[undefined]]]);
+        const late=watch(open);await wait();assert.deepStrictEqual(late,[[undefined]]);
+        const stopped=new WritableStream(),stoppedCalls=watch(stopped);await stopped.abort(boom);await wait();assert.deepStrictEqual(stoppedCalls,[[boom]]);
+        const controller=new AbortController(),{signal}=controller,source=addAbortSignal(signal,new ReadableStream()),sink=addAbortSignal(signal,new WritableStream());
+        const read=source.getReader().read(),closed=sink.getWriter().closed,done=addAbortSignal(signal,new ReadableStream({start(x){x.close();}}));
+        await wait();assert.strictEqual(events.getEventListeners(signal,'abort').length,2);
+        controller.abort(boom);
+        await assert.rejects(read,{name:'AbortError',cause:boom});await assert.rejects(closed,{name:'AbortError',cause:boom});
+        await assert.rejects(addAbortSignal(signal,new ReadableStream()).getReader().read(),{name:'AbortError'});
+    "#,
+  );
 }
 
 #[cfg(unix)]

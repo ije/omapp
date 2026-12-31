@@ -178,7 +178,7 @@ impl Rule {
     match self {
       Self::Declarations(values) => values.source(),
       Self::Layer(names, children) => {
-        if children.is_empty() {
+        if children.is_empty() && !names.is_empty() {
           format!("@layer {};", names.join(","))
         } else {
           format!(
@@ -223,14 +223,23 @@ impl Rule {
           .as_ref()
           .map_or(String::new(), |value| format!("initial-value:{value}"))
       ),
-      Self::Keyframes(name, frames) => format!(
-        "@keyframes {name}{{{}}}",
-        frames
-          .iter()
-          .map(|(at, values)| format!("{}{{{}}}", key_text(*at), values.source()))
-          .collect::<String>()
+      Self::Keyframes(name, frames) => {
+        // A name from a string can have any character.
+        let mut out = String::from("@keyframes ");
+        let _ = cssparser::serialize_identifier(name, &mut out);
+        out.push('{');
+        for (at, values) in frames {
+          out.push_str(&format!("{}{{{}}}", key_text(*at), values.source()));
+        }
+        out + "}"
+      }
+      Self::Scope(_, [start, end], children) => format!(
+        "@scope{}{}{{{}}}",
+        (start.as_ref()).map_or(String::new(), |start| format!(" ({start})")),
+        (end.as_ref()).map_or(String::new(), |end| format!(" to ({end})")),
+        children.iter().map(Self::source).collect::<String>()
       ),
-      Self::Style(selectors, children) | Self::Scope(selectors, _, children) => format!(
+      Self::Style(selectors, children) => format!(
         "{}{{{}}}",
         selectors
           .iter()

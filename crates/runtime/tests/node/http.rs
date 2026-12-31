@@ -1169,3 +1169,57 @@ fn writes_of_one_tick_leave_as_one_chunk() {
     "#,
   );
 }
+
+#[test]
+fn byob_readers_see_the_end_of_a_fetched_body() {
+  run(
+    r#"
+      const { assert, http } = __omapp;
+      const server = http.createServer((req, res) => res.end('abc'));
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const { body } = await fetch(`http://127.0.0.1:${server.address().port}/`), reader = body.getReader({ mode: 'byob' });
+      let text = '', result;
+      while (!(result = await reader.read(new Uint8Array(8))).done) text += new TextDecoder().decode(result.value);
+      assert.deepStrictEqual([text, result.value.length], ['abc', 0]);
+      server.close();
+    "#,
+  );
+}
+
+#[test]
+fn closed_servers_and_watchers_drop_their_abort_listeners() {
+  run(
+    r#"
+      const { assert, fs, os, events } = __omapp, net = __omapp.module.createRequire()('net'), { signal } = new AbortController();
+      const server = net.createServer(), listeners = () => events.getEventListeners(signal, 'abort').length;
+      await new Promise(resolve => server.listen({ port: 0, host: '127.0.0.1', signal }, resolve));
+      assert.strictEqual(listeners(), 1);
+      await new Promise(resolve => server.close(resolve));
+      assert.strictEqual(listeners(), 0);
+      const watcher = fs.watch(os.tmpdir(), { signal });
+      assert.strictEqual(listeners(), 1);
+      watcher.close();
+      assert.strictEqual(listeners(), 0);
+    "#,
+  );
+}
+
+#[test]
+fn undici_dispatchers_call_back_with_replies_and_errors() {
+  run(
+    r#"
+      const { assert, http, undici } = __omapp;
+      const server = http.createServer((req, res) => res.end('ok'));
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const client = new undici.Client(`http://127.0.0.1:${server.address().port}`);
+      const request = () => new Promise(resolve => assert.strictEqual(client.request({ path: '/' }, (error, reply) => resolve([error, reply])), undefined));
+      const [none, reply] = await request();
+      assert.deepStrictEqual([none, reply.statusCode, await reply.body.text()], [null, 200, 'ok']);
+      server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+      const [error, missing] = await request();
+      assert.ok(error instanceof Error && missing === undefined);
+      await client.close();
+      assert.strictEqual((await request())[0].code, 'UND_ERR_DESTROYED');
+    "#,
+  );
+}

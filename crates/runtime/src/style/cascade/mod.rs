@@ -100,6 +100,10 @@ pub(crate) struct StyleCache {
   pub(crate) styled: Option<Styled>,
   pub(crate) unshared: bool,
   pub(crate) named: bool,
+  // An inline custom property depends on the element's position.
+  pub(crate) placing: bool,
+  // Cached styles already account for position-dependent custom properties.
+  pub(crate) placed: bool,
   // The last pass had animated values.
   pub(crate) animating: bool,
   // The size of the maps that the sweeps by count left.
@@ -484,6 +488,10 @@ fn choose<'a>(
         {
           node.cached = None;
           matches.touch(id);
+          // The host takes the rules that match on its shadow root.
+          if let Some(&host) = shadows.hosts.get(&id) {
+            matches.touch(host);
+          }
         }
       }
       true
@@ -569,6 +577,9 @@ pub(crate) fn compute_styles(
     chosen,
     scheme,
   } = choose(doc, width, height, text_system, cache, style_cache, context);
+  if style_cache.replace_vars() {
+    return compute_styles(doc, width, height, text_system, cache, style_cache, context);
+  }
   let partial = context.is_some_and(|context| !context.path.is_empty());
   style_cache.animating = partial || context.is_some_and(|context| !context.animated.is_empty());
   let indices: FxHashMap<usize, usize> = style_cache
@@ -771,6 +782,10 @@ pub(crate) fn compute_styles(
     stored,
   }
   .run(style_cache, &mut out, &mut orphans);
+  // An inline style of this pass can be the first one with such a custom property.
+  if style_cache.replace_vars() {
+    return compute_styles(doc, width, height, text_system, cache, style_cache, context);
+  }
   if partial {
     style_cache.full |= !fast;
     return out;
@@ -829,6 +844,31 @@ pub(crate) fn compute_styles(
 }
 
 impl StyleCache {
+  // When a custom property first uses `sibling-index()` or `random()`, recompute any earlier
+  // `var()` declarations that used a shared value for all elements.
+  fn replace_vars(&mut self) -> bool {
+    if self.placed || !(self.placing || self.scopes.iter().any(|scope| scope.placing)) {
+      return false;
+    }
+    self.placed = true;
+    let stale = self.scopes.iter().any(|scope| {
+      !scope.placed
+        && (scope.rules.iter())
+          .any(|(_, declared, _)| (declared.iter()).any(|(_, value, ..)| value.contains("var(")))
+        || (scope.nodes.iter().flatten())
+          .filter_map(|node| node.cached.as_ref()?.value.inline.as_ref())
+          .any(|source| source.contains("var("))
+    });
+    if stale {
+      self.scopes.clear();
+      self.values.clear();
+      self.queries.clear();
+      self.matches.forget_selectors();
+      self.full = true;
+    }
+    stale
+  }
+
   // Finds the nodes of anchor positioning, and gives the boxes the styles that the last layout found for them.
   fn anchor(
     &mut self,

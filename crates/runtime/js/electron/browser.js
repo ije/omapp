@@ -381,7 +381,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
           new Promise(resolve => {
             if (!handler) throw new Error(`No handler registered for '${channel}'`);
             resolve(handler(message, ...args));
-          }).then(value => answer(value), error => answer(null, `Error invoking remote method '${channel}': ${error}`));
+          }).then(value => answer(value)).catch(error => answer(null, `Error invoking remote method '${channel}': ${error}`));
           return;
         }
         if (!host) this.ipc.emit(channel, message, ...args);

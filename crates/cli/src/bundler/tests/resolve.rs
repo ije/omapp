@@ -2104,3 +2104,273 @@ fn a_package_imports_itself_by_its_name_with_its_own_tsconfig() {
   engine.load_bundle(&files, "app.js").unwrap();
   assert_eq!(engine.eval("result", "test").unwrap(), "self:true");
 }
+
+#[test]
+fn folders_and_packages_can_have_a_json_index() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "node_modules/licenses/package.json",
+        r#"{"files":["index.json"]}"#,
+      ),
+      ("node_modules/licenses/index.json", r#"["MIT"]"#),
+      ("node_modules/both/package.json", "{}"),
+      ("node_modules/both/index.js", "module.exports = 'js';"),
+      ("node_modules/both/index.json", "0"),
+      ("node_modules/user/package.json", "{}"),
+      (
+        "node_modules/user/index.js",
+        "module.exports = require('licenses')[0];",
+      ),
+      ("data/index.json", r#"{"n":7}"#),
+      (
+        "app.js",
+        "import first from 'user'; import {n} from './data'; import both from 'both'; globalThis.result = [first, n, both].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "MIT:7:js");
+  }
+}
+
+#[test]
+fn code_can_use_the_names_scope_and_out() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "scoped.js",
+        "const $scope = 1, $out = 2; export const sum = eval('$scope + $out');",
+      ),
+      (
+        "app.js",
+        "import {sum} from './scoped.js'; const $out = 2; const controller = ($scope) => $scope + $out; globalThis.result = [controller(40), sum].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "42:3");
+  }
+}
+
+#[test]
+fn star_exports_run_in_source_order() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "setup.js",
+        "(globalThis.order ??= ['glob']).push('setup'); export const a = 1;",
+      ),
+      ("main.js", "(globalThis.order ??= ['glob']).push('main');"),
+      (
+        "app.js",
+        "export * from './setup.js'; import './main.js'; globalThis.result = order.join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "glob:setup:main");
+  }
+}
+
+#[test]
+fn browser_fields_replace_the_entry_of_a_package() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "node_modules/off/package.json",
+        r#"{"main":"./index.js","browser":{"./index.js":false}}"#,
+      ),
+      ("node_modules/off/index.js", "module.exports = {node: 1};"),
+      (
+        "node_modules/swap/package.json",
+        r#"{"main":"./index.js","browser":{"./index.js":"other"}}"#,
+      ),
+      ("node_modules/swap/index.js", "module.exports = 'node';"),
+      ("node_modules/other/package.json", "{}"),
+      ("node_modules/other/index.js", "module.exports = 'other';"),
+      (
+        "page.js",
+        "import off from 'off'; import swap from 'swap'; globalThis.result = [Object.keys(off).length, swap].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("page.js"),
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "0:other");
+  }
+}
+
+#[test]
+fn es_modules_of_packages_can_guard_module_exports() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "node_modules/guarded/package.json",
+        r#"{"type":"module","main":"index.js"}"#,
+      ),
+      (
+        "node_modules/guarded/index.js",
+        "export const a = 1; if (typeof module !== 'undefined' && module.exports) module.exports = {a};",
+      ),
+      (
+        "app.js",
+        "import {a} from 'guarded'; globalThis.result = String(a);",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "1");
+  }
+}
+
+#[test]
+fn packages_prefer_javascript_files_over_their_sources() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("node_modules/both/package.json", r#"{"main":"index"}"#),
+      (
+        "node_modules/both/index.js",
+        "module.exports = [require('./dep'), require('./lib'), require('./' + 'dep'.slice(0)), 'js'].join(':');",
+      ),
+      ("node_modules/both/index.ts", "throw new Error('source');"),
+      ("node_modules/both/dep.js", "module.exports = 'js';"),
+      ("node_modules/both/dep.ts", "module.exports = 'ts';"),
+      ("node_modules/both/lib/index.js", "module.exports = 'js';"),
+      ("node_modules/both/lib/index.ts", "module.exports = 'ts';"),
+      ("own.js", "export default 'js';"),
+      ("own.ts", "export default 'ts';"),
+      (
+        "app.js",
+        "import both from 'both'; import own from './own'; globalThis.result = [both, own].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "js:js:js:js:ts");
+  }
+}
+
+#[test]
+fn json_files_can_start_with_a_byte_order_mark() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "tsconfig.json",
+        "\u{feff}{\"compilerOptions\":{\"paths\":{\"@/*\":[\"./lib/*\"]}}}",
+      ),
+      ("package.json", "\u{feff}{\"name\":\"marked-app\"}"),
+      ("lib/b.ts", "export default 4;"),
+      ("a.json", "\u{feff}{\"a\":7}"),
+      ("b.data", "\u{feff}{\"a\":9}"),
+      (
+        "node_modules/marked/package.json",
+        "\u{feff}{\"main\":\"lib.js\"}",
+      ),
+      ("node_modules/marked/lib.js", "module.exports = 8;"),
+      (
+        "app.js",
+        "import {a} from './a.json'; import marked from 'marked'; import data from './b.data' with {type: 'json'}; import b from '@/b'; globalThis.result = [a, marked, data.a, b].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "7:8:9:4");
+  }
+}
+
+#[test]
+fn css_files_can_start_with_a_byte_order_mark() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("app.css", "\u{feff}@import './a.css'; .b { x: y }"),
+      ("a.css", "\u{feff}.a { x: y }"),
+    ],
+  );
+  let text = css(
+    &dir.path().join("app.css"),
+    None,
+    &mut Vec::new(),
+    &Shared::default(),
+  )
+  .unwrap();
+  assert!(!text.contains('\u{feff}'), "{text:?}");
+}

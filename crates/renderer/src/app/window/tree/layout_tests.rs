@@ -1,5 +1,6 @@
-use super::grid_tests::{laid_out, place};
-use crate::{Collapse, Columns, Flow, Node, node, px};
+use super::Tree;
+use super::grid_tests::{laid_out, lay_out, place, relay};
+use crate::{Break, Child, Collapse, Columns, Escape, Flow, Node, node, px};
 
 // A box with columns, as the runtime builds it: a set whose first child is the flow, with blocks `height` tall.
 fn multicol(count: u16, width: Option<f32>, blocks: &[f32]) -> Node {
@@ -149,4 +150,131 @@ fn nested_blocks_with_a_float_and_a_negative_margin_lay_out_in_linear_time() {
   };
   let [short, long] = [work(5), work(10)];
   assert!(long < short * 3, "{short} for 5 levels, {long} for 10");
+}
+
+#[test]
+fn new_columns_containment_breaks_and_containing_blocks_lay_out_again() {
+  // `lay_out` checks each layout against one without caches.
+  let mut tree = Tree::default();
+  for (count, height) in [(2, 40.), (4, 20.), (1, 80.)] {
+    lay_out(&mut tree, multicol(count, None, &[20.; 4]), 300.);
+    assert_eq!(place(&tree, 2)[3], height);
+  }
+  let mut tree = Tree::default();
+  for (axes, height) in [([None; 2], 40.), ([None, Some(5.)], 5.), ([None; 2], 40.)] {
+    let mut item = node().id(2usize).child(node().h(px(40.)));
+    item.style().contained = axes;
+    lay_out(&mut tree, item, 300.);
+    assert_eq!(place(&tree, 2)[3], height);
+  }
+  let mut tree = Tree::default();
+  for (breaks, height) in [(0, 20.), (Break::AVOID_INSIDE, 40.), (0, 20.)] {
+    let mut set = multicol(2, None, &[]);
+    let Child::Node(mut columns) = set.take_children().remove(0) else {
+      unreachable!()
+    };
+    let mut block = node().id(4usize).flex().flex_col();
+    block.style().breaks = breaks;
+    let rows = (0..2).map(|_| node().h(px(20.)).flex_shrink_0());
+    let flow = node().id(3usize).flex().flex_col().w_full();
+    columns.take_children();
+    let set = set.child(columns.child(flow.child(block.children(rows))));
+    lay_out(&mut tree, set, 300.);
+    assert_eq!(place(&tree, 2)[3], height);
+  }
+  // A box that shrinks to fit takes the room of its containing block: 100px, then 300px.
+  let mut tree = Tree::default();
+  for (contains, width) in [(1, 100.), (0, 300.), (1, 100.)] {
+    let words = (0..4).map(|_| node().w(px(90.)).h(px(10.)));
+    let mut item = node().id(3usize).absolute().flex().flex_wrap();
+    item.style().escape = Escape::ABSOLUTE;
+    let mut parent = node().id(2usize).w(px(100.)).h(px(10.));
+    parent.style().contains = contains;
+    let child = parent.child(item.children(words));
+    lay_out(&mut tree, node().id(1usize).child(child), 300.);
+    assert_eq!(place(&tree, 3)[2], width);
+  }
+}
+
+#[test]
+fn a_column_measures_its_items_at_their_limited_width() {
+  // The three words of 60px take three lines in 100px and two in 130px, and the item has a flex basis of 0.
+  let column = |limit: fn(Node) -> Node| {
+    let words = (0..3).map(|_| node().w(px(60.)).h(px(10.)));
+    let mut item = limit(node().id(2usize).flex().flex_wrap().flex_1());
+    item.style().flex_basis = px(0.).into();
+    let column = node()
+      .id(1usize)
+      .flex()
+      .flex_col()
+      .child(item.children(words));
+    laid_out(column, 1000.)
+  };
+  let sizes = |tree: &Tree| [place(tree, 1)[3], place(tree, 2)[2], place(tree, 2)[3]];
+  assert_eq!(
+    sizes(&column(|item| item.w_full().max_w(px(100.)))),
+    [30., 100., 30.]
+  );
+  assert_eq!(
+    sizes(&column(|item| item.w(px(50.)).min_w(px(130.)))),
+    [20., 130., 20.]
+  );
+  let boxed = column(|mut item| {
+    item.style().content_box = true;
+    item.style().padding.left = px(20.).into();
+    item.max_w(px(100.))
+  });
+  assert_eq!(sizes(&boxed), [30., 120., 30.]);
+}
+
+fn floats(count: usize) -> impl Iterator<Item = Node> {
+  (0..count).map(|_| {
+    let mut float = node().w(px(100.)).h(px(10.));
+    float.style().flow = Flow::LEFT;
+    float
+  })
+}
+
+#[test]
+fn boxes_that_fit_their_floats_take_the_limits_of_blocks_and_the_room() {
+  // CSS Sizing 3, 5.1: the contribution of a block to the content width of its parent is within its own limits.
+  let fit = |limit: fn(Node) -> Node, count| {
+    let mut inner = limit(node().id(3usize).flex().flex_col());
+    inner.style().flow = Flow::BLOCK;
+    let outer = node().id(2usize).flex().flex_col();
+    let row = node().id(1usize).flex().flex_row();
+    laid_out(row.child(outer.child(inner.children(floats(count)))), 1000.)
+  };
+  let tree = fit(|inner| inner.max_w(px(200.)), 4);
+  assert_eq!(place(&tree, 2), [0., 0., 200., 20.]);
+  let tree = fit(|inner| inner.min_w(px(300.)), 1);
+  assert_eq!(place(&tree, 2), [0., 0., 300., 10.]);
+  // CSS 2, 10.3.5: `min(max(min-content, room), max-content)`, so ten floats of 100px fill a room of 500px.
+  let item = node().id(2usize).flex().flex_col().children(floats(10));
+  let mut column = node().id(1usize).flex().flex_col().w(px(500.));
+  column.style().align_items = Some(crate::AlignItems::Center);
+  let tree = laid_out(column.child(item), 1000.);
+  assert_eq!(place(&tree, 2), [0., 0., 500., 20.]);
+}
+
+#[test]
+fn a_box_that_becomes_empty_in_place_collapses_the_margins_around_it() {
+  let mut tree = Tree::default();
+  let inner = |height: f32| block(4).h(px(height));
+  let section = block(2).mt(px(16.)).mb(px(16.)).child(inner(40.));
+  let page = block(1).child(block(5).h(px(10.))).child(section);
+  lay_out(&mut tree, page.child(block(3).h(px(10.))), 300.);
+  assert_eq!(place(&tree, 3)[1], 82.);
+  // The margins of 16px around the empty box are one margin, and they are two again around its height.
+  for (height, y) in [(0., 26.), (40., 82.)] {
+    tree.begin(1., 0);
+    tree.commit_root(
+      Child::Kept(0usize.into()),
+      crate::size(px(300.), px(600.)),
+      1.,
+    );
+    tree.patch_all([inner(height)], 1.);
+    relay(&mut tree, 300.);
+    assert_eq!(place(&tree, 3)[1], y);
+  }
 }

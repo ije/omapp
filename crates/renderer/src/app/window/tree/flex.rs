@@ -208,10 +208,13 @@ impl LayoutTree<'_> {
         let margin = own.margin.resolve_or_zero(Some(inner), calc);
         let size = super::adjust(own, Some(inner));
         let floor = sides(own, Some(inner)).height;
+        let [narrowest, widest] = [own.min_size.width, own.max_size.width]
+          .map(|limit| (limit.maybe_resolve(Some(inner), calc)).maybe_add(size.width));
         let item = (own.size.width.maybe_resolve(Some(inner), calc))
           .map_or(inner - margin.horizontal_axis_sum(), |item| {
             item + size.width
           })
+          .maybe_clamp(narrowest, widest)
           .max(0.);
         let [basis, height, least, most] = [
           own.flex_basis,

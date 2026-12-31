@@ -774,7 +774,7 @@
   node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec, each);
   delete globalThis.__omappNode;
   node.terminal(() => ({ Socket: netModule().api.Socket, stdin: childProcess().stdin }));
-  const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect));
+  const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect, internal.__omappWebStreams));
   const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each, () => compat().wire));
   let ioMade;
   const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, buffer: node.buffer, typeError: node.typeError, rangeError: node.rangeError, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, cryptoKey: internal.__omappNodeCrypto.keyData, importKey: internal.__omappNodeCrypto.importKey, inspect, codec }));
@@ -1633,8 +1633,9 @@
     close() {
       if (state(this).closing) return;
       const close = event();
-      this.emit('close', close);
+      notify(this, 'close', close);
       if (close.defaultPrevented) { quitting = false; return; }
+      if (this.isDestroyed()) return;
       states.get(this).closing = true;
       closeChildren(this);
       call('window', 'close', this.id);
@@ -1852,21 +1853,24 @@
   const switches = new Map(info.argv.slice(1).flatMap(arg => { const match = /^--([^=]+)(?:=(.*))?$/s.exec(arg); return match ? [[match[1], match[2] ?? '']] : []; }));
   let quitting = false, name = info.appName, locale;
   const locales = () => locale ??= __platformAvailable('app.getLocale') ? call('native.app.locale', null) : info.locale;
+  // As in Electron, an error of a listener does not stop the quit or the close.
+  const notify = (target, name, ...args) => { try { target.emit(name, ...args); } catch (error) { hooks.report(error); } };
   const willQuit = () => {
     const will = event();
-    app.emit('will-quit', will);
+    notify(app, 'will-quit', will);
     if (will.defaultPrevented) { quitting = false; return; }
-    app.emit('quit', event(), Number(process.exitCode ?? 0) | 0);
+    notify(app, 'quit', event(), Number(process.exitCode ?? 0) | 0);
     quitApp();
   };
   const quit = () => {
     if (quitting) return;
     const before = event();
-    app.emit('before-quit', before);
+    notify(app, 'before-quit', before);
     if (before.defaultPrevented) return;
     quitting = true;
+    // The last window that closes calls willQuit().
+    if (!windows.size) return willQuit();
     for (const win of windows.values()) win.close();
-    if (!windows.size) willQuit();
   };
   Object.assign(app, {
     whenReady: () => readyPromise, isReady: () => ready, quit,

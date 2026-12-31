@@ -86,9 +86,12 @@ fn words(id: usize, widths: &[f32]) -> Node {
 pub(super) fn lay_out(tree: &mut Tree, child: Node, width: f32) {
   let viewport = crate::size(px(width), px(600.));
   tree.begin(1., 0);
-  let root = tree
-    .commit_root(node().id(0usize).child(child).into(), viewport, 1.)
-    .unwrap();
+  tree.commit_root(node().id(0usize).child(child).into(), viewport, 1.);
+  relay(tree, width);
+}
+
+pub(super) fn relay(tree: &mut Tree, width: f32) {
+  let root = NodeId::from(tree.root.unwrap() as usize);
   let mut layout = layout_tree(tree, width);
   let space = taffy::Size {
     width: taffy::AvailableSpace::Definite(width),

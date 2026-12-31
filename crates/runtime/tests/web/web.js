@@ -180,6 +180,12 @@ globalThis.testStep = 'start';
   const first = await byob.read(new Uint16Array(2), { min: 2 });
   assert(Array.from(new Uint8Array(first.value.buffer)).join() === '1,2,3,4' && !first.done, 'BYOB minimum and alignment');
   assert((await byob.read(new Uint8Array(2))).done, 'BYOB EOF');
+  for (const stream of [new Blob(['ab']).stream(), new Blob([]).stream(), new Response('ab').body, new Request('https://x.test', { method: 'POST', body: '' }).body]) {
+    const reader = stream.getReader({ mode: 'byob' });
+    let text = '', result;
+    while (!(result = await reader.read(new Uint8Array(4))).done) text += new TextDecoder().decode(result.value);
+    assert((text === 'ab' || text === '') && result.value.length === 0, 'BYOB body EOF');
+  }
   const direct = new ReadableStream({ type: 'bytes', pull(c) { const request = c.byobRequest; request.view.set([8, 9]); request.respond(2); c.close(); } });
   const directReader = direct.getReader({ mode: 'byob' });
   assert((await directReader.read(new Uint8Array(8))).value.join() === '8,9', 'BYOB respond');

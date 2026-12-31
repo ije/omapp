@@ -351,7 +351,8 @@ const startPageDrag = (target, init) => {
   Object.assign(pageDrag, { store, allowed: store.effectAllowed });
   // As in Chrome, the pointer stream ends with `pointercancel` and the pointer leaves, so no `click` follows.
   dispatch(target, trusted(new PointerEvent('pointercancel', { ...init, bubbles: true, composed: true })));
-  press = null;
+  press = pointerCapture = null;
+  settleCapture(init);
   call('dom.active', []);
   hover(null, init, null, true);
 };

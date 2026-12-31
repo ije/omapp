@@ -755,7 +755,7 @@ impl Paragraph {
 
 pub(crate) fn same_shaping(a: &TextStyle, b: &TextStyle) -> bool {
   same!(a, b; font_family, font_features, font_size, line_height, font_weight, font_style, font_synthesis, font_size_adjust,
-        white_space, text_overflow, line_clamp, letter_spacing, word_spacing, text_indent, text_indent_percent, text_indent_rows, float, text_wrap, word_break, line_break)
+        white_space, text_overflow, line_clamp, letter_spacing, word_spacing, text_indent, text_indent_percent, text_indent_rows, float, text_wrap, word_break, line_break, lines_kept)
 }
 
 fn truncate_text(

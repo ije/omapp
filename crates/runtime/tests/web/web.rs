@@ -798,3 +798,79 @@ fn fetch_and_websockets_go_through_the_proxy_of_the_environment() {
   );
   assert!(!heads.contains("skipped"), "{heads}");
 }
+
+// Runs a script of main against a server that gives one raw reply to each connection. Gives the result and the heads
+// of the requests as Latin-1.
+fn raw_replies(replies: &'static [&'static [u8]], script: &str) -> (String, Vec<String>) {
+  use std::io::{Read, Write};
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let address = listener.local_addr().unwrap();
+  let (sender, heads) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    for reply in replies {
+      let (mut socket, _) = listener.accept().unwrap();
+      let mut head = Vec::new();
+      while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        socket.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+      }
+      let _ = sender.send(head.into_iter().map(char::from).collect());
+      socket.write_all(reply).unwrap();
+    }
+  });
+  let engine = JsContext::new(LightJs::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  engine
+    .eval(
+      &format!(
+        "globalThis.testResult = 'pending'; const base = 'http://{address}';
+        (async () => {{ {script} }})().then(value => testResult = String(value), error => testResult = String(error));"
+      ),
+      "test",
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(10);
+  loop {
+    engine.tick().unwrap();
+    let result = engine.eval("testResult", "test").unwrap();
+    if result != "pending" || Instant::now() > deadline {
+      return (result, heads.try_iter().collect());
+    }
+    std::thread::sleep(Duration::from_millis(1));
+  }
+}
+
+#[test]
+fn fetch_sends_latin1_header_values() {
+  let (result, heads) = raw_replies(
+    &[b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"],
+    "return (await fetch(base, { headers: { 'x-name': 'caf\\xe9' } })).text();",
+  );
+  assert_eq!(result, "ok");
+  assert!(heads[0].contains("x-name: caf\u{e9}\r\n"), "{heads:?}");
+}
+
+#[test]
+fn fetch_escapes_the_raw_bytes_of_a_location() {
+  let (result, _) = raw_replies(
+    &[
+      b"HTTP/1.1 302 Found\r\nLocation: /caf\xc3\xa9?\xe9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ],
+    "return (await fetch(base)).url.slice(base.length);",
+  );
+  assert_eq!(result, "/caf%C3%A9?%E9");
+}
+
+#[test]
+fn fetch_gives_the_reason_phrase_of_the_server() {
+  let (result, _) = raw_replies(
+    &[
+      b"HTTP/1.1 200 Fine\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      b"HTTP/1.1 299 Own\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ],
+    "const texts = []; for (let i = 0; i < 3; i++) texts.push((await fetch(base)).statusText); return texts;",
+  );
+  assert_eq!(result, "Fine,Own,OK");
+}

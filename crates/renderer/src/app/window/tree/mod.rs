@@ -1011,7 +1011,20 @@ impl Tree {
       return;
     };
     let inherited = self.slots[index as usize].inherited.clone();
+    let flows = |slot: &Slot| (slot.flow_state, slot.style.taffy.margin);
+    let old = flows(&self.slots[index as usize]);
     self.commit_node(node, &inherited, scale);
+    if flows(&self.slots[index as usize]) != old {
+      let mut parent = self.slots[index as usize].parent;
+      while parent != NONE {
+        let (.., state) = self.flows(parent);
+        if mem::replace(&mut self.slots[parent as usize].flow_state, state) == state {
+          break;
+        }
+        self.dirty(parent, true);
+        parent = self.slots[parent as usize].parent;
+      }
+    }
     self.unfar_all();
     changed(&mut self.slots, index as usize);
     // The layers nodes of the stacking contexts around paint the positioned boxes in the patch.
@@ -1251,7 +1264,10 @@ impl Tree {
           || (slot.style.grid.as_ref().map(Rc::as_ptr) != styled.grid.as_ref().map(Rc::as_ptr)
             && slot.style.grid != styled.grid)
           || slot.style.cell != styled.cell
-          || slot.style.turn != styled.turn);
+          || slot.style.turn != styled.turn
+          || slot.style.columns != styled.columns
+          || slot.style.breaks != styled.breaks
+          || slot.style.contained != styled.contained);
     let relaid = outer || !same_measure || relisted;
     if !same_measure {
       match measurement {
@@ -1283,6 +1299,8 @@ impl Tree {
     // Whether scroll containers take the absolute boxes in this box reads these styles.
     self.rescoped |= kept.is_some()
       && (slot.style.contains != styled.contains || slot.style.overflow != styled.overflow);
+    // The out-of-flow boxes in the box took the room of their old containing block.
+    let claims = slot.style.contains ^ styled.contains;
     slot.style = styled;
     slot.stretched = stretched;
     slot.volatile = hooks.as_ref().is_some_and(|hooks| hooks.volatile());
@@ -1318,6 +1336,29 @@ impl Tree {
       }
     }
     self.kids.truncate(start);
+    outer |= claims != 0
+      && (self.slots[index as usize].children.iter())
+        .any(|&kid| self.slots[usize::from(kid)].style.escape & claims != 0);
+    let (free, below, lively, state) = self.flows(index);
+    let slot = &mut self.slots[index as usize];
+    (slot.free, slot.reuse.below, slot.lively) = (free, below, lively);
+    if mem::replace(&mut slot.flow_state, state) != state {
+      outer = true;
+    }
+    set_rigid(&mut self.slots, index as usize);
+    let slot = &mut self.slots[index as usize];
+    if relaid || outer {
+      // A box that changed can be another box than a table cell now, and lays out again.
+      if outer && let Some(cold) = &mut slot.cold {
+        cold.lift = 0.;
+      }
+      self.dirty(index, outer);
+    }
+    NodeId::from(index as usize)
+  }
+
+  // `free`, `below`, `lively` and the flow state of a box, from its style and the boxes in it.
+  fn flows(&self, index: u32) -> ([bool; 2], bool, bool, u8) {
     let slot = &self.slots[index as usize];
     let row = matches!(
       slot.taffy().flex_direction,
@@ -1383,26 +1424,12 @@ impl Tree {
         || kid.flow_state & MAY_BE_EMPTY != 0
         || stand_in;
     }
-    let slot = &mut self.slots[index as usize];
-    (slot.free, slot.reuse.below, slot.lively) = (free, below, lively);
     let state = (slot.flow_state & (THROUGH | RIGID))
       | (u8::from(adjoining) * ADJOINING)
       | (u8::from(floats) * HAS_FLOATS)
       | (u8::from(may_be_empty) * MAY_BE_EMPTY)
       | (u8::from(rising) * RISING);
-    if mem::replace(&mut slot.flow_state, state) != state {
-      outer = true;
-    }
-    set_rigid(&mut self.slots, index as usize);
-    let slot = &mut self.slots[index as usize];
-    if relaid || outer {
-      // A box that changed can be another box than a table cell now, and lays out again.
-      if outer && let Some(cold) = &mut slot.cold {
-        cold.lift = 0.;
-      }
-      self.dirty(index, outer);
-    }
-    NodeId::from(index as usize)
+    (free, below, lively, state)
   }
 
   fn refine(&mut self, inherited: &Rc<TextStyle>, own: &crate::TextOverrides) -> Rc<TextStyle> {

@@ -125,12 +125,12 @@ impl Module {
       }
       let asynchronous = if self.asynchronous == 2 { "async " } else { "" };
       let body = format!(
-        "{asynchronous}function*($out,$omappBind{params}){{'use strict';$omappBind($out,{{{exports}}});yield;\n{code}\n}}"
+        "{asynchronous}function*($omappOut,$omappBind{params}){{'use strict';$omappBind($omappOut,{{{exports}}});yield;\n{code}\n}}"
       );
       if self.linked {
         body
       } else {
-        format!("function($scope){{with($scope){{return({body})}}}}")
+        format!("function($omappScope){{with($omappScope){{return({body})}}}}")
       }
     };
     for key in ["code", "exports", "map"] {
@@ -312,7 +312,20 @@ pub(super) struct TopLevelAwait(pub(super) u8, pub(super) Option<u32>);
 impl<'a> Visit<'a> for TopLevelAwait {
   fn visit_function(&mut self, _: &Function<'a>, _: oxc_semantic::ScopeFlags) {}
   fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
-  fn visit_class(&mut self, _: &Class<'a>) {}
+  // The base and the computed keys of a class run in the scope around it.
+  fn visit_class(&mut self, class: &Class<'a>) {
+    if let Some(heritage) = &class.heritage {
+      self.visit_expression(&heritage.expression);
+    }
+    for key in class
+      .body
+      .body
+      .iter()
+      .filter_map(ClassElement::property_key)
+    {
+      self.visit_property_key(key);
+    }
+  }
   fn visit_await_expression(&mut self, expression: &AwaitExpression<'a>) {
     self.0 = self.0.max(1);
     walk::walk_await_expression(self, expression);
@@ -340,7 +353,19 @@ pub(super) struct Awaits<'a>(pub(super) AstBuilder<'a>);
 impl<'a> VisitMut<'a> for Awaits<'a> {
   fn visit_function(&mut self, _: &mut Function<'a>, _: oxc_semantic::ScopeFlags) {}
   fn visit_arrow_function_expression(&mut self, _: &mut ArrowFunctionExpression<'a>) {}
-  fn visit_class(&mut self, _: &mut Class<'a>) {}
+  fn visit_class(&mut self, class: &mut Class<'a>) {
+    if let Some(heritage) = &mut class.heritage {
+      self.visit_expression(&mut heritage.expression);
+    }
+    for element in &mut class.body.body {
+      match element {
+        ClassElement::MethodDefinition(method) => self.visit_property_key(&mut method.key),
+        ClassElement::PropertyDefinition(property) => self.visit_property_key(&mut property.key),
+        ClassElement::AccessorProperty(property) => self.visit_property_key(&mut property.key),
+        _ => {}
+      }
+    }
+  }
   fn visit_expression(&mut self, expression: &mut Expression<'a>) {
     if let Expression::AwaitExpression(node) = expression {
       let argument = node.argument.take_in(&self.0);
