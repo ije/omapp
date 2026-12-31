@@ -595,10 +595,9 @@ impl Document {
         result.push_str(&node.tag);
         let replaced = svg.map(|attrs| attrs(id));
         for (key, value) in &node.attrs {
-          if replaced
-            .as_ref()
-            .is_some_and(|replaced| key == "style" || replaced.iter().any(|(name, _)| name == key))
-          {
+          if replaced.as_ref().is_some_and(|replaced| {
+            key == "style" || !xml_attribute(key) || replaced.iter().any(|(name, _)| name == key)
+          }) {
             continue;
           }
           result.push(' ');
@@ -669,6 +668,18 @@ impl Document {
     }
     result
   }
+}
+
+/// Whether the XML source of an SVG can have an attribute of this name. HTML also takes names like `@click`, and
+/// prefixes that nothing declares.
+pub(crate) fn xml_attribute(name: &str) -> bool {
+  let local = match name.split_once(':') {
+    Some(("xml" | "xlink" | "xmlns", local)) => local,
+    Some(_) => return false,
+    None => name,
+  };
+  local.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    && (local.bytes()).all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
 }
 
 pub fn escape(value: &str) -> std::borrow::Cow<'_, str> {

@@ -1,6 +1,7 @@
 use super::{Hyphen, Line, LineBreak, TextWrap, WordBreak};
 use crate::{Pixels, px};
 use std::ops::Range;
+use unicode_segmentation::GraphemeCursor;
 
 /// `text-indent`: the room before the first row of the text, and before the other rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
@@ -132,6 +133,18 @@ impl Banded<'_> {
   }
 }
 
+/// Whether the glyph `at` is the first of its grapheme cluster. A vowel sign can come before its letter.
+fn starts_cluster(text: &str, glyphs: &[super::Glyph], at: usize) -> bool {
+  let [a, b] = [at - 1, at].map(|at| glyphs[at].index as usize);
+  let (from, to) = (a.min(b), a.max(b));
+  let bytes = text.as_bytes();
+  if from < to && bytes[to - 1].is_ascii() && bytes.get(to).is_some_and(u8::is_ascii) {
+    return true;
+  }
+  let mut cursor = GraphemeCursor::new(from, text.len(), true);
+  matches!(cursor.next_boundary(text, 0), Ok(Some(end)) if end <= to)
+}
+
 /// Like `breaks`, with rows that get shorter beside floats and move below them when no word fits.
 pub(crate) fn breaks_beside(
   line: &Line,
@@ -190,7 +203,6 @@ pub(crate) fn breaks_beside(
         continue;
       }
       let joined = !nowrap.is_empty() && held(index) && held(previous_index);
-      previous_index = index;
       let class = line_class(ch);
       let mut mark = None;
       if !hyphens.is_empty() {
@@ -213,11 +225,13 @@ pub(crate) fn breaks_beside(
         }
       } else if started
             && ch != ' '
+            && at > row_glyph
             && !joined
             // A zero width joiner holds the characters on both sides together.
             && !text[..index].ends_with('\u{200d}')
             && (previous == ' '
                 || wrapping.word_break == WordBreak::BreakAll
+                    && starts_cluster(text, glyphs, at as usize)
                 || class != CM
                     && can_break(
                         before_previous,
@@ -270,17 +284,26 @@ pub(crate) fn breaks_beside(
           .max_lines
           .is_none_or(|max| rows.len() < max.saturating_sub(1))
         {
-          end = Some(chance.take().unwrap_or((at, glyph.x)));
+          // A letter stays with its marks, also where they don't fit the row.
+          end = chance.take().or_else(|| {
+            let start = (row_glyph as usize + 1..=at as usize)
+              .rev()
+              .find(|&at| starts_cluster(text, glyphs, at))?;
+            Some((start as u32, glyphs[start].x))
+          });
         } else {
           next = glyphs.len();
         }
       }
-      if class != CM {
-        (before_previous, previous) = (previous, ch);
-      }
       if end.is_none() {
+        previous_index = index;
+        if class != CM {
+          (before_previous, previous) = (previous, ch);
+        }
         continue;
       }
+      // The glyph that ended the row goes through the loop again, as it can be too wide for the next one too.
+      next = at as usize;
     }
     let stop = end.map_or(glyphs.len(), |(at, _)| at as usize);
     let measured = banded.as_deref().is_some_and(|b| b.height.is_some());
@@ -784,6 +807,68 @@ mod tests {
     assert!(rows.is_empty());
     assert_eq!(banded.rows, [[0., 20., 15.]]);
     assert_eq!(banded.y, 25.);
+  }
+
+  #[test]
+  fn a_word_that_wraps_at_its_last_glyph_moves_below_a_float() {
+    // Only the second row is beside the float, and the word fits neither the first row nor the room beside it.
+    let mut banded = Banded {
+      floats: &[[10., 35., 50., 0.]],
+      clearance: &[],
+      height: None,
+      offset: 0,
+      carry: [0.; 2],
+      line: 10.,
+      y: 0.,
+      rows: Vec::new(),
+    };
+    let text = "abc ddddddd ef";
+    let rows = breaks_beside(
+      &line(text),
+      text,
+      &wrapping(100., TextWrap::Wrap),
+      &[],
+      &[],
+      Some(&mut banded),
+    );
+    assert_eq!(rows, [4]);
+    assert_eq!(banded.rows, [[0., 0., 0.], [0., 0., 35.]]);
+  }
+
+  #[test]
+  fn letters_keep_their_vowel_signs_in_broken_words() {
+    let text = "\u{915}\u{93e}\u{915}\u{93e}\u{915}\u{93e}";
+    let mut sign_after = line(text);
+    sign_after.width = px(60.);
+    // A sign that draws before its letter comes first.
+    let text = "\u{915}\u{93f}\u{915}\u{93f}\u{915}\u{93f}";
+    let mut sign_before = line(text);
+    sign_before.width = px(60.);
+    for pair in sign_before.glyphs.as_chunks_mut::<2>().0 {
+      let [a, b] = pair;
+      std::mem::swap(&mut a.index, &mut b.index);
+    }
+    // Two glyphs of one cluster can have the same index.
+    let mut joined = line(text);
+    joined.width = px(60.);
+    for pair in joined.glyphs.as_chunks_mut::<2>().0 {
+      pair[1].index = pair[0].index;
+    }
+    for line in [sign_after, sign_before, joined] {
+      for word_break in [
+        WordBreak::BreakAll,
+        WordBreak::Anywhere,
+        WordBreak::BreakWord,
+      ] {
+        for (width, rows) in [(30., &[2, 4][..]), (50., &[4]), (10., &[2, 4])] {
+          let wrapping = Wrapping {
+            word_break,
+            ..wrapping(width, TextWrap::Wrap)
+          };
+          assert_eq!(breaks(&line, text, &wrapping, &[]), rows, "{width}");
+        }
+      }
+    }
   }
 
   #[test]

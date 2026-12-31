@@ -410,3 +410,54 @@ fn the_disk_cache_is_written_at_a_flush_without_dead_modules() {
     "{after}"
   );
 }
+
+#[test]
+fn the_disk_cache_follows_the_folder_of_the_main_entry() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  for folder in ["node_modules", "src", "page"] {
+    fs::create_dir(root.join(folder)).unwrap();
+  }
+  for (name, source) in [
+    ("package.json", r#"{"name":"app"}"#),
+    (
+      "main.js",
+      "console.log(import.meta.resolve('./page/index.html'));",
+    ),
+    (
+      "src/main.js",
+      "console.log(import.meta.resolve('../page/index.html'));",
+    ),
+    (
+      "page/index.html",
+      "<script type=module src=page.js></script>",
+    ),
+    (
+      "page/page.js",
+      "import logo from './logo.png'; console.log(logo);",
+    ),
+    ("page/logo.png", "png"),
+  ] {
+    fs::write(root.join(name), source).unwrap();
+  }
+  for entry in ["main.js", "src/main.js"] {
+    let files = compile(
+      &root.join(entry),
+      Realm::Main,
+      None,
+      Rc::default(),
+      true,
+      Some(Rc::new(Cache::persistent())),
+    )
+    .unwrap();
+    let assets: Value = serde_json::from_str(&files["assets.json"]).unwrap();
+    let url = format!(
+      "app:///{}",
+      assets.as_object().unwrap().keys().next().unwrap()
+    );
+    assert!(
+      files.values().any(|text| text.contains(&url)),
+      "{entry}: {url} in {files:?}"
+    );
+  }
+}

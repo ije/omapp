@@ -1582,6 +1582,21 @@ fn script_animations_do_not_keep_removed_elements() {
 }
 
 #[test]
+fn long_animations_wait_with_one_timer() {
+  checked_page(
+    "<body><div id=a></div></body>",
+    r#"
+        const start = setTimeout, delays = [];
+        globalThis.setTimeout = (fn, delay, ...args) => (delays.push(delay ?? 0), start(fn, delay, ...args));
+        document.getElementById('a').animate({ opacity: [0, 1] }, { duration: 3000, iterations: 1e6 });
+        __omappAnimationFrame();
+        globalThis.setTimeout = start;
+        check('delays: ' + delays, () => delays.some(delay => delay > 1e6) && delays.every(delay => delay <= 2147483647));
+        "#,
+  );
+}
+
+#[test]
 fn view_transitions_skip_when_the_window_hides() {
   let (_, engine) = css_page("<body><p>x</p></body>");
   engine

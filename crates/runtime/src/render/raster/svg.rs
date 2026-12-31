@@ -368,6 +368,23 @@ pub(crate) fn placement(
   ))
 }
 
+/// Whether an SVG file has a width or a height of its own.
+pub(crate) fn has_size(path: &std::path::Path) -> bool {
+  (super::image::read(path).ok())
+    .and_then(|bytes| String::from_utf8(bytes).ok())
+    .is_some_and(|text| {
+      let options = usvg::roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+      };
+      usvg::roxmltree::Document::parse_with_options(&text, options).is_ok_and(|file| {
+        ["width", "height"].iter().any(|side| {
+          (file.root_element().attribute(*side)).is_some_and(|value| !value.contains('%'))
+        })
+      })
+    })
+}
+
 /// The size of an SVG raster for a wanted size. A side can reach 8192 pixels, which all GPUs take, but the raster
 /// holds no more pixels than a square of `RASTER_MAX`.
 pub(crate) fn raster_size(size: [f32; 2]) -> [u32; 2] {

@@ -590,7 +590,8 @@ impl Book {
   ) -> Line {
     let string = CFMutableAttributedString::new(None, 0).expect("CFAttributedStringCreateMutable");
     let (mut rest, mut nudge) = (text, false);
-    // Instances share a PostScript name, so runs map back to their span font by pointer.
+    // Instances share a PostScript name, so runs map back to the fonts of their span by pointer. Spans can share
+    // a pointer too, like a face and its synthetic bold, so the place of the run tells the span.
     let mut own = Vec::with_capacity(spans.len());
     let mut scratch = mem::take(&mut self.scratch);
     for span in spans {
@@ -620,7 +621,7 @@ impl Book {
         span.size.0
       };
       let font = self.sized(span.font, size);
-      own.push((CFRetained::as_ptr(&font).as_ptr() as usize, span.font));
+      let mut fonts = [(CFRetained::as_ptr(&font).as_ptr() as usize, span.font); 2];
       // SAFETY: the range is inside the string, and the value is a font.
       unsafe {
         CFMutableAttributedString::set_attribute(
@@ -632,7 +633,7 @@ impl Book {
       };
       if let Some(system) = self.system_font(span.font, piece) {
         let font = self.sized(system, size);
-        own.push((CFRetained::as_ptr(&font).as_ptr() as usize, system));
+        fonts[1] = (CFRetained::as_ptr(&font).as_ptr() as usize, system);
         let (mut at, mut on) = (start, false);
         for ch in piece.chars() {
           let units = ch.len_utf16() as CFIndex;
@@ -651,6 +652,7 @@ impl Book {
           at += units;
         }
       }
+      own.push((start + units, fonts));
       if self.faces[span.font as usize].unkerned {
         // SAFETY: the range is inside the string, and the value is a number.
         unsafe {
@@ -690,7 +692,11 @@ impl Book {
         self.natives.clear();
       }
       let key = CFRetained::as_ptr(&font).as_ptr() as usize;
-      let id = match own.iter().find(|(pointer, _)| *pointer == key) {
+      // SAFETY: plain CoreText query.
+      let from = unsafe { run.string_range() }.location;
+      let place = own.partition_point(|&(end, _)| end <= from);
+      let fonts = own.get(place).map_or(&[][..], |(_, fonts)| fonts);
+      let id = match fonts.iter().find(|(pointer, _)| *pointer == key) {
         Some(&(_, id)) => id,
         None => match self.natives.get(&key) {
           Some(&(_, id)) => id,
@@ -965,6 +971,48 @@ mod tests {
       assert!(same(&line, &whole), "{sample}");
     }
     assert!(text.0.borrow().words.count > 0);
+  }
+
+  // At the size of the base faces, 16px, CoreText gives a face and its synthetic bold one font object.
+  #[test]
+  fn synthetic_faces_keep_their_spans_at_every_size() {
+    for size in [16., 13.] {
+      for flip in [false, true] {
+        let text = TextSystem::default();
+        let face = |weight| {
+          text
+            .font(&Font {
+              weight,
+              ..Font::new("Herculanum")
+            })
+            .unwrap()
+        };
+        let (mut first, mut last) = (face(400.), face(700.));
+        assert_ne!(first, last);
+        if flip {
+          (first, last) = (last, first);
+        }
+        let span = |len, font| Span {
+          len,
+          font,
+          size: px(size),
+          letter_spacing: px(0.),
+          word_spacing: px(0.),
+          inset: [px(0.); 2],
+          nowrap: false,
+        };
+        let sample = "plain link some heavy words";
+        let spans = [span(6, first), span(5, first), span(16, last)];
+        let line = text
+          .0
+          .borrow_mut()
+          .shape_whole(sample, px(size), &spans, None);
+        for glyph in &line.glyphs {
+          let wanted = if glyph.index < 11 { first } else { last };
+          assert_eq!(glyph.font, wanted, "{size}px at {}", glyph.index);
+        }
+      }
+    }
   }
 
   #[test]

@@ -766,7 +766,7 @@ pub(crate) fn background_painters(
               let [nx, ny] = [group(0, tile_width), group(1, tile_height)];
               let cell = [tile_width * nx, tile_height * ny]
                 .map(|extent| (extent * scale).ceil().clamp(1., limit) as u32);
-              let source = Inputs::new(name.clone(), [nx, ny]);
+              let source = Inputs::new(name.clone(), [nx, ny, f32::from(u8::from(pixelated))]);
               (
                 [tile_width, tile_height],
                 [x + area[0], y + area[1]],
@@ -841,7 +841,10 @@ pub(crate) fn background_painters(
               .filter(|_| animated)
               .map_or(0., |(bitmap, _)| f32::from_bits(bitmap.id as u32));
             let source = match animated {
-              true => Inputs::new(name.clone(), [nx, ny, frame]),
+              true => Inputs::new(
+                name.clone(),
+                [nx, ny, f32::from(u8::from(pixelated)), frame],
+              ),
               false => source,
             };
             if let Some((bitmap, tree)) = bitmap
@@ -852,7 +855,8 @@ pub(crate) fn background_painters(
               let group = (nx * ny > 1.).then(|| {
                 use std::hash::{Hash, Hasher};
                 let [cx, cy] = cell.map(|side| side as f32);
-                let numbers = [nx, ny, cx, cy, tile_width, tile_height, scale];
+                let hard = f32::from(u8::from(pixelated));
+                let numbers = [nx, ny, cx, cy, tile_width, tile_height, scale, hard];
                 let mut hasher = std::hash::DefaultHasher::new();
                 Inputs::new(name.clone(), numbers).hash(&mut hasher);
                 let inputs = Inputs::new(name.clone(), numbers.into_iter().chain([frame]));
@@ -892,6 +896,10 @@ pub(crate) fn background_painters(
                   {
                     Some((mut tile, mut pixels)) => {
                       use tiny_skia as skia;
+                      let filter = match pixelated {
+                        true => skia::FilterQuality::Nearest,
+                        false => skia::FilterQuality::Bilinear,
+                      };
                       // Scale a bitmap to its tile first, with clamped edges, so repeats don't
                       // blend the opposite edges into each other.
                       if [tile.width(), tile.height()] != raster
@@ -905,7 +913,7 @@ pub(crate) fn background_painters(
                             shader: skia::Pattern::new(
                               tile.as_ref(),
                               skia::SpreadMode::Pad,
-                              skia::FilterQuality::Bilinear,
+                              filter,
                               1.,
                               skia::Transform::from_scale(
                                 raster[0] as f32 / tile.width() as f32,
@@ -927,7 +935,7 @@ pub(crate) fn background_painters(
                             shader: skia::Pattern::new(
                               tile.as_ref(),
                               skia::SpreadMode::Repeat,
-                              skia::FilterQuality::Bilinear,
+                              filter,
                               1.,
                               skia::Transform::from_scale(
                                 w / nx / tile.width() as f32,
@@ -1374,38 +1382,50 @@ pub(crate) fn border_image(
           .then_some(axes)
       });
       let limit = super::super::raster::RASTER_MAX;
-      // An SVG draws each part at the size of its tiles, into one image of three rows and columns, so it stays
-      // sharp at every scale. Other images draw their slices from their own pixels.
-      let cell =
-        |part: &Part, axis: usize| (part[axis].1.3 * scale).ceil().clamp(1., limit as f32) as u32;
+      // One image of three rows and columns has all parts. An SVG draws each part at the size of its tiles, so it
+      // stays sharp at every scale. A bitmap does so for tiles that repeat, and the GPU stretches its other slices.
+      let bitmap = matches!(&*held, Some((_, None)));
+      let mut cells = [[0u32; 2]; 9];
       let grid = [0, 1].map(|axis| {
-        let mut lines = [0u32; 4];
-        for index in 0..3 {
-          let size = (0..3)
-            .filter_map(|other| {
-              let at = if axis == 0 {
-                other * 3 + index
-              } else {
-                index * 3 + other
-              };
-              parts[at].as_ref().map(|part| cell(part, axis))
-            })
-            .max()
-            .unwrap_or(0);
-          lines[index + 1] = (lines[index] + size).min(limit);
+        let line = |index: usize| if axis == 0 { index % 3 } else { index / 3 };
+        let mut sizes = [0; 3];
+        // The middle gets the room that the corners leave.
+        for at in [0, 2, 1] {
+          let room = match at {
+            1 => limit - sizes[0] - sizes[2],
+            _ => limit / 3,
+          };
+          for (index, part) in parts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| line(*index) == at)
+          {
+            let Some(part) = part else { continue };
+            let ([s0, s1, t0, t1], (.., count, tile)) = part[axis];
+            let mut size = (tile * scale).ceil();
+            if bitmap && count == 1 && tile == t1 - t0 {
+              size = size.min((s1 - s0).round());
+            }
+            cells[index][axis] = size.clamp(1., room as f32) as u32;
+            sizes[at] = sizes[at].max(cells[index][axis]);
+          }
         }
-        lines
-      });
-      // A missing part has cells of 0, as a part has at least 1.
-      let cells = parts.iter().flat_map(|part| {
-        [0, 1].map(|axis| part.as_ref().map_or(0., |part| cell(part, axis) as f32))
+        [0, sizes[0], sizes[0] + sizes[1], sizes.iter().sum()]
       });
       let frame = (held.as_ref())
         .filter(|_| animated)
         .map_or(0., |(bitmap, _)| f32::from_bits(bitmap.id as u32));
       let inputs = match &gradient {
         Some(_) => Inputs::new(text.clone(), sized([w, h], &units).chain([scale])),
-        None => Inputs::new(text.clone(), cells.chain([scale, frame])),
+        None => {
+          let cells = cells.as_flattened().iter().map(|&side| side as f32);
+          Inputs::new(
+            text.clone(),
+            cells
+              .chain(slice)
+              .chain([frame, f32::from(u8::from(pixelated))]),
+          )
+        }
       };
       if dom
         .rasters
@@ -1437,7 +1457,7 @@ pub(crate) fn border_image(
             let mut pixels = tiny_skia::Pixmap::new(grid[0][3].max(1), grid[1][3].max(1))?;
             for (index, part) in parts.iter().enumerate() {
               let Some(part) = part else { continue };
-              let [cw, ch] = [cell(part, 0), cell(part, 1)];
+              let [cw, ch] = cells[index];
               let ([s0, s1, ..], _) = part[0];
               let ([t0, t1, ..], _) = part[1];
               let tile = match (&bitmap, tree) {
@@ -1547,7 +1567,12 @@ pub(crate) fn border_image(
           let [x0, y0] = [grid[0][index % 3], grid[1][index / 3]].map(|at| at as f32);
           let size = [image.size().width, image.size().height].map(|side| side as f32);
           (
-            [x0, x0 + cell(part, 0) as f32, y0, y0 + cell(part, 1) as f32],
+            [
+              x0,
+              x0 + cells[index][0] as f32,
+              y0,
+              y0 + cells[index][1] as f32,
+            ],
             size,
           )
         } else {

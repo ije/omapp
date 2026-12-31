@@ -278,3 +278,38 @@ fn a_box_that_becomes_empty_in_place_collapses_the_margins_around_it() {
     assert_eq!(place(&tree, 3)[1], y);
   }
 }
+
+#[test]
+fn escaped_boxes_inside_escaped_boxes_take_their_place_from_the_outer_ones() {
+  // A transformed box holds a static wrapper at 5,5, an absolute box at 50,60 in it, and a fixed box at 10,10 in that.
+  // Kept boxes give the slots another order for each `pad`.
+  for pad in 0..16usize {
+    let fixed = || {
+      let mut fixed = node().id(4usize).absolute().left(px(10.)).top(px(10.));
+      (fixed.style().escape, fixed.style().placed) = (Escape::FIXED, 3);
+      fixed.w(px(10.)).h(px(10.))
+    };
+    let mut tree = Tree::default();
+    let early = node().children((10..10 + pad).map(|id| node().id(id)));
+    let early = match pad % 2 {
+      0 => early,
+      _ => early.child(node().id(3usize)),
+    };
+    lay_out(&mut tree, early, 300.);
+    let mut popover = node().id(3usize).absolute().left(px(50.)).top(px(60.));
+    (popover.style().escape, popover.style().placed) = (Escape::ABSOLUTE, 3);
+    popover.style().contains = Escape::ABSOLUTE;
+    let wrapper = node().id(2usize).ml(px(5.)).w(px(100.)).h(px(100.));
+    let mut outer = node().id(1usize).flex().w(px(200.)).h(px(200.));
+    outer.style().contains = Escape::ABSOLUTE | Escape::FIXED;
+    let popover = popover.w(px(20.)).h(px(20.)).child(fixed());
+    lay_out(&mut tree, outer.child(wrapper.child(popover)), 300.);
+    tree.contain(crate::size(px(300.), px(600.)), 1.);
+    let places = [3, 4].map(|id| place(&tree, id)[..2].to_vec());
+    assert_eq!(
+      places,
+      [[45., 60.], [-40., -50.]],
+      "with {pad} boxes before"
+    );
+  }
+}

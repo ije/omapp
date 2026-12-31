@@ -3578,6 +3578,7 @@ dependencies = [
  "swash",
  "taffy",
  "unicode-bidi",
+ "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
  "wayland-cursor",

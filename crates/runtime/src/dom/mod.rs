@@ -8,6 +8,7 @@ pub(crate) mod text;
 pub(crate) mod tree;
 mod walk;
 
+pub(crate) use document::xml_attribute;
 pub use document::{Document, Node, escape};
 pub use geometry::Geometry;
 pub use interaction::Interaction;

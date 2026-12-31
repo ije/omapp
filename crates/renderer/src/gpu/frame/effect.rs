@@ -249,7 +249,8 @@ impl RenderFrame {
     // A backdrop with no blur and no color change draws its backdrop again as it is.
     if let Some(backdrop) = &effect.backdrop
       && (backdrop.blur > 0.25 || backdrop.color_matrix.is_some())
-      && let Some(region) = self.region(backdrop.bounds, visible)
+      && let transform = effect.transform.unwrap_or(IDENTITY)
+      && let Some(region) = self.region(transform_bounds(&transform, backdrop.bounds), visible)
     {
       let copy = self.acquire(region, 1);
       self.commands.push(Command::Copy {
@@ -258,12 +259,14 @@ impl RenderFrame {
         region,
       });
       let (src, sigma) = if backdrop.blur > 0.25 {
-        self.blur(copy, region, backdrop.blur, true, true, false)
+        let sigma = backdrop.blur * scale_of(&transform);
+        self.blur(copy, region, sigma, true, true, false)
       } else {
         (copy, 0.)
       };
       let mut composite = base;
       composite.flags = COMPOSITE_BACKDROP | COMPOSITE_CLIP;
+      composite.transform = transform;
       composite.opacity = effect.opacity;
       composite.bounds = backdrop.bounds.to_array();
       composite.clip = composite.bounds;
@@ -274,7 +277,13 @@ impl RenderFrame {
       composite.shadow = region.map(|value| value as f32);
       composite.source_rect = self.rect(src);
       matrix(&backdrop.color_matrix, &mut composite);
-      self.composite(target, src, None, None, composite);
+      let mask = effect.mask.as_ref().map(|(tile, bounds)| {
+        composite.flags |= COMPOSITE_MASK;
+        composite.mask_rect = bounds.to_array();
+        composite.mask_tile = tile.rect.map(|value| value as f32).to_array();
+        Mask::Page(tile.page)
+      });
+      self.composite(target, src, mask, None, composite);
       self.release(src);
     }
 

@@ -2245,3 +2245,29 @@ fn ranges_measure_the_text_under_an_ellipsis() {
     )],
   );
 }
+
+// The places are those of Chrome: a line that wraps is a line for the keys, and Down goes back to the wanted column.
+#[test]
+#[ignore = "requires the macOS window server"]
+fn textarea_keys_move_by_the_lines_on_screen() {
+  run_hidden_with_hooks(
+    r#"
+        const keys = (at, ...list) => run(`(() => { t.setSelectionRange(${at}, ${at}); return ${JSON.stringify(list)}.map(key => { __omappDispatch('keydown', [], { key: key.replace('Cmd', ''), metaKey: key.startsWith('Cmd') }); return t.selectionEnd; }).join(); })()`);
+        const same = async (name, value, wanted) => { if (await value !== wanted) fail(name + ': ' + await value); };
+        await load('index.html');
+        await run('t.focus()');
+        await same('down', keys(2, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown'), '7,12,16,16');
+        await same('up', keys(12, 'ArrowUp', 'ArrowUp', 'ArrowUp'), '7,2,0');
+        await same('edges', keys(7, 'CmdArrowLeft', 'CmdArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp'), '5,5,10,5,0');
+        await same('right edge', keys(7, 'CmdArrowRight'), '10');
+        await run("t.value = 'aaaa \u{1F600}\u{1F600}\u{1F600}'");
+        await draw();
+        const [place] = (await keys(1, 'ArrowDown')).split(',').map(Number);
+        if (place !== 5 && place !== 7) fail('surrogates: ' + place);
+    "#,
+    &[(
+      "index.html",
+      "<body style='margin:0'><textarea id=t style='font:20px/60px Menlo;width:5ch;height:400px;padding:0;border:0'>aaaa bbbb cccc\nd</textarea></body>",
+    )],
+  );
+}

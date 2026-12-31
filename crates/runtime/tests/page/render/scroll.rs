@@ -999,6 +999,35 @@ fn hits_follow_clips_in_transforms_and_containment_like_chrome() {
   );
 }
 
+// Like Chrome, a box at `scale(0)` has no size and takes no pointer, also while an animation holds it there.
+#[test]
+#[ignore = "requires the macOS window server"]
+fn boxes_that_an_animation_scales_to_nothing_take_no_pointer() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        await draw(2);
+        for (const id of ['before', 'after']) {
+          const got = await run(`(() => {
+            const box = document.getElementById('${id}'), at = id => (e => e.id || e.localName)(document.elementFromPoint(...id));
+            const { x, y, width, height } = box.getBoundingClientRect();
+            const inner = box.firstChild.getBoundingClientRect();
+            return [x, y, width, height, inner.width, at([box.offsetLeft + 20, 20])].join();
+          })()`);
+          const want = (id === 'before' ? 50 : 250) + ',50,0,0,0,html';
+          if (got !== want) fail(id + ': ' + got + ' instead of ' + want);
+        }
+        "#,
+    &[(
+      "page.html",
+      "<style>@keyframes in{from{transform:scale(0)}}@keyframes out{to{transform:scale(0)}}\
+             div{position:absolute;top:0;width:100px;height:100px;cursor:pointer}b{display:block;height:100px}</style>\
+             <body style='margin:0'><div id=before style='left:0;animation:in 1s 1000s both'><b></b></div>\
+             <div id=after style='left:200px;animation:out 1s -2s both'><b></b></div></body>",
+    )],
+  );
+}
+
 // Hit tests keep the bounds of the boxes through scrolls. Debug builds also compare them with new bounds.
 #[test]
 #[ignore = "requires the macOS window server"]

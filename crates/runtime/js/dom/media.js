@@ -362,11 +362,17 @@ class HTMLMediaElement extends HTMLElement {
   }
   set playbackRate(value) {
     value = +value;
-    if (!(value >= 0.0625 && value <= 16))
+    if (value !== 0 && !(value >= 0.0625 && value <= 16))
       throw new DOMException('The playback rate is not supported', 'NotSupportedError');
     if (value === this.playbackRate) return;
+    const held = this.playbackRate === 0;
     this._rate = value;
-    control(this, SPEED, value);
+    if (value) control(this, SPEED, value);
+    // At rate 0 the player pauses, and the element does not.
+    if (!this.paused && held !== (value === 0)) {
+      control(this, value ? PLAY : PAUSE);
+      if (this._tracks) this._march();
+    }
     this._fire('ratechange');
   }
   get defaultPlaybackRate() {
@@ -523,7 +529,7 @@ class HTMLMediaElement extends HTMLElement {
       this._cueText = text;
       op(7, this._id, text, text ? 0 : 1);
     }
-    if (!this.paused && next < Infinity)
+    if (!this.paused && this.playbackRate && next < Infinity)
       this._cueTimer = setTimeout(() => this._march(), ((next - time) / this.playbackRate) * 1000);
   }
   load() {
@@ -539,7 +545,7 @@ class HTMLMediaElement extends HTMLElement {
       this._paused = false;
       this._connected = this.isConnected;
       playing.add(this);
-      control(this, PLAY);
+      if (this.playbackRate) control(this, PLAY);
       this._fire('play');
       this._fire(this._ready > 2 ? 'playing' : 'waiting');
       if (this._tracks) this._march();
@@ -709,12 +715,12 @@ class HTMLMediaElement extends HTMLElement {
         if (this._stream) this._watch();
         if (this.volume !== 1) control(this, VOLUME, this.volume);
         if (this.muted) control(this, MUTED, 1);
-        if (this.playbackRate !== 1) control(this, SPEED, this.playbackRate);
+        if (this.playbackRate && this.playbackRate !== 1) control(this, SPEED, this.playbackRate);
         if (!this.preservesPitch) control(this, PITCH, 0);
         if (this.loop) control(this, LOOP, 1);
         if (this._due !== undefined) control(this, START, (this._due - performance.now()) / 1000);
         if (this.autoplay && this.paused) this.play().catch(() => {});
-        else if (!this.paused) control(this, PLAY);
+        else if (!this.paused && this.playbackRate) control(this, PLAY);
       })
       .catch(error => {
         if (this._token === token) this._fail(4, error.message);

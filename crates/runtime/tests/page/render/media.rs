@@ -689,6 +689,40 @@ fn images_take_object_position_and_image_rendering_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_svgs_draw_with_attribute_names_that_xml_rejects() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        for (let index = 0; index < 5; index++) {
+          const pixel = [...(await win.webContents.capturePage({ x: index * 40 + 10, y: 10, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
+          if (pixel !== '255,0,0') fail(index + ': ' + pixel);
+        }
+        "#,
+    &[(
+      "page.html",
+      &format!(
+        "<!doctype html><body style='margin:0;background:#fff'><style>svg{{position:absolute;top:0;width:20px;height:20px}}</style>{}</body>",
+        [
+          ("@click='open = !open'", ""),
+          ("class=a :class='{b: open}'", ""),
+          ("x-on:click='a' x-transition:enter='b'", ""),
+          ("", "@click.away='a' x-on:click='b' class=c :class='d' 1a='e'"),
+          ("xml:space=preserve xmlns:own='urn:own' own:name=a", "xlink:title=a own:name=b"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(at, (svg, path))| format!(
+          "<svg {svg} style='left:{}px' viewBox='0 0 20 20'><path {path} fill='red' d='M0 0h20v20H0z'/></svg>",
+          at * 40
+        ))
+        .collect::<String>()
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn svg_grid_items_size_by_their_view_box_like_chrome() {
   let text = run_hidden(
     r#"

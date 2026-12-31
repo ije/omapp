@@ -1753,6 +1753,8 @@ pub fn compile_with_options(
       let salt = hash_of(&(
         env!("CARGO_PKG_VERSION"),
         executable,
+        // Cached code has asset names and URLs that are relative to the root.
+        &root,
         production,
         optimize,
         maps && optimize,

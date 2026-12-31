@@ -1939,6 +1939,23 @@ fn node_workers_take_a_transfer_list() {
 
 #[cfg(unix)]
 #[test]
+fn watch_file_survives_a_path_through_a_file() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = serde_json::to_string(dir.path()).unwrap();
+  run(&format!(
+    r#"
+        const {{assert,fs}}=__omapp,parent={root}+'/a',file=parent+'/b';
+        fs.writeFileSync(parent,'');
+        const change=new Promise(resolve=>fs.watchFile(file,{{interval:5}},(now,before)=>resolve([now.size,before.size,before.mtimeMs])));
+        await new Promise(resolve=>setTimeout(resolve,30));
+        fs.unlinkSync(parent);fs.mkdirSync(parent);fs.writeFileSync(parent+'/c','abc');fs.renameSync(parent+'/c',file);
+        assert.deepStrictEqual(await change,[3,0,0]);fs.unwatchFile(file);
+    "#
+  ));
+}
+
+#[cfg(unix)]
+#[test]
 fn node_files_streams_and_processes() {
   let dir = tempfile::tempdir().unwrap();
   let root = serde_json::to_string(dir.path()).unwrap();
@@ -3416,6 +3433,27 @@ fn uv_threadpool_size_sets_the_size_of_the_file_pool() {
   assert_eq!(state(Some("-1"), ""), "free");
   assert_eq!(state(Some("0"), "6"), "free");
   assert_eq!(state(Some("6"), "0"), "full");
+}
+
+#[cfg(unix)]
+#[test]
+fn node_mode_takes_arguments_that_are_not_utf8() {
+  use std::os::unix::ffi::OsStrExt;
+  let dir = tempfile::tempdir().unwrap();
+  let bundle = dir.path().join("bundle.json");
+  std::fs::write(
+    &bundle,
+    r#"{"files":[["args.js","console.log(escape(process.argv[2]))"]],"pages":[]}"#,
+  )
+  .unwrap();
+  let output = std::process::Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
+    .arg("args.js")
+    .arg(std::ffi::OsStr::from_bytes(b"a\xff"))
+    .env("ELECTRON_RUN_AS_NODE", "1")
+    .env("OMAPP_DEV_BUNDLE", &bundle)
+    .output()
+    .unwrap();
+  assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "a%uFFFD");
 }
 
 #[cfg(unix)]

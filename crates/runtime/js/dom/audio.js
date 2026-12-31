@@ -357,8 +357,7 @@ class AudioScheduledSourceNode extends AudioNode {
     if (this._start === undefined) throw new DOMException('The source has not started', 'InvalidStateError');
     if (+when < 0) throw new RangeError('The stop time is negative');
     this._stop = Math.max(+when, this._start);
-    this._audio?._close();
-    this._audio = null;
+    this._halt?.();
   }
   _ended() {
     const event = new Event('ended');
@@ -530,7 +529,10 @@ class AudioBufferSourceNode extends AudioScheduledSourceNode {
   start(when = 0, offset = 0, duration) {
     this._offset = Math.max(0, +offset || 0);
     super.start(when);
-    if (duration !== undefined) this._stop = this._start + Math.max(0, +duration);
+    if (duration !== undefined) {
+      this._stop = this._start + Math.max(0, +duration);
+      this._halt?.();
+    }
   }
   _render(rate, length, frames) {
     const buffer = this.buffer,
@@ -864,6 +866,10 @@ const wav = (channels, rate) => {
   }
   return bytes.buffer;
 };
+// Keep each decoder alive until its metadata or error arrives.
+const decoding = new Set();
+// The encoded file belongs to the decoded buffer.
+const decodedFiles = new FinalizationRegistry(url => URL.revokeObjectURL(url));
 class AudioContext extends EventTarget {
   audioWorklet = new AudioWorklet(this);
   state = 'running';
@@ -873,6 +879,9 @@ class AudioContext extends EventTarget {
   _start = performance.now();
   _pending = [];
   _lives = new Set();
+  // The sounds that play or wait, and the work for a later time of the context.
+  _sounds = new Set();
+  _tasks = new Set();
   _pace = Infinity;
   constructor(options) {
     super();
@@ -881,7 +890,7 @@ class AudioContext extends EventTarget {
     this.listener = {};
   }
   get currentTime() {
-    return (performance.now() - this._start) / 1000;
+    return ((this._held ?? performance.now()) - this._start) / 1000;
   }
   _set(state) {
     if (this.state === 'closed')
@@ -889,7 +898,23 @@ class AudioContext extends EventTarget {
     // The samples that came while the context was suspended are dropped.
     if (state === 'running') this._pump();
     this.state = state;
+    // The clock, the sounds and the tasks wait while the context does not run.
+    if (state !== 'running') {
+      this._held ??= performance.now();
+      for (const task of this._tasks) clearTimeout(task.timer);
+      for (const { audio } of this._sounds) audio.pause();
+    } else if (this._held !== undefined) {
+      this._start += performance.now() - this._held;
+      this._held = undefined;
+      for (const task of this._tasks) this._arm(task);
+      for (const sound of this._sounds) {
+        this._due(sound);
+        if (sound.on) sound.audio.play().catch(sound.failed);
+      }
+    }
     if (state === 'closed') {
+      this._tasks.clear();
+      for (const sound of this._sounds) sound.done();
       this.audioWorklet._close();
       for (const node of [...this._lives]) node.disconnect();
     }
@@ -1003,20 +1028,28 @@ class AudioContext extends EventTarget {
   decodeAudioData(data, done, failed) {
     const url = URL.createObjectURL(new Blob([data])),
       audio = new Audio(url);
+    decoding.add(audio);
     const result = new Promise((resolve, reject) => {
       audio.addEventListener('loadedmetadata', () => {
+        decoding.delete(audio);
         audio._close();
-        resolve(new AudioBuffer(url, audio.duration));
+        const buffer = new AudioBuffer(url, audio.duration);
+        decodedFiles.register(buffer, url);
+        resolve(buffer);
       });
-      audio.addEventListener('error', () =>
-        reject(new DOMException('The audio cannot be decoded', 'EncodingError'))
-      );
+      audio.addEventListener('error', () => {
+        decoding.delete(audio);
+        audio._close();
+        URL.revokeObjectURL(url);
+        reject(new DOMException('The audio cannot be decoded', 'EncodingError'));
+      });
       audio.load();
     });
     if (done || failed) result.then(done, failed);
     return result;
   }
   _schedule(source) {
+    if (this.state === 'closed') return;
     if (source.buffer?._url) return this._playFile(source);
     if (source instanceof AudioBufferSourceNode && !source.buffer) return;
     if (!this._pending.length) queueMicrotask(() => this._render());
@@ -1029,22 +1062,34 @@ class AudioContext extends EventTarget {
       volume *= node.gain?.value ?? 1;
       node = [...node._outputs][0];
     }
-    const audio = (source._audio = new Audio(source.buffer._url));
+    const audio = new Audio(source.buffer._url);
     audio.volume = node ? Math.min(1, Math.max(0, volume)) : 0;
     audio.loop = source.loop;
     audio.playbackRate = source.playbackRate.value;
     audio.currentTime = source._offset;
-    audio.addEventListener('ended', () => {
-      audio._close();
+    const sound = this._play(audio, source._start, () => audio._close());
+    let stop;
+    const end = () => {
+      if (!this._sounds.has(sound)) return;
+      if (stop) clearTimeout(stop.timer);
+      this._tasks.delete(stop);
+      sound.done();
       source._ended();
-    });
-    this._play(audio, source._start, () => source._audio === audio && audio.play().catch(() => {}));
+    };
+    audio.addEventListener('ended', end);
+    source._halt = () => {
+      if (stop) clearTimeout(stop.timer);
+      this._tasks.delete(stop);
+      if (this._sounds.has(sound)) stop = this._at(source._stop, end);
+    };
+    if (source._stop !== undefined) source._halt();
   }
   // Renders the sources that started in this task into one sound.
   _render() {
     const sources = this._pending,
       rate = this.sampleRate;
     this._pending = [];
+    if (this.state === 'closed') return;
     const begin = Math.min(...sources.map(source => source._start));
     const ends = sources.map(
       source =>
@@ -1058,24 +1103,65 @@ class AudioContext extends EventTarget {
       Math.ceil((Math.max(...ends) + audioTail - begin) * rate),
       2
     );
-    sources.forEach((source, i) =>
-      setTimeout(() => source._ended(), Math.max(0, ends[i] - this.currentTime) * 1000)
-    );
-    if (!heard || this.state === 'closed') return;
+    sources.forEach((source, i) => this._at(ends[i], () => source._ended()));
+    if (!heard) return;
     const url = URL.createObjectURL(new Blob([wav(mix, rate)], { type: 'audio/wav' })),
       audio = new Audio(url);
-    const done = () => {
+    const sound = this._play(audio, begin, () => {
       audio._close();
       URL.revokeObjectURL(url);
-    };
-    audio.addEventListener('ended', done);
-    this._play(audio, begin, () => audio.play().catch(done));
+    });
+    audio.addEventListener('ended', sound.done);
   }
   // The player opens the sound early and the mixer starts it on the sample of `time`, one latency later. Without
   // this, each sound would start when its player is ready, and sounds a few milliseconds apart would start together.
-  _play(audio, time, play) {
-    audio._due = this._start + (time + this.baseLatency + this.outputLatency) * 1000;
-    setTimeout(play, (time - this.currentTime) * 1000 - 100);
+  _play(audio, time, close) {
+    const sound = {
+      audio,
+      time,
+      done: () => {
+        if (!this._sounds.delete(sound)) return;
+        audio.pause();
+        close();
+      },
+      // A suspend interrupts play(), and the sound goes on later.
+      failed: error => error.name === 'AbortError' || sound.done()
+    };
+    this._sounds.add(sound);
+    this._due(sound);
+    this._at(
+      time,
+      () => {
+        if (!this._sounds.has(sound)) return;
+        sound.on = true;
+        audio.play().catch(sound.failed);
+      },
+      100
+    );
+    return sound;
+  }
+  _due({ audio, time }) {
+    const due = this._start + (time + this.baseLatency + this.outputLatency) * 1000,
+      wait = due - performance.now();
+    if (audio._due !== undefined && wait <= 0) return;
+    audio._due = due;
+    control(audio, START, wait / 1000);
+  }
+  // Runs `run` at a time of the context, or `early` milliseconds before it.
+  _at(time, run, early = 0) {
+    const task = { time, run, early };
+    this._tasks.add(task);
+    if (this._held === undefined) this._arm(task);
+    return task;
+  }
+  _arm(task) {
+    task.timer = setTimeout(
+      () => {
+        this._tasks.delete(task);
+        task.run();
+      },
+      (task.time - this.currentTime) * 1000 - task.early
+    );
   }
   // Adds each source along its paths to the destination, into channels of `length` frames from `begin`.
   _mix(sources, ends, begin, length, count) {

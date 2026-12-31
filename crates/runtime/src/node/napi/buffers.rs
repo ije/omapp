@@ -24,6 +24,7 @@ impl State {
       Ok(())
   });
   api!(napi_create_arraybuffer(env, length: usize, data: *mut Ptr, result: *mut Ptr) {
+      env.ready()?;
       check(!result.is_null(), 1)?;
       let mut bytes = Vec::new();
       bytes.try_reserve_exact(length).map_err(|_| 9)?;
@@ -44,6 +45,7 @@ impl State {
       hint: Ptr,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       check((!data.is_null() || length == 0) && !result.is_null(), 1)?;
       // The finalizer follows the bytes, not the wrapper, because ArrayBuffer.transfer() moves them.
       let (id, holder) = env.objects.holder();
@@ -86,6 +88,7 @@ impl State {
       offset: usize,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       check(kind <= 10, 1)?;
       env.value(
           result,
@@ -137,6 +140,7 @@ impl State {
       Ok(())
   });
   api!(napi_create_buffer(env, length: usize, data: *mut Ptr, result: *mut Ptr) {
+      env.ready()?;
       let mut buffer = ptr::null_mut();
       let status = Self::napi_create_arraybuffer(env, length, data, &mut buffer);
       check(status == 0, status)?;
@@ -149,6 +153,7 @@ impl State {
       copied: *mut Ptr,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       check(!data.is_null() || length == 0, 1)?;
       let mut pointer = ptr::null_mut();
       let status = Self::napi_create_buffer(env, length, &mut pointer, result);
@@ -169,6 +174,7 @@ impl State {
       hint: Ptr,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       let mut buffer = ptr::null_mut();
       let status = Self::napi_create_external_arraybuffer(env, data, length, callback, hint, &mut buffer);
       check(status == 0, status)?;
@@ -181,6 +187,7 @@ impl State {
       length: usize,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       check(!buffer.is_null(), 1)?;
       check(env.view(buffer)? == 11, 19)?;
       env.value(
@@ -217,6 +224,7 @@ impl State {
       offset: usize,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       env.value(
           result,
           env.js(

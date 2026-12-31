@@ -42,7 +42,7 @@ pub fn sdk() -> Option<PathBuf> {
 pub fn build(root: &Path, entry: &Path, release: bool) -> Result<PathBuf> {
   let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
   let mut manifest = root.join("Cargo.toml");
-  let name;
+  let mut name;
   if manifest.is_file() {
     let out = Command::new(&cargo)
       .current_dir(root)
@@ -86,6 +86,10 @@ pub fn build(root: &Path, entry: &Path, release: bool) -> Result<PathBuf> {
   } else {
     let package = fs::read_to_string(root.join("package.json"))?;
     name = omapp_runtime::bundle::Package::parse(Some(crate::unmarked(&package)))?.name;
+    // Cargo package names cannot start with a digit.
+    if name.starts_with(|first: char| first.is_ascii_digit()) {
+      name.insert_str(0, "app-");
+    }
     let sdk = sdk().context("Set OMAPP_RUST_SDK to the omapp crate directory")?;
     let directory = root.join(".apps/cargo");
     fs::create_dir_all(&directory)?;

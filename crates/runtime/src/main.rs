@@ -34,7 +34,9 @@ fn main() {
     if std::env::var_os("ELECTRON_RUN_AS_NODE")
       .is_some_and(|value| !value.is_empty() && value != "0")
     {
-      let mut args = std::env::args().peekable();
+      let mut args = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .peekable();
       let mut argv = vec![args.next().unwrap_or_default()];
       while let Some(arg) = args.next_if(|arg| arg.starts_with('-')) {
         if arg == "--require" || arg == "-r" {

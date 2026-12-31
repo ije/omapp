@@ -336,7 +336,9 @@ pub(super) fn svg_layer(
         let (size, content, boxes, painted) = match state.rasters.svg_cache.get(source) {
           Some((geometry, _)) => geometry.clone(),
           None => {
-            let tree = super::super::raster::svg::svg_tree(source, &state.fonts.svg).ok();
+            let tree = super::super::raster::svg::svg_tree(source, &state.fonts.svg)
+              .inspect_err(|error| eprintln!("omapp: SVG: {error}"))
+              .ok();
             let geometry = tree
               .as_ref()
               .map(super::super::raster::svg::svg_boxes)
@@ -657,6 +659,13 @@ pub(super) fn svg_layer(
       [w, h]
     });
     let tiles = split.unwrap_or_default();
+    // The prepaint gives a source that doesn't parse no size, so it isn't parsed again in each paint.
+    let broken = inline
+      && (state.rasters.svg_boxes.get(&id))
+        .is_some_and(|entry| entry.0 == source && entry.2 == [0.; 2]);
+    if broken {
+      return;
+    }
     if kept.is_none_or(|(old, image, old_split)| {
       *old_split != split
         || !inline && *old != source

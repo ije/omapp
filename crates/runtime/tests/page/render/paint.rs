@@ -1062,6 +1062,76 @@ fn backdrop_blurs_and_drop_shadows_spread_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn backdrop_filters_follow_the_transform_of_their_box_like_chrome() {
+  run_hidden(
+    r#"
+        await load('turned.html');
+        await draw(3);
+        // The colors are from Chrome.
+        for (const [x, y, ...chrome] of [[10, 10, 255, 255, 255], [50, 50, 0, 0, 0], [115, 15, 255, 255, 255], [150, 50, 0, 0, 0], [150, 5, 0, 0, 0], [210, 50, 255, 255, 255], [260, 50, 0, 0, 0], [295, 50, 0, 0, 0], [92, 170, 248, 0, 7], [96, 170, 207, 0, 48], [104, 170, 33, 0, 222], [108, 170, 4, 0, 251]]) {
+            const color = [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+            if (color.some((value, at) => Math.abs(value - chrome[at]) > 10)) fail([x, y] + ': ' + color + ', not ' + chrome);
+        }
+        "#,
+    &[(
+      "turned.html",
+      "<body style='margin:0;background:#fff'><style>div{position:absolute}@keyframes s{to{transform:translateX(100px)}}\
+             .i{width:100px;height:100px;backdrop-filter:invert(1)}.b{left:0;top:120px;width:200px;height:100px}</style>\
+             <div class=i style='left:0;transform:scale(.5)'></div><div class=i style='left:100px;transform:rotate(45deg) scale(.7)'></div>\
+             <div class=i style='left:200px;width:50px;animation:s 1000s linear -500s'></div>\
+             <div class=b style='background:linear-gradient(90deg,red 50%,blue 50%)'></div>\
+             <div class=b style='backdrop-filter:blur(8px);transform:scale(.5)'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn masks_and_clip_paths_cut_backdrop_filters_like_chrome() {
+  run_hidden(
+    r#"
+        await load('cut.html');
+        await draw(3);
+        // The colors are from Chrome.
+        for (const [x, y, ...chrome] of [[5, 50, 14, 14, 14], [50, 50, 129, 129, 129], [95, 50, 244, 244, 244], [110, 20, 0, 0, 0], [190, 90, 255, 255, 255], [210, 50, 255, 255, 255], [250, 50, 0, 0, 0], [222, 22, 255, 255, 255], [305, 5, 255, 255, 255], [350, 50, 0, 0, 0]]) {
+            const color = [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+            if (color.some((value, at) => Math.abs(value - chrome[at]) > 10)) fail([x, y] + ': ' + color + ', not ' + chrome);
+        }
+        "#,
+    &[(
+      "cut.html",
+      "<body style='margin:0;background:#fff'><style>div{position:absolute;width:100px;height:100px;backdrop-filter:invert(1)}</style>\
+             <div style='left:0;mask-image:linear-gradient(90deg,#000,transparent)'></div>\
+             <div style='left:100px;clip-path:polygon(0 0,100% 0,0 100%)'></div>\
+             <div style='left:200px;clip-path:inset(20px round 10px)'></div>\
+             <div style='left:300px;clip-path:circle(40px)'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn drop_shadows_blend_with_their_box_like_chrome() {
+  run_hidden(
+    r#"
+        await load('shadow.html');
+        await draw(3);
+        // The colors are from Chrome.
+        for (const [x, y, ...chrome] of [[30, 30, 0, 255, 0], [100, 100, 0, 255, 0], [130, 130, 255, 0, 0], [130, 30, 255, 255, 0]]) {
+            const color = [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+            if (color.some((value, at) => Math.abs(value - chrome[at]) > 10)) fail([x, y] + ': ' + color + ', not ' + chrome);
+        }
+        "#,
+    &[(
+      "shadow.html",
+      "<body style='margin:0;background:#ff0'><div style='position:absolute;left:20px;top:20px;width:100px;height:100px;\
+             background:#0ff;filter:drop-shadow(20px 20px 0 #f0f);mix-blend-mode:multiply'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn blurred_shadows_of_mixed_radii_have_no_seams_like_chrome() {
   run_hidden(
     r#"
@@ -3175,6 +3245,163 @@ fn selections_of_inputs_have_the_normal_line_height() {
       "page.html",
       "<style>body{margin:0}input,textarea{display:block;box-sizing:border-box;width:200px;height:60px;padding:0;border:0;outline:0;resize:none;color:transparent;font:14px/40px Helvetica}\
              ::selection{background:#00f}</style><input id=tall value=demo><input id=normal value=demo style='line-height:normal'><textarea id=area>demo</textarea>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn border_images_follow_their_slices() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            await draw(3);
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        await appears(() => look([[8, 8]]), value => value === 'f00', 'the border image');
+        // Slices of 14px show the blue inside of the image in the inner part of each corner.
+        await run("document.getElementById('b').style.borderImageSlice = '14'");
+        const sliced = await look([[1, 1], [8, 8], [51, 51]]);
+        if (sliced !== 'f00 00f 00f') fail('new slices: ' + sliced);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;background:white'><style>#b{width:40px;height:40px;border:10px solid;border-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3Crect width='30' height='30' fill='red'/%3E%3Crect x='5' y='5' width='20' height='20' fill='blue'/%3E%3C/svg%3E\") 5 stretch}</style><div id=b></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn large_border_images_draw_all_their_edges() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            await draw(3);
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        await appears(() => look([[5, 100]]), value => value === 'f00', 'the border image');
+        const top = await look([[5, 5], [35, 5], [35, 100], [65, 100]]);
+        if (top !== 'f00 f00 fff f00') fail('top: ' + top);
+        await run('scrollTo(0, 1e6)');
+        const bottom = await look([[5, 263], [35, 263], [65, 263], [35, 200], [65, 200]]);
+        if (bottom !== 'f00 f00 f00 fff f00') fail('bottom: ' + bottom);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;background:white'><style>#b{width:50px;height:3000px;border:10px solid;border-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3Crect width='30' height='30' fill='red'/%3E%3Crect x='5' y='5' width='20' height='20' fill='blue'/%3E%3C/svg%3E\") 5 stretch}</style><div id=b></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn repeated_pixelated_backgrounds_keep_hard_edges() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            await draw(3);
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        await appears(() => look([[3, 3]]), value => value === 'f00', 'the background');
+        // Counts the pixels between red and blue.
+        const mixed = async y => {
+            const bytes = (await win.webContents.capturePage({ x: 0, y, width: 160, height: 40 })).toBitmap();
+            let count = 0;
+            for (let at = 0; at < bytes.length; at += 4) if (Math.min(bytes[at], bytes[at + 2]) > 20) count++;
+            return count;
+        };
+        const [hard, smooth] = [await mixed(0), await mixed(40)];
+        if (hard || !smooth) fail('mixed pixels: ' + hard + ' pixelated, ' + smooth + ' smooth');
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;background:white'><style>div{width:160px;height:40px;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAwPCfCUQyMAAAFQcCATPcN/oAAAAASUVORK5CYII=) 0 0/40px 40px}</style><div style='image-rendering:pixelated'></div><div></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn masks_take_the_natural_size_of_their_images_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            await draw(3);
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        await appears(() => look([[5, 5]]), value => value === 'f00', 'the masks');
+        const seen = [];
+        for (const [name, points, want] of [
+            ['auto', [[18, 8], [22, 5], [5, 12]], 'f00 fff fff'],
+            ['width only', [[8, 3], [8, 7], [12, 3]], 'f00 fff fff'],
+            ['contain at the left', [[2, 20], [18, 38], [22, 20]], 'f00 f00 fff'],
+            ['cover at the bottom', [[2, 2], [38, 38]], 'f00 f00'],
+            ['centered', [[8, 20], [12, 20], [20, 12], [20, 28], [28, 20], [32, 20]], 'fff f00 fff fff f00 fff'],
+            ['ratio', [[2, 20], [18, 20], [38, 20]], 'fff f00 fff'],
+        ]) {
+            const got = await look(points.map(([x, y]) => [x + seen.length * 50, y]));
+            seen.push(got === want ? '' : name + ': ' + got + ' instead of ' + want);
+        }
+        if (seen.join('')) fail(seen.filter(Boolean).join('; '));
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex;gap:10px;background:white'><style>i{width:40px;height:40px;background:red;mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10' fill='black'/%3E%3C/svg%3E\") no-repeat}.t{mask-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 20'%3E%3Crect width='10' height='20' fill='black'/%3E%3C/svg%3E\")}</style><i></i><i style='mask-size:10px'></i><i class=t style='mask-size:contain'></i><i class=t style='mask-size:cover;mask-position:bottom'></i><i style='mask-position:center'></i><i class=t style='mask-size:100% 100%'></i></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn mask_elements_keep_their_references() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            await draw(3);
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        // The bar and the stops of the gradient come from other elements of the mask by `href`.
+        const seen = await look([[10, 50], [50, 50], [90, 50], [110, 50], [190, 50]]);
+        if (seen !== 'f00 f00 fff f00 fff') fail(seen);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex;background:white'><style>div{width:100px;height:100px;background:red}</style>\
+       <svg width=0 height=0 style='position:absolute'><mask id=m><g fill=white><rect id=r width=30 height=100 /><use href='#r' x=30 /></g></mask>\
+       <mask id=n><linearGradient id=a><stop offset=.5 stop-color=white /><stop offset=.5 stop-color=black /></linearGradient>\
+       <linearGradient id=b href='#a'/><rect width=100 height=100 fill='url(#b)'/></mask></svg>\
+       <div style='mask:url(#m)'></div><div style='mask:url(#n)'></div></body>",
     )],
   );
 }

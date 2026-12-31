@@ -2076,8 +2076,11 @@ impl DomBox {
       let styles = state.styles.last().map(|styles| &**styles);
       effects::clip::clip(value, style, &units, size, doc, styles, &self.ids)
     }) {
-      // A filter draws before the clip, so its layer takes a mask.
-      Some(Clip::Rounded(rect, radii)) if !layers.is_empty() => {
+      // A filter draws before the clip, and a backdrop outside the group clip, so their layer takes a mask.
+      Some(Clip::Rounded(rect, radii))
+        if !layers.is_empty()
+          || value(&[Prop::BACKDROP_FILTER, Prop::WEBKIT_BACKDROP_FILTER]).is_some() =>
+      {
         shapes = Some(effects::clip::rounded_shape(rect, radii));
       }
       Some(Clip::Rounded(rect, radii)) => {
@@ -2193,7 +2196,9 @@ impl DomBox {
       || isolate
       || self.composited;
     if needed {
-      if layers.len() == 1 && clip.is_none() {
+      // A shadow blends together with its content.
+      let apart = outer.blend_mode != renderer::BlendMode::Normal;
+      if layers.len() == 1 && clip.is_none() && !(apart && layers[0].shadow.is_some()) {
         let filter = layers.pop().unwrap();
         layers.push(renderer::PaintEffect {
           color_matrix: filter.color_matrix,

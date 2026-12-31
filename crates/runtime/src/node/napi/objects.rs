@@ -280,6 +280,7 @@ impl State {
       hint: Ptr,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       env.object(object)?;
       check(!env.truthy("wrap", &[object])?, 1)?;
       check(result.is_null() || callback.is_some(), 1)?;
@@ -292,6 +293,7 @@ impl State {
       Ok(())
   });
   api!(napi_unwrap(env, object: Ptr, result: *mut Ptr) {
+      env.ready()?;
       check(!result.is_null(), 1)?;
       env.object(object)?;
       let id = env.js("wrap", &[object])?;
@@ -300,6 +302,7 @@ impl State {
       Ok(())
   });
   api!(napi_remove_wrap(env, object: Ptr, result: *mut Ptr) {
+      env.ready()?;
       env.object(object)?;
       let id = env.js("wrap", &[object, env.number(0.0)])?;
       let id = env.api.to_f64(env.ctx, id) as u64;
@@ -332,6 +335,7 @@ impl State {
       hint: Ptr,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       let value = env.js("object", &[])?;
       let id = env.track(value, Kind::External(data), callback.map(|callback| Finalizer { callback, data, hint }))?;
       env.js("external", &[value, env.number(id as f64)])?;

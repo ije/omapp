@@ -457,7 +457,7 @@ class Animation extends EventTarget {
       if (state === 'running' && !this.pending && rate !== 0) {
         const left = rate > 0 ? (end - this.#previous) / rate : this.#previous / -rate;
         if (Number.isFinite(left) && !this.#scroll())
-          this.#timer = setTimeout(() => this.#update(false, false), Math.max(0, left));
+          this.#timer = setTimeout(() => this.#update(false, false), Math.min(2147483647, Math.max(0, left)));
       }
     }
     this.#live(

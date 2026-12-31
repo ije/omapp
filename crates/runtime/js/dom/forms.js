@@ -844,6 +844,7 @@ class HTMLInputElement extends HTMLElement {
     this.setSelectionRange(this.selectionStart, this.selectionEnd, value);
   }
   setSelectionRange(start, end, direction = 'none', user = false) {
+    this._goal = undefined;
     if (!user && !selectable(this))
       throw new DOMException(
         `The input element's type ('${this.type}') does not support selection.`,

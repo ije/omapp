@@ -15,6 +15,7 @@ raw-window-handle.workspace = true
 rustc-hash.workspace = true
 taffy = { workspace = true, features = ["std", "flexbox", "block_layout", "calc"] }
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data", "std"] }
+unicode-segmentation = "1.14.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true

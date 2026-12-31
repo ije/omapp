@@ -287,10 +287,8 @@ impl HitTransform {
       Some(outer) => compose(&outer.to_window.get(), &self.local.get()),
       None => self.local.get(),
     };
-    if let Some(from_window) = invert(&to_window) {
-      self.to_window.set(to_window);
-      self.from_window.set(from_window);
-    }
+    self.to_window.set(to_window);
+    self.from_window.set(invert(&to_window).unwrap_or_default());
     seen.push(self);
   }
 }
@@ -2508,9 +2506,8 @@ impl Window {
       Some(outer) => compose(&outer.to_window.get(), &local),
       None => local,
     };
-    let Some(from_window) = invert(&to_window) else {
-      return f(self);
-    };
+    // Without an inverse, as at `scale(0)`, the boxes have no size and take no pointer.
+    let from_window = invert(&to_window);
     let (area, view) = self.hit_area(&outer);
     // Composited animations change a keyed transform in place.
     if key.is_some() {
@@ -2518,11 +2515,11 @@ impl Window {
     }
     self.hit_transform = Some(Rc::new(HitTransform {
       key,
-      deep: outer.as_ref().is_some_and(|outer| outer.deep),
+      deep: from_window.is_none() || outer.as_ref().is_some_and(|outer| outer.deep),
       outer,
       local: Cell::new(local),
       to_window: Cell::new(to_window),
-      from_window: Cell::new(from_window),
+      from_window: Cell::new(from_window.unwrap_or_default()),
       area,
       view,
       id: HitTransform::id(key, &to_window, area, view, self.offset()),
@@ -2744,6 +2741,24 @@ mod tests {
     assert_eq!(input.probe(at(130., 85.), &mut under), 0);
     // Points outside the area of the outermost transform miss.
     assert_eq!(input.probe(at(10., 310.), &mut under), 0);
+  }
+
+  #[test]
+  fn regions_of_a_transform_without_an_inverse_take_no_pointer() {
+    let window = r(0., 0., 300., 300.);
+    let mut input = Input::default();
+    let inner = transform(translate(0., 0.), None, window);
+    input
+      .regions
+      .push(placed(r(0., 0., 20., 20.), Hit::Pass, window, Some(inner)));
+    let mut under = Vec::new();
+    assert_eq!(input.probe(at(10., 10.), &mut under), 1);
+    let mut flat = translate(0., 0.);
+    (flat[0], flat[5]) = (0., 0.);
+    input.turn(7, &flat);
+    assert_eq!(input.probe(at(10., 10.), &mut under), 0);
+    input.turn(7, &translate(50., 0.));
+    assert_eq!(input.probe(at(60., 10.), &mut under), 1);
   }
 
   #[test]

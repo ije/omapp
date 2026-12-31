@@ -79,12 +79,24 @@ pub(crate) fn svg_transform(value: &str) -> Option<String> {
       continue;
     }
     let (name, args) = part.strip_suffix(')')?.split_once('(')?;
-    let args = args
+    let mut numbers = Vec::new();
+    for arg in args
       .split(|c: char| c == ',' || c.is_ascii_whitespace())
       .filter(|arg| !arg.is_empty())
-      .map(|arg| arg.parse::<f32>().ok())
-      .collect::<Option<Vec<_>>>()?;
-    result.push(match (name.trim(), args.as_slice()) {
+    {
+      // A sign outside an exponent, or a dot after a dot or an exponent, starts a new number.
+      let (mut start, mut dot, mut last) = (0, false, b'e');
+      for (at, byte) in arg.bytes().enumerate() {
+        if matches!(byte, b'+' | b'-') && !matches!(last, b'e' | b'E') || byte == b'.' && dot {
+          numbers.push(arg[start..at].parse::<f32>().ok()?);
+          (start, dot) = (at, false);
+        }
+        dot |= matches!(byte, b'.' | b'e' | b'E');
+        last = byte;
+      }
+      numbers.push(arg[start..].parse().ok()?);
+    }
+    result.push(match (name.trim(), numbers.as_slice()) {
       ("matrix", [a, b, c, d, e, f]) => format!("matrix({a}, {b}, {c}, {d}, {e}, {f})"),
       ("translate", [x]) => format!("translate({x}px)"),
       ("translate", [x, y]) => format!("translate({x}px, {y}px)"),
@@ -107,4 +119,22 @@ pub(crate) fn svg_transform(value: &str) -> Option<String> {
   } else {
     result.join(" ")
   })
+}
+
+#[test]
+fn svg_transforms_take_numbers_without_separators() {
+  for (value, expected) in [
+    ("translate(10-5)", Some("translate(10px, -5px)")),
+    ("scale(.5.25)", Some("scale(0.5, 0.25)")),
+    ("translate(1e-1-2)", Some("translate(0.1px, -2px)")),
+    ("matrix(1 0 0-1 0 24)", Some("matrix(1, 0, 0, -1, 0, 24)")),
+    (
+      "rotate(45,-1.5,+2)",
+      Some("translate(-1.5px, 2px) rotate(45deg) translate(1.5px, -2px)"),
+    ),
+    ("translate(10-)", None),
+    ("translate(1px)", None),
+  ] {
+    assert_eq!(svg_transform(value).as_deref(), expected, "{value}");
+  }
 }

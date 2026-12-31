@@ -197,6 +197,7 @@ pub(super) fn svg_box(
         key.as_str(),
         "width" | "height" | "xmlns" | "xmlns:xlink" | "style"
       ) && style::presentation(key).is_none()
+        && crate::dom::xml_attribute(key)
       {
         header.push_str(&format!(" {key}=\"{}\"", crate::dom::escape(value)));
       }

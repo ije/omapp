@@ -1028,7 +1028,13 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const polls = new Map();
   files.watchFile = (value, o, listener) => {
     if (typeof o === 'function') { listener = o; o = {}; }
-    const file = pathArg(value), current = () => files.statSync(file, { throwIfNoEntry: false }) ?? new Stats(new Array(14).fill(0));
+    const file = pathArg(value);
+    // Keep polling when a parent is inaccessible or is not a directory.
+    const current = () => {
+      let stats;
+      try { stats = files.statSync(file, { throwIfNoEntry: false }); } catch {}
+      return stats ?? new Stats(new Array(14).fill(0));
+    };
     let entry = polls.get(file);
     if (!entry) {
       entry = Object.assign(new EventEmitter(), { previous: current(), ref() { this.timer.ref(); return this; }, unref() { this.timer.unref(); return this; } });

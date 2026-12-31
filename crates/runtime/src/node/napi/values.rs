@@ -286,28 +286,35 @@ impl State {
       Ok(())
   });
   api!(napi_coerce_to_number(env, value: Ptr, result: *mut Ptr) {
+      env.ready()?;
       env.value(result, env.js("number", &[value])?)
   });
   api!(napi_coerce_to_string(env, value: Ptr, result: *mut Ptr) {
+      env.ready()?;
       env.value(result, env.js("string", &[value])?)
   });
   api!(napi_coerce_to_object(env, value: Ptr, result: *mut Ptr) {
+      env.ready()?;
       env.value(result, env.js("to_object", &[value])?)
   });
   api!(napi_strict_equals(env, a: Ptr, b: Ptr, result: *mut bool) {
+      env.ready()?;
       check(!result.is_null(), 1)?;
       *result = env.truthy("equal", &[a, b])?;
       Ok(())
   });
   api!(napi_instanceof(env, a: Ptr, b: Ptr, result: *mut bool) {
+      env.ready()?;
       check(!result.is_null(), 1)?;
       *result = env.truthy("instanceof", &[a, b])?;
       Ok(())
   });
   api!(napi_create_date(env, value: f64, result: *mut Ptr) {
+      env.ready()?;
       env.value(result, env.js("date", &[env.number(value)])?)
   });
   api!(napi_get_date_value(env, value: Ptr, result: *mut f64) {
+      env.ready()?;
       check(!result.is_null(), 1)?;
       check(env.truthy("is_date", &[value])?, 18)?;
       let value = env.js("date_value", &[value])?;
@@ -347,6 +354,7 @@ impl State {
       Ok(())
   });
   api!(napi_coerce_to_bool(env, value: Ptr, result: *mut Ptr) {
+      env.ready()?;
       env.value(result, env.boolean(env.api.to_bool(env.ctx, value)))
   });
   api!(napi_get_value_bigint_words(
@@ -375,6 +383,7 @@ impl State {
       Ok(())
   });
   api!(napi_type_tag_object(env, object: Ptr, tag: *const [u64; 2]) {
+      env.ready()?;
       check(!tag.is_null(), 1)?;
       env.object(object)?;
       let existing = env.js("type_tag", &[object])?;
@@ -383,6 +392,7 @@ impl State {
       Ok(())
   });
   api!(napi_check_object_type_tag(env, object: Ptr, tag: *const [u64; 2], result: *mut bool) {
+      env.ready()?;
       check(!tag.is_null() && !result.is_null(), 1)?;
       env.object(object)?;
       let existing = env.js("type_tag", &[object])?;
@@ -397,6 +407,7 @@ impl State {
       words: *const u64,
       result: *mut Ptr,
   ) {
+      env.ready()?;
       check(!result.is_null() && (count == 0 || !words.is_null()) && count <= i32::MAX as usize, 1)?;
       let words = if count == 0 { &[][..] } else { std::slice::from_raw_parts(words, count) };
       let mut hex = String::with_capacity(3 + 16 * count);

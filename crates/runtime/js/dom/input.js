@@ -569,6 +569,12 @@ const keyUp = (target, tag, type, event, plain, armed) => {
     fireClick(target, { detail: 0 }, true);
   return true;
 };
+// At a soft wrap, use the box of the next character to find the caret's line.
+const lineBox = (node, text, at) =>
+  (at < text.length &&
+    text[at] !== '\n' &&
+    textCall('dom.textRect', node._id, at, at + (text.codePointAt(at) > 0xffff ? 2 : 1))[0]) ||
+  textCall('dom.textRect', node._id, at, at)[0];
 const moveCaret = (state, target, event, mac, start, end) => {
   const word = mac ? event.altKey : event.ctrlKey,
     documentEdge = mac ? event.metaKey : event.ctrlKey;
@@ -592,8 +598,36 @@ const moveCaret = (state, target, event, mac, start, end) => {
     selection.modify(event.shiftKey ? 'extend' : 'move', right ? 'forward' : 'backward', unit);
     return;
   }
-  let next = pos;
-  if (unit === 'documentboundary') next = right ? state.text.length : 0;
+  let next = pos, box, goal;
+  if (target.localName === 'textarea' && (unit === 'line' || unit === 'lineboundary')) {
+    laidOut();
+    box = lineBox(target, state.text, pos);
+  }
+  if (box) {
+    const middle = rect => rect[1] + rect[3] / 2;
+    if (unit === 'lineboundary') {
+      const edges = [-1e6, 1e6].map(x => textCall('dom.textIndex', target._id, x, middle(box)));
+      next = Math[right ? 'max' : 'min'](...edges);
+      // A wrapped line ends after its last spaces.
+      if (right) while (/[ \t]/.test(state.text[next] ?? '')) next++;
+    } else {
+      // Up and Down keep the original column when they cross a short line.
+      goal = target._goal ?? box[0];
+      let y = middle(box);
+      for (let i = 0; i < 64; i++) {
+        y += right ? box[3] : -box[3];
+        next = textCall('dom.textIndex', target._id, goal, y);
+        let to = lineBox(target, state.text, next);
+        // At a wrap, stay on the line closest to y.
+        if (to && next && state.text[next - 1] !== '\n') {
+          const before = textBoundary(state.text, next, false),
+            last = lineBox(target, state.text, before);
+          if (last && Math.abs(middle(last) - y) < Math.abs(middle(to) - y)) [next, to] = [before, last];
+        }
+        if (!to || next === (right ? state.text.length : 0) || Math.abs(to[1] - box[1]) > box[3] / 2) break;
+      }
+    }
+  } else if (unit === 'documentboundary') next = right ? state.text.length : 0;
   else if (unit === 'lineboundary')
     next = right
       ? state.text.indexOf('\n', pos) < 0
@@ -627,6 +661,7 @@ const moveCaret = (state, target, event, mac, start, end) => {
     next < anchor ? 'backward' : next > anchor || !mac ? 'forward' : 'none',
     true
   );
+  if (goal !== undefined) target._goal = goal;
 };
 // Returns true when the edited field takes the key.
 const editKey = (state, target, tag, event, plain, mac, primary, lower) => {

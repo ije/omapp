@@ -2,7 +2,7 @@ mod effect;
 
 use crate::{
   BlendMode, Point, Rect, Size,
-  geometry::{IDENTITY, invert, plane_of, region},
+  geometry::{IDENTITY, invert, plane_of, region, scale_of, transform_bounds},
   gpu::scene::{EffectState, NESTED, Nested, Scene, Under},
   gpu::{
     BOX, Blur, COMPOSITE_BACKDROP, COMPOSITE_BLEND, COMPOSITE_CLIP, COMPOSITE_LINEAR,

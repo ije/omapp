@@ -695,8 +695,11 @@ impl Main {
     let (window, parent) = {
       let windows = self.windows.borrow();
       let Some((_, window)) = windows.get(&id).and_then(|window| window.native.as_ref()) else {
-        drop(windows);
-        self.waiting.borrow_mut().push(command);
+        // A window that closed never gets ready.
+        if windows.contains_key(&id) || self.link.spawning(id) {
+          drop(windows);
+          self.waiting.borrow_mut().push(command);
+        }
         return;
       };
       let parent = args[2]
@@ -1186,6 +1189,23 @@ mod tests {
       .count();
     assert_eq!(closed, 1);
     assert!(!link.quitting());
+  }
+
+  #[test]
+  fn commands_of_a_closed_window_do_not_wait() {
+    let api = LightJs::load().unwrap();
+    let host = Rc::new(RefCell::new(Host::default()));
+    let link = Link::new();
+    let main = Main::new(None, host, link.clone(), api);
+    main.windows.borrow_mut().insert(5, Window::default());
+    link.main(ToMain::Spawn(6));
+    for id in [5, 6, 7] {
+      main.native(json!({"op":"window","args":["title",id,"a"]}));
+    }
+    assert_eq!(main.waiting.borrow().len(), 2);
+    main.native(json!({"op":"window","args":["close",5]}));
+    main.native(json!({"op":"window","args":["title",5,"b"]}));
+    assert_eq!(main.waiting.borrow().len(), 1);
   }
 
   #[test]

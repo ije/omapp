@@ -1082,10 +1082,14 @@ impl ScrollRef {
       anchor.at += (offset.y - scroll.offset.y).0 * scale;
       anchor.offset = offset;
     }
-    scroll.set(offset);
+    // A glide that ended stays at the offset, also when a clamp of this frame is taken back.
     if let Some(glide) = &mut scroll.glide {
-      glide.to = within(range, glide.to);
+      glide.to = match glide.to == scroll.offset {
+        true => offset,
+        false => within(range, glide.to),
+      };
     }
+    scroll.set(offset);
     (scroll.range, scroll.overflow) = (range, overflow);
     (scroll.bounds, scroll.view) = (bounds, view);
     scroll.room = style.bars;
@@ -1216,6 +1220,38 @@ mod tests {
         .advance(now + Duration::from_millis(3), false);
       assert_eq!(handle.offset().y, px(-10. * (tick + 1) as f32));
     }
+  }
+
+  #[test]
+  fn a_pan_that_ended_follows_an_offset_that_comes_back() {
+    let delta = |y: f32| point(px(0.), px(y));
+    let handle = ScrollRef::default();
+    let clamp = |height: f32, frame| {
+      let size = |height: f32| crate::size(px(100.), px(height));
+      let bounds = crate::Rect::new(Point::default(), size(100.));
+      let style = crate::Style::default();
+      handle.clamp(
+        &style,
+        [bounds; 2],
+        size(100.),
+        size(height),
+        1.,
+        (frame, false),
+      )
+    };
+    clamp(2000., 1);
+    let start = Instant::now();
+    handle.pan(delta(-1000.), Some(start), PACE);
+    // Two passes of a frame: the first one has short content.
+    clamp(100., 2);
+    assert_eq!(handle.offset().y, px(0.));
+    clamp(2000., 2);
+    assert_eq!(handle.offset().y, px(-1000.));
+    assert!(handle.rests());
+    handle.0.borrow_mut().advance(start + PACE * 4, false);
+    assert_eq!(handle.offset().y, px(-1000.));
+    handle.pan(delta(-10.), Some(start + PACE * 8), PACE);
+    assert_eq!(handle.offset().y, px(-1010.));
   }
 
   #[test]

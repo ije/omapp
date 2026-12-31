@@ -838,28 +838,34 @@ impl Book {
 
   /// A copy of `id` that falls back to the faces of `families`, one per line, before the system fonts.
   fn cascade(&mut self, id: FontId, families: &str, font: &Font) -> FontId {
-    let name = format!("{id}#cascade\n{families}");
+    // Fallback faces take weights in steps of 100, so a weight transition makes few of them.
+    let weight = (font.weight / 100.).round() * 100.;
+    let listed: Vec<_> = families
+      .split('\n')
+      .filter_map(|family| {
+        self.font(&Font {
+          family: family.into(),
+          synthetic: [None; 2],
+          weight,
+          ..font.clone()
+        })
+      })
+      .collect();
+    if listed.is_empty() {
+      return id;
+    }
+    // The system font behind the list has the weight, style and width of the text.
+    let width = (font.stretch * 100.).round();
+    let name = format!("{id}#cascade{listed:?}#{weight}#{:?}#{width}", font.style);
     if let Some(&known) = self.names.get(&name) {
       return known;
     }
     let mut uses = self.face(id).uses.clone();
-    let descriptors: Vec<_> = families
-      .split('\n')
-      .filter_map(|family| {
-        // Fallback faces take weights in steps of 100, so a weight transition makes few of them.
-        let id = self.font(&Font {
-          family: family.into(),
-          synthetic: [None; 2],
-          weight: (font.weight / 100.).round() * 100.,
-          ..font.clone()
-        })?;
-        uses.extend_from_slice(&self.face(id).uses);
-        // SAFETY: plain CoreText query.
-        Some(unsafe { self.face(id).font.font_descriptor() })
-      })
-      .collect();
-    if descriptors.is_empty() {
-      return id;
+    let mut descriptors = Vec::with_capacity(listed.len());
+    for &id in &listed {
+      uses.extend_from_slice(&self.face(id).uses);
+      // SAFETY: plain CoreText query.
+      descriptors.push(unsafe { self.face(id).font.font_descriptor() });
     }
     let list = CFArray::from_retained_objects(&descriptors);
     // SAFETY: a descriptor with a cascade list of descriptors, and a copy of a live font with it.
@@ -1397,6 +1403,37 @@ mod tests {
       let axes = text.0.borrow().face(id).axes();
       assert!(axes.iter().any(|(_, [min, _, max])| min > max));
     }
+  }
+
+  fn shaped(text: &TextSystem, font: &Font, sample: &str) -> Line {
+    let span = Span {
+      len: sample.len(),
+      font: text.font(font).unwrap(),
+      size: px(16.),
+      letter_spacing: px(0.),
+      word_spacing: px(0.),
+      inset: [px(0.); 2],
+      nowrap: false,
+    };
+    text.shape(sample, px(16.), &[span])
+  }
+
+  #[test]
+  fn fallback_faces_have_the_weight_of_their_text() {
+    let text = TextSystem::default();
+    // Herculanum has one weight and no Cyrillic.
+    let face = |weight| {
+      let font = Font {
+        weight,
+        ..Font::new("Herculanum\nHelvetica Neue")
+      };
+      name(&text, shaped(&text, &font, "\u{416}").glyphs[0].font)
+    };
+    let names = [300., 500., 300.].map(face);
+    assert!(
+      names[0].contains("Light") && names[1].contains("Medium") && names[0] == names[2],
+      "{names:?}"
+    );
   }
 
   #[test]

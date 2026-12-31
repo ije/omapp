@@ -219,7 +219,7 @@ impl Tree {
   // Taffy places an absolute box in its parent, so a box whose containing block is further out moves to its
   // insets there, before the scroll range and paint read its place. An axis without insets keeps its static
   // place. The result doesn't depend on the place it had, so cached layouts that keep it stay right.
-  fn contain(&mut self, viewport: Size<Pixels>, scale: f32) {
+  pub(super) fn contain(&mut self, viewport: Size<Pixels>, scale: f32) {
     let slots = &mut self.slots;
     // A new page can have fewer slots.
     self.escaping.retain(|&index| {
@@ -235,7 +235,15 @@ impl Tree {
         .get(index as usize)
         .is_some_and(|slot| slot.live && slot.style.mark.is_some_and(|it| it.key == mark))
     });
-    for &index in &self.escaping {
+    // An escaped box can be between another one and its containing block, so the outer ones move first.
+    let mut escaping: Vec<_> = self.escaping.iter().copied().collect();
+    escaping.sort_by_cached_key(|&index| {
+      std::iter::successors(Some(index), |&at| {
+        Some(slots[at as usize].parent).filter(|&at| at != NONE)
+      })
+      .count()
+    });
+    for index in escaping {
       let slot = &slots[index as usize];
       let parent = slot.parent;
       if parent == NONE {

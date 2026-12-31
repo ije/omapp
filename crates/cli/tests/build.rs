@@ -705,6 +705,50 @@ fn rust_apps_build_with_the_crate_versions_of_the_workspace_lock() {
   );
 }
 
+#[cfg(unix)]
+#[test]
+fn rust_app_names_can_start_with_a_digit() {
+  use std::os::unix::fs::PermissionsExt;
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"2048","type":"rust","main":"main.rs"}"#,
+  )
+  .unwrap();
+  // A Cargo that only reads the manifest and fails.
+  let cargo = root.join("cargo");
+  fs::write(
+    &cargo,
+    format!(
+      "#!/bin/sh\n'{}' metadata --format-version=1 --no-deps --manifest-path .apps/cargo/Cargo.toml > seen.json\nexit 1\n",
+      env!("CARGO")
+    ),
+  )
+  .unwrap();
+  fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+  let runtime = root.join("runtime");
+  fs::write(&runtime, "").unwrap();
+  let result = omapp(&root.join("main.rs"), &runtime)
+    .current_dir(&root)
+    .env("CARGO", &cargo)
+    .env(
+      "OMAPP_RUST_SDK",
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    )
+    .output()
+    .unwrap();
+  assert!(!result.status.success());
+  assert!(
+    fs::read_to_string(root.join("seen.json"))
+      .unwrap()
+      .contains(r#""name":"app-2048""#),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+}
+
 #[test]
 #[ignore = "builds the omapp crate with fat LTO, which takes minutes and needs crates.io or a full Cargo cache"]
 fn builds_the_rust_example_with_cargo() {

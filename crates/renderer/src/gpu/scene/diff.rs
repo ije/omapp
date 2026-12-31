@@ -1278,19 +1278,23 @@ fn parent_of(layers: &[SceneLayer], maps: &[Map], layer: usize) -> Option<usize>
 
 pub(super) fn effect_bounds(layer: &SceneLayer) -> Option<Rect<f32>> {
   let effect = layer.effect.as_ref()?;
+  let place = |bounds| match &effect.transform {
+    Some(matrix) => transform_bounds(matrix, bounds),
+    None => bounds,
+  };
   let bounds = layer.bounds.map(|content| {
     let mut bounds = content.outset(effect.blur * 3.);
     if let Some((offset, sigma, _)) = effect.shadow {
       let shadow = content.outset(sigma * 3.);
       bounds = bounds.union(shadow + offset);
     }
-    match &effect.transform {
-      Some(matrix) => transform_bounds(matrix, bounds),
-      None => bounds,
-    }
+    place(bounds)
   });
   match &effect.backdrop {
-    Some(backdrop) => Some(bounds.map_or(backdrop.bounds, |bounds| bounds.union(backdrop.bounds))),
+    Some(backdrop) => {
+      let backdrop = place(backdrop.bounds);
+      Some(bounds.map_or(backdrop, |bounds| bounds.union(backdrop)))
+    }
     None => bounds,
   }
 }

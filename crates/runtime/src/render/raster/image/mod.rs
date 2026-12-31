@@ -1055,13 +1055,26 @@ pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
     .strip_prefix("data:")
     .and_then(|url| url.split_once(','))
     .context("Invalid data URL")?;
-  if header.ends_with(";base64") {
-    return Ok(base64::Engine::decode(
-      &base64::engine::general_purpose::STANDARD,
-      payload.trim(),
-    )?);
+  let mut payload: Vec<u8> = percent_encoding::percent_decode_str(payload).collect();
+  if !(header.rsplit_once(';'))
+    .is_some_and(|(_, end)| end.trim_start().eq_ignore_ascii_case("base64"))
+  {
+    return Ok(payload);
   }
-  Ok(percent_encoding::percent_decode_str(payload).collect())
+  // Browsers allow whitespace and omitted padding, but reject partial padding.
+  use base64::{alphabet, engine::*};
+  const FORGIVING: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+      .with_decode_allow_trailing_bits(true)
+      .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+  );
+  payload.retain(|byte| !byte.is_ascii_whitespace());
+  anyhow::ensure!(
+    payload.len().is_multiple_of(4) || !payload.ends_with(b"="),
+    "Invalid base64 padding"
+  );
+  Ok(FORGIVING.decode(payload)?)
 }
 
 #[cfg(test)]
@@ -1211,6 +1224,32 @@ mod tests {
     assert_eq!(super::remote(&path), Some("https://example.com/a.png"));
     assert!(super::read(&path).is_err());
     assert!(super::url_file("ftp://example.com/a.png", Some(&base), &Default::default()).is_none());
+  }
+
+  #[test]
+  fn base64_data_urls_decode_as_in_browsers() {
+    for url in [
+      "data:text/plain;base64,aGkh+w==",
+      "data:text/plain;base64,aGkh+w",
+      "data:text/plain;base64,aGkh%2Bw%3D%3D",
+      "data:text/plain;base64, aGkh\n +w = =",
+      "data:text/plain; BASE64,aGkh+w==",
+      "data:text/plain;base64,aGkh+x==",
+    ] {
+      let file = super::data_file(url).unwrap();
+      assert_eq!(super::read(&file).unwrap(), b"hi!\xfb", "{url}");
+    }
+    for url in [
+      "data:;base64,YQ=",
+      "data:;base64,aGkh+",
+      "data:;base64,aGk=h",
+      "data:;base64,a-_h",
+    ] {
+      assert!(
+        super::read(&super::data_file(url).unwrap()).is_err(),
+        "{url}"
+      );
+    }
   }
 
   #[test]

@@ -138,36 +138,55 @@ pub(crate) fn mask(
                     std::sync::Arc::new(renderer::RenderImage::new(raster[0], raster[1], bytes))
                 })
             } else {
-                let mut files = Vec::new();
-                let layers = mask_svg(style, units, size, scale, base.as_ref(), assets, &elements, &mut files);
-                let shapes = shapes.as_ref().map(|shape| match left != 0. || top != 0. {
-                    true => format!("<g transform=\"translate({} {})\">{shape}</g>", -left, -top),
-                    false => shape.clone(),
-                });
                 // Hold the decoded files: `retire` drops the bitmaps that nothing holds.
                 let mut sources = view.mask_sources.borrow_mut();
                 let held = sources.entry(key).or_default();
-                held.retain(|(file, _)| files.iter().any(|path| path.to_string_lossy() == *file));
-                let mut kinds = Vec::with_capacity(files.len());
+                let mut files = Vec::new();
+                let mut kinds = Vec::new();
                 let mut decoded = Vec::new();
-                for path in &files {
+                let mut decoding = false;
+                let mut load = |path: std::path::PathBuf| {
                     let file = path.to_string_lossy();
                     let source = match held.iter().position(|(held, _)| *held == file) {
                         Some(index) => Some(&held[index].1),
-                        None => background::load(view, &mut dom.rasters.bitmaps, key.0, &file, path, window)
-                            .map(|source| &held.push_mut((file.into_owned(), source)).1),
+                        None => background::load(view, &mut dom.rasters.bitmaps, key.0, &file, &path, window)
+                            .map(|source| &held.push_mut((file.to_string(), source)).1),
                     };
+                    files.push(file.into_owned());
                     // A file that still decodes is a transparent layer until the window redraws.
-                    kinds.push(source.map(|(bitmap, tree)| match tree {
-                        Some((tree, _)) => usvg::ImageKind::SVG((**tree).clone()),
+                    let Some((bitmap, tree)) = source else {
+                        decoding = true;
+                        return None;
+                    };
+                    let natural = match tree {
+                        Some((tree, _)) => [tree.size().width(), tree.size().height()],
+                        None => [bitmap.size().width, bitmap.size().height].map(|side| side as f32),
+                    };
+                    if natural.contains(&0.) {
+                        return None;
+                    }
+                    let mut loaded = MaskFile { index: kinds.len(), natural, sized: true, ratio: false };
+                    kinds.push(match tree {
+                        Some((tree, kept)) => {
+                            loaded.ratio = *kept;
+                            loaded.sized = super::super::raster::svg::has_size(&path);
+                            usvg::ImageKind::SVG((**tree).clone())
+                        }
                         None => {
                             let stub = super::super::raster::resvg::stub(bitmap);
                             decoded.push((stub.clone(), bitmap.clone()));
                             usvg::ImageKind::PNG(stub)
                         }
-                    }));
-                }
-                if kinds.iter().any(Option::is_none) {
+                    });
+                    Some(loaded)
+                };
+                let layers = mask_svg(style, units, size, scale, base.as_ref(), assets, &elements, &mut load);
+                held.retain(|(file, _)| files.contains(file));
+                let shapes = shapes.as_ref().map(|shape| match left != 0. || top != 0. {
+                    true => format!("<g transform=\"translate({} {})\">{shape}</g>", -left, -top),
+                    false => shape.clone(),
+                });
+                if decoding {
                     inputs.text = format!("{}\0decoding", inputs.text).into();
                 }
                 let source = match (&shapes, layers) {
@@ -184,7 +203,7 @@ pub(crate) fn mask(
                 };
                 let mut resolvers = super::super::raster::svg::svg_resolvers();
                 resolvers.image_href.resolve_string = Box::new(move |href, _, _| {
-                    kinds.get(href.strip_prefix("omapp-mask:")?.parse::<usize>().ok()?)?.clone()
+                    kinds.get(href.strip_prefix("omapp-mask:")?.parse::<usize>().ok()?).cloned()
                 });
                 match usvg::Tree::from_str(&source, &Default::default(), &resolvers)
                     .map_err(anyhow::Error::from)
@@ -300,6 +319,16 @@ pub(crate) fn whole(outline: &[css::value::shape::Op], size: [f32; 2]) -> bool {
       .any(|op| matches!(op, css::value::shape::Op::Cubic(..)))
 }
 
+// The file of a mask layer, which the SVG of the mask names as `omapp-mask:<index>`.
+pub(crate) struct MaskFile {
+  index: usize,
+  natural: [f32; 2],
+  // An SVG without a `width` and `height` has only a ratio, or not even that without a view box.
+  sized: bool,
+  // The view box keeps its ratio in tiles of other ratios.
+  ratio: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mask_svg<'a>(
   style: &'a css::properties::Style,
@@ -310,8 +339,8 @@ pub(crate) fn mask_svg<'a>(
   assets: &HashMap<String, std::path::PathBuf>,
   // The `<mask>` elements of the `url(#id)` layers.
   elements: &[Option<String>],
-  // The files of the `url()` layers, which the SVG names as `omapp-mask:<index>`.
-  files: &mut Vec<std::path::PathBuf>,
+  // Loads the file of a `url()` layer, or gives `None` while it decodes and when it is broken.
+  load: &mut dyn FnMut(std::path::PathBuf) -> Option<MaskFile>,
 ) -> Option<String> {
   let [width, height] = border;
   let get = |prop: Prop| style.get(prop).unwrap_or("");
@@ -341,7 +370,7 @@ pub(crate) fn mask_svg<'a>(
     .enumerate()
     .rev()
   {
-    let image = css::value::image::shown(image.trim(), scale).0;
+    let (image, resolution) = css::value::image::shown(image.trim(), scale);
     let image = &*image;
     let [size, position, repeat] = [
       (pick(&sizes, index), "auto"),
@@ -360,25 +389,31 @@ pub(crate) fn mask_svg<'a>(
     } else if let Some(source) = image.strip_prefix("url(").and_then(|v| v.strip_suffix(')'))
       && let Some(path) = super::super::raster::image::url_file(source, base, assets)
     {
-      let aspect = match size {
-        "cover" => "xMidYMid slice",
-        "contain" => "xMidYMid meet",
-        _ => "none",
-      };
-      let ([[tw, th], [x, y]], steps) = super::super::effects::gradient::tile_repeat(
-        size, position, repeat, &units, origin[2], origin[3], None,
-      );
-      files.push(path);
-      super::super::effects::gradient::tiled(
-        steps,
-        [tw, th],
-        [x + origin[0], y + origin[1]],
-        [width, height],
-        &format!(
-          "<image href=\"omapp-mask:{}\" width=\"{tw}\" height=\"{th}\" preserveAspectRatio=\"{aspect}\"/>",
-          files.len() - 1
-        ),
-      )
+      match load(path) {
+        Some(file) => {
+          let size = match size {
+            "auto" | "auto auto" if !file.sized && file.ratio => "contain",
+            size => size,
+          };
+          let natural =
+            (file.sized || file.ratio).then(|| file.natural.map(|side| side / resolution));
+          let ([[tw, th], [x, y]], steps) = super::super::effects::gradient::tile_repeat(
+            size, position, repeat, &units, origin[2], origin[3], natural,
+          );
+          let aspect = if file.ratio { "xMidYMid" } else { "none" };
+          super::super::effects::gradient::tiled(
+            steps,
+            [tw, th],
+            [x + origin[0], y + origin[1]],
+            [width, height],
+            &format!(
+              "<image href=\"omapp-mask:{}\" width=\"{tw}\" height=\"{th}\" preserveAspectRatio=\"{aspect}\"/>",
+              file.index
+            ),
+          )
+        }
+        None => String::new(),
+      }
     } else {
       let svg = image
         .split_once('(')
@@ -407,7 +442,8 @@ pub(crate) fn mask_svg<'a>(
     // Each layer is its own SVG document, so its `id`s must not collide.
     let layer = layer
       .replace("id=\"", &format!("id=\"m{index}"))
-      .replace("url(#", &format!("url(#m{index}"));
+      .replace("url(#", &format!("url(#m{index}"))
+      .replace("href=\"#", &format!("href=\"#m{index}"));
     let layer = match pick(&modes, index).trim() == "luminance" {
       true => {
         defs.push_str(&format!(
@@ -542,7 +578,7 @@ mod tests {
         None,
         &Default::default(),
         &[],
-        &mut Vec::new(),
+        &mut |_| None,
       )
       .unwrap();
       let source = format!(

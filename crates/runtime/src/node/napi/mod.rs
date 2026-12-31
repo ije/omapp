@@ -234,6 +234,11 @@ impl State {
     }
   }
 
+  // Node-API calls with NAPI_PREAMBLE must preserve the first pending exception.
+  fn ready(&self) -> Status {
+    check(self.pending.get().is_null(), 10)
+  }
+
   fn take_exception(&self) -> Ptr {
     let value = self.pending.replace(ptr::null_mut());
     if !value.is_null() {
@@ -398,6 +403,8 @@ impl State {
     for function in self.tasks.take_live() {
       function.close();
       function.end(self.env(), &self.api);
+      // One finalizer's exception must not block the next finalizer.
+      self.take_exception();
     }
     self.tasks.clear_ready();
     // Wraps finalize first. A finalizer can remove other entries, which then do not run, or add new ones.
@@ -409,6 +416,7 @@ impl State {
       for id in ids {
         if let Some(finalizer) = self.objects.take_finalizer(id) {
           unsafe { (finalizer.callback)(self.env(), finalizer.data, finalizer.hint) };
+          self.take_exception();
         }
       }
     }
@@ -878,6 +886,47 @@ mod tests {
       State::invoke(&env.api, env.ctx, &[]).unwrap(),
       value::UNDEFINED
     );
+    env.close();
+  }
+
+  #[test]
+  fn a_pending_exception_blocks_calls_that_can_run_javascript() {
+    let (_engine, env) = environment();
+    let raw = Rc::as_ptr(&env);
+    let object = env.js("object", &[]).unwrap();
+    let function = env.js("get", &[object, env.text("valueOf")]).unwrap();
+    let first = env.text("first");
+    let mut result = ptr::null_mut();
+    let mut found = true;
+    unsafe {
+      assert_eq!(State::napi_throw(raw, first), 0);
+      // These start with NAPI_PREAMBLE in Node.js.
+      assert_eq!(
+        State::napi_call_function(raw, object, function, 0, ptr::null(), &mut result),
+        10
+      );
+      assert_eq!(
+        State::napi_set_named_property(raw, object, c"late".as_ptr(), first),
+        10
+      );
+      assert_eq!(
+        State::napi_throw_error(raw, ptr::null(), c"second".as_ptr()),
+        10
+      );
+      // These do not.
+      assert_eq!(State::napi_create_double(raw, 1., &mut result), 0);
+      assert_eq!(State::napi_is_error(raw, first, &mut found), 0);
+      assert_eq!(
+        State::napi_get_and_clear_last_exception(raw, &mut result),
+        0
+      );
+      assert_eq!(env.api.text(env.ctx, result), "first");
+      assert_eq!(
+        State::napi_has_named_property(raw, object, c"late".as_ptr(), &mut found),
+        0
+      );
+      assert!(!found);
+    }
     env.close();
   }
 }

@@ -1182,3 +1182,135 @@ fn web_audio_reads_the_microphone() {
     r#"[[16000,1024,1,440,0.5],true,440,0.5,48,16,437.5,-20,255,0,true,440,0.8,0,true,0,false,"NotSupportedError","NotFoundError","TypeError","granted"]"#
   );
 }
+
+// Decodes tests/media/tone.wav into `buffer` and lists the audio elements that play. A gain of 0 keeps them silent.
+fn decoded() -> (Rc<RefCell<Host>>, JsContext) {
+  use base64::Engine;
+  let (host, engine, _) = page(omapp_runtime::bundle::Features::NONE);
+  let tone =
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/tone.wav")).unwrap();
+  let tone = base64::engine::general_purpose::STANDARD.encode(tone);
+  engine
+    .eval(
+      &format!(
+        "globalThis.urls = []; globalThis.played = []; globalThis.state = 'pending';
+        const [create, revoke, play] = [URL.createObjectURL, URL.revokeObjectURL, HTMLMediaElement.prototype.play];
+        URL.createObjectURL = blob => {{ const url = create(blob); urls.push(url); return url; }};
+        URL.revokeObjectURL = url => {{ urls.splice(urls.indexOf(url), 1); revoke(url); }};
+        HTMLMediaElement.prototype.play = function () {{ if (!played.includes(this)) played.push(this); return play.call(this); }};
+        globalThis.live = new AudioContext(); globalThis.quiet = live.createGain(); quiet.gain.value = 0; quiet.connect(live.destination);
+        globalThis.tone = Uint8Array.fromBase64('{tone}').buffer;
+        globalThis.source = () => {{ const node = live.createBufferSource(); node.buffer = buffer; node.loop = true; node.connect(quiet); return node; }};
+        live.decodeAudioData(tone).then(value => {{ globalThis.buffer = value; state = 'ok'; }}, error => state = String(error));"
+      ),
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "state"), "ok");
+  (host, engine)
+}
+
+#[test]
+fn decoded_audio_frees_its_file() {
+  let (_host, engine) = decoded();
+  engine
+    .eval(
+      "const before = urls.length; live.decodeAudioData(new ArrayBuffer(8)).catch(error => state = error.name + (urls.length - before)); state = 'pending'",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "state"), "EncodingError0");
+  engine
+    .eval("globalThis.buffer = null", "media-test")
+    .unwrap();
+  for _ in 0..500 {
+    engine.collect_garbage();
+    engine.tick().unwrap();
+    if engine.eval("urls.length", "media-test").unwrap() == "0" {
+      return;
+    }
+    std::thread::sleep(Duration::from_millis(2));
+  }
+  panic!("The encoded file stays");
+}
+
+#[test]
+fn decoded_audio_stops_at_its_stop_time() {
+  let (_host, engine) = decoded();
+  engine
+    .eval(
+      "globalThis.ends = []; const begin = live.currentTime;
+      const later = source(); later.onended = () => ends.push(['later', live.currentTime - begin >= .3, played[0]._open]); later.start(); later.stop(begin + .3);
+      setTimeout(() => { const now = source(); now.onended = () => ends.push(['now', live.currentTime - begin < 5]); now.start(); now.stop(); now.stop(); }, 400);",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "ends.length === 2 ? ends.join(';') : 'pending ' + ends"
+    ),
+    "later,true,false;now,true"
+  );
+}
+
+#[test]
+fn audio_contexts_hold_their_sounds_and_clock_while_suspended() {
+  let (_host, engine) = decoded();
+  engine
+    .eval(
+      "globalThis.ends = 0; const node = source(); node.onended = () => ends++; node.start();
+      const tone = live.createOscillator(); tone.connect(quiet); tone.onended = () => ends++; tone.start(); tone.stop(live.currentTime + .4);",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "played.length === 2 && played.every(audio => audio._open) ? 'playing' : 'pending'"
+    ),
+    "playing"
+  );
+  engine
+    .eval(
+      "live.suspend(); globalThis.at = live.currentTime; state = 'pending'; setTimeout(() => state = [live.currentTime === at, played.every(audio => audio.paused), ends].join(), 600)",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "state"), "true,true,0");
+  engine
+    .eval(
+      "live.resume(); state = [live.currentTime - at < .3, played.every(audio => !audio.paused)].join()",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(engine.eval("state", "media-test").unwrap(), "true,true");
+  assert_eq!(
+    wait(&engine, "ends === 1 ? 'ended' : 'pending ' + ends"),
+    "ended"
+  );
+  engine
+    .eval(
+      "live.close(); state = [live.state, played.some(audio => audio._open), urls.length].join()",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    engine.eval("state", "media-test").unwrap(),
+    "closed,false,1"
+  );
+}
+
+#[test]
+fn a_rate_of_zero_holds_the_media() {
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('audio'); media.muted = true; media.src = '{base}tone.wav'; media.playbackRate = 0; media.play(); globalThis.state = 'pending'; setTimeout(() => state = [media.paused, media.playbackRate, media.currentTime, media.readyState].join(), 1000)"),
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "state"), "false,0,0,4");
+  engine.eval("media.playbackRate = 4", "media-test").unwrap();
+  assert_eq!(wait(&engine, "media.ended ? 'ended' : 'pending'"), "ended");
+}
