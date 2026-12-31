@@ -297,8 +297,8 @@ impl LayoutTree<'_> {
         let grows = unfrozen().fold(0., |sum, item| sum + item.grow);
         let shrinks = unfrozen().fold(0., |sum, item| sum + item.shrink);
         let free = match (growing, grows < 1., shrinks < 1.) {
-          (true, true, _) => (initial * grows - gaps).min(inner.0 - used),
-          (false, _, true) => (initial * shrinks - gaps).max(inner.0 - used),
+          (true, true, _) => (initial * grows).min(inner.0 - used),
+          (false, _, true) => (initial * shrinks).max(inner.0 - used),
           _ => inner.0 - used,
         };
         let scaled: f32 = unfrozen()

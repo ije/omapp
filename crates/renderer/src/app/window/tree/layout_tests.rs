@@ -1,5 +1,5 @@
 use super::grid_tests::{laid_out, place};
-use crate::{Columns, Node, node, px};
+use crate::{Collapse, Columns, Flow, Node, node, px};
 
 // A box with columns, as the runtime builds it: a set whose first child is the flow, with blocks `height` tall.
 fn multicol(count: u16, width: Option<f32>, blocks: &[f32]) -> Node {
@@ -94,4 +94,59 @@ fn a_max_content_item_keeps_its_width_in_the_min_content_of_its_row() {
   row.style().align_self = Some(crate::AlignItems::FlexStart);
   let tree = laid_out(node().flex().flex_col().w(px(40.)).child(row), 400.);
   assert_eq!([place(&tree, 1)[2], place(&tree, 2)[2]], [60., 60.]);
+}
+
+#[test]
+fn flex_factors_below_one_take_their_share_of_the_free_space_without_the_gaps() {
+  // CSS Flexbox 9.7: the free space is 300 - 20 - 100 = 180px, and a factor of 0.5 takes 90px of it.
+  let row = |items: [Node; 2]| {
+    let mut row = node().id(1usize).flex().flex_row().items_center();
+    row.style().gap.width = px(20.).into();
+    laid_out(row.w(px(300.)).h(px(20.)).children(items), 1000.)
+  };
+  let mut grows = node().id(2usize).h(px(10.));
+  (grows.style().flex_grow, grows.style().flex_basis) = (0.5, px(0.).into());
+  let tree = row([
+    grows,
+    node().id(3usize).w(px(100.)).h(px(10.)).flex_shrink_0(),
+  ]);
+  assert_eq!([place(&tree, 2)[2], place(&tree, 3)[0]], [90., 110.]);
+  // The items are 120px too wide, and a factor of 0.5 takes 60px of it.
+  let shrinks = node().id(2usize).w(px(300.)).h(px(10.)).flex_shrink(0.5);
+  let tree = row([
+    shrinks,
+    node().id(3usize).w(px(100.)).h(px(10.)).flex_shrink_0(),
+  ]);
+  assert_eq!([place(&tree, 2)[2], place(&tree, 3)[0]], [240., 260.]);
+}
+
+// A block in the formatting context of its parent, whose margins collapse.
+fn block(id: usize) -> Node {
+  let mut block = node().id(id).flex().flex_col();
+  let style = block.style();
+  (style.block, style.flow) = (true, Flow::BLOCK);
+  style.collapse = Collapse::BLOCK | Collapse::START | Collapse::END;
+  block
+}
+
+#[test]
+fn nested_blocks_with_a_float_and_a_negative_margin_lay_out_in_linear_time() {
+  let work = |depth: usize| {
+    let mut float = node().w(px(100.)).h(px(10.));
+    float.style().flow = Flow::LEFT;
+    let inner = block(1).child(block(2).h(px(5.))).child(float);
+    let mut page = inner.child(block(3).h(px(20.)).mt(px(-1.)));
+    for level in 1..depth {
+      let first = block(level * 10).h(px(5.));
+      page = block(level * 10 + 1).mt(px(2.)).child(first).child(page);
+    }
+    crate::perf::take_count(crate::perf::Count::Size);
+    crate::perf::take_count(crate::perf::Count::Perform);
+    let tree = laid_out(page, 300.);
+    assert_eq!(place(&tree, 3)[1], 4.);
+    crate::perf::take_count(crate::perf::Count::Size)
+      + crate::perf::take_count(crate::perf::Count::Perform)
+  };
+  let [short, long] = [work(5), work(10)];
+  assert!(long < short * 3, "{short} for 5 levels, {long} for 10");
 }

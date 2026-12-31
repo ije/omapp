@@ -339,6 +339,15 @@ impl Scene {
     layer.effect = source.effect.clone();
     layer.bounds = source.bounds;
     self.layers.push(layer);
+    for at in 0..self.cuts.len() {
+      let cut = self.cuts[at];
+      if cut.layer as usize == from {
+        self.cuts.push(Cut {
+          layer: index as u32,
+          ..cut
+        });
+      }
+    }
     for at in 0..self.layers[index].nested.len() {
       let inner = self.copy_layer(self.layers[index].nested[at].layer);
       self.layers[index].nested[at].layer = inner;

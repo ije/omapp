@@ -994,6 +994,34 @@ fn text_emphasis_expands_inherits_and_makes_marks_like_chrome() {
 }
 
 #[test]
+fn unclosed_emphasis_strings_end_with_the_value() {
+  for (value, mark) in [("'é", "é"), ("\"ab", "ab"), ("'a\"", "a\""), ("'é'", "é")] {
+    let mut doc = Document::parse("<p>x</p>");
+    let p = element(&doc, "p");
+    let source = format!("text-emphasis-style:{value}");
+    doc.nodes[p].attrs.set("style", &source);
+    let computed = compute_styles(
+      &doc,
+      800.,
+      600.,
+      None,
+      &mut HashMap::new(),
+      &mut StyleCache::default(),
+      None,
+    );
+    let run = text_run(&computed.values[p], &Lengths::new(16., 800., 600.), 1);
+    assert_eq!(
+      run.emphasis.map(|kept| kept.mark.to_string()).as_deref(),
+      Some(mark),
+      "{value}"
+    );
+  }
+  // The parser drops a lone quote, and `text_run` takes it too.
+  let style = Style::from_iter([(Prop::TEXT_EMPHASIS_STYLE, "'".into())]);
+  text_run(&style, &Lengths::new(16., 800., 600.), 1);
+}
+
+#[test]
 fn counters_follow_chrome_scopes_and_order() {
   let doc = Document::parse(
     "<style>.c{counter-reset:s}.c p{counter-increment:s}.c p::before{content:counter(s) '/' counters(s, '.')}.r{counter-reset:s 100}.set p:nth-child(2){counter-set:s 10}.both p:nth-child(2){counter-increment:s 3;counter-set:s 20}.st::before{content:counter(list-item)}</style><div class=c><p id=a1>a</p><div class=r><p id=a2>b</p></div><p id=a3>c</p></div><div class=c><p>a</p><p class=r id=b2>b</p><p id=b3>c</p></div><div class='c set'><p>a</p><p id=c2>b</p><p id=c3>c</p></div><div class='c both'><p>a</p><p id=d2>b</p></div><div><ol><li>a</li><li>b</li></ol><p class=st id=x>x</p></div><div><ul start=5><li id=u1>a</li></ul></div><div><ul reversed><li id=u2>a</li><li id=u3>b</li></ul></div><div reversed><li id=v1>a</li><li id=v2>b</li></div>",

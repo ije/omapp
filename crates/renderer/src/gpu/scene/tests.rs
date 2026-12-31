@@ -964,6 +964,45 @@ fn planes_sort_by_depth_and_split_where_they_meet() {
 }
 
 #[test]
+fn both_parts_of_a_split_plane_keep_the_clip_of_a_scroll() {
+  let mask = Clip::from(bounds([0., 0., 800., 600.]));
+  let viewport = Clip::from(bounds([10., 10., 80., 30.]));
+  let mut scene = Scene::default();
+  for angle in [45f32, -45.] {
+    let (s, c) = angle.to_radians().sin_cos();
+    let mut m = crate::geometry::IDENTITY;
+    (m[0], m[2], m[8], m[10]) = (c, -s, s, c);
+    (m[12], m[14]) = (50. - 50. * c, 50. * s);
+    scene.push_effect(
+      EffectState {
+        transform: Some(m),
+        ..effect(mask)
+      },
+      None,
+    );
+    scene.push(Instance::new(BOX, bounds([0., 0., 100., 100.]), mask));
+    scene.begin_scroll(1, viewport, point(0., 0.), true);
+    scene.push(Instance::new(BOX, bounds([10., 10., 80., 90.]), mask));
+    scene.push_effect(effect(mask), None);
+    scene.begin_scroll(2, viewport, point(0., 0.), true);
+    scene.push(Instance::new(BOX, bounds([10., 10., 80., 80.]), mask));
+    scene.end_scroll();
+    scene.pop_effect();
+    scene.end_scroll();
+    scene.pop_effect();
+  }
+  let order = scene.sort_planes(0, std::iter::empty());
+  assert_eq!(order.len(), 3, "a plane splits");
+  scene.diff(Some(&[]));
+  let clips: Vec<_> = (scene.layers.iter())
+    .flat_map(|layer| &layer.instances)
+    .filter(|instance| instance.rect[0] == 10.)
+    .map(|instance| instance.clip)
+    .collect();
+  assert_eq!(clips, [viewport.bounds.to_array(); 6]);
+}
+
+#[test]
 fn backdrops_in_a_scroll_draw_again_when_their_filter_or_corners_change() {
   let mut scene = Scene::default();
   let mut frame = |pass: u32, matrix: f32, radius: f32| {

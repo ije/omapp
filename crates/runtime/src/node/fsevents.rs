@@ -10,7 +10,15 @@ use std::{
 type Ref = *const c_void;
 type Callback =
   extern "C" fn(Ref, *mut c_void, usize, *const *const c_char, *const u32, *const u64);
-type Handler = Box<dyn FnMut(Vec<(PathBuf, bool)>) + Send>;
+
+type Call = Box<dyn FnMut(Vec<(PathBuf, bool)>) + Send>;
+
+struct Handler {
+  call: Call,
+  // Only paths from the previous stream can receive events from before this stream started.
+  start: u64,
+  previous: Vec<PathBuf>,
+}
 
 #[repr(C)]
 struct Context {
@@ -43,6 +51,9 @@ unsafe extern "C" {
     flags: u32,
   ) -> Ref;
   fn FSEventStreamSetDispatchQueue(stream: Ref, queue: *mut c_void);
+  fn FSEventsGetCurrentEventId() -> u64;
+  fn FSEventStreamFlushSync(stream: Ref);
+  fn FSEventStreamGetLatestEventId(stream: Ref) -> u64;
   fn FSEventStreamStart(stream: Ref) -> u8;
   fn FSEventStreamStop(stream: Ref);
   fn FSEventStreamInvalidate(stream: Ref);
@@ -54,6 +65,7 @@ unsafe extern "C" {
 
 const FILE_EVENTS: u32 = 0x10;
 const SINCE_NOW: u64 = u64::MAX;
+const HISTORY_DONE: u32 = 0x10;
 // Created, removed or renamed. As in libuv, a path with one of these flags gives "rename", and else "change".
 const RENAME: u32 = 0x100 | 0x200 | 0x800;
 
@@ -61,6 +73,8 @@ pub struct Stream {
   stream: Ref,
   queue: *mut c_void,
   handler: *mut Handler,
+  // The event that the stream starts after.
+  since: u64,
 }
 
 // The stream is only changed from the thread that owns it. Its callbacks run on its own serial queue.
@@ -72,14 +86,24 @@ extern "C" fn callback(
   count: usize,
   paths: *const *const c_char,
   flags: *const u32,
-  _: *const u64,
+  ids: *const u64,
 ) {
   let handler = unsafe { &mut *(info as *mut Handler) };
   let mut batch: Vec<(PathBuf, bool)> = Vec::with_capacity(count);
   let mut seen = std::collections::HashMap::<&Path, usize>::with_capacity(count);
   for index in 0..count {
-    let (path, flags) = unsafe { (CStr::from_ptr(*paths.add(index)), *flags.add(index)) };
+    let flags = unsafe { *flags.add(index) };
+    if flags & HISTORY_DONE != 0 {
+      handler.previous = Vec::new();
+      continue;
+    }
+    let path = unsafe { CStr::from_ptr(*paths.add(index)) };
     let path = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    if unsafe { *ids.add(index) } <= handler.start
+      && !handler.previous.iter().any(|old| path.starts_with(old))
+    {
+      continue;
+    }
     let rename = flags & RENAME != 0;
     match seen.entry(path) {
       std::collections::hash_map::Entry::Occupied(at) => batch[*at.get()].1 |= rename,
@@ -90,7 +114,7 @@ extern "C" fn callback(
     }
   }
   if !batch.is_empty() {
-    handler(batch);
+    (handler.call)(batch);
   }
 }
 
@@ -98,11 +122,34 @@ extern "C" fn nothing(_: *mut c_void) {}
 
 impl Stream {
   /// Watches the paths and all that is under them. `handler` gets each path once per batch, and whether it is a rename.
+  /// `previous` is the stream that this one replaces, with its paths. Their changes since its last event are not lost.
   pub fn new(
     paths: &[PathBuf],
+    previous: Option<(Self, Vec<PathBuf>)>,
     handler: impl FnMut(Vec<(PathBuf, bool)>) + Send + 'static,
   ) -> Result<Self> {
-    let handler: *mut Handler = Box::into_raw(Box::new(Box::new(handler)));
+    let start = unsafe { FSEventsGetCurrentEventId() };
+    let (since, previous) = match previous {
+      Some((stream, paths)) => unsafe {
+        FSEventStreamFlushSync(stream.stream);
+        let latest = FSEventStreamGetLatestEventId(stream.stream);
+        // A stream without events gives the ID that it started from.
+        (
+          if latest == SINCE_NOW {
+            stream.since
+          } else {
+            latest
+          },
+          paths,
+        )
+      },
+      None => (SINCE_NOW, Vec::new()),
+    };
+    let handler: *mut Handler = Box::into_raw(Box::new(Handler {
+      call: Box::new(handler),
+      start,
+      previous,
+    }));
     let context = Context {
       version: 0,
       info: handler.cast(),
@@ -140,7 +187,7 @@ impl Stream {
         callback,
         &context,
         array,
-        SINCE_NOW,
+        since,
         0.01,
         FILE_EVENTS,
       );
@@ -154,6 +201,7 @@ impl Stream {
         stream,
         queue,
         handler,
+        since: if since == SINCE_NOW { start } else { since },
       };
       FSEventStreamSetDispatchQueue(stream, queue);
       ensure!(

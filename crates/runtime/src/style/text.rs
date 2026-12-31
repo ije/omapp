@@ -391,10 +391,13 @@ pub(crate) fn text_run(style: &Style, units: &Lengths, len: usize) -> renderer::
       .map(|value| {
         let mode = style.get(Prop::WRITING_MODE).unwrap_or("h");
         let left = (style.get(Prop::TEXT_EMPHASIS_POSITION)).is_some_and(|at| at.contains("left"));
-        let mark = match value.strip_prefix(['"', '\'']) {
-          Some(text) => crate::css::selector::unescape(&text[..text.len() - 1], |_| false)
-            .0
-            .into(),
+        let mark = match value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+          Some(quote) => {
+            // The end of the value can close a string.
+            let text = &value[1..];
+            let text = text.strip_suffix(quote).unwrap_or(text);
+            crate::css::selector::unescape(text, |_| false).0.into()
+          }
           None => {
             let shape = ["dot", "double-circle", "circle", "triangle", "sesame"]
               .iter()

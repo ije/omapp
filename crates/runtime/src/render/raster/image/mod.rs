@@ -705,7 +705,12 @@ pub(crate) fn shrink(
     }
     (y, ty) = (end, ty + 1);
   }
-  renderer::RenderImage::new(width as u32, height as u32, out)
+  let small = renderer::RenderImage::new(width as u32, height as u32, out);
+  if image.is_display_p3() {
+    small.display_p3()
+  } else {
+    small
+  }
 }
 
 #[cfg(target_os = "macos")]
@@ -1174,6 +1179,24 @@ mod tests {
     bytes.extend(chunks);
     let error = super::open(&bytes.into()).err().unwrap();
     assert_eq!(error.to_string(), "Image is too large");
+  }
+
+  #[test]
+  fn smaller_decodes_keep_display_p3() {
+    let mut info = png::Info::with_size(8, 8);
+    (info.color_type, info.bit_depth) = (png::ColorType::Rgb, png::BitDepth::Eight);
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    info.icc_profile = Some(profile.into());
+    let mut bytes = Vec::new();
+    let encoder = png::Encoder::with_info(&mut bytes, info).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255, 0, 0].repeat(64)).unwrap();
+    writer.finish().unwrap();
+    for want in [[8, 8], [2, 2]] {
+      let (image, natural, _) = super::decode_at(bytes.clone().into(), want).unwrap();
+      assert_eq!((image.size().width as u32, natural), (want[0], [8, 8]));
+      assert!(image.is_display_p3(), "{want:?}");
+    }
   }
 
   #[test]

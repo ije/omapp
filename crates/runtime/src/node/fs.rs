@@ -821,6 +821,10 @@ impl Files {
       }
       "mkdtemp" => {
         const CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         for _ in 0..100 {
           let mut random = [0u8; 6];
           getrandom::fill(&mut random)?;
@@ -832,7 +836,7 @@ impl Files {
               .map(|b| CHARS[*b as usize % CHARS.len()] as char)
               .collect::<String>()
           );
-          match fs::create_dir(&p) {
+          match folder.create(&p) {
             Ok(()) => return Ok(json!(p)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
@@ -972,5 +976,20 @@ mod tests {
     assert!(files.call("fstat", &serde_json::json!([shared])).is_ok());
     files.call("close", &serde_json::json!([shared])).unwrap();
     assert_eq!(unsafe { libc::fcntl(shared, libc::F_GETFD) }, -1);
+  }
+
+  #[test]
+  fn temporary_folders_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let made = super::Files::default()
+      .call("mkdtemp", &serde_json::json!([folder.path().join("a-")]))
+      .unwrap();
+    let mode = std::fs::metadata(made.as_str().unwrap())
+      .unwrap()
+      .permissions()
+      .mode();
+    // As in Node.js, whose mkdtemp(3) makes the folder for its owner only.
+    assert_eq!(mode & 0o777, 0o700);
   }
 }

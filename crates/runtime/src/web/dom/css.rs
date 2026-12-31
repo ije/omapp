@@ -200,7 +200,7 @@ pub(super) fn sizes(args: &Value, state: &mut PageState, viewport: [f32; 2]) -> 
             .len()
         } else {
           entry
-            .rfind(char::is_whitespace)
+            .rfind([' ', '\t', '\n', '\r', '\x0c'])
             .map_or(0, |space| space + 1)
         };
         let condition = entry[..size].trim();

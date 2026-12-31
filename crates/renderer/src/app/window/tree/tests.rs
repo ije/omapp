@@ -124,6 +124,38 @@ fn mostly_free_arenas_compact() {
 }
 
 #[test]
+fn arenas_compact_again_before_a_prepaint() {
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  let page = |rows: usize, kept: bool| {
+    let rows = (1..=rows).map(|id| match kept {
+      true => Child::Kept(id.into()),
+      _ => node().id(id).into(),
+    });
+    node()
+      .id(0usize)
+      .children(rows.collect::<Vec<Child>>())
+      .into()
+  };
+  tree.begin(1., 0);
+  tree.commit_root(page(100_000, false), viewport, 1.);
+  // A prepaint lists the z-indexed boxes in a box. Layouts for scripts can leave it out.
+  let listed = [1usize, 100_000].map(|id| tree.index(id.into()).unwrap());
+  let root = tree.root.unwrap();
+  tree.slots[root as usize].cold_mut().listing = Box::new(listed);
+  // Each build frees enough boxes to compact after its draw.
+  for rows in [40_000, 5_000] {
+    tree.begin(1., 0);
+    tree.commit_root(page(rows, true), viewport, 1.);
+    tree.bury();
+    assert_eq!(tree.slots.len(), 1 + rows);
+  }
+  let first = tree.index(1usize.into()).unwrap();
+  let root = tree.root.unwrap();
+  assert_eq!(tree.slots[root as usize].listing(), [first, super::NONE]);
+}
+
+#[test]
 fn kept_text_follows_the_inherited_style() {
   let mut tree = Tree::default();
   let viewport = size(px(100.), px(100.));
@@ -447,4 +479,53 @@ fn rigid_boxes_follow_their_text_and_children() {
   tree.begin(1., 0);
   tree.commit_root(page(true, true), viewport, 1.);
   assert!(rigid(&tree, 1) && !rigid(&tree, 0));
+}
+
+#[test]
+fn compaction_keeps_no_old_slots_in_the_floats_of_a_box() {
+  let mut tree = Tree::default();
+  let mut float = node().id(3usize).w(px(10.)).h(px(10.));
+  float.style().flow = crate::Flow::LEFT;
+  float.style().outside = Some(std::rc::Rc::new(crate::Outside {
+    key: 1,
+    points: Box::new(|_| Vec::new()),
+    margin: 0.,
+    rows: Default::default(),
+  }));
+  let mut inner = node().id(2usize).flex().flex_col().child(float);
+  inner.style().flow = crate::Flow::BLOCK;
+  let rows = (10..3000usize).map(|id| node().id(id));
+  let page = node().id(1usize).flex().flex_col().child(inner);
+  let page = node().child(node().children(rows)).child(page);
+  super::grid_tests::lay_out(&mut tree, page, 100.);
+  let shape = |tree: &Tree| {
+    let cold = slot(tree, 2).cold.as_ref().unwrap();
+    cold.spill.as_ref().map(|(floats, ..)| floats[0].shape)
+  };
+  let old = tree.index(3usize.into());
+  assert_eq!(shape(&tree), Some(old));
+  tree.begin(1., 0);
+  let page = node().id(0usize).child(Child::Kept(1usize.into()));
+  tree.commit_root(page.into(), size(px(100.), px(100.)), 1.);
+  tree.bury();
+  let new = tree.index(3usize.into());
+  assert_ne!(new, old);
+  assert!(shape(&tree).is_none_or(|shape| shape == new));
+}
+
+#[test]
+fn patches_that_release_many_boxes_keep_the_slots_of_the_build() {
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  let rows = |id: usize, count: usize| node().id(id).children((0..count).map(|_| node()));
+  tree.begin(1., 0);
+  let page = node().id(0usize).children([rows(1, 14000), rows(2, 20000)]);
+  tree.commit_root(page.into(), viewport, 1.);
+  tree.begin(1., 0);
+  let page = node().id(0usize).child(Child::Kept(1usize.into()));
+  let root = tree.commit_root(page.into(), viewport, 1.);
+  tree.patch_all([rows(1, 0)], 1.);
+  assert_eq!(root.map(index_of), tree.root);
+  tree.bury();
+  assert_eq!(tree.slots.len(), 2);
 }

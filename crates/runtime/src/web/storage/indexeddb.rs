@@ -249,7 +249,8 @@ impl Inbox {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
   Normal,
-  Upgrade(u64),
+  // The request, and the version that the commit gives the database.
+  Upgrade(u64, u64),
   Delete(u64),
 }
 
@@ -332,6 +333,12 @@ impl Shared {
           continue;
         }
         heads.push(&request.db);
+        // The context of this version change ended, and its commit still runs.
+        if self.transactions.iter().any(|transaction| {
+          transaction.committing && transaction.kind != Kind::Normal && transaction.db == request.db
+        }) {
+          continue;
+        }
         let old = self.versions.get(&request.db).copied().unwrap_or(0);
         match &mut request.phase {
           Phase::Queued => {
@@ -428,10 +435,9 @@ impl Shared {
               scope: Vec::new(),
               writes: true,
               strict: false,
-              kind: if new.is_some() {
-                Kind::Upgrade(request.id)
-              } else {
-                Kind::Delete(request.id)
+              kind: match *new {
+                Some(new) => Kind::Upgrade(request.id, new),
+                None => Kind::Delete(request.id),
               },
               started: false,
               committing: false,
@@ -475,7 +481,7 @@ impl Shared {
         changed = true;
         let event = match transaction.kind {
           Kind::Normal => json!(["start", transaction.id]),
-          Kind::Upgrade(request) | Kind::Delete(request) => {
+          Kind::Upgrade(request, _) | Kind::Delete(request) => {
             let Some(Request {
               phase: Phase::Running { old, new },
               ..
@@ -484,7 +490,7 @@ impl Shared {
               continue;
             };
             match transaction.kind {
-              Kind::Upgrade(_) => json!([
+              Kind::Upgrade(..) => json!([
                 "upgrade",
                 request,
                 transaction.connection,
@@ -513,15 +519,15 @@ impl Shared {
       return;
     };
     let transaction = self.transactions.remove(index);
-    if let Kind::Upgrade(request) | Kind::Delete(request) = transaction.kind {
-      if committed
-        && let Some(Request {
-          phase: Phase::Running { new, .. },
-          db,
-          ..
-        }) = self.requests.iter().find(|item| item.id == request)
-      {
-        self.versions.insert(db.clone(), new.unwrap_or(0));
+    // The request is gone when its context ended during the commit.
+    let change = match transaction.kind {
+      Kind::Normal => None,
+      Kind::Upgrade(request, new) => Some((request, new)),
+      Kind::Delete(request) => Some((request, 0)),
+    };
+    if let Some((request, new)) = change {
+      if committed {
+        self.versions.insert(transaction.db, new);
       }
       self.requests.retain(|item| item.id != request);
     }
@@ -1562,5 +1568,37 @@ mod tests {
     assert!(start.elapsed() < std::time::Duration::from_millis(500));
     other.exec(c"ROLLBACK").unwrap();
     assert!(state.active(&json!(1)).is_ok());
+  }
+
+  #[test]
+  fn an_upgrade_in_flight_keeps_its_version_after_its_context_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("idb.sqlite");
+    let mut state = State::new(Arc::default());
+    state.configure(path.clone());
+    state.call("open", &json!(["a", 3])).unwrap();
+    let events = state.call("events", &json!([])).unwrap();
+    assert_eq!(events[0][0], "upgrade", "{events}");
+    state.active(&events[0][5]).unwrap();
+    let idle = state.idle.clone();
+    let held = idle.lock().unwrap();
+    state.call("commit", &json!([events[0][5]])).unwrap();
+    drop(state);
+    // The next page opens the database before the commit ends.
+    let mut next = State::new(Arc::default());
+    next.configure(path);
+    next.call("open", &json!(["a", 3])).unwrap();
+    assert_eq!(next.call("events", &json!([])).unwrap(), json!([]));
+    drop(held);
+    let start = std::time::Instant::now();
+    let events = loop {
+      let events = next.call("events", &json!([])).unwrap();
+      if events != json!([]) {
+        break events;
+      }
+      assert!(start.elapsed() < std::time::Duration::from_secs(5));
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    assert_eq!((&events[0][0], &events[0][3]), (&json!("open"), &json!(3)));
   }
 }

@@ -705,6 +705,13 @@ fn parse(value: &str, depth: u8) -> Option<(Space, [f64; 3], f64)> {
   if matches!(space, Space::Lch | Space::Oklch) && values[1] < 0. {
     values[1] = 0.;
   }
+  if origin.is_none() {
+    if name.starts_with("rgb") {
+      values = values.map(|value| value.clamp(0., 1.));
+    } else if name.starts_with("hsl") && values[1] < 0. {
+      values[1] = 0.;
+    }
+  }
   let alpha = match alpha {
     Some(alpha) if alpha.eq_ignore_ascii_case("none") && !legacy => f64::NAN,
     Some(alpha) => match units.math(alpha, 1., vars)? {
@@ -1084,5 +1091,22 @@ mod tests {
       super::serialize("rgb(from rgb(0 0 0 / none) r g b)").as_deref(),
       Some("color(srgb 0 0 0 / 0)")
     );
+  }
+
+  // CSS Color 4: channels of `rgb()` out of range "are clamped to the ranges defined here at parsed-value time", and
+  // a saturation below 0% is clamped to 0%.
+  #[test]
+  fn channels_out_of_range_clamp() {
+    for (value, rgb) in [
+      ("rgb(300 0 -20)", 0xff0000),
+      ("rgb(calc(100 * 4), 127, calc(20 - 35))", 0xff7f00),
+      ("rgb(150% 0% 0%)", 0xff0000),
+      ("hsl(0 -50% 50%)", 0x808080),
+    ] {
+      assert_eq!(color(value).unwrap(), (rgb, 255), "{value}");
+      assert!(!super::wide(value), "{value}");
+    }
+    assert!(super::wide("color(srgb 1.2 0 0)"));
+    assert!(super::wide("rgb(from color(srgb 1.2 0 0) r g b)"));
   }
 }

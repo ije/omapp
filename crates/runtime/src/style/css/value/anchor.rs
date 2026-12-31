@@ -16,6 +16,10 @@ fn dashed(value: &str) -> bool {
 
 impl<'a> Function<'a> {
   fn parse(size: bool, args: &'a str) -> Option<Self> {
+    let args = args.trim_start();
+    if args.starts_with(',') {
+      return None;
+    }
     let head = components(args, ',').first().copied().unwrap_or("");
     // Like Chrome, a fallback can't be empty.
     let fallback = match args[head.len()..]

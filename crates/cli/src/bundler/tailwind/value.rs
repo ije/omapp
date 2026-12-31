@@ -869,6 +869,12 @@ pub(super) fn dead(list: &str) -> bool {
       while at < bytes.len() {
         match bytes[at] {
           b'\\' => at += 1,
+          quote @ (b'"' | b'\'') => {
+            at += 1;
+            while at < bytes.len() && bytes[at] != quote {
+              at += 1 + usize::from(bytes[at] == b'\\');
+            }
+          }
           b'(' | b'[' => depth += 1,
           b')' | b']' if depth == 1 => return at + 1,
           b')' | b']' => depth -= 1,
@@ -905,7 +911,10 @@ pub(super) fn dead(list: &str) -> bool {
           at = end;
           if bytes.get(end) == Some(&b'(') {
             at = close(end);
-            if !double && matches!(name.as_str(), "is" | "where") && dead(&complex[end + 1..at - 1])
+            let inner = &complex[end + 1..at];
+            if !double
+              && matches!(name.as_str(), "is" | "where")
+              && dead(inner.strip_suffix(')').unwrap_or(inner))
             {
               return true;
             }

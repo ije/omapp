@@ -510,7 +510,9 @@ pub(crate) fn axis_value(tag: [u8; 4], value: f32, min: f32, max: f32) -> f32 {
     _ if max > min => min + ((value - min) * 256. / (max - min)).round() * (max - min) / 256.,
     _ => value,
   }
-  .clamp(min, max)
+  // A bad font can have `min` above `max`, where `clamp` panics.
+  .max(min)
+  .min(max)
 }
 
 fn nearest_value(

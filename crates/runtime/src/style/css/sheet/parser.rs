@@ -239,7 +239,17 @@ impl<'i> DeclarationParser<'i> for Rules {
 
 // Sheets and `var()` results repeat declarations, so each `property:value` is checked once.
 pub(crate) fn invalid(name: &str, plain: &str) -> bool {
-  VALID.with_borrow_mut(|(key, valid)| {
+  let check = || {
+    !["env(", "attr("]
+      .iter()
+      .any(|function| plain.contains(function))
+      && supports(name, plain) == Some(false)
+  };
+  // The cache has a limit on its entries only, and a data URL can have megabytes.
+  if plain.len() > 1024 {
+    return check();
+  }
+  let known = VALID.with_borrow_mut(|(key, valid)| {
     // An exact key starts with a zero byte. A miss also tries the shared key that follows it.
     key.clear();
     key.push(0);
@@ -247,16 +257,17 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
     key.push(b':');
     key.extend_from_slice(plain.as_bytes());
     if let Some(&result) = valid.get(key.as_slice()) {
-      return result;
+      return Ok(result);
     }
     let exact = key.len();
     key.extend_from_slice(name.as_bytes());
     key.push(b':');
-    // Validity never depends on which nonzero digits a number with a unit has, so `1px` and `27px` share an
-    // entry. Plain numbers can have a range, like `cubic-bezier(2, 0, 0, 1)`, and with an exponent every digit
-    // counts, like `1.25e1`, so these stay as written. The weights of `color-mix()` must be at most 100%.
-    let mixed =
-      (plain.as_bytes().windows(10)).any(|window| window.eq_ignore_ascii_case(b"color-mix("));
+    // Values like `1px` and `27px` share an entry. Keep the digits of plain numbers, exponents and
+    // values with range checks, like `color-mix()` weights and oblique font angles.
+    let keep_digits = (plain.as_bytes().windows(10))
+      .any(|window| window.eq_ignore_ascii_case(b"color-mix("))
+      || name == "font"
+        && (plain.as_bytes().windows(7)).any(|window| window.eq_ignore_ascii_case(b"oblique"));
     let (bytes, mut index, mut word) = (plain.as_bytes(), 0, false);
     while let Some(&byte) = bytes.get(index) {
       index += 1;
@@ -278,7 +289,7 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
           }
         }
         match bytes.get(index) {
-          Some(unit) if (unit.is_ascii_alphabetic() || *unit == b'%') && !mixed => {
+          Some(unit) if (unit.is_ascii_alphabetic() || *unit == b'%') && !keep_digits => {
             key.push(if zero { b'0' } else { b'1' })
           }
           _ => key.extend_from_slice(&bytes[start..index]),
@@ -292,18 +303,22 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
       key.push(byte);
     }
     let shared = valid.get(&key[exact..]).copied();
-    let result = shared.unwrap_or_else(|| {
-      !["env(", "attr("]
-        .iter()
-        .any(|function| plain.contains(function))
-        && supports(name, plain) == Some(false)
-    });
+    Err((std::mem::take(key), exact, shared))
+  });
+  let (key, exact, shared) = match known {
+    Ok(result) => return result,
+    Err(miss) => miss,
+  };
+  // A `supports()` test in the value can parse declarations, so the cache is free here.
+  let result = shared.unwrap_or_else(check);
+  VALID.with_borrow_mut(|(buffer, valid)| {
     if shared.is_none() {
       valid.insert(key[exact..].into(), result);
     }
     valid.insert(key[..exact].into(), result);
-    result
-  })
+    *buffer = key;
+  });
+  result
 }
 
 impl<'i> QualifiedRuleParser<'i> for Rules {
@@ -1032,8 +1047,7 @@ fn condition(
   })
 }
 
-// The condition of an `if()` branch. A `media()` test becomes a `Typed("all")` query, a `supports()` test `All` or
-// `Not(All)`, and a `style()` test of a custom property `Style`. Other tests stay and are false.
+// The condition of an `if()` branch. An invalid test rejects the declaration, unlike a false test.
 pub(crate) fn if_condition(text: &str) -> Option<MediaQuery> {
   let mut query = Parser::new(text)
     .parse_entirely(|input| condition(input, true, false))
@@ -1063,7 +1077,7 @@ pub(crate) fn if_condition(text: &str) -> Option<MediaQuery> {
               Box::new(inner.unwrap_or(MediaQuery::Unknown(String::new()))),
             )
           }
-          "supports" if supports_condition(args) => MediaQuery::All,
+          "supports" => supports_query(args)?,
           "style" => match args.split_once(':').unwrap_or((args, "")) {
             (name, value) if name.trim().starts_with("--") => {
               MediaQuery::Style(name.trim().into(), value.trim().into())
@@ -1256,17 +1270,25 @@ impl<'i> QualifiedRuleParser<'i> for Keyframes {
   }
 }
 
-pub(crate) fn supports_condition(condition: &str) -> bool {
-  let evaluate = |source: String| match Stylesheet::parse(&source).0.as_slice() {
-    [rule] => match **rule {
-      Rule::Supports(_, supported, _) => Some(supported),
-      _ => None,
-    },
-    _ => None,
+// Parse only a condition. A rule block after it is invalid, even if the condition is false.
+fn supports_query(text: &str) -> Option<MediaQuery> {
+  let parse = |text: &str| {
+    Parser::new(text)
+      .parse_entirely(|input| condition(input, true, true))
+      .ok()
   };
-  evaluate(format!("@supports {condition}{{}}"))
-    .or_else(|| evaluate(format!("@supports ({condition}){{}}")))
-    .unwrap_or(false)
+  // A single declaration can omit its parentheses.
+  let mut input = Parser::new(text);
+  if input.expect_ident().is_ok() && input.expect_colon().is_ok() {
+    parse(&format!("({text})"))
+  } else {
+    parse(text)
+  }
+}
+
+pub(crate) fn supports_condition(text: &str) -> bool {
+  supports_query(text).and_then(|query| query.matches(0., 0., false, 0, Lengths::new(16., 0., 0.)))
+    == Some(true)
 }
 
 #[cfg(test)]
@@ -2184,6 +2206,29 @@ mod tests {
         ));
         crate::style::styles(&doc, 800., 600.);
       }
+    }
+  }
+
+  #[test]
+  fn large_values_stay_out_of_the_validity_cache() {
+    let entries = || VALID.with_borrow(|(_, valid)| valid.new.len());
+    let before = entries();
+    let url = format!("url(data:image/png;base64,{})", "A".repeat(4096));
+    assert!(!invalid("background-image", &url));
+    assert_eq!(entries(), before);
+    assert!(!invalid("background-image", "url(large-values.png)"));
+    assert_eq!(entries(), before + 2);
+  }
+
+  #[test]
+  fn oblique_angles_keep_their_own_validity() {
+    for (value, expected) in [
+      ("oblique 91deg 16px serif", true),
+      ("Oblique 10deg 16px serif", false),
+      ("oblique 10deg 16px serif", false),
+      ("oblique 92deg 16px serif", true),
+    ] {
+      assert_eq!(invalid("font", value), expected, "{value}");
     }
   }
 }

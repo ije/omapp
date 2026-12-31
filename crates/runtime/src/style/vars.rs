@@ -470,17 +470,18 @@ pub(crate) fn valid_ifs(value: &str) -> bool {
 }
 
 fn condition(test: &str) -> Option<Rc<MediaQuery>> {
+  if let Some(found) = CONDITIONS.with_borrow(|cache| cache.get(test).cloned()) {
+    return found;
+  }
+  // A `supports()` test can have conditions of its own, so the cache is free here.
+  let parsed = if_condition(test).map(Rc::new);
   CONDITIONS.with_borrow_mut(|cache| {
-    if let Some(found) = cache.get(test) {
-      return found.clone();
-    }
     if cache.len() > 1024 {
       cache.clear();
     }
-    let parsed = if_condition(test).map(Rc::new);
     cache.insert(test.into(), parsed.clone());
-    parsed
-  })
+  });
+  parsed
 }
 
 fn test(query: &MediaQuery, lookup: &mut dyn FnMut(Prop) -> Option<Rc<str>>) -> bool {

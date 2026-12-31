@@ -1186,3 +1186,15 @@ fn trim_shrinks_the_layout_mirror_under_a_page_that_holds_it() {
   grow([0., 0., 40., 10.]);
   assert_eq!(engine.eval("a.offsetWidth", "test").unwrap(), "40");
 }
+
+#[test]
+fn sizes_split_only_at_css_whitespace() {
+  let (mut doc, mut state) = (Document::default(), crate::render::PageState::default());
+  let mut sizes = |entry: &str| {
+    let args = json!([entry]);
+    call("dom.sizes", &args, &mut doc, &mut state, [800., 600.]).unwrap()
+  };
+  assert_eq!(sizes("(min-width: 1px)\t100px"), json!(100.));
+  assert_eq!(sizes("(min-width: 1px)\u{3000}100px"), json!(800.));
+  assert_eq!(sizes("a\u{a0}100px"), json!(800.));
+}

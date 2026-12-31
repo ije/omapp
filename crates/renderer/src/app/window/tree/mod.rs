@@ -336,7 +336,8 @@ impl PlacedFloat {
   }
 }
 
-type Spill = (Vec<PlacedFloat>, f32, f32, bool);
+// The floats, the ceiling, the reach, whether a float has a shape, and `rising`, which keeps more floats.
+type Spill = (Vec<PlacedFloat>, f32, f32, bool, bool);
 
 type Remains = (
   Option<Box<Events>>,
@@ -982,9 +983,8 @@ impl Tree {
       self.slots[usize::from(root)].parent = NONE;
       self.orphans.extend(self.root.replace(index_of(root)));
     }
-    // Read the root after freeing dropped boxes: arena compaction can move it.
     self.free_orphans();
-    root.and(self.root).map(|root| NodeId::from(root as usize))
+    root
   }
 
   // The window bounds of the boxes in `built` that are still in the tree.
@@ -1495,8 +1495,9 @@ impl Tree {
       self.free.push(index);
     }
     self.orphans = pending;
+    // Warning: the build and its patches hold slots, so only `bury()` after the draw moves them.
     if self.graveyard.len() > 1 << 15 {
-      self.bury();
+      self.graveyard.clear();
     }
   }
 
@@ -1530,10 +1531,12 @@ impl Tree {
         slot.parent = moved[slot.parent as usize];
       }
       if let Some(cold) = &mut slot.cold {
+        // The floats hold slots, and a box without them lays out again.
+        cold.spill = None;
         cold
           .listing
           .iter_mut()
-          .for_each(|at| *at = moved[*at as usize]);
+          .for_each(|at| *at = moved.get(*at as usize).copied().unwrap_or(NONE));
         if let Some(grid) = &mut cold.grid {
           grid.remap(&moved);
         }
@@ -2785,7 +2788,7 @@ impl LayoutTree<'_> {
     // and the floats it placed.
     let quiet = joined
       && self.prune_below.is_infinite()
-      && !self.rising
+      && (!self.rising || self.floats.is_empty() && self.ceiling == f32::NEG_INFINITY)
       && !self.shaped_floats
       && (self.slots[index].flow_state & HAS_FLOATS != 0)
       && self
@@ -2800,7 +2803,9 @@ impl LayoutTree<'_> {
         kept,
         (self.slots[index].cold.as_ref()).and_then(|cold| cold.spill.as_ref()),
       ) {
-        (Some(output), Some((floats, ceiling, reach, shaped))) => {
+        (Some(output), Some((floats, ceiling, reach, shaped, rising)))
+          if *rising == self.rising =>
+        {
           self.shaped_floats |= *shaped;
           self.floats.extend(floats.iter().map(|f| f.shifted(x, y)));
           (self.ceiling, self.reach) = (self.ceiling.max(ceiling + y), self.reach.max(reach + y));
@@ -2811,8 +2816,13 @@ impl LayoutTree<'_> {
           (self.ceiling, self.reach) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
           let output = layout(self, node, inputs);
           let floats = self.floats.iter().map(|f| f.shifted(-x, -y)).collect();
-          self.slots[index].cold_mut().spill =
-            Some((floats, self.ceiling - y, self.reach - y, self.shaped_floats));
+          self.slots[index].cold_mut().spill = Some((
+            floats,
+            self.ceiling - y,
+            self.reach - y,
+            self.shaped_floats,
+            self.rising,
+          ));
           (self.ceiling, self.reach) = (outer.0.max(self.ceiling), outer.1.max(self.reach));
           self.cache_store(node, &inputs, output.clone());
           output

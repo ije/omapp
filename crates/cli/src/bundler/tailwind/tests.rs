@@ -1961,6 +1961,14 @@ fn theme_calls_in_queries_put_the_value() {
 }
 
 #[test]
+fn brackets_in_strings_keep_selectors_whole() {
+  let rules = generated("", &["[&:focus:is([title=\"(\"])_é]:flex"]);
+  assert!(rules[0].contains("display:flex"), "{rules:?}");
+  assert!(super::value::dead("a:is([title=\")\"]::before b)"));
+  assert!(!super::value::dead("a:focus:is([title=\"(\"]) é"));
+}
+
+#[test]
 fn classes_register_the_property_groups_of_tailwind() {
   // From Tailwind 4.3.5.
   let filter = "blur brightness contrast grayscale hue-rotate invert opacity saturate sepia drop-shadow \

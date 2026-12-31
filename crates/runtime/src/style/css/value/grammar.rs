@@ -1236,6 +1236,9 @@ fn known(name: &str, value: &str) -> Option<bool> {
       }
       "grid" | "grid-template" => {
         let halves = components(value, '/');
+        if halves.is_empty() {
+          return Some(false);
+        }
         // `auto-flow` and `dense` and the implicit tracks of one axis of `grid`.
         let flow = |side: &str| {
           let side = side.to_ascii_lowercase();

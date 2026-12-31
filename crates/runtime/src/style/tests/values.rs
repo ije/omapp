@@ -3042,3 +3042,54 @@ fn computed_times_and_easings_print_like_chrome() {
     assert_eq!(got, chrome, "{name}: {value}");
   }
 }
+
+#[test]
+fn a_grid_shorthand_of_only_a_slash_is_invalid() {
+  for name in ["grid", "grid-template"] {
+    assert_eq!(supports(name, "/"), Some(false), "{name}");
+  }
+  let doc = Document::parse(
+    "<style>#a{grid-template:var(--rows,) / var(--columns,);grid:/;order:1}</style><div id=a></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let a = &styles[element(&doc, "#a")];
+  assert_eq!(a["order"], "1");
+  assert!(!a.contains_key("grid-template-rows"));
+}
+
+#[test]
+fn anchor_functions_take_a_space_before_their_arguments() {
+  // `anchor() = anchor( <anchor-name>? && <anchor-side>, <length-percentage>? )`
+  for (value, expected) in [
+    ("anchor( --a right, 5px)", "anchor(--a right, 5px)"),
+    ("anchor( right , 5px )", "anchor(right, 5px)"),
+  ] {
+    assert_eq!(supports("left", value), Some(true), "{value}");
+    assert_eq!(specified("left", value), expected, "{value}");
+  }
+  for value in ["anchor( --é, 1px)", "anchor(,é)", "anchor( , 5px)"] {
+    assert_eq!(supports("left", value), Some(false), "{value}");
+  }
+  assert_eq!(supports("width", "anchor-size(, 5px)"), Some(false));
+}
+
+#[test]
+fn if_supports_tests_values_with_conditions_and_blocks() {
+  let doc = Document::parse(
+    "<style>#a{
+      color:if(supports(color: if(media(print): red)): blue; else: green);
+      width:9px;
+      width:if(supports((a:b){x{color:red}}): 1px; else: 2px);
+      height:if(supports((a:b)): 1px; else: 2px)
+    }</style><div id=a></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let a = &styles[element(&doc, "#a")];
+  assert_eq!(a["color"], "blue");
+  assert_eq!(a["width"], "9px");
+  assert_eq!(a["height"], "2px");
+  assert_eq!(
+    supports("width", "if(supports((a:b){x{color:red}}): 1px; else: 2px)"),
+    Some(false)
+  );
+}

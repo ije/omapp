@@ -781,9 +781,13 @@ impl State {
         // FSEvents watches each path with all that is under it, so one stream has all the paths.
         #[cfg(target_os = "macos")]
         {
-          (self.watcher, self.applied) = (None, Vec::new());
+          let applied = std::mem::take(&mut self.applied);
+          let previous = self
+            .watcher
+            .take()
+            .map(|stream| (stream, applied.into_iter().map(|watch| watch.0).collect()));
           let paths: Vec<_> = wanted.iter().map(|watch| watch.0.clone()).collect();
-          match fsevents::Stream::new(&paths, move |batch| {
+          match fsevents::Stream::new(&paths, previous, move |batch| {
             let (renames, changes): (Vec<_>, Vec<_>) = batch.into_iter().partition(|entry| entry.1);
             for (list, event) in [(renames, "rename"), (changes, "change")] {
               if !list.is_empty() {
@@ -1241,5 +1245,55 @@ mod tests {
       .recv_timeout(std::time::Duration::from_secs(5))
       .unwrap();
     child.wait().unwrap();
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn a_new_watch_keeps_the_events_of_other_watches() {
+    use serde_json::json;
+    use std::time::Duration;
+    let folder = tempfile::tempdir().unwrap();
+    let saved = folder.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    let opened: Vec<_> = (0..20)
+      .map(|index| folder.path().join(format!("opened-{index}")))
+      .collect();
+    for path in &opened {
+      std::fs::create_dir(path).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let mut state = super::State::default();
+    let mut watch = |path: &std::path::Path| {
+      let id = state.call("watch", &mut json!([path, {}])).unwrap();
+      state.call("watch.commit", &mut json!([])).unwrap();
+      id
+    };
+    let first = watch(&saved);
+    std::fs::write(opened[0].join("old"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    // The OS holds a change for some milliseconds, so each watch starts at another moment after a change.
+    let mut ids = Vec::new();
+    for (index, path) in opened.iter().enumerate() {
+      std::fs::write(saved.join(index.to_string()), "").unwrap();
+      std::thread::sleep(Duration::from_millis(index as u64));
+      ids.push(watch(path));
+    }
+    std::fs::write(opened[0].join("new"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let events = state.call("poll", &mut json!([])).unwrap();
+    let names = |id: &serde_json::Value| -> std::collections::BTreeSet<String> {
+      let events = events.as_array().unwrap().iter();
+      events
+        .filter(|event| event["id"] == *id)
+        .flat_map(|event| event["paths"].as_array().unwrap())
+        .map(|name| name.as_str().unwrap().into())
+        .collect()
+    };
+    let missing: Vec<_> = (0..20)
+      .filter(|index| !names(&first).contains(&index.to_string()))
+      .collect();
+    assert!(missing.is_empty(), "Lost changes: {missing:?}");
+    // A new watch gets no change from before it.
+    assert_eq!(names(&ids[0]), ["new".to_owned()].into());
   }
 }

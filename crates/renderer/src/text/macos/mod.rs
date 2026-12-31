@@ -1370,6 +1370,36 @@ mod tests {
   }
 
   #[test]
+  fn an_axis_with_its_ends_swapped_loads() {
+    let mut bytes = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
+    let read =
+      |bytes: &[u8], at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let tables = usize::from(bytes[5]);
+    let table = (0..tables)
+      .map(|index| 12 + 16 * index)
+      .find(|&at| &bytes[at..at + 4] == b"fvar")
+      .unwrap();
+    let start = read(&bytes, table + 8);
+    let axis = (start..start + 200)
+      .find(|&at| &bytes[at..at + 4] == b"wght")
+      .unwrap();
+    for at in 0..4 {
+      bytes.swap(axis + 4 + at, axis + 12 + at);
+    }
+    let text = TextSystem::default();
+    text.add_font(bytes, "Swapped").unwrap();
+    for weight in [100., 600.] {
+      let font = Font {
+        weight,
+        ..Font::new("Swapped")
+      };
+      let id = text.font(&font).unwrap();
+      let axes = text.0.borrow().face(id).axes();
+      assert!(axes.iter().any(|(_, [min, _, max])| min > max));
+    }
+  }
+
+  #[test]
   fn css_matching_prefers_the_spec_order() {
     let faces = [
       (400., FontStyle::Normal, 1.),
