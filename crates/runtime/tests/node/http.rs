@@ -1205,6 +1205,36 @@ fn closed_servers_and_watchers_drop_their_abort_listeners() {
 }
 
 #[test]
+fn tls_servers_end_handshakes_that_take_too_long() {
+  run(
+    &(format!("const cert=`{CERT}`,key=`{KEY}`;")
+      + r#"
+        const { assert, tls } = __omapp, net = __omapp.module.createRequire()('net');
+        for (const sni of [false, true]) {
+          let seen;
+          const server = tls.createServer({
+            key, cert, handshakeTimeout: sni ? 500 : 50,
+            SNICallback(name, callback) { seen = name; }
+          });
+          const failed = new Promise(resolve => server.once('tlsClientError', (error, socket) =>
+            resolve([error.code, error.message, socket.destroyed])));
+          await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+          const port = server.address().port;
+          const client = sni
+            ? tls.connect({ host: '127.0.0.1', port, servername: 'example.test', rejectUnauthorized: false })
+            : net.connect(port, '127.0.0.1');
+          const closed = new Promise(resolve => client.once('close', resolve).on('error', () => {}).resume());
+          const late = new Promise(resolve => setTimeout(resolve, 5000, 'no timeout'));
+          assert.deepStrictEqual(await Promise.race([failed, late]), ['ERR_TLS_HANDSHAKE_TIMEOUT', 'TLS handshake timeout', true]);
+          assert.strictEqual(seen, sni ? 'example.test' : undefined);
+          assert.notStrictEqual(await Promise.race([closed, late]), 'no timeout');
+          server.close();
+        }
+    "#),
+  );
+}
+
+#[test]
 fn undici_dispatchers_call_back_with_replies_and_errors() {
   run(
     r#"

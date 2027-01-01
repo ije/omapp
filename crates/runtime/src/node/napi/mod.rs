@@ -7,10 +7,12 @@ use objects::{Finalize, Finalizer, Kind, Objects};
 use scope::Handles;
 use std::{
   cell::{Cell, RefCell},
-  collections::HashMap,
+  collections::{BTreeMap, HashMap},
   ffi::{CStr, c_char, c_void},
+  path::{Path, PathBuf},
   ptr,
   rc::{Rc, Weak},
+  sync::{Arc, Mutex},
 };
 use work::Tasks;
 
@@ -96,7 +98,7 @@ pub(crate) struct Root {
   // The pages of the host, with its app.
   store: Weak<RefCell<crate::render::Store>>,
   environments: RefCell<Vec<Rc<State>>>,
-  modules: RefCell<HashMap<std::path::PathBuf, Ptr>>,
+  modules: RefCell<HashMap<PathBuf, Ptr>>,
 }
 
 impl State {
@@ -605,27 +607,8 @@ impl Root {
       path.extension().is_some_and(|ext| ext == "node"),
       "Expected a .node addon"
     );
-    #[cfg(unix)]
-    let library: Library = unsafe {
-      libloading::os::unix::Library::open(
-        Some(std::path::Path::new(&path)),
-        libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_LOCAL,
-      )?
-    }
-    .into();
-    #[cfg(not(unix))]
-    let library = unsafe { Library::new(&path)? };
-    // Older addons register from a static constructor, which ran when the library opened. Take it in
-    // every case, or the next addon without one would run this addon's.
-    let legacy = LEGACY_MODULE.take();
-    let register = match unsafe { library.get::<Register>(b"napi_register_module_v1\0") } {
-      Ok(register) => *register,
-      Err(_) => legacy
-        .context("Addon must use Node-API (napi_register_module_v1); V8 addons are unsupported")?,
-    };
-    if let Ok(version) = unsafe {
-      library.get::<unsafe extern "C" fn() -> i32>(b"node_api_module_get_api_version_v1\0")
-    } {
+    let (register, version) = Addon::registration(&path)?;
+    if let Some(version) = version {
       let version = unsafe { version() };
       ensure!(
         (1..=10).contains(&version),
@@ -634,11 +617,75 @@ impl Root {
     }
     let environment = State::new(self.api.clone(), self.ctx, &path)?;
     self.environments.borrow_mut().push(environment.clone());
-    // Like Node.js, never unload an addon. Its threads and static destructors may still run.
-    std::mem::forget(library);
     let result = environment.register(register, &path)?;
     self.modules.borrow_mut().insert(path, result);
     Ok(result)
+  }
+}
+
+type ApiVersion = unsafe extern "C" fn() -> i32;
+
+// Like Node.js, keep the library loaded for its threads, callbacks and static destructors.
+struct Addon {
+  _library: Library,
+  register: Register,
+  version: Option<ApiVersion>,
+}
+
+impl Addon {
+  fn registration(path: &Path) -> Result<(Register, Option<ApiVersion>)> {
+    // Older addons register in a constructor that runs only on the first open. Serialize that
+    // open per path and share the callback, but let each context initialize its own exports.
+    type Slot = Arc<Mutex<Option<Addon>>>;
+    static ADDONS: Mutex<BTreeMap<PathBuf, Slot>> = Mutex::new(BTreeMap::new());
+    let addons = || {
+      ADDONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let slot = addons().entry(path.to_owned()).or_default().clone();
+    let mut addon = slot
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let addon = match addon.as_ref() {
+      Some(addon) => addon,
+      None => addon.insert(Self::open(path).inspect_err(|_| {
+        // Discard a failed open unless another context is waiting on the same slot.
+        let mut addons = addons();
+        if Arc::strong_count(&slot) == 2 {
+          addons.remove(path);
+        }
+      })?),
+    };
+    Ok((addon.register, addon.version))
+  }
+
+  fn open(path: &Path) -> Result<Self> {
+    #[cfg(unix)]
+    let library: Library = unsafe {
+      libloading::os::unix::Library::open(
+        Some(path),
+        libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_LOCAL,
+      )?
+    }
+    .into();
+    #[cfg(not(unix))]
+    let library = unsafe { Library::new(path)? };
+    // Take it even when the addon also exports napi_register_module_v1.
+    let legacy = LEGACY_MODULE.take();
+    let register = match unsafe { library.get::<Register>(b"napi_register_module_v1\0") } {
+      Ok(register) => *register,
+      Err(_) => legacy
+        .context("Addon must use Node-API (napi_register_module_v1); V8 addons are unsupported")?,
+    };
+    let version = unsafe { library.get::<ApiVersion>(b"node_api_module_get_api_version_v1\0") }
+      .ok()
+      .map(|version| *version);
+    Ok(Self {
+      _library: library,
+      register,
+      version,
+    })
   }
 }
 

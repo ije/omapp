@@ -2182,6 +2182,9 @@ pub(super) fn create(
           height * 0.05,
           (height * 0.05 * 1.15 * scale).round() / scale,
         );
+        if step == 0. || !step.is_finite() {
+          return;
+        }
         // The tops and bottoms of the boxes of cues that snap to lines.
         let mut taken: Vec<[f32; 2]> = Vec::new();
         for cue in &cues {
@@ -2254,13 +2257,17 @@ pub(super) fn create(
               // Line `auto` is the last line. A box that does not fit moves a line at a time, up from the bottom or down
               // from the top, and the other way once when it leaves the video.
               let line = line.unwrap_or(-1.);
-              let start = if line < 0. {
-                height + line * step
-              } else {
-                line * step
-              };
+              // Chrome uses line zero on float overflow. Skip whole steps outside the video,
+              // keeping the remainder at Chrome's layout limit of 2^25 device pixels.
+              let mut offset = if line.is_finite() { line * step } else { 0. };
+              if offset.abs() > height {
+                let limit = 33_554_432. / scale;
+                let outside = (height / step).ceil() * step;
+                offset = outside.copysign(offset) + offset.clamp(-limit, limit) % step;
+              }
+              let start = if offset < 0. { height + offset } else { offset };
               let (mut top, mut move_by, mut turned) =
-                (start, if line < 0. { -step } else { step }, false);
+                (start, if offset < 0. { -step } else { step }, false);
               loop {
                 let fits = top >= 0.
                   && top + tall <= height

@@ -461,3 +461,36 @@ fn the_disk_cache_follows_the_folder_of_the_main_entry() {
     );
   }
 }
+
+#[test]
+fn a_failed_preload_build_keeps_its_modules() {
+  let dir = tempfile::tempdir().unwrap();
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, "console.log(import.meta.resolve('./index.html'));").unwrap();
+  fs::write(
+    dir.path().join("index.html"),
+    "<script type=preload src=preload.js></script>",
+  )
+  .unwrap();
+  fs::write(dir.path().join("value.js"), "export const value = 1;").unwrap();
+  let preload = dir.path().join("preload.js");
+  let cache = Rc::new(Cache::default());
+  let build = |source: &str| {
+    fs::write(&preload, source).unwrap();
+    compile(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      false,
+      Some(cache.clone()),
+    )
+  };
+  build("import {value} from './value.js'; console.log(value);").unwrap();
+  assert!(build("import {value} from './value.js'; console.log(value").is_err());
+  let graphs = cache.graphs.borrow();
+  let graph = graphs
+    .iter()
+    .find(|((realm, _), _)| *realm == Realm::Preload);
+  assert!(graph.is_some_and(|(_, graph)| graph.modules.len() == 2));
+}

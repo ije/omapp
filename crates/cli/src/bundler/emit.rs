@@ -96,12 +96,18 @@ pub(super) fn bundle(
     let mut all = Vec::new();
     loop {
       let group = shared.preload_entries.borrow_mut().pop_front();
-      let Some((index, entries)) = group else { break };
-      let ids = visit(entries)?;
-      all.extend_from_slice(&ids);
-      groups.push((index, ids));
+      let Some((index, entries)) = group else {
+        break Ok(all);
+      };
+      match visit(entries) {
+        Ok(ids) => {
+          all.extend_from_slice(&ids);
+          groups.push((index, ids));
+        }
+        // The graph goes back to the cache below, as for the other realms.
+        Err(error) => break Err(error),
+      }
     }
-    Ok(all)
   } else {
     visit(entries)
   };

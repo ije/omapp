@@ -192,7 +192,7 @@ IndexedDB ([indexeddb.rs](../crates/runtime/src/web/storage/indexeddb.rs)) keeps
 
 A page request for a scheme of `protocol.handle()` starts on the network thread, like other page requests. [scheme.rs](../crates/runtime/src/web/net/scheme.rs) posts it to main and waits there, so a page thread never waits for the handler. Main sends the status and the headers, then the chunks of the body. It stops at 1 MB that the page has not taken, and the network thread asks it to go on at half of that. When the page drops the request, main aborts it. While main has no handler, a request reads only one flag.
 
-If a response stream from `omapp.serve()` fails while its queue is full, a task on the network runtime waits for room to send the error. This keeps the client from treating a partial response as complete.
+`omapp.serve()` cancels pending TLS handshakes after 30 seconds or when the server stops. If a response stream fails while its queue is full, a task on the network runtime waits for room to send the error. This keeps the client from treating a partial response as complete.
 
 Main and pages wait for each other in few places:
 

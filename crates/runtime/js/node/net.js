@@ -549,7 +549,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each, 
       secure(settings, true);
       if (options.SNICallback != null && typeof options.SNICallback !== 'function') throw argType('options.SNICallback', 'of type function', options.SNICallback);
       super(options);
-      this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols), sni: !!options.SNICallback };
+      this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: alpn(options.ALPNProtocols), sni: !!options.SNICallback, handshakeTimeout: options.handshakeTimeout };
       this._contexts = []; this._sni = options.SNICallback;
       if (listener) this.on('secureConnection', listener);
       this.on('connection', socket => {

@@ -268,6 +268,52 @@ fn animated_images_play_their_frames_and_plays_in_img_and_css() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn video_cues_with_a_far_line_stop_at_the_edge_of_the_video() {
+  let clip = url::Url::from_file_path(
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/clip.mp4"),
+  )
+  .unwrap();
+  let page = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("far-cues.html");
+  std::fs::write(&page, format!("<body style='margin:0'><video id=v muted src='{clip}' style='display:block;width:320px;height:180px;background:#444'></video><script>
+    const tracks = [100, -100, 1e9, -1e9, 1e100, -1e100].map(line => {{
+      const track = document.getElementById('v').addTextTrack('subtitles');
+      track.addCue(Object.assign(new VTTCue(0, 10, 'Far words'), {{ line }}));
+      return track;
+    }});
+    const show = index => tracks.forEach((track, at) => track.mode = at === index ? 'showing' : 'disabled');
+  </script></body>")).unwrap();
+  // Compare the bounds of the dark rows with Chrome 156 in CSS pixels.
+  run_hidden(
+    &format!(
+      r#"await win.loadFile({page:?});
+        const rows = async () => {{
+          const shot = await win.webContents.capturePage({{ x: 0, y: 0, width: 320, height: 180 }}), {{ width, height }} = shot.getSize(), bitmap = shot.toBitmap(), found = [];
+          for (let y = 0; y < height; y++)
+            for (let x = 0; x < width; x++) {{
+              const at = (y * width + x) * 4;
+              if (Math.max(bitmap[at], bitmap[at + 1], bitmap[at + 2]) < 50) {{ found.push(y); break; }}
+            }}
+          return found.length ? [found[0] * 320 / width, (found.at(-1) + 1) * 320 / width] : null;
+        }};
+        const chrome = await run('devicePixelRatio') === 1
+          ? [[170, 180], [0, 10], [162, 172], [8, 18], [0, 10], [0, 10]]
+          : [[168, 178.5], [1.5, 12], [169, 179.5], [0.5, 11], [0, 10.5], [0, 10.5]];
+        for (const [index, expected] of chrome.entries()) {{
+          await run('show(-1)');
+          await appears(rows, value => !value, 'the video without cues');
+          await run(`show(${{index}})`);
+          const actual = await appears(rows, value => value, 'the cue ' + index);
+          if (actual.some((y, i) => Math.abs(y - expected[i]) > 1.5))
+            fail('cue ' + index + ' at ' + actual + ' against Chrome ' + expected);
+        }}
+        "#
+    ),
+    &[("package.json", r#"{"features":["media"]}"#)],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn filtered_svg_gradients_keep_their_tile_seams_when_their_layer_moves() {
   // The dither of an offset gradient starts again at each tile seam, which is 311 device pixels below the top
   // of the SVG. The seam belongs to the layer, so the same pixels show after a move: a scroll of the page, a

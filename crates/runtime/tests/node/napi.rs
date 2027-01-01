@@ -1,11 +1,6 @@
 #[cfg(unix)]
-#[test]
-fn native_addons_values_callbacks_and_contexts() {
-  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
-  use std::{cell::RefCell, process::Command, rc::Rc};
-  let dir = tempfile::tempdir().unwrap();
-  let library = dir.path().join("addon.node");
-  let mut command = Command::new("cc");
+fn build_addon(source: &std::path::Path, library: &std::path::Path) {
+  let mut command = std::process::Command::new("cc");
   if cfg!(target_os = "macos") {
     command.args(["-dynamiclib", "-undefined", "dynamic_lookup"]);
   } else {
@@ -13,14 +8,27 @@ fn native_addons_values_callbacks_and_contexts() {
   }
   let output = command
     .args(["-Wall", "-Wextra", "-Werror", "-o"])
-    .arg(&library)
-    .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/node/napi.c"))
+    .arg(library)
+    .arg(source)
     .output()
     .unwrap();
   assert!(
     output.status.success(),
     "{}",
     String::from_utf8_lossy(&output.stderr)
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_addons_values_callbacks_and_contexts() {
+  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
+  use std::{cell::RefCell, rc::Rc};
+  let dir = tempfile::tempdir().unwrap();
+  let library = dir.path().join("addon.node");
+  build_addon(
+    std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/node/napi.c")),
+    &library,
   );
   let second = dir.path().join("second.node");
   std::fs::copy(&library, &second).unwrap();
@@ -226,4 +234,66 @@ fn native_addons_values_callbacks_and_contexts() {
     renderer.eval("typeof __omappLoadAddon", "test").unwrap(),
     "undefined"
   );
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_and_packed_addons_load_in_each_context() {
+  use omapp_runtime::{engine::LightJs, engine::Role, host::Host, host::context::JsContext};
+  use std::{cell::RefCell, rc::Rc, sync::Arc};
+  let dir = tempfile::tempdir().unwrap();
+  let source = dir.path().join("legacy.c");
+  let library = dir.path().join("legacy.node");
+  std::fs::write(
+    &source,
+    r#"
+extern int napi_create_double(void *, double, void **);
+extern int napi_throw_error(void *, const char *, const char *);
+extern void napi_module_register(void *);
+static void *init(void *env, void *exports) {
+  static int count;
+  (void)exports;
+  if (++count == 1) {
+    napi_throw_error(env, 0, "first load");
+    return 0;
+  }
+  void *result;
+  return napi_create_double(env, count, &result) ? 0 : result;
+}
+static struct {
+  int version; unsigned flags; const char *file; void *(*init)(void *, void *);
+  const char *name; void *data; void *reserved[4];
+} module = { 1, 0, "legacy.c", init, "legacy", 0, { 0 } };
+__attribute__((constructor)) static void start(void) { napi_module_register(&module); }
+"#,
+  )
+  .unwrap();
+  build_addon(&source, &library);
+  for packed in [false, true] {
+    let load = |role| {
+      let mut host = Host::default();
+      host.update_app(|app| {
+        app
+          .native_modules
+          .insert("legacy.node".into(), library.clone());
+        if packed {
+          // An absolute app name keeps the unpacked file in the test directory.
+          app.name = Some(dir.path().to_str().unwrap().into());
+          let bytes = std::fs::read(&library).unwrap();
+          app.scripts = Arc::new([(library.to_str().unwrap().to_owned(), bytes.into())].into());
+        }
+      });
+      let engine =
+        JsContext::new(LightJs::load().unwrap(), Rc::new(RefCell::new(host)), role).unwrap();
+      engine.eval("String(__omappLoadAddon('legacy.node'))", "test")
+    };
+    assert!(
+      load(Role::Main)
+        .unwrap_err()
+        .to_string()
+        .contains("first load")
+    );
+    assert_eq!(load(Role::Main).unwrap(), "2");
+    assert_eq!(load(Role::Preload(1)).unwrap(), "3");
+  }
 }

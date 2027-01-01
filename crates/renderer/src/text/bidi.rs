@@ -178,6 +178,8 @@ pub(super) fn shape(
     ..Default::default()
   };
   let mut start = 0;
+  // A span can cross several directional runs. Keep it until its last byte.
+  let (mut rest, mut at) = (spans, 0);
   while start < text.len() {
     let packed = levels[start];
     let level = depth(packed);
@@ -187,10 +189,8 @@ pub(super) fn shape(
     }
     let run = &text[start..end];
     let mut own = Vec::new();
-    let mut at = 0;
-    for span in spans {
+    while let Some((span, after)) = rest.split_first() {
       let [from, to] = [at, at + span.len].map(|index| index.clamp(start, end));
-      at += span.len;
       if from < to {
         own.push(Span {
           len: to - from,
@@ -198,6 +198,10 @@ pub(super) fn shape(
           ..*span
         });
       }
+      if at + span.len > end {
+        break;
+      }
+      (rest, at) = (after, at + span.len);
     }
     let odd = level % 2 == 1;
     let wrapped = odd || reorders(run);
@@ -619,6 +623,35 @@ mod tests {
     );
     let parts = [isolate(1), isolate(2)].map(|run| TextRun { len: 4, ..run });
     assert_eq!(visual("אבגד", &parts, None), ["באדג"]);
+  }
+
+  #[test]
+  fn font_sizes_follow_spans_across_direction_changes() {
+    let runs = [("aא", 14.), ("בcdג", 18.), ("דe", 22.)].map(|(text, size)| TextRun {
+      font_size: Some(px(size)),
+      ..run(text.len(), false)
+    });
+    let lines = TextSystem::new().shape_text("aאבcdגדe", px(16.), &runs, &Wrapping::default());
+    let glyphs: Vec<_> = lines[0]
+      .line
+      .glyphs
+      .iter()
+      .map(|glyph| (glyph.index, glyph.size))
+      .collect();
+    // In visual order, each Hebrew pair reverses across a font-size boundary.
+    assert_eq!(
+      glyphs,
+      [
+        (0, px(14.)),
+        (3, px(18.)),
+        (1, px(14.)),
+        (5, px(18.)),
+        (6, px(18.)),
+        (9, px(22.)),
+        (7, px(18.)),
+        (11, px(22.)),
+      ]
+    );
   }
 
   #[test]

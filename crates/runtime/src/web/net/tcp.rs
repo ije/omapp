@@ -43,11 +43,31 @@ enum Upgrade {
     Arc<Checked>,
     Arc<Sessions>,
   ),
-  // With `true`, JavaScript chooses the configuration for the server name of the client.
-  Accept(Arc<rustls::ServerConfig>, bool),
+  Accept(ServerTls),
   // Gives the stream to a WebSocket.
   Take(tokio::sync::oneshot::Sender<Accepted>),
 }
+#[derive(Clone)]
+struct ServerTls {
+  config: Arc<rustls::ServerConfig>,
+  // JavaScript chooses a configuration for the server name of each client.
+  sni: bool,
+  timeout: Duration,
+}
+
+fn server_tls(options: &Value) -> Result<ServerTls> {
+  // As in Node.js, zero selects the default timeout.
+  let ms = options["handshakeTimeout"]
+    .as_f64()
+    .filter(|&ms| ms > 0.)
+    .unwrap_or(120_000.);
+  Ok(ServerTls {
+    config: crate::web::server_tls(options)?,
+    sni: options["sni"] == true,
+    timeout: Duration::from_millis(u64::from((ms as u32).max(1))),
+  })
+}
+
 struct Checked {
   verifier: Arc<dyn ServerCertVerifier>,
   native: bool,
@@ -472,35 +492,51 @@ async fn run(
           let _ = sender.send(plain);
           return Ok(());
         }
-        Upgrade::Accept(config, sni) => {
-          if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
-            return Ok(());
-          }
-          let failed = |error| {
-            let details = json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"});
-            (error, "tls", details)
-          };
-          let start =
-            tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), plain)
-              .await
-              .map_err(failed)?;
-          let name = start.client_hello().server_name().map(String::from);
-          let config = match name.clone().filter(|_| sni) {
-            Some(name) => {
-              if !events(json!({"kind":"hello","servername":name}).into()).await {
-                return Ok(());
-              }
-              loop {
-                match commands.recv().await {
-                  Some(Command::Hello(chosen)) => break chosen.unwrap_or(config),
-                  Some(command) => options(&command),
-                  None => return Ok(()),
+        Upgrade::Accept(ServerTls {
+          config,
+          sni,
+          timeout,
+        }) => {
+          // The same deadline covers the client hello, the SNI callback and the rest of the handshake.
+          let handshake = async {
+            if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
+              return Ok(None);
+            }
+            let start =
+              tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), plain)
+                .await?;
+            let name = start.client_hello().server_name().map(String::from);
+            let config = match name.as_ref().filter(|_| sni) {
+              Some(name) => {
+                if !events(json!({"kind":"hello","servername":name}).into()).await {
+                  return Ok(None);
+                }
+                loop {
+                  match commands.recv().await {
+                    Some(Command::Hello(chosen)) => break chosen.unwrap_or(config),
+                    Some(command) => options(&command),
+                    None => return Ok(None),
+                  }
                 }
               }
-            }
-            None => config,
+              None => config,
+            };
+            Ok(Some((start.into_stream(config).await?, name)))
           };
-          let secure = start.into_stream(config).await.map_err(failed)?;
+          let (secure, name) = match tokio::time::timeout(timeout, handshake).await {
+            Ok(Ok(Some(result))) => result,
+            Ok(Ok(None)) => return Ok(()),
+            Ok(Err(error)) => {
+              let details =
+                json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"});
+              return Err((error, "tls", details));
+            }
+            Err(_) => {
+              let details =
+                json!({"code":"ERR_TLS_HANDSHAKE_TIMEOUT","message":"TLS handshake timeout"});
+              return Err((std::io::ErrorKind::TimedOut.into(), "tls", details));
+            }
+          };
           let mut event = secure_event(secure.get_ref().1, None, &[]);
           event.value["servername"] = name.into();
           if !events(event).await {
@@ -751,8 +787,7 @@ enum Listener {
 struct Server {
   events: mpsc::Receiver<Accepted>,
   // A TLS server starts TLS on each connection that it accepts.
-  // The configuration, and whether JavaScript chooses one for each server name.
-  tls: Option<(Arc<rustls::ServerConfig>, bool)>,
+  tls: Option<ServerTls>,
   // `pauseOnConnect`: a socket reads nothing before JavaScript resumes it.
   paused: bool,
   listener: Arc<Mutex<Option<Listener>>>,
@@ -1063,12 +1098,7 @@ impl State {
       "listen" => {
         let options = &args[0];
         let tls = (!options["tls"].is_null())
-          .then(|| {
-            anyhow::Ok((
-              crate::web::server_tls(&options["tls"])?,
-              options["tls"]["sni"] == true,
-            ))
-          })
+          .then(|| server_tls(&options["tls"]))
           .transpose()?;
         let runtime = crate::web::network()?;
         let _guard = runtime.enter();
@@ -1428,10 +1458,10 @@ impl State {
       // `tls.checkServerIdentity()`: the reason why a certificate is not valid for a host name, or null.
       // A new certificate and key for the next connections of a TLS server.
       "secure" => {
-        let tls = crate::web::server_tls(&args[1])?;
+        let tls = server_tls(&args[1])?;
         // With no server, this only checks the certificate and key.
         if let Some(server) = args[0].as_u64().and_then(|id| self.servers.get_mut(&id)) {
-          server.tls = Some((tls, args[1]["sni"] == true));
+          server.tls = Some(tls);
         }
         Ok(Value::Null)
       }
@@ -1500,7 +1530,7 @@ impl State {
           let address = stream.address();
           let socket = self.spawn(
             Box::pin(async { Ok((stream, Value::Null)) }),
-            tls.map(|(config, sni)| Box::new(Upgrade::Accept(config, sni))),
+            tls.map(|tls| Box::new(Upgrade::Accept(tls))),
             paused,
           )?;
           events.push(json!({"server":server,"id":socket,"kind":"connection","address":address}));

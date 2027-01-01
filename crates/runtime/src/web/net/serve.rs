@@ -154,9 +154,12 @@ impl State {
                         let secure = secure.clone();
                         connections.spawn(async move {
                             let stream: Box<dyn Io> = match secure {
-                                Some(acceptor) => match acceptor.accept(stream).await {
-                                    Ok(stream) => Box::new(stream),
-                                    Err(_) => return,
+                                Some(acceptor) => tokio::select! {
+                                    accepted = tokio::time::timeout(Duration::from_secs(30), acceptor.accept(stream)) => match accepted {
+                                        Ok(Ok(stream)) => Box::new(stream),
+                                        _ => return,
+                                    },
+                                    _ = stopped.wait_for(|stop| *stop) => return,
                                 },
                                 None => Box::new(stream),
                             };
@@ -459,6 +462,33 @@ mod tests {
   use base64::engine::general_purpose::STANDARD;
   use std::io::{ErrorKind, Read, Write};
   use std::time::Instant;
+
+  #[test]
+  fn a_silent_tls_client_does_not_hold_a_stopped_server() {
+    let (mut state, mut sockets) = (State::default(), Default::default());
+    let options = json!([{"hostname": "127.0.0.1", "port": 0, "tls": {"sni": true}}]);
+    let server = state.call("start", &options, &mut sockets).unwrap();
+    let port = server["port"].as_u64().unwrap() as u16;
+    let id = server["id"].as_u64().unwrap();
+    let _client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // The listener holds two receivers. The accepted connection holds a third.
+    while state.servers[&id].stop.receiver_count() < 3 {
+      assert!(Instant::now() < deadline, "No connection");
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    state
+      .call("stop", &json!([id, false]), &mut sockets)
+      .unwrap();
+    loop {
+      let events = state.call("poll", &json!([]), &mut sockets).unwrap();
+      if events[0]["kind"] == "closed" {
+        break;
+      }
+      assert!(Instant::now() < deadline, "Server did not close");
+      std::thread::sleep(Duration::from_millis(1));
+    }
+  }
 
   #[test]
   fn a_failed_stream_breaks_the_connection_also_with_a_full_queue() {
