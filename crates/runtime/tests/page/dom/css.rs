@@ -59,6 +59,49 @@ fn class_rules_of_subtrees_that_join_later_apply() {
 }
 
 #[test]
+fn discarded_media_queries_do_not_accumulate_at_a_fixed_viewport() {
+  let (host, engine) = css_page("<body></body>");
+  engine
+    .eval(
+      r#"
+        globalThis.changes = 0;
+        matchMedia('(max-width:500px)').onchange = () => changes++;
+        __omappLayout();
+      "#,
+      "test",
+    )
+    .unwrap();
+  for _ in 0..10 {
+    engine
+      .eval("for (let i = 0; i < 1000; i++) matchMedia('all')", "test")
+      .unwrap();
+    engine.tick().unwrap();
+    engine.collect_garbage();
+  }
+  // Count the references that the first resize still has to visit.
+  host
+    .borrow()
+    .store
+    .borrow_mut()
+    .viewports
+    .insert(1, [400., 600.]);
+  let visits = engine
+    .eval(
+      r#"
+        const deref = WeakRef.prototype.deref;
+        let visits = 0;
+        WeakRef.prototype.deref = function () { visits++; return deref.call(this); };
+        try { __omappLayout(); } finally { WeakRef.prototype.deref = deref; }
+        if (changes !== 1) throw Error('Lost media query listener');
+        visits
+      "#,
+      "test",
+    )
+    .unwrap();
+  assert!(visits.parse::<usize>().unwrap() < 3000, "{visits} visits");
+}
+
+#[test]
 fn media_queries_follow_viewport_changes() {
   let (host, engine) = css_page(
     "<html><head><style>@media (min-width:40em) { #target { color:red; } }</style></head><body><div id='target'></div></body></html>",

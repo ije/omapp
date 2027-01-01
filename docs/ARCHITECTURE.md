@@ -192,6 +192,8 @@ IndexedDB ([indexeddb.rs](../crates/runtime/src/web/storage/indexeddb.rs)) keeps
 
 A page request for a scheme of `protocol.handle()` starts on the network thread, like other page requests. [scheme.rs](../crates/runtime/src/web/net/scheme.rs) posts it to main and waits there, so a page thread never waits for the handler. Main sends the status and the headers, then the chunks of the body. It stops at 1 MB that the page has not taken, and the network thread asks it to go on at half of that. When the page drops the request, main aborts it. While main has no handler, a request reads only one flag.
 
+If a response stream from `omapp.serve()` fails while its queue is full, a task on the network runtime waits for room to send the error. This keeps the client from treating a partial response as complete.
+
 Main and pages wait for each other in few places:
 
 - Synchronous page calls, like `ipcRenderer.sendSync()` and `window.open()`, wait for main.
@@ -447,6 +449,8 @@ The npm package also installs the command as `oma`. Both commands send the bundl
 - `win` sets the Windows app: `icon` is an `.ico` file. The build writes it and the version info (product name, version, and `copyright` of `package.json`) into the resources of the executable, so sign the executable after the build.
 - `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
 
+If the CLI cannot install the new build, it restores the previous build. If that fails too, it keeps the backup and reports its path.
+
 `omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.
 
 On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in `Contents/Frameworks`, `Contents/Resources` and `Contents/MacOS`, like the libraries and the `.node` and `.dylib` files of native addons, then the app. The identity is `mac.identity`, else the `CSC_NAME` variable, else `-`, an ad-hoc signature, which Apple silicon needs to run the app. A real identity also gets a secure timestamp and the hardened runtime, with the entitlement that the JIT of LightJS needs (`allow-jit` on arm64, `allow-unsigned-executable-memory` on x64) and no library validation, unless `mac.entitlements` names another file. When `mac.extendInfo` has `NSMicrophoneUsageDescription`, they also have the audio input entitlement, which the hardened runtime needs for the microphone. If an ad-hoc signature fails, the build warns and keeps the signatures of the linker. On other systems, the build can't sign the app and warns. `Contents/Frameworks` of a signed app holds only code, so the library licenses are in `Contents/Resources`.
@@ -504,5 +508,7 @@ The [nightly workflow](../.github/workflows/nightly.yml) runs these tools with p
 The runtime implements Node compatibility through [JavaScript modules](../crates/runtime/js/node) and [Rust services](../crates/runtime/src/node). The `http` client is JavaScript on `net` and `tls` sockets, and `fetch()` uses hyper. Node-API addons and `node:ffi` call native code in the same process. There is no Node.js or libuv runtime.
 
 ### npm packages
+
+On Unix, the npm launcher forwards `SIGTERM` and `SIGHUP` to the native CLI. The terminal sends Ctrl+C to both processes. The launcher waits for the CLI and exits with its status or signal.
 
 The `omapp` npm package contains the launcher, also named `oma`, and types. An optional package for the host platform supplies the native CLI, runtime, and libraries. The `create-omapp` package runs `omapp init` for `npm create omapp`. For example, `npm create omapp my-app -- --template vue` creates a Vue app without a prompt. [build-npm.sh](../scripts/build-npm.sh) prepares these packages, and the [release workflow](../.github/workflows/release.yml) publishes them.

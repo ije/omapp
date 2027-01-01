@@ -315,7 +315,11 @@ impl State {
           if args[2] == true
             && let Some((stream, _)) = server.streams.remove(&id)
           {
-            let _ = stream.try_send(Err(std::io::Error::other("The response stream failed")));
+            let error = Err(std::io::Error::other("The response stream failed"));
+            // Dropping the last sender before the error reaches the queue looks like a clean EOF.
+            if let Err(mpsc::error::TrySendError::Full(error)) = stream.try_send(error) {
+              crate::web::network()?.spawn(async move { stream.send(error).await });
+            }
           }
         } else if let Some(upload) = server.uploads.get(&id) {
           match upload.try_send(()) {
@@ -446,5 +450,73 @@ impl State {
       }
       _ => bail!("Unknown server operation: {op}"),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use base64::engine::general_purpose::STANDARD;
+  use std::io::{ErrorKind, Read, Write};
+  use std::time::Instant;
+
+  #[test]
+  fn a_failed_stream_breaks_the_connection_also_with_a_full_queue() {
+    let (mut state, mut sockets) = (State::default(), Default::default());
+    let options = json!([{"hostname": "127.0.0.1", "port": 0}]);
+    let server = state.call("start", &options, &mut sockets).unwrap();
+    let port = server["port"].as_u64().unwrap() as u16;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    client
+      .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+      .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let id = loop {
+      let events = state.call("poll", &json!([]), &mut sockets).unwrap();
+      if let Some(id) = events[0]["id"].as_u64() {
+        break id;
+      }
+      assert!(Instant::now() < deadline, "No request");
+      std::thread::sleep(Duration::from_millis(1));
+    };
+    let server = &server["id"];
+    let head = json!([server, id, {"status": 200, "headers": [], "body": [], "stream": true}]);
+    state.call("respond", &head, &mut sockets).unwrap();
+    // Stop reading until the socket and the response queue both stay full.
+    let chunk = json!([server, id, STANDARD.encode(vec![0; 1 << 20])]);
+    let mut full = 0;
+    for _ in 0..64 {
+      if state.call("write", &chunk, &mut sockets).unwrap() == true {
+        full = 0;
+      } else {
+        full += 1;
+        if full == 3 {
+          break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+      }
+    }
+    assert_eq!(full, 3, "The response queue did not stay full");
+    state
+      .call("cancel", &json!([server, id, true]), &mut sockets)
+      .unwrap();
+    client
+      .set_read_timeout(Some(Duration::from_secs(5)))
+      .unwrap();
+    let mut bytes = Vec::new();
+    if let Err(error) = client.read_to_end(&mut bytes) {
+      assert!(
+        matches!(
+          error.kind(),
+          ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+        ),
+        "Expected EOF or a broken connection, got {error}"
+      );
+    }
+    assert!(bytes.len() > 1 << 20);
+    assert!(
+      !bytes.ends_with(b"\r\n0\r\n\r\n"),
+      "The response looks complete"
+    );
   }
 }

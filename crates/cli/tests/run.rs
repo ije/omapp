@@ -1105,6 +1105,56 @@ mod process {
   }
 
   #[test]
+  fn the_node_launcher_passes_termination_to_the_cli() {
+    use std::io::Read;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let bin = root.join("omapp/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/omapp/bin");
+    for name in ["cli.mjs", "omapp.mjs"] {
+      fs::copy(source.join(name), bin.join(name)).unwrap();
+    }
+    // Stand in for the native CLI with a script that reports each signal by its exit code.
+    let platform = Command::new("node")
+      .args(["-p", "`${process.platform}-${process.arch}`"])
+      .output()
+      .unwrap();
+    assert!(platform.status.success());
+    let package = root
+      .join("node_modules/@omapp")
+      .join(String::from_utf8(platform.stdout).unwrap().trim());
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"exports":"./index.mjs"}"#).unwrap();
+    fs::write(package.join("index.mjs"), "export default process.execPath").unwrap();
+    let cli = root.join("cli.mjs");
+    fs::write(
+      &cli,
+      r#"
+        process.on('SIGTERM', () => process.exit(7))
+        process.on('SIGHUP', () => process.exit(8))
+        setTimeout(() => process.exit(9), 10000)
+        process.stdout.write('ready')
+      "#,
+    )
+    .unwrap();
+    for (signal, code) in [(libc::SIGTERM, 7), (libc::SIGHUP, 8)] {
+      let mut child = Command::new("node")
+        .arg(bin.join("omapp.mjs"))
+        .arg(&cli)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+      let mut ready = [0; 5];
+      child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+      assert_eq!(&ready, b"ready");
+      assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+      assert_eq!(child.wait().unwrap().code(), Some(code));
+    }
+  }
+
+  #[test]
   fn only_dev_restarts_the_app_and_interrupt_stops_children() {
     for mode in ["run", "dev"] {
       let mut app = App::new();

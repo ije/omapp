@@ -701,20 +701,32 @@ pub fn package_app(
     }
     zip.finish()?;
   }
+  replace_build(out, || fs::rename(stage.path(), out))?;
+  Ok(bytes)
+}
+
+fn replace_build(out: &Path, install: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+  if !out.try_exists()? {
+    return Ok(install()?);
+  }
   let backup = tempfile::Builder::new()
     .prefix(".omapp-build-")
-    .tempdir_in(out.parent().unwrap())?;
+    .tempdir_in(out.parent().context("Missing output parent")?)?;
   let previous = backup.path().join("previous");
-  if out.exists() {
-    fs::rename(out, &previous)?;
-  }
-  if let Err(error) = fs::rename(stage.path(), out) {
-    if previous.exists() {
-      fs::rename(previous, out)?;
+  fs::rename(out, &previous)?;
+  if let Err(error) = install() {
+    if let Err(restore) = fs::rename(&previous, out) {
+      let _ = backup.keep();
+      return Err(error).with_context(|| {
+        format!(
+          "Could not restore the previous build ({restore}). It is saved in {}",
+          previous.display()
+        )
+      });
     }
     return Err(error.into());
   }
-  Ok(bytes)
+  Ok(())
 }
 
 // Signs a macOS app with `codesign`: each Mach-O file in it first, then the app. The identity is `mac.identity` of
@@ -1540,6 +1552,38 @@ mod tests {
         assert_eq!(folder.join(name).is_file(), shipped, "{features} {name}");
       }
     }
+  }
+
+  #[test]
+  fn failed_install_restores_the_previous_build_or_reports_its_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("dist");
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("old"), "previous").unwrap();
+
+    let error = replace_build(&out, || Err(std::io::Error::other("install failed"))).unwrap_err();
+    assert_eq!(error.to_string(), "install failed");
+    assert_eq!(fs::read_to_string(out.join("old")).unwrap(), "previous");
+
+    // A concurrent writer can block both the install and the restore.
+    let error = replace_build(&out, || {
+      fs::create_dir(&out)?;
+      fs::write(out.join("new"), "busy")?;
+      Err(std::io::Error::other("install failed"))
+    })
+    .unwrap_err();
+    assert_eq!(error.root_cause().to_string(), "install failed");
+    assert_eq!(fs::read_to_string(out.join("new")).unwrap(), "busy");
+    let previous = fs::read_dir(dir.path())
+      .unwrap()
+      .map(|entry| entry.unwrap().path().join("previous"))
+      .find(|path| path.is_dir())
+      .expect("the backup survived");
+    assert_eq!(
+      fs::read_to_string(previous.join("old")).unwrap(),
+      "previous"
+    );
+    assert!(error.to_string().contains(&previous.display().to_string()));
   }
 
   #[test]

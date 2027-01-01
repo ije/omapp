@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
 const name = `@omapp/${process.platform}-${process.arch}`
 let binary
@@ -23,11 +23,20 @@ if (glibc && glibc.split('.').reduce((major, minor) => major * 1000 + Number(min
 export function run(args) {
   // omapp stops the app on Ctrl+C, so Node must outlive it.
   process.on('SIGINT', () => {})
-  const { status, signal, error } = spawnSync(binary, args, { stdio: 'inherit' })
-  if (error) throw error
-  if (signal) {
-    process.removeAllListeners('SIGINT')
-    process.kill(process.pid, signal)
+  const child = spawn(binary, args, { stdio: 'inherit' })
+  child.once('error', error => {
+    console.error(`omapp: ${error.message}`)
+    process.exit(1)
+  })
+  // The terminal sends Ctrl+C to omapp too, but these can come to Node alone.
+  if (process.platform !== 'win32') {
+    for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
   }
-  process.exit(status ?? 1)
+  child.once('exit', (status, signal) => {
+    if (signal) {
+      process.removeAllListeners(signal)
+      process.kill(process.pid, signal)
+    }
+    process.exit(status ?? 1)
+  })
 }

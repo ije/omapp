@@ -2,7 +2,8 @@ const mediaQueries = new Set(),
   // Like Chrome, a list with `change` listeners stays alive, so `matchMedia(q).onchange = f` keeps working.
   heardQueries = new Set();
 const captureOf = options => !!(typeof options === 'object' && options !== null ? options.capture : options);
-let mediaViewport = '';
+let mediaViewport = '',
+  mediaQueriesLimit = 256;
 class MediaQueryListEvent extends Event {
   constructor(type, options = {}) {
     super(type, options);
@@ -16,6 +17,9 @@ class MediaQueryList extends EventTarget {
     this._media = String(media);
     this._matches = this.matches;
     mediaQueries.add(new WeakRef(this));
+    if (mediaQueries.size <= mediaQueriesLimit) return;
+    for (const ref of mediaQueries) if (!ref.deref()) mediaQueries.delete(ref);
+    mediaQueriesLimit = Math.max(256, mediaQueries.size * 2);
   }
   get media() {
     return this._media;
