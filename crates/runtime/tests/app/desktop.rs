@@ -622,6 +622,57 @@ const OBJC: &str = r#"
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn interactive_held_keys_without_text_repeat_in_the_page() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            await win.loadFile('app:///index.html');
+            const create = native('CGEventCreateKeyboardEvent', ['ptr', 'u16', 'u8'], 'ptr');
+            const field = native('CGEventSetIntegerValueField', ['ptr', 'u32', 'i64'], 'void');
+            const release = native('CFRelease', ['ptr'], 'void');
+            const view = viewOf(win);
+            send(send(view, 'window'), 'makeFirstResponder:', view);
+            send(send(view, 'inputContext'), 'activate');
+            // Send each press and repeat directly to the hidden view.
+            for (const code of [123, 51, 0]) for (const held of [0, 1]) {
+                const event = create(null, code, 1);
+                try {
+                    field(event, 8, held); // kCGKeyboardEventAutorepeat
+                    send(view, 'keyDown:', send(objcClass('NSEvent'), 'eventWithCGEvent:', event));
+                } finally {
+                    release(event);
+                }
+            }
+            const keys = await win.webContents.executeJavaScript('keys');
+            if (keys !== 'ArrowLeft false,ArrowLeft true,Backspace false,Backspace true,KeyA false,KeyA true') throw Error('Keys ' + keys);
+            console.log('REPEAT_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    &(OBJC.to_owned() + main),
+    r#"<body><script>
+        globalThis.keys = new Promise(resolve => {
+            const seen = [];
+            addEventListener('keydown', event => {
+                seen.push(event.code + ' ' + event.repeat);
+                if (seen.length === 6) resolve(seen.join());
+            });
+        });
+    </script></body>"#,
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("REPEAT_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn native_controls_stay_in_their_box_when_the_window_height_changes() {
   let _windows = window_lock();
   let main = r#"

@@ -35,6 +35,7 @@ extern napi_status napi_create_string_utf8(napi_env, const char *, size_t, napi_
 extern napi_status napi_get_value_string_utf8(napi_env, napi_value, char *, size_t, size_t *);
 extern napi_status napi_create_buffer_copy(napi_env, size_t, const void *, void **, napi_value *);
 extern napi_status napi_get_buffer_info(napi_env, napi_value, void **, size_t *);
+extern napi_status napi_is_buffer(napi_env, napi_value, bool *);
 extern napi_status napi_call_function(napi_env, napi_value, napi_value, size_t, const napi_value *, napi_value *);
 extern napi_status napi_define_properties(napi_env, napi_value, size_t, const napi_property_descriptor *);
 extern napi_status napi_define_class(napi_env, const char *, size_t, napi_callback, void *, size_t, const napi_property_descriptor *, napi_value *);
@@ -131,6 +132,16 @@ static napi_value text(napi_env env, napi_callback_info info) {
   char buffer[5];
   OK(napi_get_value_string_utf8(env, arg, buffer, sizeof(buffer), &size));
   OK(napi_create_string_utf8(env, buffer, size, &result));
+  return result;
+}
+
+static napi_value is_buffer(napi_env env, napi_callback_info info) {
+  napi_value arg, result;
+  size_t count = 1;
+  bool is;
+  OK(napi_get_cb_info(env, info, &count, &arg, NULL, NULL));
+  OK(napi_is_buffer(env, arg, &is));
+  OK(napi_get_boolean(env, is, &result));
   return result;
 }
 
@@ -575,6 +586,7 @@ napi_value napi_register_module_v1(napi_env env, napi_value exports) {
     {"dateStatus", NULL, date_status, NULL, NULL, NULL, 7, NULL},
     {"add", NULL, add, NULL, NULL, NULL, 7, (void *)1},
     {"text", NULL, text, NULL, NULL, NULL, 7, NULL},
+    {"isBuffer", NULL, is_buffer, NULL, NULL, NULL, 7, NULL},
     {"mutate", NULL, mutate, NULL, NULL, NULL, 7, NULL},
     {"view", NULL, view, NULL, NULL, NULL, 7, NULL},
     {"int64", NULL, int64, NULL, NULL, NULL, 7, NULL},

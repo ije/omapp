@@ -11,8 +11,7 @@ use super::{
 };
 use crate::platform::threads::ask_within;
 use crate::{
-  Button, Cursor, Event, Key, Modifiers, Pixels, Point, Size, WindowChange, WindowOptions,
-  WindowState,
+  Button, Cursor, Event, Modifiers, Pixels, Point, Size, WindowChange, WindowOptions, WindowState,
   platform::{Callbacks, Motion, events, merge},
   point, px, size,
 };
@@ -984,7 +983,7 @@ pub(crate) struct Input {
   pub files_over: Cell<bool>,
   flags: RefCell<Option<Event>>,
   equivalent: RefCell<Option<Event>>,
-  command: RefCell<Option<(Key, Modifiers)>>,
+  command: RefCell<Option<Event>>,
   command_taken: Cell<Option<bool>>,
   // In device pixels from the top left.
   holes: RefCell<Vec<crate::Rect<f32>>>,
@@ -1261,16 +1260,10 @@ define_class!(
         // beeps on keys with modifiers.
         #[unsafe(method(doCommandBySelector:))]
         fn do_command(&self, _: Sel) {
-            let Some((key, modifiers)) = self.ivars().command.take() else {
+            let Some(key) = self.ivars().command.take() else {
                 return;
             };
-            let callbacks = self.ivars().callbacks;
-            let taken = events().input(callbacks, Event::KeyDown {
-                key,
-                modifiers,
-                repeat: false,
-                ime: false,
-            });
+            let taken = events().input(self.ivars().callbacks, key);
             self.ivars().command_taken.set(Some(taken));
         }
     }
@@ -1430,9 +1423,7 @@ impl OmappView {
     }
     if composing || to_composer || (key.text.is_none() && plain) {
       // The input method goes first. Keys it does not take come back through `doCommandBySelector:`.
-      ivars
-        .command
-        .replace((!blocked).then(|| (key.clone(), modifiers)));
+      ivars.command.replace((!blocked).then(|| input.clone()));
       ivars.command_taken.set(None);
       let held = !blocked && (composing || to_composer);
       if held {

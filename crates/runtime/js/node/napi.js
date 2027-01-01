@@ -38,6 +38,7 @@
   instanceof: (object, constructor) => object instanceof constructor,
   equal: (a, b) => a === b,
   is_array: Array.isArray,
+  is_view: ArrayBuffer.isView,
   is_error: value => value instanceof Error,
   is_promise: value => value instanceof Promise,
   is_dataview: value => value instanceof DataView,
@@ -62,6 +63,17 @@
   freeze: Object.freeze,
   seal: Object.seal,
   buffer: (buffer, offset, length) => globalThis.Buffer ? Buffer.from(buffer, offset, length) : new Uint8Array(buffer, offset, length),
+  buffer_view: (() => {
+    const isView = ArrayBuffer.isView, Bytes = Uint8Array, proto = Object.getPrototypeOf(Bytes.prototype);
+    const getter = key => Function.prototype.call.bind(Object.getOwnPropertyDescriptor(proto, key).get);
+    const tag = getter(Symbol.toStringTag), buffer = getter('buffer'), offset = getter('byteOffset'), length = getter('byteLength');
+    return value => {
+      if (!isView(value)) return;
+      // LightJS reports zero bytes for Int8Array. Give the host an unsigned view of the same bytes.
+      if (tag(value) === 'Int8Array' && length(value)) return new Bytes(buffer(value), offset(value), length(value));
+      return value;
+    };
+  })(),
   typed: (type, buffer, offset, length) => new ([Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array][type])(buffer, offset, length),
   // The napi_typedarray_type, 11 for an ArrayBuffer, or -1.
   view: (() => {

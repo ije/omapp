@@ -197,25 +197,20 @@ impl State {
   });
   api!(napi_is_buffer(env, value: Ptr, result: *mut bool) {
       check(!value.is_null() && !result.is_null(), 1)?;
-      *result = env.view(value)? == 1;
+      *result = env.truthy("is_view", &[value])?;
       Ok(())
   });
   api!(napi_get_buffer_info(env, value: Ptr, data: *mut Ptr, length: *mut usize) {
       check(!value.is_null(), 1)?;
-      check(
-          env.view(value)? == 1,
-          1,
-      )?;
-      let status = Self::napi_get_typedarray_info(
-          env,
-          value,
-          ptr::null_mut(),
-          length,
-          data,
-          ptr::null_mut(),
-          ptr::null_mut(),
-      );
-      check(status == 0, status)
+      let view = env.js("buffer_view", &[value])?;
+      let (bytes, size) = env.api.memory(env.ctx, view).ok_or(1)?;
+      if !data.is_null() {
+          *data = bytes.cast();
+      }
+      if !length.is_null() {
+          *length = size;
+      }
+      Ok(())
   });
   api!(napi_create_dataview(
       env,

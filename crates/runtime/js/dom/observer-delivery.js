@@ -297,12 +297,10 @@ internal.__omappObserve = first => {
           r = Math.min(bx + bw, rr),
           b = Math.min(by + bh, rb);
         // The clips of the ancestors in the flat tree: a slotted node goes through its slot, a shadow root to its host.
-        const flat = shadows ? path(target) : null;
-        for (
-          let at = 1, rec = flat ? flat[1]?._m : target._m.up;
-          rec && rec !== stop && rec.tag !== '#document' && (flat || rec.tag[0] !== '#');
-          rec = flat ? flat[++at]?._m : rec.up
-        ) {
+        for (let rec = target._m; ;) {
+          const up = rec.up;
+          rec = (up?.shadow && assignedSlot(of(rec), of(up))?._m) || (up ?? rec.host);
+          if (!rec || rec === stop || rec.tag === '#document') break;
           if (rec.tag[0] !== '#' && marks[rec.id] & 4) {
             const j = 4 + rec.id * 8;
             x = Math.max(x, m[j]);

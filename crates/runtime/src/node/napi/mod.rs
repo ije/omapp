@@ -483,11 +483,14 @@ impl State {
         }
       });
     }
+    // A producer can enqueue its last call and release between these checks.
+    // Observe the release first so we check the queue after that call.
+    let released = function.released();
     if function.waiting() {
       function.clone().schedule();
       return;
     }
-    if function.released() {
+    if released {
       let live = self.tasks.remove_live(function);
       self.scoped(|| function.end(self.env(), &self.api));
       drop(live);
@@ -806,7 +809,7 @@ mod tests {
     ptr::null_mut()
   }
 
-  fn environment() -> (crate::host::context::JsContext, Rc<State>) {
+  pub(super) fn environment() -> (crate::host::context::JsContext, Rc<State>) {
     let api = LightJs::load().unwrap();
     let host = Rc::new(RefCell::new(crate::host::Host::default()));
     let engine =

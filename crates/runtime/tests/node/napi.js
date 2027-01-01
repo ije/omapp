@@ -8,6 +8,21 @@ const bytes = new Uint8Array([1,2,3,4]);
 const copy = addon.mutate(bytes.subarray(1, 3));
 assert(bytes.join() === '1,3,4,4' && copy.join() === '3,4', 'buffer offsets and copying');
 assert(Buffer.isBuffer(copy) && copy.toString('base64') === 'AwQ=', 'addon buffers are Node buffers');
+for (const View of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+                    Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView]) {
+  const backing = new Uint8Array(32), view = new View(backing.buffer, 8, 2), length = view.byteLength;
+  Object.defineProperty(view, 'byteLength', { value: 1 });
+  assert(addon.isBuffer(view) && addon.mutate(view).length === length, View.name + ' byte length');
+  assert(backing.every((v, i) => v === +(i >= 8 && i < 8 + length)), View.name + ' byte range');
+  const empty = new View(backing.buffer, 8, 0);
+  assert(addon.isBuffer(empty) && addon.mutate(empty).length === 0, 'empty ' + View.name);
+}
+for (const value of [bytes.buffer, {}, Object.create(DataView.prototype), new Proxy(bytes, {})]) {
+  assert(!addon.isBuffer(value), 'expected a non-view');
+  let rejected = false;
+  try { addon.mutate(value); } catch (error) { rejected = error.code === 'ERR_FIXTURE'; }
+  assert(rejected, 'buffer info requires a view');
+}
 const viewBytes = new Uint8Array([1, 2, 3, 4]);
 assert(addon.view(new DataView(viewBytes.buffer, 1, 2)) === 2 && viewBytes.join() === '1,3,4,4', 'dataview info');
 for (const fake of [{ __proto__: DataView.prototype, buffer: 1 }, { __proto__: DataView.prototype, buffer: viewBytes.buffer, byteOffset: 2, byteLength: 1e9 }]) {

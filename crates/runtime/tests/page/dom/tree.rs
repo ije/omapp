@@ -1461,3 +1461,34 @@ fn an_option_from_html_keeps_the_shown_option() {
         "#,
   );
 }
+
+#[test]
+fn writes_of_one_batch_give_the_last_value_and_every_record() {
+  let (host, engine) = checked_page(
+    "<html><body><div id='box'></div></body></html>",
+    r#"
+        const box = document.getElementById('box'), text = document.createTextNode(''), observer = new MutationObserver(() => {});
+        observer.observe(box, { attributes: true, characterData: true, subtree: true });
+        box.append(text);
+        for (let i = 0; i < 50; i++) box.style.setProperty('--v' + i, i);
+        const copy = box.cloneNode(true); copy.id = 'copy';
+        box.style.setProperty('--v0', 'last'); box.style.color = 'red'; box.style.color = '';
+        for (const part of ['a', '\u{1f600}', 'b']) text.appendData(part);
+        const twin = text.cloneNode(); twin.id = 'twin'; text.data = 'c'; text.appendData('d');
+        document.body.append(copy, twin);
+        check('each write makes a record', () => observer.takeRecords().length === 58);
+        check('the copy keeps the older style', () => getComputedStyle(copy).getPropertyValue('--v0') === '0' && getComputedStyle(copy).getPropertyValue('--v49') === '49');
+        check('the element has the last style', () => getComputedStyle(box).getPropertyValue('--v0') === 'last' && box.getAttribute('style').startsWith('--v0: last; --v1: 1; ') && box.getAttribute('style').endsWith('--v49: 49;'));
+        "#,
+  );
+  engine.tick().unwrap();
+  let store = host.borrow().store.clone();
+  let store = store.borrow();
+  let nodes = &store.pages[&1].doc.nodes;
+  let texts: Vec<&str> = nodes
+    .iter()
+    .filter(|node| node.tag == "#text" && !node.text.is_empty())
+    .map(|node| node.text.as_str())
+    .collect();
+  assert_eq!(texts, ["cd", "a\u{1f600}b"]);
+}

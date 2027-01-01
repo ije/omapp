@@ -661,3 +661,47 @@ fn intersection_observers_clip_by_the_ancestors_of_a_shadow_host() {
     )
     .unwrap();
 }
+
+#[test]
+fn intersection_observers_clip_slotted_nodes_by_their_slot() {
+  let (host, engine) =
+    css_page("<html><body><div id='host'><p><b>in</b></p></div><i>out</i></body></html>");
+  let ids: Vec<usize> = serde_json::from_str(
+    &engine
+      .eval(
+        r#"
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<div style="overflow:hidden"><slot></slot></div>';
+        globalThis.targets = [document.querySelector('b'), document.querySelector('i')];
+        JSON.stringify([root.firstChild._id, targets[0].parentNode._id, targets[0]._id, targets[1]._id])"#,
+        "test",
+      )
+      .unwrap(),
+  )
+  .unwrap();
+  {
+    let store = host.borrow().store.clone();
+    let mut store = store.borrow_mut();
+    let state = &mut store.pages.get_mut(&1).unwrap().state;
+    for (id, rect) in ids.into_iter().zip([
+      [0., 0., 100., 50.],
+      [0., 40., 100., 200.],
+      [0., 40., 100., 20.],
+      [0., 100., 100., 10.],
+    ]) {
+      state.geometry.mirror.insert(id, rect);
+    }
+  }
+  engine
+    .eval(
+      r#"
+        globalThis.seen = [];
+        const observer = new IntersectionObserver(entries => seen.push(...entries.map(e => e.target.localName + e.intersectionRatio)));
+        for (const target of targets) observer.observe(target);
+        __omappObserve(true)"#,
+      "test",
+    )
+    .unwrap();
+  engine.tick().unwrap();
+  assert_eq!(engine.eval("seen.join()", "test").unwrap(), "b0.5,i1");
+}

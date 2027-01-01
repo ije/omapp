@@ -249,6 +249,18 @@ const op = (code, a, b = 0, c = 0) => {
     )
       namedMove(kid, records[a], code === 3);
   } else if (code === 4 || code === 5) attrsChanged++;
+  // Observers see every write. Rust only needs the last of consecutive text or style writes to one node.
+  if (
+    size &&
+    codes[size - 4] === code &&
+    codes[size - 3] === a &&
+    (code === 1 || (code === 4 && b === 'style' && texts[texts.length - 2] === 'style'))
+  ) {
+    const value = code === 1 ? b : c;
+    texts[texts.length - 1] = alone(value);
+    codes[size - (code === 1 ? 2 : 1)] = value.length;
+    return;
+  }
   codes[size] = code;
   codes[size + 1] = a;
   codes[size + 2] = typeof b === 'string' ? (texts.push(alone(b)), b.length) : b;

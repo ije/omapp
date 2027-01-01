@@ -248,12 +248,17 @@ impl Threadsafe {
 
   // Whether queued values wait for the next turn.
   pub(super) fn waiting(&self) -> bool {
-    !self.closing.load(Ordering::Acquire)
+    let waiting = !self.closing.load(Ordering::Acquire)
       && !self
         .queue
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_empty()
+        .is_empty();
+    #[cfg(test)]
+    if !waiting && let Some(run) = tests::ON_EMPTY.take() {
+      run();
+    }
+    waiting
   }
 
   // The next queued value, unless the function is closing.
@@ -454,4 +459,52 @@ impl State {
       (*function.cast::<Threadsafe>()).referenced.store(true, Ordering::Release);
       Ok(())
   });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::cell::Cell;
+
+  thread_local! {
+    pub(super) static ON_EMPTY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+  }
+
+  #[test]
+  fn calls_before_the_last_release_reach_the_callback() {
+    unsafe extern "C" fn call(env: Env, _: Ptr, context: Ptr, _: Ptr) {
+      // A null environment means the value was discarded during cleanup.
+      unsafe { (*context.cast::<Vec<bool>>()).push(!env.is_null()) };
+    }
+    let (_engine, env) = super::super::tests::environment();
+    let mut calls = Vec::<bool>::new();
+    let null = ptr::null_mut();
+    let function = env.tasks.threadsafe(
+      env.thread,
+      null,
+      Some(call),
+      (&raw mut calls).cast(),
+      None,
+      null,
+      0,
+      1,
+    );
+    assert_eq!(
+      unsafe { Threadsafe::napi_call_threadsafe_function(function, null, 0) },
+      0
+    );
+    // Reproduce a producer running just after the consumer observed an empty queue.
+    ON_EMPTY.set(Some(Box::new(move || unsafe {
+      assert_eq!(
+        Threadsafe::napi_call_threadsafe_function(function, null, 0),
+        0
+      );
+      assert_eq!(Threadsafe::napi_release_threadsafe_function(function, 0), 0);
+    })));
+    env.drain();
+    env.drain();
+    assert!(!env.tasks.pending());
+    env.close();
+    assert_eq!(calls, [true, true]);
+  }
 }
