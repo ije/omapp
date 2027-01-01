@@ -329,8 +329,6 @@ impl Face {
 const APPLE_WEIGHTS: [f32; 9] = [-0.8, -0.6, -0.4, 0., 0.23, 0.3, 0.4, 0.56, 0.62];
 /// The scale font-kit used when a face has no numeric weight trait.
 const KIT_WEIGHTS: [f32; 9] = [-0.7, -0.5, -0.23, 0., 0.2, 0.3, 0.4, 0.6, 0.8];
-/// CSS stretch at CoreText widths -1 to 1 in quarters.
-const STRETCHES: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1., 1.125, 1.25, 1.5, 2.];
 
 fn css_weight(weight: f32) -> f32 {
   let below = APPLE_WEIGHTS
@@ -346,11 +344,12 @@ fn css_weight(weight: f32) -> f32 {
   100. * (below as f32 + 1. + fraction)
 }
 
+// CoreText widths run from -1 to 1 in quarters.
 fn css_stretch(width: f32) -> f32 {
   let at = ((width + 1.) * 4.).clamp(0., 8.);
   let (low, high) = (
-    STRETCHES[at.floor() as usize],
-    STRETCHES[at.ceil() as usize],
+    super::STRETCHES[at.floor() as usize],
+    super::STRETCHES[at.ceil() as usize],
   );
   low + (high - low) * at.fract()
 }

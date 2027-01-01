@@ -1448,6 +1448,7 @@ impl Motion {
       .into_iter()
       .map(|(id, pair)| (id, Rc::new(pair)))
       .collect();
+    frame.pseudos.sort_unstable_by_key(|(id, _)| *id);
     frame.animated = animated;
     frame.next = after(now, next);
     frame

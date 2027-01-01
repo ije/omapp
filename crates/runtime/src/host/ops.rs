@@ -259,7 +259,7 @@ pub(super) fn call(api: &Rc<LightJs>, ctx: Ptr, values: &[Ptr]) -> Result<Ptr> {
       crate::web::dom::geometry::layout_flags(&mut page.doc, state, viewport);
     }
     if state.geometry.scroll_synced != renderer::scroll_moves() {
-      state.geometry.sync_scroll();
+      state.geometry.sync_scroll(state.pixel_ratio);
     }
     if !values.get(1).is_some_and(|&value| api.to_bool(ctx, value)) {
       return Ok(value::NULL);

@@ -1784,6 +1784,7 @@ impl LayoutTree<'_> {
       shape,
       text_start,
       source,
+      ..
     } in &self.floats
     {
       let at = source
@@ -1839,37 +1840,37 @@ impl LayoutTree<'_> {
         let x = if right { room[1] - size[0] } else { room[0] };
         let rect = [x, y, x + size[0], y + size[1]];
         // An overflowing block can return to the space that a later float closed above an earlier edge.
+        // In repeated rows, an early float often reaches the same edge. Check that first.
         if (y > self.prune_below || y > text_start)
           && !self.shaped_floats
           && size[0] > 0.
           && let [first, _, ..] = self.floats.as_slice()
+          && let prior_right = first.right
+          && let end = (|r: [f32; 4]| if prior_right { -r[0] } else { r[2] })
+          && (right != prior_right || self.floats.iter().all(|f| end(f.rect) < end(rect)))
           && self
             .floats
             .iter()
             .all(|f| f.right == first.right && f.rect[2] > f.rect[0])
         {
-          let prior_right = first.right;
-          let end = |r: [f32; 4]| if prior_right { -r[0] } else { r[2] };
           let edge = self
             .floats
             .iter()
             .map(|f| end(f.rect))
             .fold(f32::NEG_INFINITY, f32::max);
-          if right != prior_right || end(rect) > edge {
-            let mut start = first.rect[1];
-            let mut support: Option<&mut PlacedFloat> = None;
-            for float in self.floats.iter_mut().take_while(|f| f.text_start < y) {
-              if end(float.rect) == edge {
-                if support.as_ref().is_none_or(|f| f.rect[3] <= float.rect[3]) {
-                  support = Some(float);
-                }
-              } else if support.is_none() {
-                start = start.max(float.rect[3]);
+          let mut start = first.rect[1];
+          let mut support: Option<&mut PlacedFloat> = None;
+          for float in self.floats.iter_mut().take_while(|f| f.text_start < y) {
+            if end(float.rect) == edge {
+              if support.as_ref().is_none_or(|f| f.rect[3] <= float.rect[3]) {
+                support = Some(float);
               }
+            } else if support.is_none() {
+              start = start.max(float.rect[3]);
             }
-            if let Some(float) = support {
-              float.rect[1] = float.rect[1].min(start);
-            }
+          }
+          if let Some(float) = support {
+            float.rect[1] = float.rect[1].min(start);
           }
         }
         self.floats.push(PlacedFloat {
@@ -1878,6 +1879,7 @@ impl LayoutTree<'_> {
           shape,
           text_start: text_start.max(y),
           source,
+          max_bottom: (self.floats.last()).map_or(rect[3], |float| float.max_bottom.max(rect[3])),
         });
         (self.ceiling, self.reach) = (self.ceiling.max(y), self.reach.max(y + size[1]));
         return [x, y];
@@ -1891,6 +1893,8 @@ impl LayoutTree<'_> {
     self
       .floats
       .iter()
+      .rev()
+      .take_while(|float| float.max_bottom > y)
       .fold((edges, f32::INFINITY), |(room, low), float| {
         if float.rect[1] < y + height.max(0.01) && float.rect[3] > y {
           let room = match !float.right {
@@ -1906,6 +1910,9 @@ impl LayoutTree<'_> {
 
   /// The bottom of the floats that `bits` clears.
   fn cleared(&self, bits: u8) -> f32 {
+    if bits & (Flow::CLEAR_LEFT | Flow::CLEAR_RIGHT) == 0 {
+      return f32::NEG_INFINITY;
+    }
     self.floats.iter().fold(f32::NEG_INFINITY, |bottom, float| {
       let side = if float.right {
         Flow::CLEAR_RIGHT

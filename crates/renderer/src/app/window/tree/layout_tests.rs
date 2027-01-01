@@ -313,3 +313,20 @@ fn escaped_boxes_inside_escaped_boxes_take_their_place_from_the_outer_ones() {
     );
   }
 }
+
+#[test]
+fn floats_go_below_the_first_ones_that_leave_them_room() {
+  // The float of 40x30 stays beside three rows, though the floats after it end before it.
+  let mut page = node().id(1usize).flex().flex_col();
+  for (id, height) in [(2, 30.), (3, 10.), (4, 10.), (5, 10.), (6, 10.)] {
+    let mut float = node().id(id).w(px(40.)).h(px(height));
+    float.style().flow = Flow::LEFT;
+    page = page.child(float);
+  }
+  let tree = laid_out(page, 100.);
+  let places = [2, 3, 4, 5, 6].map(|id| place(&tree, id)[..2].to_vec());
+  assert_eq!(
+    places,
+    [[0., 0.], [40., 0.], [40., 10.], [40., 20.], [0., 30.]]
+  );
+}

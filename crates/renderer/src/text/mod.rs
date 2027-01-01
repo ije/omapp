@@ -515,6 +515,9 @@ pub(crate) fn axis_value(tag: [u8; 4], value: f32, min: f32, max: f32) -> f32 {
   .min(max)
 }
 
+// CSS stretch for the nine OpenType width classes, from ultra-condensed to ultra-expanded.
+const STRETCHES: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1., 1.125, 1.25, 1.5, 2.];
+
 fn nearest_value(
   values: impl Iterator<Item = f32> + Clone,
   wanted: f32,
@@ -524,7 +527,7 @@ fn nearest_value(
     .clone()
     .filter(|&value| value <= wanted)
     .reduce(f32::max);
-  let above = values.filter(|&value| value > wanted).reduce(f32::min);
+  let above = values.filter(|&value| value >= wanted).reduce(f32::min);
   if down {
     below.or(above)
   } else {
@@ -1022,6 +1025,16 @@ impl<'a> RunCursor<'a> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn exact_font_widths_win_before_wider_or_narrower_faces() {
+    let faces = STRETCHES.map(|width| (400., FontStyle::Normal, width));
+    for (index, width) in STRETCHES.into_iter().enumerate() {
+      assert_eq!(best(&faces, 400., FontStyle::Normal, width), Some(index));
+    }
+    assert_eq!(best(&faces, 400., FontStyle::Normal, 1.15), Some(6));
+    assert_eq!(best(&faces, 400., FontStyle::Normal, 0.85), Some(2));
+  }
 
   #[test]
   fn metrics_scale_and_stand_ins_cover_missing_families() {

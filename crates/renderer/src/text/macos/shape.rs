@@ -22,8 +22,9 @@ impl Book {
     };
     if text.chars().all(plain) {
       let mut parts = mem::take(&mut self.words.parts);
-      parts.clear();
       let line = self.shape_words(text, font_size, spans, &mut parts);
+      // Reuse the vector without keeping evicted words alive.
+      parts.clear();
       self.words.parts = parts;
       if let Some(line) = line {
         debug_assert!(
@@ -37,7 +38,6 @@ impl Book {
   }
 
   fn shape_pieces(&mut self, text: &str, font_size: Pixels, spans: &[Span]) -> Line {
-    self.words.trim();
     let mut glyphs = Vec::with_capacity(text.len());
     let mut x = 0f32;
     let mut start = 0;
@@ -80,13 +80,15 @@ impl Book {
                 None => self.shape_whole(piece, span.size, &[alone], None),
               },
             );
-            self.words.count += 1;
             self
               .words
               .pieces
               .entry(key)
               .or_default()
               .insert(piece.into(), shaped.clone());
+            self
+              .words
+              .inserted(piece.len() + size_of_val(&shaped.glyphs[..]));
             shaped
           }
         };
@@ -116,7 +118,6 @@ impl Book {
     spans: &[Span],
     parts: &mut Vec<Part>,
   ) -> Option<Line> {
-    self.words.trim();
     let (mut start, mut nudge, mut missing) = (0, false, 0);
     for (index, span) in spans.iter().enumerate() {
       // Every other span shapes a hair larger, as in `shape_whole`, or CoreText joins the spans and forms
@@ -294,7 +295,6 @@ impl Book {
           .collect(),
         width: right - left,
       });
-      self.words.count += 1;
       let face = self
         .words
         .faces
@@ -304,6 +304,9 @@ impl Book {
         .words
         .entry(text[part.range.clone()].into())
         .or_default()[usize::from(part.around)] = Some(word.clone());
+      self
+        .words
+        .inserted(part.range.len() + size_of_val(&word.glyphs[..]));
       part.word = Some(word);
     }
   }
@@ -855,15 +858,18 @@ pub(super) struct Words {
   faces: FxHashMap<(FontId, u32), FaceWords>,
   pieces: FxHashMap<(FontId, u32), FxHashMap<Box<str>, Rc<Line>>>,
   count: usize,
+  bytes: usize,
   parts: Vec<Part>,
 }
 
 impl Words {
-  fn trim(&mut self) {
-    if self.count > 16384 {
+  fn inserted(&mut self, bytes: usize) {
+    self.count += 1;
+    self.bytes += bytes;
+    if self.count > 16384 || self.bytes > 4 << 20 {
       self.faces.clear();
       self.pieces.clear();
-      self.count = 0;
+      (self.count, self.bytes) = (0, 0);
     }
   }
 }
@@ -1036,6 +1042,45 @@ mod tests {
     };
     let [kerned, unkerned] = [width(&[]), width(&[("kern".into(), 0)])];
     assert!(unkerned > kerned + px(0.5), "{kerned:?} {unkerned:?}");
+  }
+
+  #[test]
+  fn long_words_clear_the_word_cache_by_their_bytes() {
+    let text = TextSystem::default();
+    let shape = |family: &str, word: &str| {
+      let span = Span {
+        len: word.len(),
+        font: text.font(&Font::new(family)).unwrap(),
+        size: px(16.),
+        letter_spacing: px(0.),
+        word_spacing: px(0.),
+        inset: [px(0.); 2],
+        nowrap: false,
+      };
+      text.shape(word, px(16.), &[span]);
+    };
+    for index in 0..100 {
+      shape("Menlo", &format!("{}{index:04}", "x".repeat(4000)));
+    }
+    let kept: usize = text
+      .0
+      .borrow()
+      .words
+      .pieces
+      .values()
+      .map(FxHashMap::len)
+      .sum();
+    assert!((1..60).contains(&kept), "{kept}");
+
+    let oversized = "x".repeat(250_000);
+    for family in ["Menlo", "Helvetica"] {
+      shape(family, "short");
+      assert!(text.0.borrow().words.count > 0);
+      shape(family, &oversized);
+      let words = &text.0.borrow().words;
+      assert!(words.faces.is_empty() && words.pieces.is_empty() && words.parts.is_empty());
+      assert_eq!((words.count, words.bytes), (0, 0));
+    }
   }
 
   #[test]

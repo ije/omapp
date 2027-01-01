@@ -438,7 +438,7 @@ impl renderer::Hooks for Mirror {
       if snap::update(&page.doc, dom) {
         window.redraw();
       }
-      dom.geometry.sync_scroll();
+      dom.geometry.sync_scroll(dom.pixel_ratio);
       if !dom.layout.scroll_states.is_empty() {
         let snapped: Vec<_> = (dom.geometry.scroll.values())
           .filter(|handle| handle.snaps())

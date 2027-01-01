@@ -518,7 +518,7 @@ impl Shelf {
             fontdb::Style::Italic => FontStyle::Italic,
             fontdb::Style::Oblique => FontStyle::Oblique,
           },
-          f32::from(face.stretch.to_number()) / 5.,
+          super::STRETCHES[usize::from(face.stretch.to_number()) - 1],
         ))
       })
       .collect();

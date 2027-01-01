@@ -140,7 +140,7 @@ impl Geometry {
   // The scroll events since the last call in their order: the box, the event (1 `scroll`, 2 `scrollsnapchanging`,
   // 3 `scrollsnapchange`, 4 `scrollend`), and the block and the inline area. It clamps offsets to their range and
   // marks the mirror as moved.
-  pub(crate) fn scroll_events(&mut self) -> Vec<(usize, u8, Option<u64>, Option<u64>)> {
+  pub(crate) fn scroll_events(&mut self, scale: f32) -> Vec<(usize, u8, Option<u64>, Option<u64>)> {
     let mut events = Vec::new();
     let mut changed = Vec::new();
     for (&id, handle) in &self.scroll {
@@ -186,7 +186,7 @@ impl Geometry {
       }
       self.mirror.set_moved();
     }
-    self.sync_scroll();
+    self.sync_scroll(scale);
     events.into_iter().map(|(_, event)| event).collect()
   }
 
@@ -254,21 +254,29 @@ impl Geometry {
     shifted
   }
 
-  pub(crate) fn sync_scroll(&mut self) {
+  pub(crate) fn sync_scroll(&mut self, scale: f32) {
     self.scroll_synced = renderer::scroll_moves();
     for (&id, handle) in &self.scroll {
       let offset = scroll_offset(handle, handle.offset());
       let max = handle.overflow();
       let [left, top, x, y] = [-offset.x, -offset.y, max.x, max.y].map(f32::from);
+      let [left, top, x, y] = match self.turned.contains(&id) {
+        true => [-top, left, y, x],
+        false => [left, top, x, y],
+      };
       self.mirror.scroll(
         id,
-        match self.turned.contains(&id) {
-          true => [-top, left, y, x],
-          false => [left, top, x, y],
-        },
+        [round_scroll(left, scale), round_scroll(top, scale), x, y],
       );
     }
   }
+}
+
+// Chrome rounds half a device pixel toward positive infinity in script coordinates.
+// A page without a window has no scale yet.
+pub(crate) fn round_scroll(value: f32, scale: f32) -> f32 {
+  let scale = if scale > 0. { scale } else { 1. };
+  (f64::from(value * scale) + 0.5).floor() as f32 / scale
 }
 
 pub(crate) fn scroll_offset(

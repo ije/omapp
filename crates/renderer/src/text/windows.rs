@@ -304,8 +304,9 @@ impl Library {
       family => family,
     });
     let weight = DWRITE_FONT_WEIGHT((font.weight.round() as i32).clamp(1, 999));
-    const STRETCHES: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1., 1.125, 1.25, 1.5, 2.];
-    let stretch = STRETCHES.iter().rposition(|&value| value <= font.stretch);
+    let stretch = super::STRETCHES
+      .iter()
+      .rposition(|&value| value <= font.stretch);
     let stretch = DWRITE_FONT_STRETCH(stretch.unwrap_or(0) as i32 + 1);
     // In the order of `FontStyle`.
     let styles = [

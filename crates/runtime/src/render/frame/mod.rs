@@ -47,9 +47,9 @@ struct Cx<'a> {
   visible: &'a [bool],
   // Animated boxes that draw in composited layers, and whether they turn.
   composited: &'a [(usize, bool)],
-  // Pseudo-elements that animate only their opacity.
+  // Pseudo-elements that animate only their opacity, sorted.
   pseudo_layers: &'a [usize],
-  // The cascade values of animated pseudo-elements.
+  // The cascade values of animated pseudo-elements, sorted by node.
   restore_pseudos: &'a [(usize, Rc<[Style; 2]>)],
   // The nodes whose animated values move boxes, sorted.
   restored: &'a [usize],
@@ -91,7 +91,7 @@ impl ViewState {
       state.attach_window(window);
       unread(self, state, window);
       state.geometry.unshift();
-      state.geometry.sync_scroll();
+      state.geometry.sync_scroll(state.pixel_ratio);
       state.geometry.mirror.touch();
       if changes::repaint(state) {
         window.repaint();

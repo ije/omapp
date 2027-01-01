@@ -625,9 +625,16 @@ pub(super) fn children(
     }
   };
   let (mut run_end, mut tried) = (0, 0);
+  let mut cuts = cuts;
   for index in 0..=children.len() {
     if index < run_end {
       continue;
+    }
+    // The cuts that end before this child have no part in the rest.
+    while let [(.., to), rest @ ..] = cuts
+      && *to < index
+    {
+      cuts = rest;
     }
     let child = children.get(index).copied();
     let paragraphs = index >= tried && flow && !all_inline && !flexbox && line.is_none();
@@ -651,7 +658,7 @@ pub(super) fn children(
           .count();
       tried = end;
       let run = &children[index..end];
-      let (found, parts) = cx.run_text(index, end);
+      let (found, parts) = cx.run_text(cuts, index, end);
       if let Some(data) = found {
         #[cfg(debug_assertions)]
         reader.extra.set(super::super::kept::hashed((
@@ -752,7 +759,7 @@ pub(super) fn children(
         }
       } else {
         // A run that lays out as boxes gives the spliced boxes in it the bounds of their boxes.
-        for &(cut, from, to) in cuts {
+        for &(cut, from, to) in &cuts[..cuts.partition_point(|&(_, from, _)| from < end)] {
           let nodes: Vec<usize> = (from.max(index)..to.min(end))
             .map(|at| children[at])
             .collect();

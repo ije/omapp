@@ -25,7 +25,7 @@ pub(crate) fn layout_flags(doc: &mut Document, state: &mut PageState, viewport: 
 }
 
 pub(super) fn scroll_events(state: &mut PageState) -> Result<Value> {
-  let mut events = json!(state.geometry.scroll_events());
+  let mut events = json!(state.geometry.scroll_events(state.pixel_ratio));
   let skips = state.layout.take_skip_events();
   if !skips.is_empty()
     && let Some(list) = events.as_array_mut()
@@ -113,7 +113,11 @@ pub(super) fn scroll(
   }
   // A box that lays out turned clockwise scrolls left on the axis of its top.
   let turned = !page && state.geometry.turned.contains(&id);
-  let [left, top] = [1, 2].map(|axis| args[axis].as_f64());
+  let [left, top] = [1, 2].map(|axis| {
+    args[axis]
+      .as_f64()
+      .map(|v| crate::dom::geometry::round_scroll(v as f32, state.pixel_ratio))
+  });
   let [left, top] = match turned {
     true => [top, left.map(|left| -left)],
     false => [left, top],
@@ -125,11 +129,10 @@ pub(super) fn scroll(
     .or_default()
     .clone();
   let previous = handle.offset();
-  let ratio = state.pixel_ratio.max(1.);
-  let axis = |value: Option<f64>, current: renderer::Pixels| {
-    renderer::px(value.map_or(f32::from(current), |v| -(v as f32 * ratio).round() / ratio))
-  };
-  let target = renderer::point(axis(left, previous.x), axis(top, previous.y));
+  let target = renderer::point(
+    left.map_or(previous.x, |v| renderer::px(-v)),
+    top.map_or(previous.y, |v| renderer::px(-v)),
+  );
   let snap = match args[4].as_str() {
     Some("by") => renderer::Snap::From(previous),
     Some(_) => renderer::Snap::To([true; 2]),
@@ -161,9 +164,29 @@ pub(super) fn scroll(
   if target == previous && args[4].as_str() == Some("into") {
     return Ok(Value::Null);
   }
-  state.geometry.sync_scroll();
+  state.geometry.sync_scroll(state.pixel_ratio);
   let [left, top] = [-target.x, -target.y].map(f32::from);
   Ok(json!(if turned { [-top, left] } else { [left, top] }))
+}
+
+#[test]
+fn scroll_offsets_round_in_script_coordinates() {
+  let mut doc = Document::parse("<div></div>");
+  let id = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
+  let mut state = PageState::default();
+  state.geometry.scroll.insert(id, Default::default());
+  // Half a device pixel goes toward positive infinity on either axis, also in vertical text.
+  for turned in [false, true] {
+    if turned {
+      state.geometry.turned.insert(id);
+    }
+    for scale in [0.5, 1., 1.25, 1.5, 2., 3.] {
+      state.pixel_ratio = scale;
+      let args = json!([id, -1.5 / scale, 0.5 / scale, "instant"]);
+      let offset = scroll(id, &args, &mut doc, &mut state, [320., 180.]).unwrap();
+      assert_eq!(offset, json!([-1. / scale, 1. / scale]));
+    }
+  }
 }
 
 pub(super) fn fragments(id: usize, state: &mut PageState) -> Result<Value> {

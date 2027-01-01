@@ -323,6 +323,8 @@ struct PlacedFloat {
   shape: Option<u32>,
   text_start: f32,
   source: Option<(u32, u32)>,
+  // Maximum bottom of this float and all earlier floats in the list.
+  max_bottom: f32,
 }
 
 impl PlacedFloat {
@@ -331,6 +333,7 @@ impl PlacedFloat {
     Self {
       rect: [left + x, top + y, right + x, bottom + y],
       text_start: self.text_start + y,
+      max_bottom: self.max_bottom + y,
       ..*self
     }
   }

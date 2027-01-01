@@ -232,7 +232,9 @@ pub(super) fn detect(
     // A hidden pseudo-element node gets a new revision with a new style. Elements with equal styles share theirs.
     // A kept box whose style changed only in colors takes them in place.
     let (mut rebuilt, mut recolored) = (false, false);
-    let animated = cx.restore_pseudos.iter().any(|(at, _)| *at == id);
+    let animated = (cx.restore_pseudos)
+      .binary_search_by_key(&id, |(at, _)| *at)
+      .is_ok();
     for &pseudo in (cx.doc.pseudos.get(&id).into_iter().flatten()).filter(|&&pseudo| pseudo != 0) {
       let style = &styles.values[pseudo];
       let own_units = units(&styles.lengths[pseudo]);
@@ -890,7 +892,7 @@ pub(super) fn animate(
   for &(id, _) in cx
     .restore_pseudos
     .iter()
-    .filter(|(id, _)| cx.pseudo_layers.contains(id))
+    .filter(|(id, _)| cx.pseudo_layers.binary_search(id).is_ok())
   {
     if let Err(node) = cx.place(
       styles,
@@ -905,7 +907,7 @@ pub(super) fn animate(
   for &(id, _) in cx
     .restore_pseudos
     .iter()
-    .filter(|(id, _)| !cx.pseudo_layers.contains(id))
+    .filter(|(id, _)| cx.pseudo_layers.binary_search(id).is_err())
   {
     animate(info, id);
   }

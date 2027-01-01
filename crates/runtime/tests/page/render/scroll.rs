@@ -407,8 +407,7 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
             let target = 900;
             const step = () => {
                 const top = s.scrollTop;
-                // Layout offsets snap to device pixels, and scrollTop doesn't.
-                steps.push([top, ...[at('r1') + top, at('r2') + top, at('f') + top, at('out'), at('pop')].map(Math.round)]);
+                steps.push([top, at('r1') + top, at('r2') + top, at('f') + top, at('out'), at('pop')]);
                 if (top === target && target === 900) {
                     target = 1800;
                     s.scrollTo({ top: target, behavior: 'smooth' });
@@ -422,8 +421,11 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
         const got = await run('JSON.stringify(steps)');
         const steps = JSON.parse(got);
         if (steps.length < 3 || !steps.some(([top]) => top === 900) || steps.at(-1)[0] !== 1800) fail('missing steps: ' + got);
-        for (const [top, ...ys] of steps)
+        const scale = await run('devicePixelRatio');
+        for (const [top, ...ys] of steps) {
+            if (!Number.isInteger(top * scale)) fail('fractional device pixel at ' + top);
             if (ys.join() !== '70,110,40,300,5') fail('at ' + top + ': ' + ys.join());
+        }
         "#,
     &[(
       "rows.html",

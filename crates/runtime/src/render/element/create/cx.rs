@@ -482,6 +482,7 @@ impl Cx<'_> {
   // pseudo-elements of the box. Only boxes with spliced boxes in them hold those in their runs.
   pub(super) fn run_text(
     &self,
+    cuts: &[(usize, usize, usize)],
     index: usize,
     end: usize,
   ) -> (Option<Rc<InlineText>>, Vec<(usize, u8)>) {
@@ -490,7 +491,6 @@ impl Cx<'_> {
       build,
       id,
       flat,
-      cuts,
       first_content,
       last_content,
       ref run_texts,
@@ -530,7 +530,7 @@ impl Cx<'_> {
     } = *self;
     let (in_run, run_text) = (
       |child| self.in_run(child),
-      |index, end| self.run_text(index, end),
+      |index, end| self.run_text(cuts, index, end),
     );
     let at = [first_content, last_content][index]?;
     if cuts.is_empty() || !in_run(flat[at]) {

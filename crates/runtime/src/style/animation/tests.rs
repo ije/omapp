@@ -1538,6 +1538,26 @@ fn retargeted_math_does_not_nest_its_text() {
 }
 
 #[test]
+fn animated_pseudo_elements_are_sorted_by_node() {
+  let doc = Document::parse(
+    "<style>@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes grow{from{width:0}to{width:20px}}
+     i::before{content:'x';animation:fade 1s linear -0.5s paused}
+     b::after{content:'y';display:block;animation:grow 1s linear -0.5s paused}</style>
+     <i></i><b></b><i></i><b></b><i></i><b></b>",
+  );
+  let styles = computed_styles(&doc);
+  let frame = frame(
+    &mut Motion::default(),
+    &doc,
+    &styles,
+    Instant::now(),
+    &mut Vec::new(),
+  );
+  assert_eq!(frame.pseudos.len(), 6);
+  assert!(frame.pseudos.is_sorted_by_key(|(id, _)| *id));
+}
+
+#[test]
 fn content_and_font_size_keyframes_animate() {
   let doc = Document::parse(
     "<style>@keyframes dots{33%{content:'..'}66%{content:'...'}}@keyframes grow{to{font-size:32px;line-height:40px}}i::after{content:'.';animation:dots 1s infinite}em{font-size:16px;line-height:20px;animation:grow 1s linear}</style><i></i><em></em>",
