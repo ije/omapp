@@ -322,7 +322,8 @@ fn a_bundle_update_on_another_base_stops_the_app_for_a_restart() {
   assert_eq!(
     output.status.code(),
     Some(75),
-    "{}",
+    "{}: {}",
+    output.status,
     String::from_utf8_lossy(&output.stderr)
   );
 }

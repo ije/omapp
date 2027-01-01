@@ -235,8 +235,7 @@ impl Desktop {
             // `omapp dev` starts the app again with the whole bundle.
             None => {
               eprintln!("omapp: the bundle update does not fit the app; restarting");
-              crate::web::storage::settle();
-              std::process::exit(75);
+              self::exit(75);
             }
           }
           line.clear();
