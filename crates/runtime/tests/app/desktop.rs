@@ -610,6 +610,83 @@ fn web_contents_view_edit_methods_follow_electron() {
   );
 }
 
+#[cfg(target_os = "macos")]
+const OBJC: &str = r#"
+        const native = (name, args, result) => new __omapp.ffi.DynamicLibrary(null).getFunction(name, { arguments: args, return: result });
+        const send1 = native('objc_msgSend', ['ptr', 'ptr', 'ptr'], 'ptr'), selector = native('sel_registerName', ['string'], 'ptr');
+        const send = (object, name, argument = null) => send1(object, selector(name), argument);
+        const objcClass = native('objc_getClass', ['string'], 'ptr');
+        const viewOf = win => win.getNativeWindowHandle().readBigUInt64LE();
+"#;
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn native_controls_stay_in_their_box_when_the_window_height_changes() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, useContentSize: true, show: false });
+            await win.loadFile('app:///index.html');
+            // The last subview is the clip of the control. A hidden window draws only for a capture.
+            const frame = async () => {
+                await win.webContents.capturePage();
+                await new Promise(resolve => setTimeout(resolve, 100));
+                const frames = send(send(viewOf(win), 'subviews'), 'valueForKey:', send(objcClass('NSString'), 'stringWithUTF8String:', Buffer.from('frame\0')));
+                return __omapp.ffi.toString(send(send(send(frames, 'lastObject'), 'description'), 'UTF8String'));
+            };
+            const before = await frame();
+            win.setContentSize(300, 320);
+            const after = await frame();
+            // From the bottom of the window: it grew by 120 points.
+            if (before !== 'NSRect: {{0, 168}, {208, 32}}' || after !== 'NSRect: {{0, 288}, {208, 32}}') throw Error('Control ' + before + ' ' + after);
+            console.log('CONTROL_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    &(OBJC.to_owned() + main),
+    "<body style='margin:0'><div style='height:60px;overflow:hidden'><input style='appearance:system;width:200px;height:24px'></div></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("CONTROL_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn a_capture_of_a_hidden_window_gives_its_gpu_memory_back() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            await win.loadFile('app:///index.html');
+            await win.webContents.capturePage();
+            await new Promise(resolve => setTimeout(resolve, 2500));
+            const [port, token] = __omapp.fs.readFileSync(process.env.OMAPP_DEVTOOLS_MCP_FILE, 'utf8').split(' ');
+            const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'memory', arguments: {} } });
+            const { result } = await fetch(`http://127.0.0.1:${port}/${token}/mcp`, { method: 'POST', body }).then(r => r.json());
+            const native = Object.values(JSON.parse(result.content[0].text).windows)[0].native;
+            const { bytes } = native['GPU drawables, at most'];
+            if (bytes > 4096) throw Error('GPU memory ' + bytes);
+            console.log('RELEASE_OK');
+            app.quit();
+        });
+    "#;
+  let output = run_window_test(main, "<body style='background:red'>x</body>");
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("RELEASE_OK"),
+    "{text}"
+  );
+}
+
 #[test]
 #[ignore = "requires a window server"]
 fn web_request_listeners_cancel_redirect_and_change_page_requests() {

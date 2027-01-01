@@ -1090,3 +1090,34 @@ fn crypto_exports_its_classes_cipher_info_and_sha512_256() {
     "#,
   );
 }
+
+#[cfg(unix)]
+#[test]
+fn exec_file_ends_while_a_grandchild_holds_the_output() {
+  run(
+    r#"
+        const { assert, child_process } = __omapp;
+        // The grandchild keeps the pipes open until the reader closes them, or for 20 seconds.
+        const command = '(i=0; while [ "$i" -lt 20 ]; do sleep 1; echo . || exit; i=$((i+1)); done) & echo 1234567890; wait';
+        const exec = (options, started) => new Promise(resolve => {
+          const at = performance.now();
+          const child = child_process.execFile('/bin/sh', ['-c', command], options, error => {
+            resolve([error, performance.now() - at]);
+          });
+          started?.(child);
+        });
+        const [timeout, first] = await exec({ timeout: 300 });
+        assert.deepStrictEqual([timeout.killed, timeout.signal, timeout.code], [true, 'SIGTERM', null]);
+        assert.ok(first < 10000, `timeout: ${first}`);
+        const [size, second] = await exec({ maxBuffer: 9 });
+        assert.strictEqual(size.code, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+        assert.ok(second < 10000, `maxBuffer: ${second}`);
+        const controller = new AbortController();
+        const [aborted, third] = await exec({ signal: controller.signal }, child => child.stdout.once('data', () => setTimeout(() => controller.abort(), 0)));
+        assert.deepStrictEqual([aborted.name, aborted.code], ['AbortError', 'ABORT_ERR']);
+        assert.ok(third < 10000, `abort: ${third}`);
+        const [missing] = await new Promise(resolve => child_process.execFile('/missing/program', (...args) => resolve(args)));
+        assert.strictEqual(missing.code, 'ENOENT');
+    "#,
+  );
+}

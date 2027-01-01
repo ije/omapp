@@ -1457,6 +1457,34 @@ mod tests {
   }
 
   #[test]
+  fn downloads_write_no_file_for_a_rust_main() {
+    let api = LightJs::load().unwrap();
+    let host = page_host(1, "<body></body>");
+    let link = crate::host::link::Link::new();
+    host.borrow_mut().link = Some(link.clone());
+    host.borrow_mut().update_app(|app| app.rust_main = true);
+    let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
+    page.eval("const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['x']));a.download='x.txt';document.body.append(a);a.click()", "test").unwrap();
+    for _ in 0..5 {
+      page.tick().unwrap();
+    }
+    let files: Vec<_> = link
+      .take_main()
+      .into_iter()
+      .filter_map(|message| match message {
+        crate::host::link::ToMain::Event(_, args, _) if args[0] == "\"download\"" => {
+          let data: serde_json::Value = serde_json::from_str(&args[2]).unwrap();
+          let file = data["file"].as_str().unwrap().to_owned();
+          std::fs::remove_file(&file).unwrap();
+          Some(file)
+        }
+        _ => None,
+      })
+      .collect();
+    assert!(files.is_empty(), "{files:?}");
+  }
+
+  #[test]
   fn preload_document_handles_are_released() {
     let api = LightJs::load().unwrap();
     let host = page_host(1, "<body></body>");
@@ -1489,6 +1517,44 @@ mod tests {
       preload.eval("document.body.tagName", "test").unwrap(),
       "BODY"
     );
+  }
+
+  #[test]
+  fn wheel_listeners_of_dropped_elements_stop_wheel_events() {
+    let api = LightJs::load().unwrap();
+    let host = page_host(1, "<body></body>");
+    let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
+    let store = host.borrow().store.clone();
+    let wheel = || store.borrow().pages[&1].state.wheel;
+    page.eval("globalThis.made=[];globalThis.on=()=>{};globalThis.kept=document.createElement('p');kept.addEventListener('wheel',on);(()=>{for(let i=0;i<500;i++){const item=document.createElement('div'),off=()=>{};item.addEventListener('wheel',()=>item.id);item.addEventListener('wheel',off);item.removeEventListener('wheel',off);made.push(new WeakRef(item))}})()", "test").unwrap();
+    assert!(wheel());
+    let collect = || {
+      page.tick().unwrap();
+      page.collect_garbage();
+      page.call("__omappDomSweep", &["true"]).unwrap();
+      page.tick().unwrap();
+    };
+    for _ in 0..20 {
+      collect();
+    }
+    let live = page
+      .eval("made.filter(made=>made.deref()).length", "test")
+      .unwrap();
+    assert!(live.parse::<usize>().unwrap() < 50, "{live}");
+    assert!(wheel(), "One listener is left");
+    page
+      .eval("made=null;kept.removeEventListener('wheel',on)", "test")
+      .unwrap();
+    for _ in 0..20 {
+      if !wheel() {
+        break;
+      }
+      page
+        .eval("Array.from({length:1000},()=>({})).length", "test")
+        .unwrap();
+      collect();
+    }
+    assert!(!wheel(), "The page still asks for wheel events");
   }
 
   #[test]

@@ -1151,6 +1151,9 @@ pub(super) fn update(
       dom.layout.anchors.boxes.clear();
       dom.styles.cache.anchored = Rc::default();
     }
+    if dom.layout.anchors.graph.nodes.is_some() {
+      dom.layout.anchors.graph = Graph::default();
+    }
     return false;
   };
   let anchors = &mut dom.layout.anchors;
@@ -1509,4 +1512,31 @@ fn step(
   }
   used.scrolls = state.scrolls() || state.veiled || hides;
   (used, moved || choose.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::dom::Document;
+  use crate::render::PageState;
+
+  #[test]
+  fn a_page_without_anchors_keeps_no_styles_of_them() {
+    let mut doc = Document::parse(
+      "<body><i style='anchor-name:--a'></i>\
+       <b style='position:absolute;position-anchor:--a;left:anchor(right)'></b></body>",
+    );
+    let mut dom = PageState::default();
+    let mut update = |doc: &mut Document| {
+      dom.styles.invalidate();
+      dom.restyle(doc, [800., 600.]);
+      super::update(doc, &mut dom, [800., 600.], [true, false]);
+      dom.layout.anchors.graph.nodes.is_some()
+    };
+    assert!(update(&mut doc));
+    for tag in ["i", "b"] {
+      let id = (doc.nodes.iter()).position(|node| node.tag == tag).unwrap();
+      doc.nodes[id].attrs.set("style", "color:red");
+    }
+    assert!(!update(&mut doc));
+  }
 }

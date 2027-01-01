@@ -261,8 +261,8 @@ pub(crate) struct State {
   run: Run,
 }
 
-// Closes one end of a port: messages to it are dropped. When both ends closed, neither keeps a mailbox.
-fn close_port(mailboxes: &mut HashMap<String, Option<Vec<Payload>>>, name: &str) {
+// Close one end and return the peer's name. When both ends close, neither keeps a mailbox.
+fn close_port(mailboxes: &mut HashMap<String, Option<Vec<Payload>>>, name: &str) -> String {
   mailboxes.remove(name);
   let mut peer = name.to_owned();
   let end = if peer.pop() == Some('a') { 'b' } else { 'a' };
@@ -272,10 +272,11 @@ fn close_port(mailboxes: &mut HashMap<String, Option<Vec<Payload>>>, name: &str)
   } else {
     mailboxes.insert(name.to_owned(), None);
   }
+  peer
 }
 
 // A preload context ends without its thread ending, so its subscribers leave with its state. Their ports close, or
-// the messages that their peers post wait in mailboxes forever.
+// the messages that their peers post wait in mailboxes forever. The peers get "0", as from `close()` of a port.
 impl Drop for State {
   fn drop(&mut self) {
     if self.channels.is_empty() {
@@ -288,7 +289,18 @@ impl Drop for State {
     for id in &self.channels {
       for name in channels.remove(id).into_iter().flat_map(|gone| gone.names) {
         if name.starts_with(PORT) {
-          close_port(&mut mailboxes, &name);
+          let peer = close_port(&mut mailboxes, &name);
+          let closed = Payload::from(json!(["0"]));
+          if let Some(subscriber) = channels
+            .values_mut()
+            .find(|subscriber| subscriber.names.contains(&peer))
+          {
+            subscriber.queue.push((peer, closed));
+            subscriber.events.store(true, Ordering::Release);
+            subscriber.wake.wake();
+          } else if let Some(Some(waiting)) = mailboxes.get_mut(&peer) {
+            waiting.push(closed);
+          }
         }
       }
     }
@@ -843,6 +855,35 @@ mod tests {
       super::MAILBOXES.lock().unwrap().get(name),
       Some(None)
     ));
+  }
+
+  #[test]
+  fn ports_of_dropped_contexts_close_their_peers() {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let events = std::sync::Arc::new(AtomicBool::new(false));
+    let mut state = super::State::new(|_| Ok(()), false, Default::default());
+    let mut peer = super::State::new(|_| Ok(()), false, events.clone());
+    let id = state.call("channel.open", &mut json!(null)).unwrap();
+    let other = peer.call("channel.open", &mut json!(null)).unwrap();
+    let names = ["\0port:close-test:a", "\0port:close-test:b"];
+    state
+      .call("channel.subscribe", &mut json!([id, names[0], true]))
+      .unwrap();
+    peer
+      .call("channel.subscribe", &mut json!([other, names[1], true]))
+      .unwrap();
+    drop(state);
+    assert!(events.load(Relaxed));
+    assert_eq!(
+      peer.call("channel.poll", &mut json!([other])).unwrap(),
+      json!([{"name": names[1], "data": ["0"]}])
+    );
+    peer
+      .call("channel.subscribe", &mut json!([other, names[1], false]))
+      .unwrap();
+    let mailboxes = super::MAILBOXES.lock().unwrap();
+    assert!(names.iter().all(|name| !mailboxes.contains_key(*name)));
   }
 
   #[test]

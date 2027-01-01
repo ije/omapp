@@ -1760,6 +1760,27 @@ fn permission_handlers_decide_for_pages() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn webview_preloads_get_async_results_of_the_page() {
+  run_hidden(
+    r#"
+        const guest = new __omapp.WebContentsView({ webPreferences: { preload: 'app:///script-9.js' } });
+        win.contentView.addChildView(guest);
+        const result = new Promise(resolve => guest.webContents.ipc.on('result', (_, ...values) => resolve(values.join('|'))));
+        await guest.webContents.loadURL('data:text/html,<p>guest</p>');
+        const seen = await Promise.race([result, new Promise(resolve => setTimeout(() => resolve('nothing'), 5000))]);
+        if (seen !== '5|no|7') fail('results: ' + seen);
+        guest.webContents.close();
+        "#,
+    &[(
+      "script-9.js",
+      "/*omapp:preload*/const { ipcRenderer, contextBridge } = __omapp; const run = func => contextBridge.executeInMainWorld({ func }); (async () => { ipcRenderer.send('result', await run(async () => 5), await run(async () => { throw Error('no'); }).catch(error => error.message), run(() => 7)); })().catch(error => ipcRenderer.send('result', String(error)));",
+    )],
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn webview_preloads_reach_their_element_main_and_page() {
   run_hidden(
     r#"
@@ -1916,5 +1937,40 @@ fn a_no_drag_box_under_tabs_keeps_their_presses() {
              <div id=bar><div id=hole></div><div id=tab>tab</div><div id=rest>rest</div><div id=button>button</div></div>\
              <script>globalThis.seen = []; addEventListener('mousedown', event => seen.push(event.target.id));</script>",
     )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn idle_terminals_draw_again_when_only_the_look_changes() {
+  run_hidden(
+    r#"
+        await load('term.html');
+        const dark = async () => {
+            const bytes = (await win.webContents.capturePage({ x: 0, y: 0, width: 200, height: 20 })).toBitmap();
+            let count = 0;
+            for (let i = 0; i < bytes.length; i += 4) if (bytes[i] < 100 && bytes[i + 1] < 100 && bytes[i + 2] < 100) count++;
+            return count;
+        };
+        await run("void t.output('XXXXXXXX')");
+        const pale = await dark();
+        if (pale) fail('pale text: ' + pale);
+        // The colors of the theme stay, but the text gets more contrast.
+        await run("el.style.setProperty('-terminal-minimum-contrast', '10')");
+        const legible = await dark();
+        if (legible < 100) fail('text with contrast: ' + legible);
+        await run("el.style.removeProperty('-terminal-minimum-contrast')");
+        if (await dark()) fail('text without contrast');
+        "#,
+    &[
+      (
+        "term.html",
+        "<style>body{margin:0;background:white}terminal{display:block;font:16px/20px Menlo;width:20ch;height:5lh;color:#ccc;background:white}</style>\
+                 <terminal id=t></terminal>\
+                 <script type=preload>__omapp.contextBridge.exposeInMainWorld('create', options => new __omapp.terminal.Session(options));</script>\
+                 <script>globalThis.el = document.getElementById('t'); globalThis.t = create({ manual: true }); el.session = t;</script>",
+      ),
+      ("package.json", r#"{"features":["terminal"]}"#),
+    ],
   );
 }

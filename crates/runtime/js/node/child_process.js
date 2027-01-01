@@ -267,18 +267,23 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each, 
   const execFile=(file,args=[],options={},callback,cmd)=>{
     if(typeof args==='function'){callback=args;args=[];options={};}else if(!Array.isArray(args)){callback=typeof options==='function'?options:callback;options=args??{};args=[];}
     if(typeof options==='function'){callback=options;options={};}
-    const {encoding='utf8',maxBuffer=1024*1024,...spawnOptions}=options??{};
+    const {encoding='utf8',maxBuffer=1024*1024,timeout,...spawnOptions}=options??{};
     cmd??=[file,...args].join(' ');
-    const child=spawn(file,args,spawnOptions),out=[],err=[];let failure;
-    const collect=(list,name)=>{let size=0;return data=>{if(size>maxBuffer)return;size+=data.length;if(size<=maxBuffer)return list.push(data);list.push(data.subarray(0,data.length-size+maxBuffer));failure??=Object.assign(new RangeError(`${name} maxBuffer length exceeded`),{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'});child.kill(options?.killSignal??'SIGTERM');};};
+    const child=spawn(file,args,spawnOptions),out=[],err=[];let failure,killed=false,ended=false;
+    // As in Node.js, a killed child ends without the rest of its output, which a grandchild can hold open.
+    const release=()=>{child.stdout?.destroy();child.stderr?.destroy();},kill=()=>{release();killed=true;child.kill(options?.killSignal??'SIGTERM');};
+    const timer=timeout>0?setTimeout(kill,timeout):undefined;
+    const collect=(list,name)=>{let size=0;return data=>{if(size>maxBuffer)return;size+=data.length;if(size<=maxBuffer)return list.push(data);list.push(data.subarray(0,data.length-size+maxBuffer));failure??=Object.assign(new RangeError(`${name} maxBuffer length exceeded`),{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'});kill();};};
     child.stdout?.on('data',collect(out,'stdout'));
     child.stderr?.on('data',collect(err,'stderr'));
-    child.on('error',error=>{failure??=Object.assign(error,{cmd});});
-    child.once('close',(code,signal)=>{
+    const finish=(code,signal)=>{
+      if(ended)return;ended=true;clearTimeout(timer);
       const stdout=Buffer.concat(out),stderr=Buffer.concat(err),text=value=>encoding==='buffer'||!encoding?value:value.toString(encoding);
-      if((code!==0||signal)&&!failure)failure=Object.assign(new Error(`Command failed: ${cmd}${stderr.length?'\n'+stderr:''}`),{code:signal?null:code,killed:child.killed,signal,cmd});
+      if((code!==0||signal)&&!failure)failure=Object.assign(new Error(`Command failed: ${cmd}${stderr.length?'\n'+stderr:''}`),{code:signal?null:code,killed:child.killed||killed,signal,cmd});
       callback?.(failure??null,text(stdout),text(stderr));
-    });
+    };
+    child.on('error',error=>{failure??=Object.assign(error,{cmd});release();finish(0,null);});
+    child.once('close',finish);
     return child;
   };
   const shell=()=>process.platform==='win32'?process.env.ComSpec??'cmd.exe':'/bin/sh';

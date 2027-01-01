@@ -821,6 +821,10 @@ pub(super) fn dispatch(
       .read_to_end(&mut bytes)?;
     Ok(crate::engine::payload::write(bytes))
   } else if let (Role::Renderer(id), "dom.download") = (role, op) {
+    if host.try_borrow().context("Host is busy")?.app.rust_main {
+      eprintln!("omapp: window {id} cannot download files without a JavaScript main");
+      return Ok(serde_json::Value::Null);
+    }
     // Main saves the bytes of a blob link, which only the page has, from a temporary file.
     let url = values[0].as_str().context("Expected a URL")?;
     let file = match crate::engine::payload::slice(&values[3]).transpose()? {

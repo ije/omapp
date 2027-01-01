@@ -223,6 +223,60 @@ fn bitmaps_upload_and_offscreen_canvases_draw() {
 }
 
 #[test]
+fn a_null_bind_group_clears_its_slot() {
+  let Some((_host, engine)) =
+    page("<html><body><canvas id='canvas' width='4' height='4'></canvas></body></html>")
+  else {
+    return;
+  };
+  engine
+    .eval(
+      r#"(async () => {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+  const context = document.getElementById('canvas').getContext('webgpu');
+  device.pushErrorScope('validation');
+  context.configure({ device, format: 'bgra8unorm' });
+  const encoder = device.createCommandEncoder();
+  const view = context.getCurrentTexture().createView();
+  const passes = [encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] })];
+  passes[0].setBindGroup(1, null); passes[0].end();
+  passes.push(encoder.beginComputePass());
+  passes[1].setBindGroup(1, null); passes[1].end();
+  device.queue.submit([encoder.finish()]);
+  const error = await device.popErrorScope();
+  globalThis.gpuTestResult = error ? error.message : 'ok';
+})().catch(error => { globalThis.gpuTestResult = String(error); })"#,
+      "gpu-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "globalThis.gpuTestResult ?? 'pending'"), "ok");
+}
+
+#[test]
+fn canvas_textures_take_the_view_formats_of_the_context() {
+  let Some((_host, engine)) =
+    page("<html><body><canvas id='canvas' width='4' height='4'></canvas></body></html>")
+  else {
+    return;
+  };
+  engine
+    .eval(
+      r#"(async () => {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+  const context = document.getElementById('canvas').getContext('webgpu');
+  device.pushErrorScope('validation');
+  context.configure({ device, format: 'bgra8unorm', viewFormats: ['bgra8unorm-srgb'] });
+  context.getCurrentTexture().createView({ format: 'bgra8unorm-srgb' });
+  const error = await device.popErrorScope();
+  globalThis.gpuTestResult = error ? error.message : 'ok';
+})().catch(error => { globalThis.gpuTestResult = String(error); })"#,
+      "gpu-test",
+    )
+    .unwrap();
+  assert_eq!(wait(&engine, "globalThis.gpuTestResult ?? 'pending'"), "ok");
+}
+
+#[test]
 fn renders_pixels_and_runs_compute() {
   let Some((host, engine)) =
     page("<html><body><canvas id='canvas' width='64' height='64'></canvas></body></html>")
@@ -558,7 +612,12 @@ fn float_canvases_occlusion_queries_and_video_textures() {
             timed.destroy();
           }
           const other = await (await navigator.gpu.requestAdapter()).requestDevice();
+          const mapped = other.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true }), range = mapped.getMappedRange();
+          const owned = [mapped, other.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.COPY_DST }), other.createQuerySet({ type: 'occlusion', count: 1 })];
           other.destroy();
+          // As in Chrome, objects of a destroyed device take destroy() without an error.
+          for (const object of owned) object.destroy();
+          same([range.detached, mapped.mapState], [true, 'unmapped'], 'mapped buffer of a destroyed device');
           same(await other.lost.then(info => [info instanceof GPUDeviceLostInfo, info.reason]), [true, 'destroyed'], 'device.lost');
           globalThis.gpuTestResult = 'ok';
         })().catch(error => { globalThis.gpuTestResult = String(error) + '\n' + error.stack; });

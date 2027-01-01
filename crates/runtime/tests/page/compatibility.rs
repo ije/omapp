@@ -1783,6 +1783,8 @@ fn node_console_process_workers_fs_and_sqlite_extras() {
         assert.throws(() => process.setUncaughtExceptionCaptureCallback(() => {}), { code: 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET' });
         process.setUncaughtExceptionCaptureCallback(null);
         assert.deepStrictEqual(Object.keys(process.finalization), ['register', 'registerBeforeExit', 'unregister']);
+        for (let i = 0; i < 3; i++) { const held = {}; process.finalization.register(held, () => {}); process.finalization.unregister(held); }
+        assert.deepStrictEqual([process.listenerCount('exit'), process.listenerCount('beforeExit')], [1, 1]);
         assert.strictEqual(typeof events.init, 'function'); assert.strictEqual(events.usingDomains, false);
         const target = new EventTarget(); events.setMaxListeners(3, target); assert.strictEqual(target[events.kMaxEventTargetListeners], 3); assert.strictEqual(events.getMaxListeners(target), 3);
         function Old() { events.init.call(this); } Object.setPrototypeOf(Old.prototype, events.prototype); assert.strictEqual(new Old().listenerCount('x'), 0);

@@ -136,7 +136,8 @@ impl Fonts {
 #[derive(Default)]
 pub struct Fonts {
   pub(crate) aliases: HashMap<String, String>,
-  pub(crate) files: HashMap<String, Option<String>>,
+  // A loaded file gives the text system its name and SVG its original face.
+  pub(crate) files: HashMap<String, Option<(String, usvg::fontdb::FaceInfo)>>,
   // The remote files that download, and with their bytes the ones that no face took yet.
   pub(crate) fetched: HashMap<String, Option<Result<Vec<u8>, String>>>,
   pub(crate) downloads: Downloads,
@@ -150,6 +151,8 @@ pub struct Fonts {
   pub(crate) system: Option<std::rc::Rc<renderer::TextSystem>>,
   // The faces for the text of inline SVG.
   pub(crate) svg: crate::render::raster::svg::WebFaces,
+  // The same faces with the places of their rules.
+  pub(crate) svg_faces: Vec<(usize, usvg::fontdb::FaceInfo)>,
   // The families of the faces that `FontFace` objects added.
   pub(crate) scripted: Vec<String>,
   pub(crate) owner: Owner,
@@ -179,7 +182,7 @@ impl Drop for Fonts {
     for family in &self.scripted {
       system.remove_face(family, usize::MAX, self.owner.0);
     }
-    for name in self.files.values().flatten() {
+    for (name, _) in self.files.values().flatten() {
       system.release_font(name);
     }
   }

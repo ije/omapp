@@ -16,7 +16,8 @@ pub(super) fn lint(
 ) -> Vec<String> {
   let mut warnings = Vec::new();
   dom.styles.linted = true;
-  if dom.styles.checked.len() > 65536 {
+  // Equal text can have many addresses in `checked_values`.
+  if dom.styles.checked_values.len() > 65536 {
     dom.styles.checked.clear();
     dom.styles.checked_values.clear();
   }
@@ -161,5 +162,26 @@ mod tests {
         )]
       );
     }
+  }
+
+  // Each new inline style makes new values, also when the page had their texts before.
+  #[test]
+  fn values_that_come_back_do_not_pile_up() {
+    let mut doc = Document::parse("<p></p>");
+    let id = doc.nodes.iter().position(|node| node.tag == "p").unwrap();
+    let mut state = PageState::default();
+    for step in 0..4000 {
+      let (x, y) = (step % 97, step % 101);
+      let style = format!(
+        "left:{x}px;top:{y}px;right:{y}px;bottom:{y}px;width:{y}px;height:{y}px;\
+         margin:{y}px;padding:{y}px;border-width:{y}px"
+      );
+      doc.nodes[id].attrs.set("style", &style);
+      state.styles.invalidate();
+      let styles = state.restyle(&mut doc, [800., 600.]);
+      super::lint(&doc, &mut state, &styles, &[id], 1);
+    }
+    let len = state.styles.checked_values.len();
+    assert!(len < 66000, "{len} values");
   }
 }

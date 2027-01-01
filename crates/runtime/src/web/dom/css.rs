@@ -1238,7 +1238,7 @@ pub(super) fn font(args: &Value, state: &mut PageState) -> Result<Value> {
     None => {
       let text = |at: usize| args[3][at].as_str();
       let rules = crate::render::fonts::rules(text(0), [1, 2, 3].map(text));
-      let name = state.add_font(family, crate::web::bytes(&args[2])?, rules, usize::MAX)?;
+      let (name, _) = state.add_font(family, crate::web::bytes(&args[2])?, rules, usize::MAX)?;
       // The face keeps its file until the page goes.
       if let Some(system) = &state.fonts.system {
         system.release_font(&name);

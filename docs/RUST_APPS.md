@@ -49,6 +49,7 @@ fn main() -> omapp::Result<()> {
 - `App::on(channel, listener)` gets `ipcRenderer.send(channel, ...args)` on the main thread, with the window ID and the arguments.
 - `AppHandle::send(window, channel, payload)` sends any `serde::Serialize` value to the preload script of a window, which gets it with `ipcRenderer.on(channel, (event, payload) => ...)`. `AppHandle` is `Send`, so threads can keep a clone.
 - `ipcRenderer.postMessage()` throws with a Rust main.
+- Downloads of a page, like a click on `<a download>`, do nothing with a Rust main.
 - Pages have no Node.js API. Expose functions to the page from the preload script with `contextBridge`.
 
 ```rust

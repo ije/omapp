@@ -476,6 +476,26 @@ impl Gpu {
     json!(self.next)
   }
 
+  fn bind_group(
+    &self,
+    device: u64,
+    words: &mut Words<'_>,
+    touched: &mut HashSet<u64>,
+  ) -> Result<(u32, Option<&BindGroup>, Vec<u32>)> {
+    let (index, group, count) = (words.u32()?, words.u32()?, words.u32()?);
+    let offsets = (0..count)
+      .map(|_| words.u32())
+      .collect::<Result<Vec<_>>>()?;
+    // A null bind group clears the slot in both render and compute passes.
+    let group = if group == 0 {
+      None
+    } else {
+      touched.extend(self.textures.get(&group.into()).into_iter().flatten());
+      Some(resource!(self, device, group, BindGroup))
+    };
+    Ok((index, group, offsets))
+  }
+
   fn copy_texture<'a>(&'a self, device: u64, value: &Value) -> Result<TexelCopyTextureInfo<'a>> {
     let origin = &value["origin"];
     Ok(TexelCopyTextureInfo {
@@ -1314,6 +1334,7 @@ impl Gpu {
           ),
           "Canvas format must be bgra8unorm, rgba8unorm or rgba16float"
         );
+        let formats: Vec<TextureFormat> = decode(&p["viewFormats"], json!([]))?;
         let usage = TextureUsages::from_bits(p["usage"].as_u64().unwrap_or(16) as u32)
           .context("Invalid canvas usage")?
           | TextureUsages::COPY_SRC;
@@ -1342,7 +1363,7 @@ impl Gpu {
           dimension: TextureDimension::D2,
           format,
           usage,
-          view_formats: &[],
+          view_formats: &formats,
           texture_binding_view_dimension: None,
         });
         // Use u64: a 32768×32768 readback needs 4 GiB.
@@ -1531,12 +1552,8 @@ impl Gpu {
                     pass.set_pipeline(resource!(self, id, words.u32()?, ComputePipeline))
                   }
                   SET_BIND_GROUP => {
-                    let (index, group, count) = (words.u32()?, words.u32()?, words.u32()?);
-                    let offsets = (0..count)
-                      .map(|_| words.u32())
-                      .collect::<Result<Vec<_>>>()?;
-                    touched.extend(self.textures.get(&group.into()).into_iter().flatten());
-                    pass.set_bind_group(index, resource!(self, id, group, BindGroup), &offsets);
+                    let (index, group, offsets) = self.bind_group(id, &mut words, &mut touched)?;
+                    pass.set_bind_group(index, group, &offsets);
                   }
                   DISPATCH => pass.dispatch_workgroups(words.u32()?, words.u32()?, words.u32()?),
                   DISPATCH_INDIRECT => pass.dispatch_workgroups_indirect(
@@ -1656,12 +1673,8 @@ impl Gpu {
                   pass.set_pipeline(resource!(self, id, words.u32()?, RenderPipeline))
                 }
                 SET_BIND_GROUP => {
-                  let (index, group, count) = (words.u32()?, words.u32()?, words.u32()?);
-                  let offsets = (0..count)
-                    .map(|_| words.u32())
-                    .collect::<Result<Vec<_>>>()?;
-                  touched.extend(self.textures.get(&group.into()).into_iter().flatten());
-                  pass.set_bind_group(index, resource!(self, id, group, BindGroup), &offsets);
+                  let (index, group, offsets) = self.bind_group(id, &mut words, &mut touched)?;
+                  pass.set_bind_group(index, group, &offsets);
                 }
                 op if matches!(op & !RANGE, SET_VERTEX_BUFFER | SET_INDEX_BUFFER) => {
                   // The buffer, then the slot or the index format.

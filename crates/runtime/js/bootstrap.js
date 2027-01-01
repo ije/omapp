@@ -950,11 +950,12 @@
     // As in Node.js, a callback runs at `exit` or `beforeExit` while its object lives.
     finalization: (() => {
       const tokens = new WeakMap(), entries = new Map(), registry = new FinalizationRegistry(token => entries.delete(token));
+      let hooked = false;
       const run = event => () => { for (const [token, [ref, callback, on]] of entries) { const object = ref.deref(); if (on === event && object) { entries.delete(token); callback(object, event); } } };
       const add = event => (object, callback) => {
         if (object === null || typeof object !== 'object' && typeof object !== 'function') throw node.typeError('obj', 'of type object', object);
         if (typeof callback !== 'function') throw node.typeError('callback', 'of type function', callback);
-        if (!entries.size) { process.once('exit', run('exit')); process.once('beforeExit', run('beforeExit')); }
+        if (!hooked) { hooked = true; process.on('exit', run('exit')); process.on('beforeExit', run('beforeExit')); }
         const token = {};
         tokens.set(object, token); entries.set(token, [new WeakRef(object), callback, event]); registry.register(object, token, token);
       };

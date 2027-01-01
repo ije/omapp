@@ -6,7 +6,7 @@ use objc2::{
   runtime::{AnyObject, Bool, NSObject, Sel},
   sel,
 };
-use objc2_app_kit::{NSApp, NSEventType, NSResponder, NSView, NSWindow};
+use objc2_app_kit::{NSApp, NSAutoresizingMaskOptions, NSEventType, NSResponder, NSView, NSWindow};
 use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CATransaction;
 use std::{cell::RefCell, ptr, sync::OnceLock, time::Duration};
@@ -513,6 +513,8 @@ pub(crate) fn update(
       let layer: *mut AnyObject = msg_send![&*clip, layer];
       let () = msg_send![layer, setMasksToBounds: Bool::YES];
       let () = msg_send![&*clip, addSubview: &*control];
+      // The parent has its origin at the bottom, and the page places the controls from the top.
+      clip.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
       parent.addSubview(&clip);
       shared.views.push(View {
         clip,

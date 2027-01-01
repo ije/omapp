@@ -160,7 +160,7 @@ pub(crate) fn call(
   }
   let terminal = terminal.context("The terminal session is closed")?;
   if let Some(look) = look {
-    look.apply(terminal);
+    look.apply(terminal, false);
   }
   // Reads draw no frame, and neither does a pointer that only moves above the terminal.
   page.dirty |= !matches!(

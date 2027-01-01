@@ -38,6 +38,7 @@ struct Handlers {
   reopen: Slot<dyn FnMut(bool)>,
   should_quit: Slot<dyn FnMut() -> bool>,
   open_urls: Slot<dyn FnMut(Vec<String>)>,
+  #[cfg(target_os = "macos")]
   pending_urls: Vec<String>,
   quit: Slot<dyn FnOnce()>,
   #[cfg(target_os = "macos")]
@@ -112,12 +113,10 @@ pub fn on_should_quit(f: impl FnMut() -> bool + 'static) {
   HANDLERS.with_borrow_mut(|handlers| handlers.should_quit = Some(Box::new(f)));
 }
 
-pub fn on_open_urls(mut f: impl FnMut(Vec<String>) + 'static) {
-  let urls = HANDLERS.with_borrow_mut(|handlers| std::mem::take(&mut handlers.pending_urls));
-  if !urls.is_empty() {
-    f(urls);
-  }
+pub fn on_open_urls(f: impl FnMut(Vec<String>) + 'static) {
   HANDLERS.with_borrow_mut(|handlers| handlers.open_urls = Some(Box::new(f)));
+  #[cfg(target_os = "macos")]
+  open_urls(Vec::new());
 }
 
 pub fn on_quit(f: impl FnOnce() + 'static) {
@@ -152,14 +151,20 @@ pub(crate) fn quit_handler() {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn open_urls(urls: Vec<String>) {
-  let mut urls = Some(urls);
+  // URLs that come without a handler, or while it runs, wait for it.
+  HANDLERS.with_borrow_mut(|handlers| handlers.pending_urls.extend(urls));
   call(
     |handlers| &mut handlers.open_urls,
-    |handler| handler(urls.take().unwrap_or_default()),
+    |handler| {
+      loop {
+        let urls = HANDLERS.with_borrow_mut(|handlers| std::mem::take(&mut handlers.pending_urls));
+        if urls.is_empty() {
+          break;
+        }
+        handler(urls);
+      }
+    },
   );
-  if let Some(urls) = urls {
-    HANDLERS.with_borrow_mut(|handlers| handlers.pending_urls.extend(urls));
-  }
 }
 
 #[cfg(test)]
@@ -192,6 +197,21 @@ mod tests {
     let log = seen.clone();
     on_open_urls(move |urls| log.borrow_mut().extend(urls));
     open_urls(vec!["app://b".into()]);
+    assert_eq!(*seen.borrow(), ["app://a", "app://b"]);
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn urls_that_open_in_a_loop_nested_in_their_handler_follow_it() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    on_open_urls(move |urls| {
+      if urls == ["app://a"] {
+        open_urls(vec!["app://b".into()]);
+      }
+      log.borrow_mut().extend(urls);
+    });
+    open_urls(vec!["app://a".into()]);
     assert_eq!(*seen.borrow(), ["app://a", "app://b"]);
   }
 }

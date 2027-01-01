@@ -58,6 +58,12 @@
       garbage.register(this, { device: objects.get(device), id }, this);
     }
   }
+  const destroy = (object, op) => {
+    if (object._destroyed) return;
+    if (!object._device._destroyed) object._device._call(op, object);
+    object._destroyed = true;
+    garbage.unregister(object);
+  };
   class GPUBuffer extends GPUObject {
     constructor(device, id, desc) {
       super(device, id, desc.label);
@@ -90,18 +96,20 @@
     }
     unmap() {
       if (this.mapState === 'unmapped') return;
-      this._device._call('unmapBuffer', [this, this._mode === 2 ? this._ranges.map(([offset, data]) => [offset, binary(bytes(data))]) : []]);
+      // As in Chrome, the objects of a destroyed device still take unmap() and destroy().
+      if (!this._device._destroyed) this._device._call('unmapBuffer', [this, this._mode === 2 ? this._ranges.map(([offset, data]) => [offset, binary(bytes(data))]) : []]);
       if (this.mapState === 'pending') { waiting.get(this._token)?.reject(new DOMException('Buffer mapping was aborted', 'AbortError')); waiting.delete(this._token); }
       for (const [offset, data] of this._ranges) {
         // The native side can't read a buffer that maps for writing, so the next map takes its content from here.
-        if (this._mode === 2 && this.usage & 2) (this._written ??= new Uint8Array(this.size)).set(new Uint8Array(data), offset);
+        if (!this._device._destroyed && this._mode === 2 && this.usage & 2) (this._written ??= new Uint8Array(this.size)).set(new Uint8Array(data), offset);
         data.transfer?.(0);
       }
       this._ranges = []; this._data = null; this.mapState = 'unmapped';
     }
     destroy() {
       if (this._destroyed) return;
-      this.unmap(); this._device._call('destroyBuffer', this); this._destroyed = true; garbage.unregister(this);
+      this.unmap(); this._written = null;
+      destroy(this, 'destroyBuffer');
     }
   }
   class GPUTexture extends GPUObject {
@@ -116,10 +124,7 @@
       this.dimension = desc.dimension ?? '2d'; this.format = desc.format; this.usage = desc.usage;
     }
     createView(desc = {}) { return new GPUTextureView(this._device, this._device._call('createView', [this, desc]), desc.label); }
-    destroy() {
-      if (this._destroyed) return;
-      this._device._call('destroyTexture', this); this._destroyed = true; garbage.unregister(this);
-    }
+    destroy() { destroy(this, 'destroyTexture'); }
   }
   class GPUTextureView extends GPUObject {}
   class GPUSampler extends GPUObject {}
@@ -347,10 +352,7 @@
   class GPUExternalTexture extends GPUObject {}
   class GPUQuerySet extends GPUObject {
     constructor(device, id, desc) { super(device, id, desc.label); this.type = desc.type; this.count = desc.count; }
-    destroy() {
-      if (this._destroyed) return;
-      this._device._call('destroyQuerySet', this); this._destroyed = true; garbage.unregister(this);
-    }
+    destroy() { destroy(this, 'destroyQuerySet'); }
   }
   for (const [name, Type] of Object.entries({ Sampler: GPUSampler, BindGroupLayout: GPUBindGroupLayout, BindGroup: GPUBindGroup, PipelineLayout: GPUPipelineLayout, ShaderModule: GPUShaderModule, RenderPipeline: GPURenderPipeline, ComputePipeline: GPUComputePipeline })) {
     GPUDevice.prototype['create' + name] = function (desc = {}) { return new Type(this, this._call('create' + name, desc), desc.label); };
@@ -379,7 +381,7 @@
       const width = this.canvas.width, height = this.canvas.height;
       if (!this._texture || this._texture._destroyed || this._texture.width !== width || this._texture.height !== height) {
         if (this._texture) garbage.unregister(this._texture);
-        const id = config.device._call('canvasTexture', { canvas: this._node, width, height, format: config.format, usage: config.usage, alphaMode: config.alphaMode });
+        const id = config.device._call('canvasTexture', { canvas: this._node, width, height, format: config.format, usage: config.usage, viewFormats: config.viewFormats, alphaMode: config.alphaMode });
         this._texture = new GPUTexture(config.device, id, { size: [width, height], format: config.format, usage: config.usage });
       }
       this._drawn = true; this.canvas._pump?.();

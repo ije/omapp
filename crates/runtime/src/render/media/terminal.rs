@@ -701,9 +701,17 @@ impl Terminal {
 
   /// Sets the default colors: foreground, background, cursor and the 16 palette colors.
   /// `cursor` is 1 for a bar, 2 for a block and 3 for an underline, and 4 more when it blinks.
-  pub fn theme(&mut self, colors: &[u32; 19], dark: bool, cursor: u32, bold_bright: bool) {
+  pub fn theme(
+    &mut self,
+    colors: &[u32; 19],
+    dark: bool,
+    cursor: u32,
+    bold_bright: bool,
+    redraw: bool,
+  ) {
     let theme = Some((*colors, dark, cursor, bold_bright));
-    if self.theme == theme {
+    // Measuring can reuse the theme. A new font or contrast needs all rows even with the same colors.
+    if !redraw && self.theme == theme {
       return;
     }
     self.theme = theme;

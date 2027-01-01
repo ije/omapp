@@ -79,6 +79,7 @@ impl PageState {
             .is_some_and(|system| system.remove_face(&face.family, index, self.fonts.owner.0))
             || self.fonts.aliases.remove(&face.family).is_some())
         {
+          self.fonts.svg_faces.retain(|(order, _)| *order != index);
           removed.push(face.family);
         }
       }
@@ -99,7 +100,10 @@ impl PageState {
           .filter(|(kind, _)| *kind == "url")
           .map(|(_, url)| self.fonts.files.get(url))
           .find(|tried| tried.is_none_or(Option::is_some));
-        face.range.as_deref().filter(|_| pending == Some(None))
+        face
+          .range
+          .as_deref()
+          .filter(|_| matches!(pending, Some(None)))
       })
       .collect();
     // With the same faces, new text changes only the ranged faces that wait for it.
@@ -175,19 +179,14 @@ impl PageState {
             }
             continue;
           }
-          let name = match self.fonts.files.get(value).cloned() {
-            Some(name) => {
-              if let Some(name) = &name {
-                let placed = self.fonts.placed.get(index);
-                if placed.is_none_or(|placed| placed.as_ref() != Some(&*face)) {
-                  self.add_face(family, name, rules.clone(), index);
-                  if self.fonts.placed.len() <= index {
-                    self.fonts.placed.resize(index + 1, None);
-                  }
-                  self.fonts.placed[index] = Some(face.clone());
-                }
+          match self.fonts.files.get(value) {
+            Some(None) => continue,
+            Some(Some(file)) => {
+              let placed = self.fonts.placed.get(index);
+              if placed.is_some_and(|placed| placed.as_ref() == Some(&*face)) {
+                break 'status "loaded";
               }
-              name
+              self.add_face(family, file.clone(), rules.clone(), index);
             }
             None => {
               let result = match value
@@ -233,20 +232,18 @@ impl PageState {
               if let Err(error) = &result {
                 eprintln!("omapp: @font-face {family}: {error}");
               }
-              let name = result.ok();
-              self.fonts.files.insert(value.clone(), name.clone());
-              if name.is_some() {
-                if self.fonts.placed.len() <= index {
-                  self.fonts.placed.resize(index + 1, None);
-                }
-                self.fonts.placed[index] = Some(face.clone());
+              let loaded = result.is_ok();
+              self.fonts.files.insert(value.clone(), result.ok());
+              if !loaded {
+                continue;
               }
-              name
             }
-          };
-          if name.is_some() {
-            break 'status "loaded";
           }
+          if self.fonts.placed.len() <= index {
+            self.fonts.placed.resize(index + 1, None);
+          }
+          self.fonts.placed[index] = Some(face.clone());
+          break 'status "loaded";
         }
         "error"
       };
@@ -307,7 +304,7 @@ impl PageState {
     bytes: Vec<u8>,
     rules: renderer::FaceRules,
     order: usize,
-  ) -> Result<String> {
+  ) -> Result<(String, usvg::fontdb::FaceInfo)> {
     const LIMIT: usize = 32 * 1024 * 1024;
     let system = self
       .fonts
@@ -368,12 +365,24 @@ impl PageState {
     let ids = database.load_font_source(usvg::fontdb::Source::Binary(std::sync::Arc::new(
       bytes.clone(),
     )));
-    let mut info = ids
+    let info = ids
       .first()
       .and_then(|id| database.face(*id))
       .context("Unsupported or invalid font data")?
       .clone();
     let name = system.add_font(bytes, family, rules.clone(), order, self.fonts.owner.0)?;
+    self.add_svg_face(family, info.clone(), &rules, order);
+    self.fonts_changed(family);
+    Ok((name, info))
+  }
+
+  fn add_svg_face(
+    &mut self,
+    family: &str,
+    mut info: usvg::fontdb::FaceInfo,
+    rules: &renderer::FaceRules,
+    order: usize,
+  ) {
     // Faces are found by the family of their `@font-face`, as in CSS.
     info.families = vec![(
       family.to_owned(),
@@ -388,22 +397,31 @@ impl PageState {
       Some(renderer::FontStyle::Oblique) => usvg::fontdb::Style::Oblique,
       None => info.style,
     };
-    self.fonts.svg = self.fonts.svg.iter().cloned().chain([info]).collect();
-    self.fonts_changed(family);
-    Ok(name)
+    self.fonts.svg_faces.push((order, info));
   }
 
   // A file that another face uses too.
-  fn add_face(&mut self, family: &str, name: &str, rules: renderer::FaceRules, order: usize) {
+  fn add_face(
+    &mut self,
+    family: &str,
+    (name, info): (String, usvg::fontdb::FaceInfo),
+    rules: renderer::FaceRules,
+    order: usize,
+  ) {
     let system = self.fonts.system.as_ref();
-    if system.is_some_and(|system| system.add_face(family, name, rules, order, self.fonts.owner.0))
-    {
+    if system.is_some_and(|system| {
+      system.add_face(family, &name, rules.clone(), order, self.fonts.owner.0)
+    }) {
+      self.add_svg_face(family, info, &rules, order);
       self.fonts_changed(family);
     }
   }
 
   fn fonts_changed(&mut self, family: &str) {
     self.fonts.loads += 1;
+    self.fonts.svg = (self.fonts.svg_faces.iter())
+      .map(|(_, info)| info.clone())
+      .collect();
     self.fonts.families.push(family.to_owned());
     // The new family or alias joins the names, so a `local()` source doesn't list the system families again.
     let name = self
@@ -532,7 +550,7 @@ mod tests {
         "Ranked loaded"
       ]
     );
-    assert_eq!(state.fonts.files["missing.woff2"], None);
+    assert!(state.fonts.files["missing.woff2"].is_none());
     assert!(!state.fonts.files.contains_key("cyrillic.woff2"));
     assert!(!state.fonts.aliases.contains_key("Ranked"));
     let width = |state: &PageState, font: &str, text: &str| {
@@ -618,6 +636,60 @@ mod tests {
         "{font}"
       );
     }
+  }
+
+  // HTML and SVG text use the same faces: also a second face with a loaded file, and none of a rule that went.
+  #[test]
+  fn svg_text_has_the_faces_of_the_page() {
+    let assets = HashMap::from(["test.woff2", "test-medium.woff2"].map(|name| {
+      let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts");
+      (name.to_owned(), PathBuf::from(fonts).join(name))
+    }));
+    let mut doc = Document::parse(
+      "<style>@font-face { font-family: One; src: url(test.woff2) }
+      @font-face { font-family: Two; src: url(test.woff2); font-weight: 700 }</style><p>AB</p>",
+    );
+    let mut state = PageState::default();
+    state.fonts.system = Some(std::rc::Rc::new(renderer::TextSystem::new()));
+    state.pixel_ratio = 1.;
+    state.base = url::Url::parse("app:///index.html").ok();
+    let faces = |state: &PageState| {
+      (state.fonts.svg.iter())
+        .map(|face| format!("{} {}", face.families[0].0, face.weight.0))
+        .collect::<Vec<_>>()
+    };
+    state.restyle(&mut doc, [800., 600.]);
+    state.load_fonts(&doc, &assets);
+    assert_eq!(faces(&state), ["One 400", "Two 700"]);
+    let style = (doc.nodes.iter())
+      .position(|node| node.tag == "style")
+      .unwrap();
+    let styles = &mut state.styles;
+    let rule = "@font-face { font-family: Two; src: url(test-medium.woff2); font-weight: 700 }";
+    for edit in [
+      crate::css::sheet::Edit::Delete,
+      crate::css::sheet::Edit::Insert(rule),
+    ] {
+      let cache = &mut styles.cache;
+      cache
+        .edit_sheet(
+          &doc,
+          style,
+          &mut styles.sheets,
+          Some((1, true)),
+          |sheet, _| sheet.edit(&[1], edit),
+        )
+        .unwrap();
+    }
+    state.styles.invalidate();
+    state.restyle(&mut doc, [800., 600.]);
+    state.load_fonts(&doc, &assets);
+    assert_eq!(faces(&state), ["One 400", "Two 700"]);
+    let source = |at: usize| match &state.fonts.svg[at].source {
+      usvg::fontdb::Source::Binary(bytes) => bytes.as_ref().as_ref().len(),
+      _ => 0,
+    };
+    assert_ne!(source(0), source(1));
   }
 
   #[test]

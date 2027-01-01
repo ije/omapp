@@ -1,3 +1,9 @@
+// A collected target takes its `wheel` listeners with it.
+const wheelRemoved = item => {
+  if (item) wheelGone.unregister(item);
+  if (!--wheeling) call('dom.wheel', false);
+};
+const wheelGone = new FinalizationRegistry(wheelRemoved);
 // A signal can outlive the targets of its listeners, so it holds neither them nor the listeners. This function is
 // outside `addEventListener()` because a closure there also holds the callback.
 const abortListener = (name, map, own) => () => {
@@ -9,7 +15,7 @@ const abortListener = (name, map, own) => () => {
     name,
     now.filter(other => other !== item)
   );
-  if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
+  if (name === 'wheel') wheelRemoved(item);
 };
 const abortGone = new FinalizationRegistry(([signal, abort]) => signal.deref()?.removeEventListener('abort', abort));
 class Node {
@@ -771,6 +777,7 @@ class Node {
     };
     list.push(item);
     listeners.set(name, list);
+    if (name === 'wheel') wheelGone.register(item, null, item);
     if (abortSignal) {
       item.abort = abortListener(name, new WeakRef(listeners), new WeakRef(item));
       abortSignal.addEventListener('abort', item.abort, { once: true });
@@ -789,7 +796,7 @@ class Node {
       name,
       list.filter(other => other !== item)
     );
-    if (name === 'wheel' && !--wheeling) call('dom.wheel', false);
+    if (name === 'wheel') wheelRemoved(item);
   }
   dispatchEvent(event) {
     if (!(event instanceof Event)) throw new TypeError('Expected an Event');

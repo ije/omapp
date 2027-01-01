@@ -50,7 +50,9 @@
     if (alive) start(); else bridge.functions.ready = start;
   };
   const inPage = (source, args) => {
-    const { blocked, value } = bridge.call('run', [source, args]);
+    const result = bridge.call('run', [source, args]);
+    if (result instanceof Promise) return result.then(({ value }) => value);
+    const { blocked, value } = result;
     if (blocked === undefined) return value;
     // The policy of the page stops `eval()`, so WebKit runs the code, a moment later and without a result.
     send(false, '\0run', [`document.dispatchEvent(new CustomEvent(${JSON.stringify(blocked)},{detail:${source}}))`]);

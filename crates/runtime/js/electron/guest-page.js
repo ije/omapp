@@ -1,7 +1,7 @@
 // The end of the bridge in the page.
 (() => {
   const { apply } = Reflect, evaluate = eval;
-  const { document, CustomEvent, Error } = globalThis, { defineProperty } = Object;
+  const { document, CustomEvent, Error, Promise } = globalThis, { defineProperty } = Object, { then } = Promise.prototype;
   const { addEventListener, removeEventListener } = document;
   const detail = Object.getOwnPropertyDescriptor(CustomEvent.prototype, 'detail').get;
   const [there, here] = __omappNames, { call, functions } = __omappEnd(here, there);
@@ -22,7 +22,8 @@
       apply(addEventListener, document, [blocked, run]);
       return { blocked };
     }
-    return { value: action(...args) };
+    const value = action(...args);
+    return value instanceof Promise ? apply(then, value, [value => ({ value })]) : { value };
   };
   try { call('ready', []); } catch {}
 })();

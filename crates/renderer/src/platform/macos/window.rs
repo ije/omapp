@@ -262,15 +262,25 @@ impl Window {
     );
   }
 
+  pub(crate) fn paced(&self) -> bool {
+    lock(&self.pacer).paced()
+  }
+
   // `spare` is the time of a display tick that had no frame to draw.
   pub(crate) fn rest(&mut self, spare: Option<std::time::Instant>) {
     self.spare = spare.or(self.spare);
-    self.idle += 1;
-    // Ticks that were on their way when the link stopped find the work done.
-    if self.idle != LINGER {
+    let mut pacer = lock(&self.pacer);
+    if pacer.paced() {
+      self.idle += 1;
+      if self.idle != LINGER {
+        return;
+      }
+      pacer.want(false);
+    } else if self.quiet.is_some() {
+      // Ticks that were on their way when the link stopped find the work done.
       return;
     }
-    lock(&self.pacer).want(false);
+    drop(pacer);
     self.renderer.trim();
     let callbacks = self.callbacks;
     let release =

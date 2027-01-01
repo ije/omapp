@@ -40,8 +40,14 @@ pub(crate) struct Look {
 }
 
 impl Look {
-  pub(crate) fn apply(&self, terminal: &mut Terminal) {
-    terminal.theme(&self.colors, self.dark, self.cursor, self.bold_bright);
+  pub(crate) fn apply(&self, terminal: &mut Terminal, redraw: bool) {
+    terminal.theme(
+      &self.colors,
+      self.dark,
+      self.cursor,
+      self.bold_bright,
+      redraw,
+    );
   }
 }
 
@@ -427,7 +433,7 @@ impl Grid {
       .as_ref()
       .is_none_or(|old| !Rc::ptr_eq(old, &self.look) && **old != *look)
     {
-      look.apply(terminal);
+      look.apply(terminal, true);
     }
     drawn.look = Some(self.look.clone());
     let origin = [bounds.origin.x, bounds.origin.y].map(f32::from);

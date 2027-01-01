@@ -772,7 +772,7 @@ impl Styles {
     if self.pseudo_made.len() > 1024 {
       self
         .pseudo_made
-        .retain(|_, made| Rc::strong_count(&made.pair) > 1);
+        .retain(|_, made| Rc::strong_count(&made.pair) > 1 && Rc::strong_count(&made.parent) > 1);
     }
     let mut freed = Vec::new();
     for el in elements {
@@ -923,3 +923,46 @@ const ANCHORING_PROPS: crate::css::properties::PropSet = crate::css::properties:
   Prop::PADDING_INLINE_START,
   Prop::PADDING_INLINE_END,
 ]);
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::style::Used;
+
+  #[test]
+  fn moving_anchored_boxes_free_their_old_pseudo_styles() {
+    let mut doc = Document::parse(
+      "<style>p{position:absolute;position-anchor:--a}p::before{content:'x'}</style><p>a</p>",
+    );
+    let p = (0..doc.nodes.len())
+      .find(|&id| doc.nodes[id].tag == "p")
+      .unwrap();
+    let mut styles = Styles::default();
+    let (none, aliases) = (FxHashMap::default(), HashMap::new());
+    let (mut bounds, mut free) = (LayoutMirror::default(), Default::default());
+    for step in 0..1100 {
+      let used = Used {
+        lengths: vec![(Prop::LEFT, Some(step as f32))],
+        ..Default::default()
+      };
+      styles.cache.anchored = Rc::new(FxHashMap::from_iter([(p, Rc::new(used))]));
+      styles.invalidate();
+      let Err(pending) = styles.begin(&doc, [800., 600.], 0, None, &mut bounds) else {
+        panic!("no new pass");
+      };
+      let page = Page {
+        shadows: &none,
+        hosts: &none,
+        top_layer: &[],
+        font_aliases: &aliases,
+        text_system: None,
+        bounds: &mut bounds,
+        free: &mut free,
+      };
+      let result = styles.update(&mut doc, pending, &[], page);
+      let left = format!("{step}px");
+      assert_eq!(result.values[p].get(Prop::LEFT), Some(left.as_str()));
+    }
+    assert!(styles.pseudo_made.len() < 200);
+  }
+}

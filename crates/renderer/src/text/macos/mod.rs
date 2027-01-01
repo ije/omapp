@@ -721,7 +721,7 @@ impl Book {
   fn register(
     &mut self,
     font: CFRetained<CTFont>,
-    name: String,
+    mut name: String,
     local: bool,
     base: Option<FontId>,
   ) -> FontId {
@@ -729,6 +729,10 @@ impl Book {
     self
       .faces
       .push(Face::new(font, &name, local, base.map(|id| self.face(id))));
+    // An added face can share an installed face's PostScript name but have different glyphs.
+    if local && base.is_none() {
+      name += "#added";
+    }
     self.names.insert(name, id);
     id
   }
@@ -989,10 +993,14 @@ impl Book {
     instance
   }
 
-  fn native(&mut self, font: &CTFont) -> FontId {
+  fn native(&mut self, font: &CFRetained<CTFont>) -> FontId {
     // SAFETY: plain CoreText queries.
     let own = unsafe { font.post_script_name() }.to_string();
     let mut name = own.clone();
+    // Added fonts have no file.
+    if file(font).is_none() {
+      name += "#added";
+    }
     for (tag, value) in open_type::variation(font) {
       name += &format!("#native{tag:x}={value}");
     }
@@ -1434,6 +1442,35 @@ mod tests {
       names[0].contains("Light") && names[1].contains("Medium") && names[0] == names[2],
       "{names:?}"
     );
+  }
+
+  #[test]
+  fn fallback_glyphs_do_not_take_an_added_face_of_the_same_name() {
+    let mut georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
+    // Georgia with the PostScript name of Arial, in both encodings of its name table.
+    let wide = |name: &str| name.bytes().flat_map(|byte| [0, byte]).collect::<Vec<_>>();
+    for (from, to) in [
+      (b"Georgia".to_vec(), b"ArialMT".to_vec()),
+      (wide("Georgia"), wide("ArialMT")),
+    ] {
+      let places: Vec<usize> = (0..georgia.len() - from.len())
+        .filter(|&at| georgia[at..].starts_with(&from))
+        .collect();
+      for at in places {
+        georgia[at..at + to.len()].copy_from_slice(&to);
+      }
+    }
+    let text = TextSystem::default();
+    let list = Font::new("Herculanum\nArial");
+    text.font(&list).unwrap();
+    text.add_font(georgia, "Brand").unwrap();
+    let brand = text.font(&Font::new("Brand")).unwrap();
+    let glyph = shaped(&text, &list, "\u{5d0}").glyphs[0];
+    let arial = text.font(&Font::new("Arial")).unwrap();
+    assert_ne!(glyph.font, brand);
+    assert_eq!(text.glyph(arial, '\u{5d0}'), Some(glyph.id));
+    let book = text.0.borrow();
+    assert!(book.face(glyph.font).glyph('\u{5d0}').is_some());
   }
 
   #[test]

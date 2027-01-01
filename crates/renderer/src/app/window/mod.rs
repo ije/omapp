@@ -1467,7 +1467,8 @@ impl Window {
     }
     let spare = at.filter(|_| !self.wants_frame() && self.captures.is_empty());
     self.frame(app);
-    if !self.wants_frame() {
+    // A hidden window gets no tick for the frame that it wants.
+    if !self.wants_frame() || !self.platform.paced() {
       self.platform.rest(spare);
     }
   }
