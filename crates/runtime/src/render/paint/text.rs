@@ -1190,7 +1190,8 @@ pub(crate) struct Prepainted {
   split: bool,
   // The width that percentages in the edges of inline boxes are of.
   share_base: f32,
-  // The look of each custom highlight on each text node, by the styles that it comes from.
+  // The look of each custom highlight on each text node, by the styles that it comes from, and its ranges in the
+  // shown text, by the count of highlight changes.
   highlights: std::cell::RefCell<Vec<HighlightLook>>,
 }
 
@@ -1200,6 +1201,7 @@ type HighlightLook = (
   [Rc<css::properties::Style>; 2],
   css::value::units::Lengths,
   TextHighlight,
+  (u64, Vec<[usize; 2]>),
 );
 
 pub(crate) struct AtomSlot {
@@ -3193,7 +3195,7 @@ impl renderer::Hooks for InlineText {
               .iter()
               .position(|(other, at, ..)| at == id && other == name);
             let held = index.filter(|&index| {
-              let (_, _, [old, theirs], lengths, _) = &looks[index];
+              let (_, _, [old, theirs], lengths, ..) = &looks[index];
               Rc::ptr_eq(old, own) && Rc::ptr_eq(theirs, &style) && *lengths == units
             });
             let index = match held {
@@ -3239,6 +3241,7 @@ impl renderer::Hooks for InlineText {
                     height: None,
                     lines: [run.underline, run.strikethrough, run.overline],
                   },
+                  Default::default(),
                 );
                 match index {
                   Some(index) => {
@@ -3252,12 +3255,16 @@ impl renderer::Hooks for InlineText {
                 }
               }
             };
-            let look = &looks[index].4;
-            let text = &self.data.text[range.clone()];
-            let source = doc.nodes[*id].text.as_str();
-            for (_, part) in parts {
-              let [start, end] =
-                part.map(|at| range.start + crate::dom::text::shown_index(source, text, at));
+            let (.., look, (changes, ranges)) = &mut looks[index];
+            if *changes != dom.interaction.highlight_changes {
+              *changes = dom.interaction.highlight_changes;
+              let text = &self.data.text[range.clone()];
+              let source = doc.nodes[*id].text.as_str();
+              *ranges =
+                crate::dom::text::shown_ranges(source, text, parts.iter().map(|part| part.1));
+            }
+            for part in ranges {
+              let [start, end] = part.map(|at| range.start + at);
               let end = end.min(shown());
               if start < end {
                 highlights.push(TextHighlight {
@@ -3273,6 +3280,8 @@ impl renderer::Hooks for InlineText {
             }
           }
         }
+        // Release ranges of highlights removed from this text.
+        looks.retain(|(.., (changes, _))| *changes == dom.interaction.highlight_changes);
         drop(looks);
         for (id, range) in &self.data.ranges {
           let Some([start, end]) = dom.interaction.selection.get(id) else {

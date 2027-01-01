@@ -1535,6 +1535,37 @@ fn boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn svg_boxes_keep_their_positions_with_and_without_ids() {
+  let mut page =
+    String::from("<body style='margin:0'><svg style='display:block' width='320' height='20'>");
+  for i in 0..32 {
+    let id = if i % 5 == 0 {
+      String::new()
+    } else {
+      format!("id='r{i}'")
+    };
+    page.push_str(&format!(
+      "<rect {id} x='{}' y='2' width='8' height='12'/>",
+      i * 10
+    ));
+  }
+  page.push_str("</svg></body>");
+  run_hidden(
+    r#"
+        await load('page.html');
+        const boxes = await run(`Array.from(document.querySelectorAll('rect'), el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [x, y, width, height];
+        }).join(' ')`);
+        const expected = Array.from({ length: 32 }, (_, i) => [i * 10, 2, 8, 12]).join(' ');
+        if (boxes !== expected) fail(boxes);
+    "#,
+    &[("page.html", &page)],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn svg_boxes_keep_their_sizes_from_zero_to_past_the_raster_limit_like_chrome() {
   // An empty sprite sheet takes no room, and drawings sized by their size or ratio keep it past the raster limit.
   // Numbers from Chrome on the same page.

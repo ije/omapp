@@ -2271,3 +2271,35 @@ fn textarea_keys_move_by_the_lines_on_screen() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn many_highlights_in_one_text_draw_at_their_ranges() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        // The columns of 10px that are green in a row of the text.
+        const columns = async row => {
+          const image = await win.webContents.capturePage({ x: 0, y: row * 20, width: 200, height: 20 });
+          const { width } = image.getSize(), data = image.toBitmap(), scale = width / 200;
+          return Array.from({ length: 20 }, (_, x) => { const at = (2 * scale * width + (x * 10 + 5) * scale) * 4; return data[at] < 40 && data[at + 1] > 200 ? x : -1; }).filter(x => x >= 0).join();
+        };
+        // The ranges are not in order, one is over another.
+        await run(`globalThis.text = document.getElementById('p').firstChild;
+          globalThis.mark = new Highlight(...[[13, 15], [0, 2], [4, 5], [3, 6], [9, 9]].map(([from, to]) => { const range = new Range(); range.setStart(text, from); range.setEnd(text, to); return range; }));
+          CSS.highlights.set('m', mark), 0`);
+        const first = [await columns(0), await columns(1)].join(' ');
+        if (first !== '0,1,3,4,5 2,3') fail('first: ' + first);
+        await run(`{ const range = new Range(); range.setStart(text, 7); range.setEnd(text, 8); mark.add(range); } 0`);
+        const added = await columns(0);
+        if (added !== '0,1,3,4,5,7') fail('added: ' + added);
+        await run(`text.data = 'x' + text.data, 0`);
+        await run(`mark.clear(), 0`);
+        if (await columns(0)) fail('cleared');
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16.6113px/20px Menlo;background:#fff'><style>::highlight(m){background-color:#0f0}</style><pre id=p style='margin:0;font:inherit'>abcdefghij\nklmnopqrst</pre></body>",
+    )],
+  );
+}

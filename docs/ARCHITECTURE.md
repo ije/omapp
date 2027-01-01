@@ -449,7 +449,9 @@ The npm package also installs the command as `oma`. Both commands send the bundl
 - `win` sets the Windows app: `icon` is an `.ico` file. The build writes it and the version info (product name, version, and `copyright` of `package.json`) into the resources of the executable, so sign the executable after the build.
 - `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
 
-If the CLI cannot install the new build, it restores the previous build. If that fails too, it keeps the backup and reports its path.
+An explicit target builds into its own folder, like `dist/linux-x64`. Building into `dist` keeps these folders when they contain the `.omapp-build` marker. A name conflict stops the build before it replaces the output.
+
+If the CLI cannot install the new build, it restores the previous build. If it cannot restore a build or a target folder, it keeps the backup and reports its path.
 
 `omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.
 

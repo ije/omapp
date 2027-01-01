@@ -68,11 +68,6 @@ pub fn package_app(
       ),
     "Executable name conflicts with a bundle file: {executable_name}"
   );
-  ensure!(
-    !out.exists() || out.join(".omapp-build").is_file() || fs::read_dir(out)?.next().is_none(),
-    "Output directory is not an omapp build: {}",
-    out.display()
-  );
   fs::create_dir_all(out.parent().context("Missing output parent")?)?;
   let root = root.canonicalize()?;
   let output = out
@@ -701,20 +696,71 @@ pub fn package_app(
     }
     zip.finish()?;
   }
-  replace_build(out, || fs::rename(stage.path(), out))?;
+  replace_build(out, stage.path(), |stage| fs::rename(stage, out))?;
   Ok(bytes)
 }
 
-fn replace_build(out: &Path, install: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+fn marked_build(path: &Path) -> Result<bool> {
+  match path.join(".omapp-build").symlink_metadata() {
+    Ok(marker) => {
+      ensure!(
+        marker.is_file(),
+        "Invalid build marker in {}",
+        path.display()
+      );
+      Ok(true)
+    }
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+    Err(error) => Err(error.into()),
+  }
+}
+
+fn replace_build(
+  out: &Path,
+  stage: &Path,
+  install: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
   if !out.try_exists()? {
-    return Ok(install()?);
+    return Ok(install(stage)?);
+  }
+  // Explicit targets can be the only builds in dist before the first default build.
+  ensure!(
+    out.symlink_metadata()?.is_dir(),
+    "Expected an output directory: {}",
+    out.display()
+  );
+  let marked = marked_build(out)?;
+  let mut targets = Vec::new();
+  for entry in fs::read_dir(out)? {
+    let entry = entry?;
+    let name = entry.file_name();
+    if name
+      .to_str()
+      .and_then(|name| name.split_once('-'))
+      .is_some_and(|(platform, arch)| BuildTarget::new(platform, arch).is_ok())
+      && entry.file_type()?.is_dir()
+      && marked_build(&entry.path())?
+    {
+      ensure!(
+        !stage.join(&name).try_exists()?,
+        "Build output conflicts with target: {}",
+        entry.path().display()
+      );
+      targets.push(name);
+    } else {
+      ensure!(
+        marked,
+        "Output directory is not an omapp build: {}",
+        out.display()
+      );
+    }
   }
   let backup = tempfile::Builder::new()
     .prefix(".omapp-build-")
     .tempdir_in(out.parent().context("Missing output parent")?)?;
   let previous = backup.path().join("previous");
   fs::rename(out, &previous)?;
-  if let Err(error) = install() {
+  if let Err(error) = install(stage) {
     if let Err(restore) = fs::rename(&previous, out) {
       let _ = backup.keep();
       return Err(error).with_context(|| {
@@ -725,6 +771,14 @@ fn replace_build(out: &Path, install: impl FnOnce() -> std::io::Result<()>) -> R
       });
     }
     return Err(error.into());
+  }
+  for name in targets {
+    let saved = previous.join(&name);
+    if let Err(error) = fs::rename(&saved, out.join(name)) {
+      let _ = backup.keep();
+      return Err(error)
+        .with_context(|| format!("Could not restore the target saved in {}", saved.display()));
+    }
   }
   Ok(())
 }
@@ -1555,18 +1609,82 @@ mod tests {
   }
 
   #[test]
+  fn builds_of_other_targets_stay_in_the_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    fs::write(&runtime, b"runtime").unwrap();
+    let out = dir.path().join("dist");
+    let host = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap();
+    let files = BBTreeMap::from([("app.js".into(), String::new())]);
+    let build = |out: &Path| package_app(out, &files, &runtime, dir.path(), host, None);
+    let linux = out.join("linux-x64");
+    let windows = out.join("windows-arm64");
+    build(&linux).unwrap();
+    build(&out).unwrap();
+    assert!(omapp_runtime::bundle::read(&linux).is_ok());
+    build(&windows).unwrap();
+    fs::write(out.join("old.txt"), "old").unwrap();
+    build(&out).unwrap();
+    for path in [&out, &linux, &windows] {
+      assert!(omapp_runtime::bundle::read(path).is_ok());
+    }
+    assert!(!out.join("old.txt").exists());
+
+    let other = dir.path().join("other");
+    build(&other.join("windows-arm64")).unwrap();
+    fs::create_dir(other.join("linux-x64")).unwrap();
+    assert!(build(&other).is_err());
+    assert!(other.join("linux-x64").is_dir());
+    assert!(omapp_runtime::bundle::read(&other.join("windows-arm64")).is_ok());
+  }
+
+  #[test]
+  fn target_conflicts_keep_the_previous_build_or_report_its_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("dist");
+    let stage = dir.path().join("stage");
+    let target = out.join("linux-x64");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join(".omapp-build"), "1").unwrap();
+    fs::create_dir(&stage).unwrap();
+    fs::write(stage.join("linux-x64"), "conflict").unwrap();
+    let error = replace_build(&out, &stage, |_| panic!("must not install")).unwrap_err();
+    assert!(error.to_string().contains("conflicts with target"));
+    assert!(target.join(".omapp-build").is_file());
+
+    // A file can appear after the conflict check.
+    fs::remove_file(stage.join("linux-x64")).unwrap();
+    let error = replace_build(&out, &stage, |stage| {
+      fs::rename(stage, &out)?;
+      fs::write(&target, "busy")
+    })
+    .unwrap_err();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "busy");
+    let saved = fs::read_dir(dir.path())
+      .unwrap()
+      .map(|entry| entry.unwrap().path().join("previous/linux-x64"))
+      .find(|path| path.join(".omapp-build").is_file())
+      .expect("the target survived");
+    assert!(error.to_string().contains(&saved.display().to_string()));
+  }
+
+  #[test]
   fn failed_install_restores_the_previous_build_or_reports_its_location() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("dist");
     fs::create_dir(&out).unwrap();
+    fs::write(out.join(".omapp-build"), "1").unwrap();
     fs::write(out.join("old"), "previous").unwrap();
 
-    let error = replace_build(&out, || Err(std::io::Error::other("install failed"))).unwrap_err();
+    let error = replace_build(&out, dir.path(), |_| {
+      Err(std::io::Error::other("install failed"))
+    })
+    .unwrap_err();
     assert_eq!(error.to_string(), "install failed");
     assert_eq!(fs::read_to_string(out.join("old")).unwrap(), "previous");
 
     // A concurrent writer can block both the install and the restore.
-    let error = replace_build(&out, || {
+    let error = replace_build(&out, dir.path(), |_| {
       fs::create_dir(&out)?;
       fs::write(out.join("new"), "busy")?;
       Err(std::io::Error::other("install failed"))

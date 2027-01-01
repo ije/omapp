@@ -10,6 +10,44 @@ pub(crate) fn shown_index(source: &str, shown: &str, offset: usize) -> usize {
   shown_edge(source, shown, offset, true)
 }
 
+/// `shown_index` of both ends of many ranges, in one walk over the text.
+pub(crate) fn shown_ranges(
+  source: &str,
+  shown: &str,
+  ranges: impl Iterator<Item = [usize; 2]>,
+) -> Vec<[usize; 2]> {
+  let mut ranges: Vec<_> = ranges.collect();
+  let same = source.is_empty() || source == shown;
+  let mut chars = if same { shown } else { source }.chars();
+  let (mut at, mut units) = (0, 0);
+  let mut advance = |offset| {
+    while units < offset
+      && let Some(c) = chars.next()
+    {
+      units += c.len_utf16();
+      at += match same {
+        true => c.len_utf8(),
+        false => shown_len(c, &shown[at..]),
+      };
+    }
+    at
+  };
+  let ends = ranges.as_flattened_mut();
+  if ends.is_sorted() {
+    for offset in ends {
+      *offset = advance(*offset);
+    }
+  } else {
+    // Overlapping or unordered ranges need a separate visit order for their ends.
+    let mut order: Vec<_> = (0..ends.len()).collect();
+    order.sort_unstable_by_key(|&i| ends[i]);
+    for i in order {
+      ends[i] = advance(ends[i]);
+    }
+  }
+  ranges
+}
+
 pub(crate) fn shown_edge(source: &str, shown: &str, offset: usize, trailing: bool) -> usize {
   let same = source.is_empty() || source == shown;
   let input = if same { shown } else { source };
@@ -121,5 +159,23 @@ mod tests {
     assert_eq!(super::source_offset(source, shown, 5), 4);
     assert_eq!(super::source_offset(source, shown, 4), 3);
     assert_eq!(super::source_offset(source, shown, 7), 6);
+  }
+
+  #[test]
+  fn ranges_match_individual_offsets_in_any_order() {
+    for (source, shown) in [
+      ("  a  b\n c ", "a b c"),
+      ("groß ist", "GROSS IST"),
+      ("", "a\u{1f600}é"),
+    ] {
+      for ranges in [
+        [[0, 1], [1, 2], [3, 3], [3, 5], [7, 20]],
+        [[7, 20], [3, 3], [0, 4], [5, 2], [1, 2]],
+      ] {
+        let one = |at| super::shown_index(source, shown, at);
+        let all = super::shown_ranges(source, shown, ranges.into_iter());
+        assert_eq!(all, ranges.map(|range| range.map(one)));
+      }
+    }
   }
 }

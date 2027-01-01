@@ -313,6 +313,25 @@ pub(super) struct Fit {
   pub(super) corners: renderer::Radii<renderer::Pixels>,
 }
 
+fn box_node(names: &[(String, usize)]) -> impl Fn(&str) -> Option<usize> {
+  // Small icons are faster to scan. Reverse the entries so the first duplicate wins in both paths.
+  let ids = (names.len() > 16).then(|| {
+    (names.iter().rev())
+      .filter(|(name, _)| !name.is_empty())
+      .map(|(name, node)| (name.as_str(), *node))
+      .collect::<rustc_hash::FxHashMap<_, _>>()
+  });
+  move |name| {
+    if let Some(mark) = name.strip_prefix("omapp-") {
+      return Some(names.get(mark.parse::<usize>().ok()?)?.1);
+    }
+    match &ids {
+      Some(ids) => ids.get(name).copied(),
+      None => names.iter().find(|(other, _)| other == name).map(|v| v.1),
+    }
+  }
+}
+
 pub(super) fn svg_layer(
   id: usize,
   file: Option<Fit>,
@@ -366,19 +385,13 @@ pub(super) fn svg_layer(
             geometry
           }
         };
-        let names = &entry.1;
+        let node = box_node(&entry.1);
         entry.2 = size;
         entry.4 = content;
         entry.5 = painted;
         entry.3 = boxes
           .into_iter()
-          .filter_map(|(name, canvas, object)| {
-            let node = match name.strip_prefix("omapp-") {
-              Some(mark) => names.get(mark.parse::<usize>().ok()?)?.1,
-              None => names.iter().find(|(other, _)| *other == name)?.1,
-            };
-            Some((node, canvas, object))
-          })
+          .filter_map(|(name, canvas, object)| Some((node(&name)?, canvas, object)))
           .collect();
         entry.0 = source.clone();
       }
@@ -844,4 +857,20 @@ pub(crate) fn far(
       || x > width * (1. + margin)
       || y > height * (1. + margin)
   })
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn svg_boxes_resolve_generated_ids_and_the_first_duplicate() {
+    for count in [0, 128] {
+      let mut names = vec![(String::new(), 7), ("rect".into(), 3), ("rect".into(), 5)];
+      names.extend((0..count).map(|i| (format!("path-{i}"), i + 10)));
+      let node = super::box_node(&names);
+      assert_eq!(node("omapp-0"), Some(7));
+      assert_eq!(node("rect"), Some(3));
+      assert_eq!(node("missing"), None);
+      assert_eq!(node("omapp-999"), None);
+    }
+  }
 }
