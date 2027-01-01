@@ -432,28 +432,44 @@ fn labels_walkers_names_documents_selectors_and_validity_follow_browsers() {
 
 #[test]
 fn freed_shadow_roots_drop_their_adopted_sheets() {
-  let (_, engine) = checked_page(
-    "<html><body></body></html>",
+  let (host, engine) = checked_page(
+    &"<div></div>".repeat(128),
     r#"
+        globalThis.old = new Set();
         const sheet = new CSSStyleSheet(); sheet.replaceSync('span { color: rgb(255, 0, 0) }');
-        (() => { const host = document.createElement('div'); document.body.append(host); const root = host.attachShadow({ mode: 'open' }); root.adoptedStyleSheets = [sheet]; root.innerHTML = '<span>x</span>'; globalThis.old = root._id; getComputedStyle(root.firstChild).color; host.remove(); })();
+        for (let i = 0; i < 8; i++) {
+          const host = document.body.firstElementChild, root = host.attachShadow({ mode: 'open' });
+          root.adoptedStyleSheets = [sheet];
+          root.innerHTML = '<span>x</span>';
+          check('adopted style', () => getComputedStyle(root.firstChild).color === 'rgb(255, 0, 0)');
+          old.add(root._id);
+          host.remove();
+        }
     "#,
   );
-  let mut reused = String::new();
-  for _ in 0..20 {
-    engine.collect_garbage();
+  let store = host.borrow().store.clone();
+  let released = (0..20).any(|_| {
     engine.tick().unwrap();
-    reused = engine.eval(r#"__omappDomSweep(true); (() => {
-            const hosts = []; let root;
-            for (let i = 0; i < 8 && root?._id !== old; i++) { const host = document.createElement('div'); document.body.append(host); hosts.push(host); root = host.attachShadow({ mode: 'open' }); }
-            if (root._id !== old) { hosts.forEach(host => host.remove()); return ''; }
+    engine.collect_garbage();
+    engine.call("__omappDomSweep", &["true"]).unwrap();
+    store.borrow().pages[&1].state.tree.shadows.len() < 8
+  });
+  assert!(released);
+  // Use existing hosts so only shadow roots can take the freed IDs.
+  let reused = engine
+    .eval(
+      r#"(() => {
+          for (const host of document.body.children) {
+            const root = host.attachShadow({ mode: 'open' });
+            if (!old.has(root._id)) continue;
             root.innerHTML = '<span>y</span>';
             return root.adoptedStyleSheets.length + ' ' + getComputedStyle(root.firstChild).color;
-        })()"#, "test").unwrap();
-    if !reused.is_empty() {
-      break;
-    }
-  }
+          }
+          throw Error('No shadow root ID was reused');
+        })()"#,
+      "test",
+    )
+    .unwrap();
   assert_eq!(reused, "0 rgb(0, 0, 0)");
 }
 
