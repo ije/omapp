@@ -293,10 +293,12 @@ pub(crate) enum Codec {
   ZstdEncode(zstd_safe::CCtx<'static>),
 }
 
-// A Zstd decoder that takes input in any pieces. It keeps at most one frame header or one block of input.
+// A Zstd decoder that takes input in any pieces and buffers unread data between writes.
 pub(crate) struct Zstd {
   decoder: ruzstd::decoding::FrameDecoder,
   input: Vec<u8>,
+  // Index of the first unread byte.
+  start: usize,
   // The largest window, as `ZSTD_d_windowLogMax`.
   window: u64,
   // In a frame: whether it has a checksum, and whether its last block is decoded.
@@ -318,6 +320,7 @@ impl Zstd {
     Self {
       decoder,
       input: Vec::new(),
+      start: 0,
       window: 1 << window_log.clamp(10, 31),
       frame: None,
       skip: 0,
@@ -343,7 +346,7 @@ impl Zstd {
       _ => anyhow::anyhow!("Data corruption detected"),
     };
     self.input.extend_from_slice(input);
-    let (mut output, mut size, mut at) = (Vec::new(), 0, 0);
+    let (mut output, mut size, mut at) = (Vec::new(), 0, self.start);
     let junk = loop {
       let rest = &self.input[at..];
       if self.skip > 0 {
@@ -461,10 +464,17 @@ impl Zstd {
       Some(at) => {
         let junk = self.input.len() - at;
         self.input.clear();
+        self.start = 0;
         input.len().saturating_sub(junk)
       }
       None => {
-        self.input.drain(..at);
+        // Compact only when we have consumed at least as many bytes as we need to move.
+        self.start = if at >= self.input.len() - at {
+          self.input.drain(..at);
+          0
+        } else {
+          at
+        };
         input.len()
       }
     };
@@ -2346,5 +2356,12 @@ mod tests {
     let mut ended = false;
     let (output, read) = codec.write(&input, 2, &mut ended, 1 << 20).unwrap();
     assert_eq!((output.len(), ended, read), (23, true, hello.len()));
+  }
+
+  #[test]
+  fn zstd_input_waits_for_small_outputs() {
+    let (output, ended, read) = decode(&bytes(HELLO).repeat(100), usize::MAX, 27, 16).unwrap();
+    assert_eq!(output, b"hello hello hello hello".repeat(100));
+    assert!(ended && read == 100 * bytes(HELLO).len());
   }
 }
