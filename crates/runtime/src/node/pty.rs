@@ -10,9 +10,12 @@ use std::{
 
 // Like node-pty, an exit waits this long for the last output.
 const EXIT_WAIT: Duration = Duration::from_millis(200);
+const BATCH: usize = 64;
 
 struct Session {
-  master: Box<dyn MasterPty + Send>,
+  master: Option<Box<dyn MasterPty + Send>>,
+  #[cfg(unix)]
+  stop: Option<std::io::PipeWriter>,
   child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
   input: mpsc::Sender<Vec<u8>>,
   events: mpsc::Receiver<Vec<u8>>,
@@ -32,12 +35,72 @@ enum Exit {
   Reported,
 }
 
+fn output(
+  master: &dyn MasterPty,
+  #[cfg(unix)] stopped: std::io::PipeReader,
+) -> Result<mpsc::Receiver<Vec<u8>>> {
+  #[cfg(unix)]
+  let mut reader = {
+    use std::os::fd::BorrowedFd;
+    let fd = master.as_raw_fd().context("Missing PTY descriptor")?;
+    // The master owns fd while we duplicate it for the reader thread.
+    std::fs::File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?)
+  };
+  #[cfg(windows)]
+  let mut reader = master.try_clone_reader()?;
+  let (tx, events) = mpsc::sync_channel(32);
+  let wake = crate::engine::Waker::current();
+  std::thread::Builder::new()
+    .name("omapp-pty-read".into())
+    .spawn(move || {
+      let mut bytes = [0; 16384];
+      #[cfg(unix)]
+      let mut remaining = BATCH;
+      loop {
+        #[cfg(unix)]
+        {
+          use std::os::fd::AsRawFd;
+          let mut fds = [reader.as_raw_fd(), stopped.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+          });
+          if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+              continue;
+            }
+            break;
+          }
+          // Drain ready output after exit, but a background writer cannot keep us here forever.
+          if fds[1].revents != 0 {
+            if fds[0].revents & libc::POLLIN == 0 || remaining == 0 {
+              break;
+            }
+            remaining -= 1;
+          }
+        }
+        match std::io::Read::read(&mut reader, &mut bytes) {
+          Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+          Ok(0) | Err(_) => break,
+          Ok(n) => {
+            if tx.send(bytes[..n].to_vec()).is_err() {
+              return;
+            }
+            wake.wake();
+          }
+        }
+      }
+      drop(tx);
+      wake.wake();
+    })?;
+  Ok(events)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
   use super::*;
 
-  #[test]
-  fn exit_is_reported_before_output_eof() {
+  fn shell() -> State {
     let mut state = State::default();
     state
       .call(
@@ -45,27 +108,84 @@ mod tests {
         &json!(["/bin/sh", ["-c", "exit 7"], {"cols": 80, "rows": 24}]),
       )
       .unwrap();
-    let (_output, events) = mpsc::channel();
-    state.sessions.values_mut().next().unwrap().events = events;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    state
+  }
+
+  fn until(state: &mut State, kind: &str) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut events = Vec::new();
     loop {
-      let events = state.call("poll", &json!([])).unwrap();
-      if let Some(event) = events
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|event| event["type"] == "exit")
-      {
-        assert_eq!(event["exitCode"], 7);
-        assert!(state.sessions.values().any(|session| !session.eof));
-        break;
+      let batch = state.call("poll", &json!([])).unwrap();
+      events.extend_from_slice(batch.as_array().unwrap());
+      if events.iter().any(|event| event["type"] == kind) {
+        return events;
       }
-      assert!(
-        std::time::Instant::now() < deadline,
-        "PTY exit waited for EOF"
-      );
-      std::thread::sleep(std::time::Duration::from_millis(5));
+      assert!(Instant::now() < deadline, "No {kind} after {events:?}");
+      std::thread::sleep(Duration::from_millis(5));
     }
+  }
+
+  #[test]
+  fn exit_closes_the_terminal_even_if_a_writer_keeps_it_open() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut state = shell();
+    // Keep a second PTY open. On macOS the shell can revoke its own slave when it exits.
+    let pair = portable_pty::native_pty_system()
+      .openpty(PtySize::default())
+      .unwrap();
+    let mut writer = std::fs::File::options()
+      .write(true)
+      .custom_flags(libc::O_NOCTTY)
+      .open(pair.master.tty_name().unwrap())
+      .unwrap();
+    let session = state.sessions.get_mut(&1).unwrap();
+    let (stopped, stop) = std::io::pipe().unwrap();
+    session.events = output(&*pair.master, stopped).unwrap();
+    session.stop = Some(stop);
+    writer.write_all(b"done\xe2\x82").unwrap();
+    let start = Instant::now();
+    let events = until(&mut state, "close");
+    assert!(start.elapsed() >= EXIT_WAIT);
+    assert_eq!(
+      events
+        .iter()
+        .filter_map(|e| e["data"].as_str())
+        .collect::<String>(),
+      "done�"
+    );
+    assert_eq!(
+      events.iter().find(|e| e["type"] == "exit").unwrap()["exitCode"],
+      7
+    );
+    assert_eq!(events.last().unwrap()["type"], "close");
+    assert!(state.sessions.is_empty());
+  }
+
+  #[test]
+  fn paused_output_drains_after_exit_even_when_the_reader_is_still_sending() {
+    let mut state = shell();
+    let (tx, events) = mpsc::channel();
+    state.sessions.get_mut(&1).unwrap().events = events;
+    state.call("pause", &json!([1, true])).unwrap();
+    for _ in 1..BATCH {
+      tx.send(vec![b'x']).unwrap();
+    }
+    tx.send(vec![0xe2, 0x82]).unwrap();
+    let exit = until(&mut state, "exit");
+    assert_eq!(exit.len(), 1);
+    assert_eq!(exit[0]["exitCode"], 7);
+    assert_eq!(state.call("poll", &json!([])).unwrap(), json!([]));
+    state.call("pause", &json!([1, false])).unwrap();
+    let first = state.call("poll", &json!([])).unwrap();
+    assert_eq!(first[0]["data"], "x".repeat(BATCH - 1));
+    // An empty queue does not mean EOF. The last byte can still be on the reader thread.
+    assert_eq!(state.call("poll", &json!([])).unwrap(), json!([]));
+    tx.send(vec![0xac]).unwrap();
+    drop(tx);
+    let last = until(&mut state, "close");
+    assert_eq!(last[0]["data"], "€");
+    assert_eq!(last[1]["type"], "close");
+    assert!(state.sessions.is_empty());
   }
 }
 impl Drop for Session {
@@ -182,29 +302,15 @@ impl State {
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
         let pid = child.process_id();
-        let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
-        let (tx, events) = mpsc::sync_channel(32);
+        #[cfg(unix)]
+        let (stopped, stop) = std::io::pipe()?;
+        let events = output(
+          &*pair.master,
+          #[cfg(unix)]
+          stopped,
+        )?;
         let wake = crate::engine::Waker::current();
-        let waker = wake.clone();
-        std::thread::Builder::new()
-          .name("omapp-pty-read".into())
-          .spawn(move || {
-            let mut bytes = [0; 16384];
-            loop {
-              match reader.read(&mut bytes) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                  if tx.send(bytes[..n].to_vec()).is_err() {
-                    return;
-                  }
-                  waker.wake();
-                }
-              }
-            }
-            drop(tx);
-            waker.wake();
-          })?;
         #[cfg(unix)]
         let exit = pid.context("Missing PTY process ID")?;
         #[cfg(windows)]
@@ -235,7 +341,9 @@ impl State {
         self.sessions.insert(
           self.next,
           Session {
-            master: pair.master,
+            master: Some(pair.master),
+            #[cfg(unix)]
+            stop: Some(stop),
             child: Some(child),
             input,
             events,
@@ -252,9 +360,14 @@ impl State {
         let mut events = Vec::new();
         let mut closed = Vec::new();
         for (&id, session) in &mut self.sessions {
-          for _ in 0..if session.paused { 0 } else { 64 } {
+          for batch in 0..if session.paused { 0 } else { BATCH } {
             match session.events.try_recv() {
-              Ok(data) => session.pending.extend(data),
+              Ok(data) => {
+                session.pending.extend(data);
+                if batch + 1 == BATCH {
+                  crate::engine::Waker::current().wake();
+                }
+              }
               Err(mpsc::TryRecvError::Empty) => break,
               Err(mpsc::TryRecvError::Disconnected) => {
                 session.eof = true;
@@ -302,6 +415,17 @@ impl State {
           if matches!(session.exit, Exit::Waiting(_, deadline) if session.eof || Instant::now() >= deadline)
             && let Exit::Waiting(event, _) = std::mem::replace(&mut session.exit, Exit::Reported)
           {
+            // A reader blocked on a full channel can still have the last bytes.
+            // Ask it to finish, and wait for disconnection even after resume().
+            #[cfg(unix)]
+            drop(session.stop.take());
+            #[cfg(windows)]
+            if let Some(console) = session.master.take() {
+              // Closing ConPTY can wait for the reader to drain its output.
+              std::thread::Builder::new()
+                .name("omapp-pty-close".into())
+                .spawn(move || drop(console))?;
+            }
             events.push(event);
           }
           if matches!(session.exit, Exit::Reported) && session.eof {
@@ -319,21 +443,20 @@ impl State {
           .sessions
           .get_mut(&args[0].as_u64().context("Expected PTY ID")?)
           .context("PTY is closed")?;
+        let master = || session.master.as_ref().context("PTY is closed");
         match op {
           "write" => session.input.send(crate::node::bytes(&args[1])?.to_vec())?,
-          "resize" => session
-            .master
-            .resize(size(&args[1], &args[2], &args[3], &args[4])?)?,
+          "resize" => master()?.resize(size(&args[1], &args[2], &args[3], &args[4])?)?,
           "pause" => {
             session.paused = args[1] == true;
             crate::engine::Waker::current().wake();
           }
           #[cfg(unix)]
-          "group" => return Ok(json!(session.master.process_group_leader())),
+          "group" => return Ok(json!(master()?.process_group_leader())),
           #[cfg(unix)]
           "process" => {
             return Ok(json!(
-              session.master.process_group_leader().and_then(process_name)
+              master()?.process_group_leader().and_then(process_name)
             ));
           }
           #[cfg(not(unix))]

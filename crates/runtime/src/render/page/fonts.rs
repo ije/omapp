@@ -106,13 +106,8 @@ impl PageState {
           .filter(|_| matches!(pending, Some(None)))
       })
       .collect();
-    // With the same faces, new text changes only the ranged faces that wait for it.
-    if !rebuilt && !downloaded && pending.iter().all(Option::is_none) {
-      self.fonts.faces = cache;
-      return false;
-    }
-    let scanned = pending.iter().any(Option::is_some) && self.fonts.text.0 != revision;
-    if scanned {
+    let mut grew = false;
+    if self.fonts.text.0 != revision && pending.iter().any(Option::is_some) {
       let (last, chars) = &mut self.fonts.text;
       if chars.is_empty() {
         (*last, *chars) = (0, vec![0; 0x110000 / 64]);
@@ -121,11 +116,18 @@ impl PageState {
         let node = &doc.nodes[id];
         if node.tag == "#text" {
           for code in node.text.chars().map(|code| code as usize) {
-            chars[code / 64] |= 1 << (code % 64);
+            let bit = 1 << (code % 64);
+            grew |= chars[code / 64] & bit == 0;
+            chars[code / 64] |= bit;
           }
         }
       }
       *last = revision;
+    }
+    // With the same rules, only a new character can make a waiting face load.
+    if !rebuilt && !downloaded && !grew {
+      self.fonts.faces = cache;
+      return false;
     }
     let chars = &self.fonts.text.1;
     let mut order: Vec<_> = pending
@@ -588,6 +590,12 @@ mod tests {
       .iter()
       .position(|node| node.tag == "#text" && node.text.contains('B'))
       .unwrap();
+    for edit in ["BA →", "AB →"] {
+      doc.nodes[text].text = edit.into();
+      let (added, current) = load(&mut doc, &mut state);
+      assert!(!added);
+      assert_eq!(current, faces);
+    }
     let revision = doc.nodes.revision(text);
     doc.nodes[text].text = "Ж".into();
     let (latest, tree) = (doc.nodes.latest(), doc.nodes.tree());

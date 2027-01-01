@@ -140,6 +140,8 @@ impl ViewState {
       self.naturals.take();
       self.waits.take();
       self.flat.take();
+      self.composited_transforms.take();
+      self.largest_scales.take();
       self.parked.take();
       self.caret.take();
       self.mismatched.take();

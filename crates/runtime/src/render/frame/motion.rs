@@ -1,5 +1,5 @@
 use super::super::effects::{BLURS, COMPOSITED_PROPS, TRANSFORM_PROPS, filter, pseudo_key};
-use super::super::{CompositedTransform, PageState, ViewState, effects};
+use super::super::{CompositedTransform, LargestScale, PageState, ViewState, effects};
 use super::visibility::{clips, in_view, parks};
 use crate::css;
 use crate::css::properties::Prop;
@@ -491,6 +491,23 @@ pub(super) fn restyle(
   lengths
 }
 
+// Prune before paint, even when every scale that paint needs is already cached.
+fn keep_scales(
+  scales: &mut rustc_hash::FxHashMap<usize, LargestScale>,
+  composited: &[(usize, bool)],
+  transforms: usize,
+) {
+  if transforms == 0 {
+    *scales = Default::default();
+  } else if scales.len() > 2 * transforms || scales.capacity() > 4 * transforms {
+    *scales = composited
+      .iter()
+      .filter(|(_, turns)| *turns)
+      .filter_map(|&(id, _)| Some((id, *scales.get(&id)?)))
+      .collect();
+  }
+}
+
 // The animated boxes that draw in composited layers, and whether they turn, and the pseudo-elements that
 // animate only their opacity.
 pub(super) fn layers(
@@ -506,6 +523,7 @@ pub(super) fn layers(
     .map(|(id, ..)| *id)
     .filter(|id| flat.contains(id))
     .collect();
+  let mut transforms = 0;
   let composited: Vec<(usize, bool)> = animated
     .iter()
     .filter(|(id, style, layout)| {
@@ -535,10 +553,16 @@ pub(super) fn layers(
       let turns = TRANSFORM_PROPS.iter().any(|&prop| {
         style.get(prop).is_some_and(|value| value != "none") || style.get(prop) != base.get(prop)
       });
+      transforms += usize::from(turns);
       (*id, turns)
     })
     .collect();
   drop(flat);
+  keep_scales(
+    &mut view.largest_scales.borrow_mut(),
+    &composited,
+    transforms,
+  );
   // Pseudo-elements that animate only their opacity keep keyed layers, which frames patch.
   let pseudo_layers: Vec<usize> = pseudos
     .iter()
@@ -624,6 +648,30 @@ mod tests {
   use super::*;
   use crate::css::properties::Display;
   use std::sync::Arc;
+
+  #[test]
+  fn live_transform_scales_survive_repaints_and_shrink_with_the_page() {
+    let layers: Vec<_> = (0..512).map(|id| (id, true)).collect();
+    let mut scales = rustc_hash::FxHashMap::default();
+    let units = Lengths::new(16., 800., 600.);
+    let mut misses = 0;
+    for _ in 0..10 {
+      keep_scales(&mut scales, &layers, layers.len());
+      for &(id, _) in &layers {
+        scales.entry(id).or_insert_with(|| {
+          misses += 1;
+          (0, units, Default::default(), Some(2.))
+        });
+      }
+    }
+    assert_eq!(misses, 512);
+    keep_scales(&mut scales, &[(1, false), (7, true)], 1);
+    assert_eq!(scales.len(), 1);
+    assert_eq!(scales[&7].3, Some(2.));
+    assert!(scales.capacity() < layers.len());
+    keep_scales(&mut scales, &[(1, false)], 0);
+    assert_eq!(scales.capacity(), 0);
+  }
 
   #[test]
   fn pseudo_layers_patch_only_opacity_changes() {

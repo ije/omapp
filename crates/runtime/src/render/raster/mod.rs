@@ -151,7 +151,7 @@ pub struct Rasters {
   pub(in crate::render) controls: HashMap<(Rc<str>, [u32; 2]), Arc<renderer::RenderImage>>,
   // The decoded source of each background layer, kept while the layer keeps its raster, so `retire` keeps it.
   pub(in crate::render) layer_sources: HashMap<(usize, usize), Arc<renderer::RenderImage>>,
-  // The ramps of gradients that new boxes can share, by their inputs.
+  // Gradient ramps shared by boxes with the same inputs.
   pub(in crate::render) gradients: Vec<(Inputs, Arc<renderer::RenderImage>, renderer::Gradient)>,
 }
 

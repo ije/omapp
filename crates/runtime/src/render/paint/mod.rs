@@ -2013,9 +2013,6 @@ impl DomBox {
               placed,
               std::time::Instant::now(),
             );
-            if scales.len() >= 256 {
-              scales.clear();
-            }
             scales.insert(self.id, (signature, self.units, placed, scale));
             scale
           }

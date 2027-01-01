@@ -1660,6 +1660,36 @@ fn replaced_content_paints_above_gradient_backgrounds_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn resized_gradients_keep_their_zoom() {
+  run_hidden(
+    r#"
+        await load('t.html');
+        // Chrome draws the stop at 12px in the first box and 24px in the second.
+        const check = async () => {
+            const image = await win.webContents.capturePage({ x: 0, y: 0, width: 100, height: 80 });
+            const { width } = image.getSize(), scale = width / 100, bytes = image.toBitmap();
+            const pixel = (x, y) => {
+                const at = (y * width + x) * scale * 4;
+                return bytes[at] > 200 ? 'b' : bytes[at + 2] > 200 ? 'r' : '?';
+            };
+            const colors = [20, 60].map(y => [6, 18, 30].map(x => pixel(x, y)).join('')).join(' ');
+            if (colors !== 'rbb rrb') fail('gradient colors ' + colors);
+        };
+        await check();
+        await run("document.getElementById('b').style.width = '100px'");
+        await draw();
+        await check();
+        "#,
+    &[(
+      "t.html",
+      "<body style='margin:0'><style>div{background:linear-gradient(to right,red 12px,blue 12px);width:200px;height:40px;font-size:16px;line-height:1}\
+             #b{zoom:2;height:20px;font-size:8px}</style><div></div><div id=b></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn conic_gradients_take_math_angles_like_chrome() {
   let text = run_hidden(
     r#"

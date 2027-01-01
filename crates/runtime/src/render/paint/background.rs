@@ -1070,7 +1070,13 @@ pub(crate) fn background_painters(
         let within = [0., 0., width + area[2], height + area[3]];
         let inputs = Inputs::new(
           text.clone(),
-          sized([width, height], &units).chain(within).chain([scale]),
+          sized([width, height], &units).chain([
+            units.font.zoom,
+            units.root.zoom,
+            within[2],
+            within[3],
+            scale,
+          ]),
         );
         let view = &*view;
         let mut store = view.store.borrow_mut();
@@ -1081,24 +1087,28 @@ pub(crate) fn background_painters(
         if entry.is_none_or(|(old, _)| old != &inputs)
           || made.as_ref().is_none_or(|(old, _)| old != &inputs)
         {
-          // Boxes with the same gradient share a ramp. Only new boxes share, or animated gradients would
-          // fill the list.
-          let new = entry.is_none_or(|(old, _)| old == &inputs);
-          let shared = new
-            .then(|| {
-              let gradients = &dom.rasters.gradients;
-              let at = gradients.iter().rposition(|(old, ..)| old == &inputs)?;
-              Some((gradients[at].1.clone(), gradients[at].2))
-            })
-            .flatten();
+          let gradients = &mut dom.rasters.gradients;
+          let shared = gradients
+            .iter()
+            .rfind(|(old, ..)| old == &inputs)
+            .map(|(_, ramp, gradient)| (ramp.clone(), *gradient));
           let found = shared.or_else(|| {
             let (ramp, gradient) = super::super::effects::gradient::gradient_ramp(
               &kind, &body, &size, &position, &repeat, units, within, scale,
             )?;
             let ramp = Arc::new(ramp);
-            if new {
-              let gradients = &mut dom.rasters.gradients;
-              gradients.push((inputs.clone(), ramp.clone(), gradient));
+            let next = (inputs.clone(), ramp.clone(), gradient);
+            // Replace the old ramp on resize so other boxes can share the new one.
+            // An animated gradient keeps at most one slot in the list.
+            if let Some((_, old)) = entry.filter(|(old, _)| old != &inputs) {
+              if let Some(slot) = gradients
+                .iter_mut()
+                .rfind(|(_, image, _)| Arc::ptr_eq(image, old))
+              {
+                *slot = next;
+              }
+            } else {
+              gradients.push(next);
               if gradients.len() > 64 {
                 let (_, old, _) = gradients.remove(0);
                 if Arc::strong_count(&old) == 1 {
