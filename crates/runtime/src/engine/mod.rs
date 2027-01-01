@@ -456,7 +456,6 @@ unsafe extern "C" fn wake(waker: *mut c_void) {
 impl LightJs {
   pub fn load() -> Result<Rc<Self>> {
     let debug = inspector::debugging();
-    ljs::load_intl();
     let mut status = 0;
     let engine = Rc::new_cyclic(|this: &Weak<Self>| {
       let main = ljs::ljs_module {

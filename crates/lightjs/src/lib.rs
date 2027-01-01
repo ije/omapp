@@ -121,9 +121,6 @@ pub struct ljs_name {
 }
 
 unsafe extern "C" {
-  static js_intl_file: u8;
-  static js_intl_file_end: u8;
-  fn ljs_set_intl_data(data: *const c_void, length: usize) -> c_int;
   pub fn ljs_compile_script(
     script: *mut *mut ljs_script,
     source: *const ljs_module,
@@ -230,14 +227,5 @@ pub fn skeleton(source: &str) -> Option<Vec<u8>> {
     let bytes = std::slice::from_raw_parts(data.cast(), length).to_vec();
     free(data);
     Some(bytes)
-  }
-}
-
-/// Gives `Intl` all languages. Only the first call has an effect.
-pub fn load_intl() {
-  unsafe {
-    let start = &raw const js_intl_file;
-    let length = (&raw const js_intl_file_end).offset_from_unsigned(start);
-    ljs_set_intl_data(start.cast(), length);
   }
 }

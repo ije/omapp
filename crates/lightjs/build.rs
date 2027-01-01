@@ -55,8 +55,6 @@ fn main() {
         .extension()
         .is_some_and(|extension| extension == "c" || extension == "S")
         && !path.ends_with("win32.c")
-        // Writes the data of intl_file.S to a file. It is linked here.
-        && !path.ends_with("intl_file.c")
     }))
     .compile("lightjs");
   if let Some(lib) = lib {
